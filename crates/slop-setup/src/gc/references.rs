@@ -94,7 +94,12 @@ pub(super) fn read(home: &Path, paths: &Paths) -> io::Result<BTreeSet<String>> {
             None => return Err(invalid()),
         }
     }
-    install::parents(&paths.state().join("launch-refs"), false)?;
+    let refs = paths.state().join("launch-refs");
+    install::parents(&refs, false)?;
+    // Lost records look the same as a host that never launched, so both keep all releases.
+    if !refs.try_exists()? {
+        return Err(io::Error::other(format!("no launch records in {refs:?}")));
+    }
     for ws in state::workspaces(&paths.state())? {
         // Only a folder that is not found is gone. Any other error can hide a used release.
         if let Err(e) = ws.symlink_metadata()

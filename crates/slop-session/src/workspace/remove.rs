@@ -497,7 +497,7 @@ pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
 /// a repeat that the branch belongs to the launch.
 pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
     // Git removes a worktree with missing files only by force. This look comes before the check, so
-    // a file that appears later is never forced away.
+    // a file that appears later is forced away only when files were missing already.
     let missing = !absent(ws) && !git(ws, &["status", "--porcelain"])?.is_empty();
     unused(repo, ws, name)?;
     if !absent(ws) {

@@ -71,6 +71,12 @@ fn a_release_stays_while_anything_can_use_it() {
     assert!(collect(&home).is_err() && kept(&unused));
     state::save(&record, &serde_json::json!({"workspace":ws})).unwrap();
 
+    // Nobody can tell which workspaces exist when the records are lost.
+    let away = refs.with_file_name("away");
+    fs::rename(&refs, &away).unwrap();
+    assert!(collect(&home).is_err() && kept(&unused));
+    fs::rename(&away, &refs).unwrap();
+
     // A stopped write and a stopped clean-up leave these behind.
     fs::write(refs.join(".tmpQ7x2Lk"), "").unwrap();
     let empty = root.join("releases").join("a".repeat(64));

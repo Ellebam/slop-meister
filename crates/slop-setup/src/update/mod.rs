@@ -418,6 +418,12 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
         }
     }
     let mut notes = vec![];
+    // This comes first, because the notes below end with a command to copy.
+    match crate::gc::collect(home) {
+        Ok((_, 0)) => (),
+        Ok((_, count)) => notes.push(format!("removed {count} unused releases")),
+        Err(e) => notes.push(format!("kept all releases: {e}")),
+    }
     if !failed.is_empty() {
         let folders = failed
             .iter()
@@ -458,11 +464,6 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
         notes.push(format!(
             "bot skills skipped for {folders} (roster changed); run: slop install --diff"
         ));
-    }
-    match crate::gc::collect(home) {
-        Ok((_, 0)) => (),
-        Ok((_, count)) => notes.push(format!("removed {count} unused releases")),
-        Err(e) => notes.push(format!("kept all releases: {e}")),
     }
     if notes.is_empty() {
         Ok(message)
