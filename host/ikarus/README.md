@@ -84,7 +84,9 @@ The **Decisions** chip counts the open questions on the remote decision board an
 
 Tap **Super cryptic** to send “Super cryptic, did not understand anything.” immediately. This sends only that note, even if you selected an option or wrote a draft. It approves no action. You cannot undo this reply. If it fails, reopen the question to see your draft and try again. For an ordinary answer, tap **Undo** or press **Z** during the five-second wait.
 
-Tap a screenshot above the question details to see it full size. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
+Swipe sideways on the question text to see the next or the previous question. On a computer, press the left or right arrow key while you work in Decisions. Both stop at the first and the last question. J, K and the two buttons go round. Your draft stays, and a flip never sends anything. Text fields, the number control and wide tables keep their own swipes and arrow keys.
+
+Tap a screenshot above the question details to see it full size, with its position such as `2 of 4`. Swipe sideways or press the left or right arrow key to see the others. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
 
 When the live feed reconnects to an updated server, Ikarus checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
 

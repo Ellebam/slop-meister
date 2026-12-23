@@ -5,6 +5,7 @@ import {LIMIT, count, foot, ansOf, recDraft, approval, fields, quick} from './de
 
 const CRYPTIC = 'Super cryptic, did not understand anything.';
 const {min, max, round} = Math, HALF = .5, MINW = 360;
+const SWIPE = 60, REST = 500; // a swipe is at least 60 px long, and starts within half a second
 
 export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, uiState = D.E.uiState;
   // ---- the width of the panel outside Full screen: a share of the window, so it follows the window, set with the grip at its edge
@@ -85,15 +86,34 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
   scroll.addEventListener('touchmove', e => { if (!touch) return; const t = e.touches[0], dx = Math.abs(t.clientX - touch[0]), dy = Math.abs(t.clientY - touch[1]); if (dy >= 10 && dy > dx) D.unlock(); }, {passive: true});
   scroll.addEventListener('pointermove', e => { if (!S.lock || e.pointerType !== 'mouse') return; D.from ??= [e.clientX, e.clientY]; if (Math.hypot(e.clientX - D.from[0], e.clientY - D.from[1]) >= 16) D.unlock(); });
 
-  // ---- keys for a row of quick answers: a digit chooses, Enter sends once for each press, J and K change the question, F is Full screen. Enter never approves.
+  // ---- flip: one finger that moves sideways, or a left or right arrow key, shows the next or the one before and stops at both ends. It answers nothing and is no act.
+  // What a finger can move sideways itself keeps its gesture: a field, the number control and content wider than its box. A second finger, a finger that rested and a zoomed page flip nothing.
+  const calm = matchMedia('(prefers-reduced-motion:reduce)'), own = t => { if (t.closest('textarea,.num,[data-dil],[role=separator]')) return true;
+    for (let e = t; e && e !== dz; e = e.parentElement) if (e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
+  D.own = own;
+  D.slide = (els, x) => { if (x && !calm.matches) for (const el of els) el.animate([{transform: `translateX(${x}px)`}, {transform: 'none'}], {duration: 160, easing: 'ease-out'}); };
+  D.swipe = (el, els, turn) => { let mine = false; el.addEventListener('touchmove', e => { if (mine && e.cancelable) e.preventDefault(); }, {passive: false}); // without it Chromium takes a swipe for a fling and drops the next tap
+   el.addEventListener('touchstart', e => { const t = e.target, {clientX: x, clientY: y} = e.touches[0], was = S.sel; if (e.touches.length > 1 || visualViewport.scale > 1.01 || own(t)) return;
+    let dx = 0, dy = 0; const stop = new AbortController(), on = (type, fn) => t.addEventListener(type, fn, {passive: true, capture: true, signal: stop.signal}); // on the target, because a new render can take it out of the page
+    const pull = v => { for (const c of els()) c.style.transform = v ? `translateX(${v}px)` : ''; };
+    const done = go => { stop.abort(); if (!mine) return; mine = false; if (!calm.matches) pull(0); if (!go || S.sel !== was || Math.abs(dx) < max(SWIPE, Math.abs(dy)) || !turn(dx < 0 ? 1 : -1)) D.slide(els(), dx); };
+    on('touchmove', m => { if (m.touches.length > 1) return done(false); dx = m.touches[0].clientX - x; dy = m.touches[0].clientY - y;
+      if (!mine) { if (Math.hypot(dx, dy) < 10) return; if (Math.abs(dx) <= Math.abs(dy) || m.timeStamp - e.timeStamp > REST) return done(false); mine = true; }
+      if (!calm.matches) pull(dx); });
+    on('touchend', u => done(!u.touches.length)); on('touchcancel', () => done(false)); }, {passive: true}); };
+  const flip = dir => D.nav(dir, true) && (D.slide(scroll.children, dir * 80), true);
+  D.swipe(scroll, () => scroll.children, flip);
+  visualViewport.addEventListener('resize', () => document.body.classList.toggle('zoomed', visualViewport.scale > 1.01)); // a zoomed page moves under one finger (decisions.css)
+
+  // ---- keys for a row of quick answers: a digit chooses, Enter sends once for each press, J and K and the arrows change the question, F is Full screen. Enter never approves.
   // Escape undoes the nearest thing first: a card as in Ikarus, the field, the Remove question, the queue in place of the question, Full screen, and last Decisions.
-  let here = false; const at = on => { if (on === here) return; here = D.here = on; if (!document.body.classList.contains('touch')) D.hint(); }; // touch hides .keys, so skipping hint avoids mutating the DOM inside pointerdown on mobile Safari
-  addEventListener('pointerdown', e => at(dz.contains(e.target) || chip.contains(e.target)), true); addEventListener('focusin', e => { if (!D.auto) at(dz.contains(e.target)); }, true);
+  let here = false, pressed = null; const at = on => { if (on === here) return; here = D.here = on; if (!document.body.classList.contains('touch')) D.hint(); }; // touch hides .keys, so skipping hint avoids mutating the DOM inside pointerdown on mobile Safari
+  addEventListener('pointerdown', e => { pressed = e.target; at(dz.contains(e.target) || chip.contains(e.target)); }, true); addEventListener('focusin', e => { if (!D.auto) at(dz.contains(e.target)); }, true);
   addEventListener('click', e => { if (chip.contains(e.target)) at(true); }, true); // Enter on the chip is a press of the operator too, and a click comes after the focus that a press sets
   addEventListener('keydown', e => {
     if (dz.hidden || e.target === grip) return; const t = e.target, typing = t.tagName === 'TEXTAREA', press = s => { const b = dz.querySelector(s); if (b) b.click(); };
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; // a letter key works with Shift and with Caps Lock too
-    if (here && !D.oneColumn() && !e.repeat && !e.ctrlKey && !e.metaKey && !['Enter', ' ', 'Escape', 'Shift', 'Control', 'Alt', 'Meta', 'Tab', 'CapsLock', 'z', 'f', 'j', 'k'].includes(k)) D.unlock(); // a key for the question is an act, where the question is on the screen. Enter and Space go to the button in focus: a button of the question unlocks first, a queue row opens its question and reads nothing. Tab, F, J and K move the view and read nothing.
+    if (here && !D.oneColumn() && !e.repeat && !e.ctrlKey && !e.metaKey && !['Enter', ' ', 'Escape', 'Shift', 'Control', 'Alt', 'Meta', 'Tab', 'CapsLock', 'ArrowLeft', 'ArrowRight', 'z', 'f', 'j', 'k'].includes(k)) D.unlock(); // a key for the question is an act, where the question is on the screen. Enter and Space go to the button in focus: a button of the question unlocks first, a queue row opens its question and reads nothing. Tab, F, J, K and the sideways arrows move the view and read nothing.
     if (k === 'Escape') { if (!card.hidden) return; e.stopImmediatePropagation();
       if (typing) D.into(); else if (S.confirm) D.keep(() => { S.confirm = 0; }); else if (D.oneColumn()) { D.keep(() => { S.list = false; }); D.into(); } else if (S.full) D.keep(() => { S.full = false; uiState?.update(s => { s.dz.full = false; }); }); else D.toggle(false);
       return; }
@@ -102,6 +122,8 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
     if (k === 'f') { if (!e.repeat) D.keep(() => { S.full = !S.full; uiState?.update(s => { s.dz.full = S.full; }); }); return; }
     if (k === 'z' && S.held.length && !typing) { if (!e.repeat) { D.keep(() => D.undo(S.held.find(h => h.n === S.sel) || S.held.at(-1))); scroll.scrollTop = 0; D.into(); } return; }
     if (D.oneColumn() || !here) return; // the question is not on the screen, or the operator works in the scene, so no key answers it
+    // Without a focus the browser scrolls the place of the last press, so that place decides whether the arrow is free.
+    if (k === 'ArrowLeft' || k === 'ArrowRight') { if (e.shiftKey || own(t === document.body && pressed || t)) return; e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) flip(k === 'ArrowLeft' ? -1 : 1); return; }
     if (k === 'Enter') { if (!dz.contains(t) || t.tagName === 'A') return; if (t.tagName === 'BUTTON' && !t.classList.contains('rk')) { if (e.repeat) e.preventDefault(); return; } e.preventDefault(); const b = quick(D, typing); if (!e.repeat && b && !b.hasAttribute('data-hold')) b.click(); return; } // Enter sends only from inside Decisions; a held Enter on a button answers nothing
     if (k === ' ' && e.repeat && dz.contains(t) && t.tagName === 'BUTTON') { e.preventDefault(); return; }
     if (k === 'a' || k === 'w') { const f = k === 'a' ? D.foot.querySelector('[data-approve]') : dq.querySelector('textarea'); if (f) { e.preventDefault(); f.focus(); } return; }
