@@ -91,7 +91,7 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("proof");
     text.truncate(text.trim_end_matches('\n').len());
-    text.push_str(&format!("\n\n{commit}\n{ship}\nHypergrowth acceptance for this plot is {acceptance}, as the Hypergrowth rule of the plot-session skill defines it.\nUse slop cellar commit for named vault commits.\nCheck a vault note before you edit it with slop cellar status --porcelain -- <path>.\n{TERMINAL_INPUT}\n"));
+    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with slop cellar commit, also when this plot denies commits.\nHypergrowth acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
     text.push_str(if s["unattended"] == true {
         BYPASS
     } else {

@@ -4,7 +4,7 @@ description: "Check every outward draft before showing, sending or pushing and a
 
 # Rinse
 
-Read only. Check every finished outward draft in every plot and each revision, including commits, titles, reviews, pages, mail and messages. Exclude operator chat. Read current plot output rules, vault guidelines for this text, field context, conventions and approved examples.
+Read only. Check every finished outward draft in every plot and each revision, including commits, titles, reviews, pages, mail and messages. Exclude operator chat. Always read `_system/guidelines/writing-style.md` and compare the draft with its examples for the same reader. Read current plot output rules, vault guidelines for this text, field context, conventions and approved examples.
 
 Read exact final text including embedded links, images, attachments and macros before publication or notification. For pushes inspect all added lines, names, untracked files and messages including pending commit. Read `git log -p --cc <base>..HEAD` from target remote branch (remote default for new branch), `git diff --cached` and `git diff`.
 

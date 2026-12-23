@@ -37,7 +37,7 @@ For changes with a visible UI, capture and verify phone (`390x844`) and desktop 
 
 ### 3. The break-it pass
 
-Every review and break-it pass emits one `**Security Lens:**` line with file, line and severity, or a verified-clean declaration naming actual checks and evidence. Cover secrets and sensitive-data handling, untrusted inputs and trust-boundary validation, authentication, authorization and privilege boundaries, injection, unsafe evaluation and command execution, output encoding, logging and data exposure, filesystem and path safety including traversal and temporary-file permissions, process isolation and lifecycle safety, resource exhaustion, blocking and denial-of-service risks, dependency and supply-chain integrity, and safe execution of target code during review or testing. Keep sensitive logs redacted. For security must-fixes use [tests and security](../deliver/SKILL.md#2-tests-and-security).
+Every review and break-it pass emits one `**Security Lens:**` line with file, line and severity, or a verified-clean declaration naming actual checks and evidence. Cover secrets and sensitive-data handling, untrusted inputs including service and model output, trust-boundary validation, authentication, authorization and privilege boundaries, injection, unsafe evaluation and command execution, output encoding, logging and data exposure, filesystem and path safety including traversal and temporary-file permissions, process isolation and lifecycle safety, resource exhaustion, blocking and denial-of-service risks, dependency and supply-chain integrity, and safe execution of target code during review or testing. Keep sensitive logs redacted. For security must-fixes use [tests and security](../deliver/SKILL.md#2-tests-and-security).
 
 Three arms.
 

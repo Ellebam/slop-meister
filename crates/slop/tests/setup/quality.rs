@@ -88,7 +88,7 @@ fn render_and_check_detect_single_faults() {
         (
             "plots/home/global.md",
             "#",
-            &format!("#{}", "x".repeat(5500)),
+            &format!("#{}", "x".repeat(6300)),
             "byte budget",
         ),
         (

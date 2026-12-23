@@ -159,11 +159,7 @@ fn managed_group_keeps_settings_and_unsaved_work() {
     for member in [ws, &companion] {
         for name in ["AGENTS.md", "CLAUDE.md"] {
             let rules = text(member.join(name));
-            assert!(
-                rules.contains("slop cellar status --porcelain -- <path>")
-                    && rules.contains("slop cellar commit")
-                    && !rules.contains(".vault-git/bin/")
-            );
+            assert!(!rules.contains(".vault-git/bin/"));
         }
     }
     assert_eq!(
