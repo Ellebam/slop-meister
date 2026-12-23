@@ -241,6 +241,29 @@ fn message_id(result: &Value, target: Option<&str>) -> Option<String> {
 
 pub(crate) const SETTLE: Duration = Duration::from_secs(40);
 
+/// Names Orca's code and the first line of its reason. The other lines and `data` repeat the command.
+fn refusal(error: &Value, args: &[&str]) -> String {
+    let value = |flag| args.windows(2).find(|a| a[0] == flag).map_or("", |a| a[1]);
+    let (to, subject) = (value("--to"), value("--subject"));
+    let code = error["code"].as_str().filter(|s| id(s, ""));
+    let line = error["message"].as_str().and_then(|s| s.lines().next());
+    let line = line.unwrap_or_default();
+    // Orca reads a subject with a leading dash as a flag and repeats only a part of it.
+    let mut parts = subject.lines().map(str::trim).filter(|s| !s.is_empty());
+    let quoted = parts.any(|s| s.starts_with('-') || line.contains(s));
+    let reason = Some(line).filter(|s| !s.is_empty() && !quoted);
+    let mut text = String::from("send refused before enqueue");
+    for part in [code, reason].into_iter().flatten() {
+        text.push_str(": ");
+        text.extend(part.chars().filter(|c| !c.is_control()).take(600));
+    }
+    let unknown = code == Some("bot_not_found") || line.contains("no bot named");
+    if unknown && to.starts_with("bot:") && !args.contains(&"--on") {
+        text.push_str(&format!(" (for a bot on another host use `<host>:{to}`)"));
+    }
+    text
+}
+
 /// Sends one mail and settles a lost reply. Every attempt carries the same request number,
 /// and Orca delivers a number once.
 pub(crate) fn send_once(
@@ -254,7 +277,7 @@ pub(crate) fn send_once(
     args.extend(["--retry-request", &number]);
     let show = ["orchestration", "request-show", "--request", &number];
     let target = args.windows(2).find(|a| a[0] == "--to").map(|a| a[1]);
-    let refused = || json!({"sent":false,"message_id":null,"send_request_id":null,"error":"send refused before enqueue"});
+    let refused = |reason: &str| json!({"sent":false,"message_id":null,"send_request_id":null,"error":reason});
     let settled = |result: &Value| match message_id(result, target) {
         Some(msg) => json!({"sent":true,"message_id":msg,"send_request_id":number}),
         None => {
@@ -270,7 +293,7 @@ pub(crate) fn send_once(
         orca(args, input, left.min(Duration::from_secs(15))).unwrap_or((1, Value::Null))
     };
     let mut resend = true;
-    let mut denied = false;
+    let mut denied = None;
     let mut accepted = false;
     // The caller's number belongs to an earlier send that may have arrived.
     let mut maybe_sent = retry.is_some();
@@ -286,11 +309,12 @@ pub(crate) fn send_once(
             let error = &reply["error"];
             let data = &error["data"];
             if error["code"] == "request_mismatch" || !maybe_sent && data["requestSent"] == false {
-                return refused();
+                return refused(&refusal(error, &args));
             }
             // Orca adds `recovery` when it does not know the outcome itself.
             denied =
-                reply["ok"] == false && data["committed"] != true && data["recovery"].is_null();
+                (reply["ok"] == false && data["committed"] != true && data["recovery"].is_null())
+                    .then(|| refusal(error, &args));
             maybe_sent = true;
         }
         let (code, reply) = call(&[&show[..], &["--json", "--full"]].concat(), "");
@@ -305,11 +329,11 @@ pub(crate) fn send_once(
             return settled(&state["receipt"]);
         }
         let absent = state["state"] == "absent";
-        if absent && denied {
+        if absent && let Some(reason) = &denied {
             return if accepted {
                 settled(&Value::Null)
             } else {
-                refused()
+                refused(reason)
             };
         }
         // The caller's number may belong to another mail. Orca compares both on a repeat.

@@ -57,4 +57,4 @@ On macOS, check the [job logs](#macos-job-logs) before setup or updates. Use `sl
 {"checkout":"/Users/demo/dev/slop-meister","repository":"/Users/demo/dev/shop","plot":"example-app"}
 ```
 
-The job stays idle without its file or with a matching `weekly-paused` or `glean-paused` marker under `~/.config/slop/` or `~/.config/slopmeister/`. Check managed services with `slop node units --check`. Review [weekly sessions](weekly-sessions.md) before enabling a schedule.
+Without its file the job ends with an error that names the file. To pause it, create a matching `weekly-paused` or `glean-paused` marker under `~/.config/slop/` or `~/.config/slopmeister/`. Check managed services with `slop node units --check`. Review [weekly sessions](weekly-sessions.md) before enabling a schedule.

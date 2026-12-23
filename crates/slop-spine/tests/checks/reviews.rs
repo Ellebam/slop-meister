@@ -1311,6 +1311,7 @@ fn each_stage_gets_two_reviews_and_the_second_sees_the_repair() {
         assert_eq!(text.matches("diff --git").count(), 1, "{text}");
         let input = fs::read_to_string(w.home.join("input")).unwrap();
         assert!(input.contains(".git/repair.diff") && input.contains(prompt));
+        assert!(input.contains("not the full test suite"), "{input}");
         fs::remove_file(&repair).unwrap();
     }
     let used = calls();

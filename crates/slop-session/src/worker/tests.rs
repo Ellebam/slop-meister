@@ -1358,6 +1358,15 @@ fn waiting_by_plan_suppresses_working_and_done_but_not_orphan() {
         assert_eq!(p.stall(&w, &r, 16 * MINUTE), None, "state={state} 16m");
         assert_eq!(p.stall(&w, &r, 40 * MINUTE), None, "state={state} 40m");
         assert_eq!(p.stall(&w, &r, 2000 * MINUTE), None, "state={state} 2000m");
+        // Notes that are gone for one check raise no alarm. A lasting change starts the full time.
+        r["waiting"] = false.into();
+        assert_eq!(p.stall(&w, &r, 2001 * MINUTE), None);
+        r["waiting"] = true.into();
+        assert_eq!(p.stall(&w, &r, 2002 * MINUTE), None);
+        r["waiting"] = false.into();
+        assert_eq!(p.stall(&w, &r, 2030 * MINUTE), None);
+        assert_eq!(p.stall(&w, &r, 2044 * MINUTE), None);
+        assert!(p.stall(&w, &r, 2050 * MINUTE).is_some(), "state={state}");
     }
     // A worker that lost its agent cannot resume when a wait ends, so `no-orca-agent` stays eligible.
     let mut p_orphan = Progress::default();
@@ -1527,8 +1536,22 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
 #[test]
 fn notes_lines_are_read_anywhere_up_to_the_limit() {
     let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("demo");
+    let ws = dir.path().canonicalize().unwrap().join("demo");
     std::fs::create_dir(&ws).unwrap();
+    // A worker without notes waits for nothing. Notes that cannot be read stay unknown.
+    let waiting = || activity::read(&ws, now()).unwrap()["waiting"].clone();
+    assert_eq!(waiting(), false);
+    let notes = ws.join("demo-NOTES.md");
+    std::os::unix::fs::symlink("missing", &notes).unwrap();
+    assert_eq!(waiting(), Value::Null);
+    std::fs::remove_file(&notes).unwrap();
+    std::fs::create_dir(&notes).unwrap();
+    assert_eq!(waiting(), Value::Null);
+    std::fs::remove_dir(&notes).unwrap();
+    let other = ws.join("other-NOTES.md");
+    std::fs::write(&other, "- Waiting on: review\n").unwrap();
+    assert_eq!(waiting(), Value::Null);
+    std::fs::remove_file(other).unwrap();
     let lines = "- Waiting on: review\nContext recovery owner: bot:Demo\n";
     let limit = 1 << 20;
     for (size, found) in [(1, true), (limit - lines.len(), true), (limit, false)] {

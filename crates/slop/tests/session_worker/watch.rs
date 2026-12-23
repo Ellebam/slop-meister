@@ -455,6 +455,13 @@ fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
     .unwrap();
     assert_eq!(timer.arm("0"), json!({"watch":"armed","active":1}));
     timer.stop();
+
+    // 3. A done worker that never wrote notes wakes the manager too.
+    fs::remove_file(&notes).unwrap();
+    fs::remove_file(&stalls).unwrap();
+    timer.arm("0");
+    assert_eq!(timer.due()["workers"][0]["review"], "nudge");
+    timer.stop();
 }
 
 #[test]

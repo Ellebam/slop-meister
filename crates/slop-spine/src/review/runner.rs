@@ -393,7 +393,7 @@ pub fn execute(
     let effort = &selection.effort;
     let mut input = tempfile::tempfile().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
     let role = if full {
-        "You may run tests and builds. Do not edit the reviewed files, publish or contact anyone."
+        "You may run commands, builds, single tests and the scenarios of the guide, if there is one, but not the full test suite or the full gate. Do not edit the reviewed files, publish or contact anyone."
     } else {
         "Review read-only."
     };
