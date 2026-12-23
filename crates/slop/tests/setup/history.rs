@@ -306,11 +306,16 @@ fn doctor_separates_unused_features_from_broken_ones() {
     put(t.home.join(".local/share/slop/current/slop"), "");
     let _ = fs::remove_file(t.home.join(".local/bin/slop"));
     symlink(&t.slop, t.root.join("clients/op")).unwrap();
+    let node = t.root.join("clients/node");
+    let _ = fs::remove_file(&node);
+    put(&node, "#!/bin/sh\necho v18.19.1\n");
+    mode(&node, 0o755);
     let broken = report();
     for row in [
         "tool:op: problem",
         "cellar: problem, check paths.cellar",
         "checkout: problem",
+        "tool:node: problem, install this tool: ",
     ] {
         assert!(broken.contains(row), "{broken}");
     }

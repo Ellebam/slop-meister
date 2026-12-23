@@ -227,7 +227,11 @@ pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
         } else {
             slop_spine::gate::program(tool).is_some()
         };
-        let status = if available { "ok" } else { "missing from PATH" };
+        let status = if available {
+            "ok"
+        } else {
+            "missing from PATH, only some projects need it"
+        };
         rows.push(format!("gate:{tool}: {status}"));
     }
     rows.push(row(

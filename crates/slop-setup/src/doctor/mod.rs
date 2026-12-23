@@ -200,6 +200,15 @@ fn tools(home: &Path, secrets: bool) -> io::Result<Vec<String>> {
                 .join(".local/bin/codex")
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0),
+            // Older packages of Linux distributions cannot run our Node programs.
+            "node" => probe("node", &["--version"]).is_some_and(|v| {
+                String::from_utf8_lossy(&v)
+                    .trim_start_matches('v')
+                    .split('.')
+                    .next()
+                    .and_then(|major| major.parse::<u32>().ok())
+                    .is_some_and(|major| major >= 20)
+            }),
             "google-drive" => {
                 host::drive_mirror(home)
                     || tool

@@ -274,10 +274,17 @@ pub(crate) fn defaults(bot: &Bot, reset: bool) -> String {
     args
 }
 
+// Linux has another program called `orca`.
+pub(crate) const ORCA: &str = if cfg!(target_os = "macos") {
+    "orca"
+} else {
+    "orca-ide"
+};
+
 pub(super) fn offer(bot: &Bot) -> String {
     let name = &bot.name;
     let mut offer = format!(
-        "orca bot create --offer --name '{name}' --purpose 'Describe {name} here' {}",
+        "{ORCA} bot create --offer --name '{name}' --purpose 'Describe {name} here' {}",
         defaults(bot, false)
     );
     for selector in &bot.worktrees {
