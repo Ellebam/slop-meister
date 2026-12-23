@@ -58,7 +58,8 @@ fn a_release_stays_while_anything_can_use_it() {
     fs::set_permissions(&unit, fs::Permissions::from_mode(0o600)).unwrap();
     // An early install wrote the program file for its owner only.
     let early = root.join("releases").join(&unused).join("slop");
-    fs::set_permissions(early, fs::Permissions::from_mode(0o700)).unwrap();
+    let mode = |bits| fs::set_permissions(&early, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o700);
     let kept = |id: &str| root.join("releases").join(id).join("slop").is_file();
 
     // The state is missing, then it belongs to another workspace, then a record is unreadable.
@@ -79,6 +80,11 @@ fn a_release_stays_while_anything_can_use_it() {
     fs::rename(&refs, &away).unwrap();
     assert!(collect(&home).is_err() && kept(&unused));
     fs::rename(&away, &refs).unwrap();
+
+    // A program file that others can write to is not the one that the install left.
+    mode(0o775);
+    assert!(collect(&home).is_err() && kept(&unused));
+    mode(0o700);
 
     // A stopped write and a stopped clean-up leave these behind.
     fs::write(refs.join(".tmpQ7x2Lk"), "").unwrap();
