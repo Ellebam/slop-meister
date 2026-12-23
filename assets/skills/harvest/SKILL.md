@@ -22,9 +22,9 @@ Read, then name the route in one line and continue without a question.
 
 ## 2. Documents and vault
 
-Run `groom` for the repository documents the change affects, in every plot, before any remote write. Plots requiring `groom` classify the planned document list against the delivered content first. A conflict or an edit to an executed instruction stops here and asks the operator. Routine gaps are finished, and repository repairs ride `deliver` in step 3. After a verified merge, or where nothing ships, repository content has no authorized unmerged delivery path and stays protected, name its gaps instead.
+Run `groom` for the repository documents the change affects and the vault notes this session edited, in every plot, before any remote write. Plots requiring `groom` classify the planned document list against the delivered content first. A conflict or an edit to an executed instruction stops here and asks the operator. Routine gaps are finished, and repository repairs ride `deliver` in step 3. After a verified merge, or where nothing ships, repository content has no authorized unmerged delivery path and stays protected, name its gaps instead.
 
-Commit each vault note this session changed and confirm it shows clean, also when nothing ships. The report names a note with another session's change. A commit that stays refused means not finished.
+Commit each vault note this session changed and confirm it is clean, also when nothing ships. The report names a note with another session's change. A commit that stays refused means not finished.
 
 ## 3. The branch and the pull request
 
@@ -58,7 +58,7 @@ The closing comment follows [ticket updates](ticket-updates.md#the-closing-comme
 
 ## 5. The report
 
-Pass the complete report into the step 6 shutdown call on standard input with a quoted here-document. Its private result log is delivery, even if the client closes before displaying output. Missing or blank reports refuse shutdown. Use the [task summary](../execute-plan/task-summary.md) closing shape once, with the merge, CI, tracker and vault results now known and cleanup reported as pending. Keep unanswered questions verbatim, name every unresolved recovery or housekeeping item and the documents changed or why none changed. For a setup defect, cite its existing issue, or propose a new title only when it blocked real work. Name that work in the report and file nothing. Cite evidence that survives cleanup.
+Pass the complete report into the step 6 shutdown call on standard input with a quoted here-document. Its private result log is delivery, even if the client closes before displaying output. Use the [task summary](../execute-plan/task-summary.md) closing shape once, with the merge, CI, tracker and vault results now known and cleanup reported as pending. Keep unanswered questions verbatim, name every unresolved recovery or housekeeping item and the documents changed or why none changed. For a setup defect, cite its existing issue, or propose a new title only when it blocked real work. Name that work in the report and file nothing. Cite evidence that survives cleanup.
 
 A task that is not finished first writes its next step and unanswered questions into its notes. Workspace removal in step 6 deletes this workspace's check runs that have no live owner left, also a run that kept its checkout. A run that a live process or a slot check lease still holds stays, and the report names it with its cleanup line.
 
