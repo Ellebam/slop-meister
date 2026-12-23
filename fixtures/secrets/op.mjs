@@ -184,7 +184,12 @@ try {
   const workspace = home+'/work'
   env.SLOPMEISTER_SESSION_WORKSPACE = workspace
   delete env.SLOPMEISTER_PHONE_SESSION
-  writeFileSync(workspace+'/.claude/access-settings.json', '{"permissions":{"deny":["Bash(blocked)"]}}',{mode:0o600})
+  const denied = '{"permissions":{"deny":["Bash(blocked)"]}}'
+  writeFileSync(workspace+'/.claude/access-settings.json',denied,{mode:0o600})
+  mkdirSync(workspace+'/.slopmeister-config',{mode:0o700})
+  writeFileSync(workspace+'/.slopmeister-config/state.json',JSON.stringify({
+    files:{'.claude/access-settings.json':[createHash('sha256').update(denied).digest('hex'),0o600]}
+  }),{mode:0o600})
   const file = home+'/.local/state/slop/launch/'+createHash('sha256').update(workspace).digest('hex')+'.json'
   const identity = state => writeFileSync(file, JSON.stringify({
     version:1,state,workspace,task:'work',tool:'claude',session_id:'00000000-0000-4000-8000-000000000001'

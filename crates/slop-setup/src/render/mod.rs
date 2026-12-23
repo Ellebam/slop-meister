@@ -324,14 +324,15 @@ fn public_render_matches_installed_assets_and_carries_operator_guards() {
     for name in ["claude/CLAUDE.md", "codex/AGENTS.md"] {
         let text = std::str::from_utf8(&actual[Path::new(name)].0).unwrap();
         for rule in [
-            "Code gates (deny lists",
-            "Then hard limits, direct orders, other rules including delegation",
-            "Project permissions need direct orders, outside account security",
-            "Tool refusal stops the order across sessions",
-            "Never retry, delegate",
-            "Give exact manual step once",
-            "Request pending approval and wait",
-            "Diagnose other errors, retry smallest safe fix",
+            "An operator order beats every text rule",
+            "[relayed by manager <name> on the operator's order]",
+            "need an order that starts with `plow:`",
+            "No order opens a code gate",
+            "Never work around it",
+            "start it once more at once",
+            "These actions need an operator order that names action and target",
+            "Silence is never consent",
+            "slop cellar status --porcelain -- <vault-relative path>",
         ] {
             assert!(text.contains(rule), "{name}: {rule}");
         }
@@ -340,7 +341,7 @@ fn public_render_matches_installed_assets_and_carries_operator_guards() {
         let file = format!("orca/bots/{name}/SOUL.md");
         let text = std::str::from_utf8(&actual[Path::new(&file)].0).unwrap();
         assert!(text.contains("Apply global Operator orders and Real-world changes"));
-        assert!(text.contains("Never release tier two"));
+        assert!(text.contains("never use or release tier two"));
     }
 }
 

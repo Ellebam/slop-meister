@@ -120,9 +120,15 @@ fn dispatcher_permission_modes_without_starting_a_worker() {
         symlink("/usr/bin/true", home.join(".local/bin").join(client)).unwrap();
     }
     write_file(&home.join(".config/slop/host"), "guest", 0o600);
+    // An older Orca knows no Claude accounts, and the caller names the folder of an unused one.
+    let orca = home.join("orca");
+    let none = r#"echo '{"ok":false,"error":{"code":"invalid_argument"}}'"#;
+    slop_testkit::api::write_program(&orca, format!("#!/bin/sh\n{none}\n"), 0o700);
     let run = |args: &[&str]| {
         let out = cli(&home)
             .env("DISPATCH_NO_LAUNCH", "1")
+            .env("PLOT_SESSION_ORCA", &orca)
+            .env("CLAUDE_CONFIG_DIR", home.join("claude-profiles/old"))
             .env("DISPATCH_STATE_DIR", home.join("records"))
             .args(["--json", "dispatch"])
             .args(args)

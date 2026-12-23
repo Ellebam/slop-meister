@@ -6,7 +6,7 @@
 
 | Instruction | Maximum bytes |
 |---|---:|
-| Global instructions | 5,400 |
+| Global instructions | 6,200 |
 | Shared bot rules | 2,900 |
 | Each bot’s additional rules | 900 |
 | Plot source or composed plot | 5,700 |

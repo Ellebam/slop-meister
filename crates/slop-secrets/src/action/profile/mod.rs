@@ -1,5 +1,5 @@
 mod provider;
-pub(crate) use provider::{execute, serve};
+pub(crate) use provider::{execute, private_folder, serve};
 
 use super::transport::{self, Result};
 use crate::{approval::origin, op, tier};
@@ -130,7 +130,7 @@ fn validate(data: &Value, action: &str) -> Result<()> {
         .map_err(|_| "CONFIG_INVALID: invalid server_ca")
 }
 
-pub(super) fn state_file(ws: &Path) -> Result<PathBuf> {
+pub(crate) fn state_file(ws: &Path) -> Result<PathBuf> {
     let dot = ws.join(".git");
     let root = match dot.symlink_metadata() {
         Ok(m) if m.is_dir() => dot.join("slopmeister-config"),
@@ -142,10 +142,15 @@ pub(super) fn state_file(ws: &Path) -> Result<PathBuf> {
                     .strip_prefix("gitdir: ")
                     .ok_or("CONFIG_INVALID: session .git pointer invalid")?,
             );
-            if !dir.is_absolute() {
-                return Err("CONFIG_INVALID: session gitdir is not absolute");
+            if dir.is_absolute() {
+                dir.join("slopmeister-config")
+            } else {
+                // Git writes a relative pointer with `worktree.useRelativePaths`.
+                ws.join(dir)
+                    .canonicalize()
+                    .map_err(|_| "CONFIG_INVALID: session .git pointer invalid")?
+                    .join("slopmeister-config")
             }
-            dir.join("slopmeister-config")
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => ws.join(".slopmeister-config"),
         _ => return Err("CONFIG_INVALID: session state path is unsafe"),

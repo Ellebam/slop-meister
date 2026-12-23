@@ -12,12 +12,14 @@ use slop_core::api::{lock::Lock, state, validate::is_git_sha};
 use slop_spine::{
     lock::digest_of,
     receipt::{self, make_writable},
-    ship::{child, git},
+    ship::{GIT_OUTPUT_LIMIT, child, git, output_with_limit},
 };
 use std::{
+    collections::BTreeSet,
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
@@ -182,24 +184,287 @@ fn hidden(ws: &Path, finish: bool) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn nested(ws: &Path, allowed: &[PathBuf]) -> Result<(), String> {
+/// Runs Git on the true history. Replaced and grafted commits can hide work or its first commit.
+fn history(mut cmd: Command, args: &[&str]) -> Result<String, String> {
+    cmd.env("GIT_GRAFT_FILE", "/dev/null")
+        .arg("--no-replace-objects")
+        .args(args);
+    output_with_limit(&mut cmd, GIT_OUTPUT_LIMIT)
+}
+
+/// Whether the index names a submodule whose folder holds something. Git never looks in there.
+fn filled(dir: &Path, index: &str) -> bool {
+    index
+        .split_terminator('\0')
+        .filter(|row| row.starts_with("160000 "))
+        .filter_map(|row| row.split_once('\t'))
+        .any(|(_, name)| match fs::read_dir(dir.join(name)) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        })
+}
+
+/// Why a repository in the scratch folder has to stay, or `None` when nothing is lost with it. Work
+/// that exists only there stops the removal. A repository without a remote that shares no first
+/// commit with the project comes from a test and goes.
+fn kept_by(
+    dir: &Path,
+    scratch: &Path,
+    repos: &[PathBuf],
+    roots: &BTreeSet<String>,
+) -> Result<Option<String>, String> {
+    let link = dir.join(".git");
+    let target = if link.is_symlink() {
+        return Ok(Some("its Git folder is a link".into()));
+    } else if link.is_dir() {
+        link
+    } else if !link.is_file() {
+        return Err("unknown .git entry".into());
+    } else {
+        let text = fs::read_to_string(&link).map_err(|_| "unreadable .git file")?;
+        dir.join(text.strip_prefix("gitdir:").unwrap_or_default().trim())
+    };
+    let target = target.canonicalize().map_err(|_| "missing Git folder")?;
+    // The named folder keeps Git from answering for the workspace around a damaged repository.
+    let run = |args: &[&str]| {
+        let mut cmd = child(dir, "git")?;
+        cmd.env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(["-c", "core.fsmonitor=false"])
+            .arg("--git-dir")
+            .arg(&target)
+            .arg("--work-tree")
+            .arg(dir);
+        history(cmd, args)
+    };
+    let common = run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = Path::new(&common)
+        .canonicalize()
+        .map_err(|_| "missing Git folder")?;
+    if !target.starts_with(scratch) || !common.starts_with(scratch) {
+        return Ok(Some("it is a worktree of a repository outside".into()));
+    }
+    // A checkout elsewhere keeps its index and its HEAD in this repository.
+    for row in run(&["worktree", "list", "--porcelain", "-z"])?.split('\0') {
+        let Some(tree) = row.strip_prefix("worktree ") else {
+            continue;
+        };
+        match Path::new(tree).canonicalize() {
+            // `nested` looks at each checkout in the scratch folder, but not below a Git folder.
+            Ok(tree)
+                if tree
+                    .strip_prefix(scratch)
+                    .is_ok_and(|path| path.iter().all(|part| part != ".git")) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => {
+                return Ok(Some(format!(
+                    "it owns the checkout elsewhere {}",
+                    repository::sanitize(tree)
+                )));
+            }
+        }
+    }
+    let settings = run(&["config", "--list", "--show-scope", "--name-only"])?;
+    let sets = |start: &str| {
+        settings.lines().any(|row| {
+            let (scope, key) = row.split_once('\t').unwrap_or_default();
+            matches!(scope, "local" | "worktree") && key.starts_with(start)
+        })
+    };
+    if sets("core.worktree") {
+        return Ok(Some("its settings name another work tree".into()));
+    }
+    if run(&["rev-list", "--all", "--max-count=1"])?.is_empty() {
+        return Ok(None);
+    }
+    // Without its older commits nobody can tell whether it belongs to the project.
+    if run(&["rev-parse", "--is-shallow-repository"])? != "false" {
+        return Ok(Some("it is a shallow clone".into()));
+    }
+    let remotes = run(&["remote", "-v"])?;
+    if remotes.is_empty()
+        && !roots.is_empty()
+        && !run(&["rev-list", "--all", "--max-parents=0"])?
+            .lines()
+            .any(|root| roots.contains(root))
+    {
+        return Ok(None);
+    }
+    // What was pushed to a folder can go with that folder.
+    let (far, near): (Vec<_>, Vec<_>) = remotes
+        .lines()
+        .filter_map(|row| row.split_once('\t'))
+        .partition(|(_, url)| {
+            let host = url.split('/').next().unwrap_or_default();
+            host.contains(':') && host != "file:"
+        });
+    let far = far
+        .iter()
+        .filter(|(name, _)| near.iter().all(|(other, _)| other != name))
+        .map(|(name, _)| format!("--remotes={name}"));
+    // A reference names only the newest stash entry.
+    let stash = run(&["rev-list", "--walk-reflogs", "--glob=refs/stas[h]"])?;
+    let mut args = vec!["rev-list".to_owned(), "--all".into()];
+    args.extend(stash.lines().map(str::to_owned));
+    args.push("--not".into());
+    args.extend(far);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let mut own = run(&args)?;
+    for repo in repos {
+        let mut cmd = child(repo, "git")?;
+        cmd.env("GIT_NO_LAZY_FETCH", "1")
+            .args(["cat-file", "--batch-check"]);
+        let time = Duration::from_secs(90);
+        let out = remote::input(&mut cmd, own.as_bytes(), time, 32 * 1024 * 1024)
+            .map_err(|_| "cannot compare its commits")?;
+        if out.code != 0 {
+            return Err("cannot compare its commits".into());
+        }
+        own = String::from_utf8(out.stdout)
+            .map_err(|_| "cannot compare its commits")?
+            .lines()
+            .filter_map(|row| row.strip_suffix(" missing"))
+            .map(|commit| format!("{commit}\n"))
+            .collect();
+    }
+    if !own.is_empty() {
+        let shown: Vec<_> = own.lines().take(5).collect();
+        let more = match own.lines().count() - shown.len() {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        return Ok(Some(format!(
+            "it holds commits that exist nowhere else: {}{more}",
+            shown.join(", ")
+        )));
+    }
+    // Only these files name the commits and edits that a stopped operation has put aside.
+    let stopped = [
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+        "MERGE_HEAD",
+        "MERGE_AUTOSTASH",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_START",
+        "NOTES_MERGE_WORKTREE",
+    ];
+    // Some Git repositories keep a few of these names in a table instead of a file.
+    let table = !absent(&common.join("reftable"));
+    if stopped.iter().any(|name| {
+        !absent(&target.join(name))
+            || table && run(&["show-ref", "--verify", "--quiet", name]).is_ok()
+    }) {
+        return Ok(Some(
+            "a rebase, merge or bisect in it has not finished".into(),
+        ));
+    }
+    // The repository of a submodule stays in the Git folder when its checkout goes.
+    if [&target, &common]
+        .iter()
+        .any(|git| !absent(&git.join("modules")))
+        || filled(dir, &run(&["ls-files", "--stage", "-z"])?)
+    {
+        return Ok(Some("it has submodules".into()));
+    }
+    // The commits hold only pointers to these files, so nobody knows where else the files are.
+    // The settings can name another folder for them, or a program.
+    if sets("lfs.") || !absent(&common.join("lfs/objects")) {
+        return Ok(Some("it holds large files outside its commits".into()));
+    }
+    // `git status` runs the content filters that the settings of a repository name.
+    if sets("filter.") {
+        return Ok(Some("its settings name a program for its files".into()));
+    }
+    // `git status` leaves out files with an assume-unchanged or skip-worktree flag.
+    if run(&["ls-files", "-v"])?
+        .lines()
+        .any(|row| row.starts_with(|c: char| c == 'S' || c.is_ascii_lowercase()))
+    {
+        return Ok(Some("its index hides files from git status".into()));
+    }
+    let status = run(&[
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignore-submodules=dirty",
+    ])?;
+    Ok((!status.is_empty()).then(|| "it holds uncommitted changes".into()))
+}
+
+/// The first commits of the repositories of a session.
+fn first_commits(repos: &[PathBuf]) -> Result<BTreeSet<String>, String> {
+    let mut found = BTreeSet::new();
+    for repo in repos {
+        if git(repo, &["rev-parse", "--is-shallow-repository"])? != "false" {
+            return Err("the main checkout is a shallow clone".into());
+        }
+        let rows = history(
+            child(repo, "git")?,
+            &["rev-list", "--all", "--max-parents=0"],
+        )?;
+        found.extend(rows.lines().map(str::to_owned));
+    }
+    Ok(found)
+}
+
+/// Refuses a checkout inside the workspace. With the repositories of the session it returns the
+/// ones in the scratch folder that go with the workspace.
+fn nested(
+    ws: &Path,
+    allowed: &[PathBuf],
+    repos: Option<&[PathBuf]>,
+) -> Result<Vec<PathBuf>, String> {
+    let scratch = ws.join(".slopmeister-tmp");
+    let mut roots = None;
+    let mut goes = vec![];
     let mut stack = vec![ws.to_owned()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).map_err(|_| "cannot inspect workspace")? {
             let entry = entry.map_err(|_| "cannot inspect workspace entry")?;
+            let kind = entry.file_type().map_err(|_| "unknown entry")?;
             if entry.file_name() == ".git" {
-                if !allowed.contains(&dir) {
-                    return Err(format!(
-                        "nested checkout must be removed separately: {}",
-                        repository::sanitize(&dir.to_string_lossy())
-                    ));
+                if allowed.contains(&dir) {
+                    continue;
                 }
-            } else if entry.file_type().map_err(|_| "unknown entry")?.is_dir() {
+                let shown = repository::sanitize(&dir.to_string_lossy());
+                let refusal = format!("nested checkout must be removed separately: {shown}");
+                let Some(repos) = repos.filter(|_| dir.starts_with(&scratch)) else {
+                    return Err(refusal);
+                };
+                // Tools mark a cache with a `.git` file that names no repository.
+                if kind.is_file()
+                    && fs::read(entry.path()).is_ok_and(|text| !text.starts_with(b"gitdir:"))
+                {
+                    continue;
+                }
+                let roots = match &roots {
+                    Some(roots) => roots,
+                    None => roots.insert(first_commits(repos)?),
+                };
+                match kept_by(&dir, &scratch, repos, roots) {
+                    Ok(None) => goes.push(dir.clone()),
+                    Ok(Some(why)) => return Err(format!("{refusal} because {why}")),
+                    Err(why) => {
+                        return Err(format!("{refusal} because Git cannot read it: {why}"));
+                    }
+                }
+            } else if kind.is_dir() {
                 stack.push(entry.path())
             }
         }
     }
-    Ok(())
+    goes.sort();
+    Ok(goes)
+}
+
+/// Names what goes before anything goes. A worker that removes itself has this in its result log.
+fn announce(goes: &[PathBuf]) {
+    for dir in goes {
+        let dir = repository::sanitize(&dir.to_string_lossy());
+        eprintln!("scratch repository goes too: {dir}");
+    }
 }
 
 fn worktree_locked(root: &Path, ws: &Path, git_dir: &Path) -> Result<(), String> {
@@ -290,9 +555,33 @@ fn on_branch(repo: &Path, ws: &Path, dir: &Path, name: &str) -> Result<(), Strin
     ))
 }
 
-/// Deletes the gate folders of a removed workspace. The workspace is gone by then, so a folder that
-/// cannot go is only named.
-fn gates(ws: &Path, name: &str) {
+/// Deletes the launch files of a removed workspace. The tier record stays, because it tells which
+/// model wrote the branch.
+fn launch_files(ws: &Path, name: &str) {
+    let Ok(dir) = crate::meter::records() else {
+        return;
+    };
+    let file = |ext| dir.join(format!("{name}.{ext}"));
+    // A workspace of another repository can share the name, so the command has to name this one.
+    let start = clients::enter(ws);
+    if !fs::read(file("command")).is_ok_and(|text| text.starts_with(start.as_bytes())) {
+        return;
+    }
+    for file in ["md", "run", "orca", "command"].map(file) {
+        if let Err(e) = fs::remove_file(&file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            let file = repository::sanitize(&file.to_string_lossy());
+            eprintln!("left launch file {file}: {e}");
+            return;
+        }
+    }
+}
+
+/// Deletes what a removed workspace has outside its folder. The workspace is gone by then, so a gate
+/// folder that cannot go is only named.
+fn leftovers(ws: &Path, name: &str) {
+    launch_files(ws, name);
     let roots = || {
         let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
         let legacy = receipt::legacy_gate_root(&home, name)?;
@@ -491,7 +780,7 @@ pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
             unused(&root, &path, name)?;
             inside.push(path);
         }
-        nested(ws, &inside)?;
+        nested(ws, &inside, None)?;
         if let Some(file) = work(ws)? {
             return Err(holds(ws, &file));
         }
@@ -630,7 +919,7 @@ fn finish(
     }
     if !held && id.is_none() && record.is_none() {
         pin::retire(ws)?;
-        gates(ws, name);
+        leftovers(ws, name);
         return Ok(json!({"workspace":ws,"removed":slot.is_none(),"branches_kept":true}));
     }
     if let Some(dir) = &record {
@@ -646,18 +935,18 @@ fn finish(
             return Err("foreign allocation".into());
         }
     }
-    let clear = || -> Result<(), String> {
+    let clear = || -> Result<Vec<PathBuf>, String> {
         if let Some(dir) = &record {
             claim(&dir.join("slopmeister-config"), ws)?;
             worktree_locked(repo, ws, dir)?;
             on_branch(repo, ws, dir, name)?;
         }
-        if id.is_some() {
-            nested(ws, &[ws.to_owned()])?;
+        if id.is_none() {
+            return Ok(vec![]);
         }
-        Ok(())
+        nested(ws, &[ws.to_owned()], Some(&[repo.to_owned()]))
     };
-    clear()?;
+    let mut goes = clear()?;
     // Without Git's record only the launch reference shows that this folder was a launched workspace.
     if !pin::launched(ws, id)? && (record.is_none() || pin::launched(ws, None)?) {
         return Err("no launch record confirms this slot".into());
@@ -679,9 +968,10 @@ fn finish(
         slot.stop()?;
         // Stopping a stack can take minutes, so the state can differ now.
         vacant(ws)?;
-        clear()?;
+        goes = clear()?;
         slot.check()?;
     }
+    announce(&goes);
     if let Some(id) = id {
         make_writable(ws, Some(id))?;
         fs::remove_dir_all(ws).map_err(|e| {
@@ -700,8 +990,8 @@ fn finish(
         slot.release()?;
     }
     pin::retire(ws)?;
-    gates(ws, name);
-    Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
+    leftovers(ws, name);
+    Ok(json!({"workspace":ws,"removed":true,"branches_kept":true,"scratch_repositories":goes}))
 }
 
 pub(crate) fn remove(
@@ -751,7 +1041,7 @@ pub(super) fn execute(
         let Some(repo) = repo else {
             vacant(ws)?;
             pin::retire(ws)?;
-            gates(ws, name);
+            leftovers(ws, name);
             return Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}));
         };
         return finish(repo, ws, None, force);
@@ -793,8 +1083,13 @@ pub(super) fn execute(
         paths.push(path.to_owned());
         checked_rows.push((path, id, row["repository"].as_str()));
     }
+    let repos: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row["repository"].as_str())
+        .map(PathBuf::from)
+        .collect();
     if !stop {
-        nested(ws, &paths)?;
+        nested(ws, &paths, Some(&repos))?;
     }
     let allocation = if stop {
         None
@@ -829,6 +1124,9 @@ pub(super) fn execute(
     if let Some(slot) = &allocation {
         slot.stop()?;
     }
+    // The worker could still commit until it stopped.
+    let goes = nested(ws, &paths, Some(&repos))?;
+    announce(&goes);
     for (path, (dev, ino), root) in checked_rows {
         if checked(path, force, partial, root.is_some(), None)? != (dev, ino) {
             return Err("workspace replaced".into());
@@ -857,8 +1155,8 @@ pub(super) fn execute(
         }
         pin::retire(path).map_err(|e| format!("{e}. The folder is gone. Repeat the command"))?;
     }
-    gates(ws, name);
-    Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
+    leftovers(ws, name);
+    Ok(json!({"workspace":ws,"removed":true,"branches_kept":true,"scratch_repositories":goes}))
 }
 
 pub(crate) fn forget(ws: &Path) -> Result<Value, String> {

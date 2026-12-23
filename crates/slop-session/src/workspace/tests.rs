@@ -82,6 +82,16 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
         data["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
         300
     );
+    // A change of the user's own settings reads the project settings again too.
+    let reload = &data["hooks"]["ConfigChange"];
+    let sources = "user_settings|project_settings|local_settings";
+    assert_eq!(reload[0]["matcher"], sources);
+    let check = reload[0]["hooks"][0]["command"].as_str().unwrap();
+    assert!(
+        check.contains("pinned slop' workspace check --verify-only "),
+        "{check}"
+    );
+    assert!(check.ends_with(" || exit 2"), "{check}");
     assert!(write(&ws, &files).is_err());
     let mut role = state;
     role["shipping"] = "deny".into();

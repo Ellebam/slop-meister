@@ -8,7 +8,6 @@ use std::{
     process::{Command, Output},
     sync::OnceLock,
 };
-use tempfile::TempDir;
 
 fn binary() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
@@ -63,7 +62,7 @@ fn ok(out: Output) -> String {
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
 struct World {
-    _tmp: TempDir,
+    _tmp: slop_testkit::api::TestHome,
     home: PathBuf,
     repo: PathBuf,
     dir: PathBuf,
@@ -111,11 +110,7 @@ impl World {
         );
     }
     fn new(profile: &str) -> Self {
-        // The TMPDIR of a gate can exceed the Unix socket path limit.
-        let tmp = tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in("/tmp")
-            .unwrap();
+        let tmp = slop_testkit::api::TestHome::new().unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let repo = home.join("work");
         fs::create_dir(&repo).unwrap();

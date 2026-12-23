@@ -232,8 +232,11 @@ mod tests {
         let workspace = dir.path();
         let path = workspace.join(".claude/access-settings.json");
         fs::create_dir(path.parent().unwrap()).unwrap();
-        let decide =
-            |args: &[&str]| super::wrapped(args, Some(workspace)).unwrap_or(Decision::Deny);
+        let pinned = |args: &[&str], digest: &str| {
+            super::wrapped(args, Some((workspace, digest))).unwrap_or(Decision::Deny)
+        };
+        let digest = || slop_core::api::hex::sha256(fs::read(&path).unwrap_or_default());
+        let decide = |args: &[&str]| pinned(args, &digest());
         assert_eq!(decide(&["example", "write"]), Decision::Deny);
         fs::write(
             &path,
@@ -243,6 +246,10 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(decide(&["example", "read"]), Decision::Allow);
         assert_eq!(decide(&["example", "write", "entry"]), Decision::Deny);
+        let delivered = digest();
+        assert_eq!(pinned(&["example", "read"], ""), Decision::Deny);
+        fs::write(&path, r#"{"permissions":{"deny":[]}}"#).unwrap();
+        assert_eq!(pinned(&["example", "read"], &delivered), Decision::Deny);
         fs::write(&path, r#"{"permissions":{"deny":false}}"#).unwrap();
         assert_eq!(decide(&["example", "read"]), Decision::Deny);
         fs::rename(&path, workspace.join("other")).unwrap();

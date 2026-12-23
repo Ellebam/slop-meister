@@ -47,7 +47,7 @@ The provider signs a fresh ES256 token for each run, valid for ten minutes. `/us
 
 ## Screenshots
 
-A feedback read creates one private `0700` folder named `screenshots` inside its result folder. The folder stays only when the read succeeds and saved an image. A failed read removes the whole result folder. A read that is killed can leave its private folder in the system's temporary folder.
+A feedback read creates one private `0700` folder named `screenshots` inside its result folder. The folder stays only when the read succeeds and saved an image. A failed read removes the whole result folder. A read that is killed can leave its private folder. In a launched session it lies in the scratch folder and goes with the workspace. For a bot it lies in `/tmp`.
 
 An image download carries no credentials, follows no redirect and makes exactly one HTTPS request to the bare host name, with no user part or port. The link travels to curl through a private pipe, never in its arguments. Its host must match an entry in `SCREENSHOT_HOSTS` in `crates/slop-secrets/src/action/read/asc.rs` exactly. It holds `tf-feedback.itunes.apple.com`, the host an authorized live feedback read showed. Add a host only after a live read shows that Apple uses it. The provider stops reading at 8 MiB per image and 64 MiB per read, even when the server sends no length. Refused and failed downloads count too. It saves PNG and JPEG content only, under generated names with mode `0600`. The first bytes decide the type, not the name or the header.
 

@@ -33,7 +33,9 @@ See [scheduled vault history](vault-history-scheduled.md).
 
 ## Merge a conflict copy
 
-`task vault:lint` counts conflict copies and prints the merge steps. The base is a committed version of the note from before the edits of both files, taken from the history of the machine that merges. `git merge-file <note> <base> <copy>` then joins both edits and marks only those that overlap. A base that already holds one side's edit makes the merge revert that edit without a mark. When unsure take an older version, which only marks more overlaps. For the append-only retro log add `--union`, both machines append at the end and every entry stays. Then remove the copy and commit by name. Lint also reports numbered copy candidates such as `note (1).md` when `note.md` exists. Compare them and keep both until reviewed. A matching filename is not deletion authority.
+When two hosts commit the same note between two syncs, both commits succeed and the sync puts the older text aside as a [conflict copy](drive-access.md#sync-on-linux). Every `slop cellar` command except `obsidian` then prints one line per copy on stderr, on each host, until the copy is gone. The line names the note, the copy and `git merge-file --union <note> /dev/null <copy>`. The empty base keeps every line of both versions, so a changed line stands there twice and a deleted line is back. Look at the result, commit the note by name, then remove the copy. If the command fails, for example because the note was moved, keep the copy and merge it by hand.
+
+For a merge without doubled lines take a committed version of the note from before the edits of both files as base instead of `/dev/null` and leave out `--union`. A base that already holds one side's edit makes the merge revert that edit without a mark. When unsure take an older version, which only marks more overlaps. `task vault:lint` also reports numbered copy candidates such as `note (1).md` when `note.md` exists. Compare them and keep both until reviewed. A matching filename is not deletion authority.
 
 ## When the job stops
 

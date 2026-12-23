@@ -7,6 +7,8 @@ const key = process.argv.slice(2,4).join(' ')
 const handle = owner ? 'term_proof' : 'term_fixture'
 const session = '00000000-0000-4000-8000-00000000000' + (owner ? 2 : process.env.TEST_SESSION || 1)
 const live = base+'/live'
+// A test writes the row of a tab that has another handle by now.
+const tab = () => ({handle,...JSON.parse(fs.readFileSync(live,'utf8') || '{}')})
 const bot = process.env.TEST_BOT || 'sample'
 const name = path.basename(ws)
 fs.appendFileSync(base+'/calls',key+'\n')
@@ -20,6 +22,9 @@ switch (key) {
     for (const [name,on] of [['away','control'],['near','worker'],['lost','elsewhere']]) result.bots.push({name,id:name+'-id',server:{name:on,on}})
     break
   case 'bot chats': result = {bot,chats:[{self:true,id:process.env.ORCA_AGENT_SESSION_ID || 'chat',home:true}]}; break
+  case 'account list':
+    if (process.env.TEST_ACCOUNT) result = {activeAccountId:'new',accounts:[{id:'new',home:process.env.TEST_ACCOUNT}]}
+    break
   case 'repo list': result = {repos:[]}; break
   case 'repo add':
     if (process.env.TEST_ORCA_ADD_FAIL) {
@@ -33,11 +38,11 @@ switch (key) {
       process.exit(1)
     }
     result = {truncated:false,terminals:[]}
-    if (fs.existsSync(live)) result.terminals.push({handle,title:'worker',worktreePath:ws})
+    if (fs.existsSync(live)) result.terminals.push({title:'worker',worktreePath:ws,...tab()})
     if (owner) result.terminals.push({handle:'term_fixture',worktreePath:owner})
     break
   case 'terminal close':
-    result = {close:{handle:'term_fixture',ptyKilled:!process.env.TEST_ORCA_KEPT}}
+    result = {close:{handle:tab().handle,ptyKilled:!process.env.TEST_ORCA_KEPT}}
     if (!process.env.TEST_ORCA_KEPT) fs.unlinkSync(live)
     break
   case 'terminal create': {
@@ -88,12 +93,13 @@ switch (key) {
     if (process.env.TEST_TOOL) execFileSync(base+'/'+name+'.command',[],{
       env:{...process.env,ORCA_TERMINAL_HANDLE:handle},timeout:15000})
     if (process.env.TEST_TOOL === 'claude') {
-      const sessionId = fs.readFileSync(base+'/'+name+'.command','utf8').match(/--session-id ([a-f0-9-]+)/)[1]
+      const command = fs.readFileSync(base+'/'+name+'.command','utf8')
+      const [dir, sessionId] = [/CLAUDE_CONFIG_DIR=(\S+)/,/--session-id ([a-f0-9-]+)/].map(v=>command.match(v)[1])
       const rows = [
         {type:'user',sessionId,cwd:ws,message:{content:fs.readFileSync(base+'/'+name+'.md','utf8').trimEnd()}},
         {type:'assistant',sessionId,cwd:ws,message:{model:process.env.TEST_MODEL || 'fixture-model'}},
       ]
-      fs.writeFileSync(process.env.CLAUDE_CONFIG_DIR+'/projects/'+sessionId+'.jsonl',rows.map(v=>JSON.stringify(v)+'\n').join(''))
+      fs.writeFileSync(dir+'/projects/'+sessionId+'.jsonl',rows.map(v=>JSON.stringify(v)+'\n').join(''))
       break
     }
     const items = [

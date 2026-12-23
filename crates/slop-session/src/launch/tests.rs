@@ -47,7 +47,7 @@ fn reuse_checks_client_options_against_the_restored_tool() {
 #[test]
 fn launch_preflight_and_installed_replay() {
     use std::process::Command;
-    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let temp = slop_testkit::api::TestHome::new().unwrap();
     let home = temp.path().canonicalize().unwrap();
     let paths = Paths::new(&home).unwrap();
     let digest = Digest::try_from(crate::workspace::hash(b"pinned")).unwrap();

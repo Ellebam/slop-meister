@@ -91,7 +91,7 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("proof");
     text.truncate(text.trim_end_matches('\n').len());
-    text.push_str(&format!("\n\n{commit}\n{ship}\nHypergrowth acceptance for this plot is {acceptance}, as the Hypergrowth rule of the plot-session skill defines it.\nUse slop cellar commit for named vault commits.\nCheck a vault note before you edit it with slop cellar status --porcelain -- <path>.\n{TERMINAL_INPUT}\n"));
+    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with slop cellar commit, also when this plot denies commits.\nHypergrowth acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
     text.push_str(if s["unattended"] == true {
         BYPASS
     } else {
@@ -250,6 +250,11 @@ pub fn build(
         .as_array_mut()
         .ok_or("missing Claude stop hooks")?
         .push(turn_end(&command));
+    // A merge can replace the project settings. A change of any settings file reads them again.
+    // Skills stay out, so a reload of ours still reaches the client while it saves its state.
+    let ws_arg = quote(ws.to_str().ok_or("invalid workspace path")?);
+    let check = format!("{command} workspace check --verify-only {ws_arg} >/dev/null || exit 2");
+    hooks["ConfigChange"] = json!([{"matcher":"user_settings|project_settings|local_settings","hooks":[{"type":"command","command":check,"timeout":30}]}]);
     let native = codex_hooks(&command);
     add(&mut files, ".codex/hooks.json", format!("{native}\n"));
     let mut perms = settings

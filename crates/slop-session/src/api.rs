@@ -148,7 +148,12 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
         ["workspace", "check"] if args.len() == 1 => std::path::Path::new(args[0])
             .canonicalize()
             .map_err(|_| "missing workspace".to_string())
-            .and_then(|ws| crate::workspace::verify(&ws))
+            .and_then(|ws| {
+                if !matches.get_flag("verify-only") {
+                    crate::workspace::clean(&ws)?;
+                }
+                crate::workspace::verify(&ws)
+            })
             .map(|s| {
                 (
                     0,
