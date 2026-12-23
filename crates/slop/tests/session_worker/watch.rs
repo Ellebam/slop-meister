@@ -339,6 +339,7 @@ fn running_local_command_prevents_stall_wake_until_limit() {
         ),
         0o600,
     );
+    write_file(&ps_args, "  999002 sleep 1500\n", 0o600);
     let status2 = timer.worker(&["status", "--environment", "local"]);
     assert_eq!(
         status2["workers"][0]["runningCommand"],

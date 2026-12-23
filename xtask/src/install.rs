@@ -4,10 +4,11 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-const REPO: &str = "Ellebam/slop-meister";
-const WORKFLOW: &str = "Ellebam/slop-meister/.github/workflows/slop.yml";
+// A certificate keeps the repository name of its signing time. Only the ID survives a rename.
+const SIGNERS: [&str; 2] = ["Ellebam/slop-meister", "Ellebam/slopmeister"];
+const REPO_ID: &str = "1413165074";
 const LIMIT: u64 = 128 * 1024 * 1024;
 
 pub(super) fn digest(path: &Path) -> Result<String> {
@@ -96,26 +97,36 @@ pub fn install(args: &[String]) -> Result<()> {
     {
         return Err("digest mismatch".into());
     }
-    let status = Command::new("gh")
-        .args(["attestation", "verify"])
-        .arg(&binary)
-        .arg("--bundle")
-        .arg(bundle)
-        .args([
-            "--repo",
-            REPO,
-            "--signer-workflow",
-            WORKFLOW,
-            "--cert-oidc-issuer",
-            "https://token.actions.githubusercontent.com",
-            "--source-digest",
-            revision,
-            "--source-ref",
-            &source_ref,
-            "--deny-self-hosted-runners",
-        ])
-        .status()?;
-    if !status.success() {
+    let mut signed = false;
+    for repo in SIGNERS {
+        let out = Command::new("gh")
+            .args(["attestation", "verify"])
+            .arg(&binary)
+            .arg("--bundle")
+            .arg(&bundle)
+            .args(["--repo", repo, "--signer-workflow"])
+            .arg(format!("{repo}/.github/workflows/slop.yml"))
+            .args([
+                "--cert-oidc-issuer",
+                "https://token.actions.githubusercontent.com",
+                "--source-digest",
+                revision,
+                "--source-ref",
+                &source_ref,
+                "--deny-self-hosted-runners",
+                "--format",
+                "json",
+                "--jq",
+                ".[].verificationResult.signature.certificate.sourceRepositoryIdentifier",
+            ])
+            .stderr(Stdio::inherit())
+            .output()?;
+        if out.status.success() && out.stdout.trim_ascii() == REPO_ID.as_bytes() {
+            signed = true;
+            break;
+        }
+    }
+    if !signed {
         return Err("attestation refused".into());
     }
     fs::set_permissions(&binary, Permissions::from_mode(0o755))?;

@@ -1198,6 +1198,64 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     }
 }
 
+// The process list of a finished Claude worker on the Mac, with the file watcher Claude keeps itself.
+const WATCHER_TABLE: &str = "\
+  800   1 Ss 01:23:40 00:02:00 claude
+  801 800 S  01:23:10 00:00:00 /bin/sh
+  802 801 S  01:23:10 0:00.90 /usr/bin/git
+  803 801 S  01:23:10 00:00:00 /bin/sh
+";
+const WATCHER_ARGS: &str = r#"  801 /bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh git status
+  803 /bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh git status
+"#;
+
+fn watched(extra: &str, args: &str) -> Option<Value> {
+    let mut table = command::parse_table(&format!("{WATCHER_TABLE}{extra}"));
+    command::read_args(&mut table, &format!("{WATCHER_ARGS}{args}"));
+    let occupants = [json!({"pid":800,"command":"claude","cwd":"/work/demo"})];
+    command::running_in(
+        Path::new("/work/demo"),
+        Some("claude"),
+        &occupants,
+        &table,
+        999,
+    )
+}
+
+#[test]
+fn file_watcher_of_the_agent_is_no_running_command() {
+    assert_eq!(watched("", ""), Some(Value::Null));
+}
+
+#[test]
+fn hanging_git_of_the_worker_is_reported_beside_the_file_watcher() {
+    let hung = json!({
+        "name": "git",
+        "ageMinutes": 25,
+        "ageSeconds": 1500,
+        "cpuMs": 50,
+        "cpuPids": {"810": 0, "811": 50}
+    });
+    let rows = "  810 800 S 25:00 00:00:00 /bin/zsh\n  811 810 S 25:00 0:00.05 git\n";
+    assert_eq!(
+        watched(rows, "  810 /bin/zsh -c git fetch\n"),
+        Some(hung.clone())
+    );
+    // The same wrapper below a shell of the worker is a command of the worker.
+    let rows = "  809 800 S 25:00 00:00:00 /bin/zsh\n  810 809 S 25:00 00:00:00 /bin/sh\n  811 810 S 25:00 0:00.05 git\n";
+    let row = watched(rows, &WATCHER_ARGS.replace("801", "810")).unwrap();
+    assert_eq!(
+        (&row["name"], &row["ageSeconds"]),
+        (&hung["name"], &hung["ageSeconds"])
+    );
+    // Git directly below the agent, without the wrapper, counts too.
+    let row = watched("  811 800 S 25:00 0:00.05 git\n", "").unwrap();
+    assert_eq!(
+        (&row["name"], &row["ageSeconds"]),
+        (&hung["name"], &hung["ageSeconds"])
+    );
+}
+
 #[test]
 fn running_local_command_pauses_up_to_limit_and_a_new_one_opens_a_window() {
     let w = member();
@@ -2207,6 +2265,11 @@ fn a_wait_gets_one_wake_after_its_time() {
             "mail, look again on the next notice, at the latest 02:50 UTC",
             HOUR,
             2 * HOUR + 50 * MINUTE,
+        ),
+        (
+            "23 Dec 08:00 UTC (09:00 Berlin), MQTT first. Look again 07:30 UTC.",
+            41 * MINUTE,
+            7 * HOUR + 30 * MINUTE,
         ),
         ("build, look again 25:00 UTC", 10 * HOUR, 12 * HOUR),
     ] {

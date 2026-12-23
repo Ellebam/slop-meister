@@ -194,7 +194,9 @@ impl Reader {
         let p = &row["payload"];
         let msg = &row["message"];
         match kind {
-            "user" if row["isMeta"] != true => self.message(true, &msg["content"]),
+            "user" if row["isMeta"] != true && row["isCompactSummary"] != true => {
+                self.message(true, &msg["content"])
+            }
             "assistant" => {
                 self.message(false, &msg["content"]);
                 if msg["stop_reason"] == "end_turn" {
