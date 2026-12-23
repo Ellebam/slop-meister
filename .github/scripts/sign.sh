@@ -5,15 +5,18 @@ set +x
 umask 077
 # macOS Bash 3.2 can continue after a failed [[ ... ]] under set -e.
 [[ $# == 3 && $1 =~ ^(trial|release)$ && $2 =~ ^[0-9a-f]{40}$ ]] || exit 1
-vault=slop-signing
+# Each purpose has its own key, so that nothing signed for a trial passes as a release.
+item=slop-signing/slop-release-signing
+worker=
 if [[ $1 == trial ]]; then
+    item=Business/slop-trial-signing
     linux=x86_64-unknown-linux-gnu
     [[ $(uname -s) == Darwin ]] || exit 1
     if [[ ${SLOPMEISTER_SECRET_BROKER:-} == 1 && ${SLOPMEISTER_SESSION_WORKSPACE:-} == /* ]]; then
         # Recheck main after both builds, before asking for access.
         main=$(git ls-remote --exit-code https://github.com/Ellebam/slop-meister.git refs/heads/main)
         [[ $main == "$2"$'\trefs/heads/main' ]] || { echo 'Trial commit no longer matches GitHub main.' >&2; exit 1; }
-        vault=Business
+        worker=1
     else
         [[ -t 0 && -z ${SLOPMEISTER_SESSION_WORKSPACE+x}${SLOPMEISTER_SECRET_BROKER+x}${ORCA_TERMINAL_HANDLE+x} ]] || exit 1
     fi
@@ -21,12 +24,13 @@ else
     linux=x86_64-unknown-linux-musl
     [[ ${GITHUB_REF:-} == refs/tags/v* && ${GITHUB_EVENT_NAME:-} == push && $2 == "$GITHUB_SHA" ]] || exit 1
 fi
-key="$PWD/crates/slop-setup/src/update/release.pub"
+key="$PWD/crates/slop-setup/src/update/$1.pub"
+[[ -s $key ]] || { echo "The public $1 key is missing. See docs/releases.md." >&2; exit 1; }
 cd "$3"
 [[ ! -e signing.env && ! -L signing.env ]] || exit 1
-printf 'SIGNING_KEY="op://%s/slop-release-signing/private key?ssh-format=openssh"\n' "$vault" > signing.env
+printf 'SIGNING_KEY="op://%s/private key?ssh-format=openssh"\n' "$item" > signing.env
 trap 'rm -f signing.env' EXIT
-if [[ $vault == Business ]]; then
+if [[ $worker ]]; then
     mac=slop-aarch64-apple-darwin
     for file in "$mac" "slop-$linux"; do
         [[ -f $file && ! -L $file && ! -e $file.sig && ! -L $file.sig ]] || exit 1
