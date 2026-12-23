@@ -2255,3 +2255,53 @@ fn lost_release_folder_still_allows_upgrade_and_removal() {
     t.ok(&t.home, &remove);
     assert!(!t.ws.exists());
 }
+
+#[test]
+fn an_account_switch_restarts_once_on_the_active_account() {
+    let mut t = World::new("slopmeister-switch");
+    let [old, new] = ["old", "new"].map(|id| t.root.join("claude-profiles").join(id));
+    for dir in [&old, &new] {
+        private_dir(&dir.join("projects"));
+    }
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("CLAUDE_CONFIG_DIR", path(&old).into());
+    t.env.insert("TEST_ACCOUNT", path(&old).into());
+    let first = t.launch(&["--tool", "claude", "--model", "fixture-model"]);
+    assert_eq!(first["result"]["confirmed"], true, "{first}");
+
+    // Orca gives the tab a new handle and the hook saves its stop. The caller stays on the old account.
+    t.env.insert("TEST_ACCOUNT", path(&new).into());
+    let id = format!("{}.json", sha256(path(&t.ws).as_bytes()));
+    let id = t.home.join(".local/state/slop/launch").join(id);
+    let live = t.state.join("live");
+    let restart = |change: Value, tab: Value| {
+        let mut stop = read(&id);
+        stop["terminal"] = json!("moved");
+        let stop = stop.as_object_mut().unwrap();
+        stop.extend(change.as_object().unwrap().clone());
+        put(id.with_extension("stopped"), json!(stop).to_string());
+        put(&live, tab.to_string());
+        t.launch(&["--redispatch"])
+    };
+    let idle = json!({"handle":"moved","idle":true});
+    let agent = json!({"handle":"moved","idle":true,"agentIdentity":"codex"});
+    for (stop, tab) in [
+        (json!({"session_id":"other"}), idle.clone()),
+        (json!({"terminal":null}), idle.clone()),
+        (json!({}), json!({"handle":"foreign","idle":true})),
+        (json!({}), json!({"handle":"moved"})),
+        (json!({}), agent),
+    ] {
+        let reply = restart(stop, tab);
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains("unowned terminal"), "{reply}");
+        assert!(error.contains("close it in Orca"), "{reply}");
+    }
+    let reply = restart(json!({}), idle);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    let calls = text(t.state.join("calls"));
+    assert_eq!(calls.matches("terminal create").count(), 2);
+    let command = text(t.state.join("slopmeister-switch.command"));
+    assert!(command.contains(&format!("CLAUDE_CONFIG_DIR={} ", path(&new))));
+    assert!(new.join(".claude.json").is_file());
+}

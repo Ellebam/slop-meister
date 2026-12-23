@@ -166,11 +166,7 @@ pub(crate) fn script(
             }
         }
         "claude" => {
-            let dir = match policy {
-                Policy::Claude(dir) => Some(dir.into_os_string()),
-                _ => std::env::var_os("CLAUDE_CONFIG_DIR"),
-            };
-            if let Some(dir) = dir {
+            if let Policy::Claude(dir) = policy {
                 env.push(format!(
                     "CLAUDE_CONFIG_DIR={}",
                     dir.to_str()

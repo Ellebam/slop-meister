@@ -38,10 +38,7 @@ pub(super) fn root(home: &Path, tool: &str, policy: &super::Policy) -> Result<Pa
     } else if let super::Policy::Claude(dir) = policy {
         dir.join("projects")
     } else {
-        std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".claude"))
-            .join("projects")
+        home.join(".claude/projects")
     };
     let path = store_root(home, root)?;
     transcripts(&path, u64::MAX)?;

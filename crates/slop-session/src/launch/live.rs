@@ -32,33 +32,31 @@ pub(super) fn login(home: &Path, ws: &Path) -> Result<std::path::PathBuf, String
     Ok(login)
 }
 
-// SSH has no Orca terminal environment. Use the active account only for
-// the signed Linux probe, leaving explicit profile selection alone.
-pub(super) fn claude_profile(login: &Path) -> Result<Option<std::path::PathBuf>, String> {
-    if !cfg!(target_os = "linux") || env::var_os("CLAUDE_CONFIG_DIR").is_some() {
-        return Ok(None);
+// Every Claude start uses the account that is active in Orca. The caller can still run on an older
+// one or, over SSH, name none. Without an active account only a folder of its own counts.
+pub(super) fn claude_profile(offline: bool) -> Result<Option<std::path::PathBuf>, String> {
+    let own = env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from);
+    let list = ["account", "list", "--agent", "claude"];
+    let accounts = match clients::orca_raw(&list, Duration::from_secs(30)) {
+        // A dispatcher also starts without a running Orca.
+        Err(e) if offline && matches!(e.code(), "unavailable" | "runtime_unavailable") => {
+            return Ok(own);
+        }
+        // An older Orca has no Claude accounts.
+        Err(e) if e.code() == "invalid_argument" => Value::Null,
+        reply => reply.map_err(|e| e.legacy_message())?,
+    };
+    let id = &accounts["activeAccountId"];
+    let mut rows = accounts["accounts"].as_array().into_iter().flatten();
+    let active = rows.find(|a| a["id"] == *id).unwrap_or(&Value::Null);
+    if id.is_null() || active["runsOnSystemDefault"] == true {
+        return Ok(own.filter(|dir| dir.iter().all(|part| part != "claude-profiles")));
     }
-    let accounts = clients::orca(&["account", "list", "--agent", "claude"])?;
-    if accounts.get("activeAccountId").is_some_and(Value::is_null) {
-        return Ok(None);
+    let dir = Path::new(active["home"].as_str().unwrap_or_default());
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err("invalid active Claude profile".into());
     }
-    let invalid = "invalid active Claude profile";
-    let id = accounts["activeAccountId"]
-        .as_str()
-        .filter(|s| slop_core::api::validate::is_uuid_lower(s))
-        .ok_or(invalid)?;
-    let dir = login
-        .join(".config/orca/claude-profiles")
-        .join(id)
-        .join("home");
-    if !accounts["accounts"].as_array().is_some_and(|rows| {
-        rows.iter()
-            .any(|a| a["id"] == id && a["home"] == json!(dir))
-    }) || !dir.is_dir()
-    {
-        return Err(invalid.into());
-    }
-    Ok(Some(dir))
+    Ok(Some(dir.into()))
 }
 
 fn probe(home: &Path, tool: &str, digest: &Digest, render: Renderer) -> Result<(), String> {
