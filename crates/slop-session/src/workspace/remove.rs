@@ -472,6 +472,8 @@ pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String
     if !absent(ws) {
         for (root, path) in companions(ws)? {
             take_back(&root, &path, name)?;
+            // That took a while, so somebody can have saved work here since the first look.
+            unused(repo, ws, name)?;
         }
         delete(repo, ws, name, identity(ws)?)?;
     }

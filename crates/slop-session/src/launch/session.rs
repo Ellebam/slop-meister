@@ -660,25 +660,25 @@ pub(super) fn run(
             )
         }
     };
-    // Files and state of every member are checked by now. The trust moves only from the hook of the
-    // release that the state names as the previous one, so a repeat can still finish a stopped upgrade.
-    let previous = state["previous"]["release"]
-        .as_str()
-        .map(|id| slop_core::api::release::Digest::try_from(id.to_owned()))
-        .transpose()?
-        .map(|id| paths.release(&id));
+    // Files and state of every member are checked by now. The trust moves only from the hook of a
+    // release that the state names as an earlier one, so a repeat can still finish a stopped upgrade.
+    let mut previous = Vec::new();
+    for id in state["previous"]["hooks"].as_array().into_iter().flatten() {
+        let id = id.as_str().ok_or("invalid previous release")?.to_owned();
+        previous.push(paths.release(&slop_core::api::release::Digest::try_from(id)?));
+    }
     let flags = clients::trust(
         profile.as_deref().unwrap_or(&login),
         o,
         trust_root,
         &ws,
         &pin.binary,
-        previous.as_deref(),
+        &previous,
     )
     .map_err(&trust_err)?;
     // If an upgrade rotated `.codex/hooks.json` while another client is active, rotate any
     // existing Codex hook trust for this workspace too so a later `--repin --tool codex` works.
-    if previous.is_some() && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
+    if !previous.is_empty() && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
         let codex_cfg = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| login.join(".codex"))
@@ -690,15 +690,8 @@ pub(super) fn run(
         {
             let mut codex_opts = o.clone();
             codex_opts.flags.insert("tool".into(), vec!["codex".into()]);
-            clients::trust(
-                &login,
-                &codex_opts,
-                trust_root,
-                &ws,
-                &pin.binary,
-                previous.as_deref(),
-            )
-            .map_err(&trust_err)?;
+            clients::trust(&login, &codex_opts, trust_root, &ws, &pin.binary, &previous)
+                .map_err(&trust_err)?;
         }
     }
     let policy = if let Some(dir) = profile {

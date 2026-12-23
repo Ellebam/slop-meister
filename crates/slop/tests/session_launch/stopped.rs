@@ -162,6 +162,31 @@ fn a_stopped_upgrade_finishes_with_the_same_command() {
     finish_upgrade(&t);
 }
 
+#[test]
+fn an_upgrade_after_a_stopped_one_goes_on_to_the_newer_release() {
+    let t = world("slopmeister-newer");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let store = t.root.join("codex/config.toml");
+    let trusted = text(&store);
+    let upgrade = [&TOOL[..], &["--redispatch", "--upgrade"]].concat();
+    // Each upgrade stopped before the trust, so Codex still trusts the hook of the first release.
+    for mark in ["second", "third", "fourth"] {
+        next(&t, mark);
+        let done = t.launch(&upgrade);
+        assert_eq!(done["ok"], true, "{mark} {done}");
+        assert_ne!(text(&store), trusted);
+        put(&store, &trusted);
+    }
+    // A hook that no release of this workspace delivered is never replaced.
+    let hash = trusted.split("trusted_hash = '").nth(1).unwrap();
+    let foreign = trusted.replace(hash.split('\'').next().unwrap(), "sha256:foreign");
+    put(&store, &foreign);
+    let refused = t.launch(&upgrade);
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(text(&store), foreign);
+}
+
 /// An older release wrote the hook file without the turn end check, and nobody trusts that hook.
 #[test]
 fn a_stopped_upgrade_finishes_with_an_older_hook_file() {
@@ -257,6 +282,21 @@ fn a_failed_companion_leaves_nothing_behind() {
     assert!(error.contains("untracked.txt"), "{kept}");
     assert!(companion.join("untracked.txt").exists() && t.ws.join("AGENTS.md").exists());
     fs::remove_file(companion.join("untracked.txt")).unwrap();
+    // Work that appears in the primary while Git removes the companion stays too.
+    let late = t.ws.join("late.txt");
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*companion) echo work > '{}';; esac\nexec {} \"$@\"\n",
+            path(&late),
+            real.trim()
+        ),
+    );
+    let kept = t.launch(&launch);
+    let error = kept["error"].as_str().unwrap_or_default();
+    assert!(error.contains("late.txt") && late.exists(), "{kept}");
+    fs::remove_file(t.tools.join("git")).unwrap();
+    fs::remove_file(late).unwrap();
     let again = t.launch(&launch);
     assert_eq!(again["ok"], true, "{again}");
     assert_eq!(references(&t).len(), 2);

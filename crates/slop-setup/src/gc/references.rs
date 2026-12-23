@@ -88,8 +88,12 @@ pub(super) fn read(home: &Path, paths: &Paths) -> io::Result<BTreeSet<String>> {
         {
             continue;
         }
-        let release = release(&ws)
-            .ok_or_else(|| io::Error::other(format!("cannot read the release that {ws:?} uses")))?;
+        let release = release(&ws).ok_or_else(|| {
+            io::Error::other(format!(
+                "cannot read the release that {ws:?} uses. If this is not the launched folder any more, \
+                 move it away, run slop workspace remove {ws:?} and move it back"
+            ))
+        })?;
         pins.insert(release.as_str().into());
     }
     units(home, &mut pins)?;

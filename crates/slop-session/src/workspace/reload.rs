@@ -271,7 +271,12 @@ pub(crate) fn upgrade(
             if files[".codex/hooks.json"].is_null() {
                 return Err("missing pinned hooks".into());
             }
-            state["previous"] = json!({"release":old,"files":files});
+            // A stop can leave the hook of any earlier release trusted. The next launch moves it.
+            let mut hooks = state["previous"]["hooks"].as_array().cloned();
+            let hooks = hooks.get_or_insert_default();
+            hooks.retain(|id| *id != old && *id != state["release"]);
+            hooks.push(old.clone());
+            state["previous"] = json!({"release":old,"files":files,"hooks":hooks});
             delivery.pin.record(path)?;
             state::save(&location(path)?.join("state.json"), state)
                 .map_err(|_| "cannot save the upgrade, repeat the command")?;
