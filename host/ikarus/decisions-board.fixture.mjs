@@ -1,5 +1,6 @@
 // Test only, never in the release list: a stand-in for the decision board and one Ikarus page beside it.
 // The stand-in speaks the data routes of Slopmeister's docs/board-data.md. It can drift from the real board, so decisions-real-board.test.mjs runs the real one.
+import assert from 'node:assert/strict';
 import http from 'node:http';
 import {copyFile, mkdir, mkdtemp, rm, realpath, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -109,4 +110,31 @@ export async function startIkarus({host = 'mac', aliases = {}, sessions = [], co
   }
   const stop = async () => { for (const c of browserContexts) await c.close(); await owned?.close(); await close(); await rm(directory, {recursive: true}); };
   return {origin: config.origin, config, asked, errors, open, stop, swap, restart, get server() { return server; }};
+}
+
+// For decisions-reload.test.mjs and decisions-release.test.mjs, which are two files so that each stays far below the limit of the runner.
+export const QUESTIONS = [question(7, {title: 'Which day for the release?', options: ['Tuesday', 'Thursday']}), question(9, {title: 'Keep the old route?', options: ['Keep', 'Drop']})];
+
+// The page reads the release of the server on each new connection. `mode` decides one reply: 'abort' fails it, 'broken' sends each of the WRONG replies in turn,
+// 'once' lets one reply through and fails the next ones, 'gate' holds it until `release` is called, 'late' lets one reply come while the page is busy for 7 s, and '' lets it through.
+export const NEW = 'a'.repeat(40), NEXT = 'b'.repeat(40);
+// files that do not match the release, a release that is no text, and an error with a good body
+export const WRONG = [{json: {revision: NEXT, integrity: false}}, {json: {revision: [NEXT], integrity: true}}, {status: 503, json: {revision: NEXT, integrity: true}}];
+export async function releasePage(ikarus, page) {
+  const V = {mode: '', failed: 0, read: 0, gated: 0, loads: 0, busy: null, release: () => {}};
+  page.on('load', () => { V.loads += 1; });
+  await page.route('**/api/version', async route => {
+    if (V.mode === 'abort') { V.failed += 1; return route.abort(); }
+    if (V.mode === 'broken') return route.fulfill(WRONG[V.failed++ % WRONG.length]);
+    if (V.mode === 'once') V.mode = 'abort';
+    if (V.mode === 'late') { V.mode = ''; V.busy = page.evaluate(() => { for (const end = performance.now() + 7000; performance.now() < end;); }); await page.waitForTimeout(1000); }
+    if (V.mode === 'gate') { V.gated += 1; await new Promise(resolve => { V.release = resolve; }); }
+    await route.continue(); V.read += 1;
+  });
+  // the server cycle of a busy fleet: each message of the feed lets the page read again
+  const beat = setInterval(() => ikarus.server.broadcast(), 300);
+  V.until = async (check, label) => { for (const end = Date.now() + 40000; !check();) { assert.ok(Date.now() < end, label); await page.waitForTimeout(100); } };
+  V.settled = () => page.waitForTimeout(3500); // longer than the wait for a pause in typing and one more look
+  V.stop = () => clearInterval(beat);
+  return V;
 }

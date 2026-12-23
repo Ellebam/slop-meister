@@ -205,7 +205,7 @@ fn inside_guest() {
         },
         None,
         None,
-        &mut false,
+        &mut None,
     );
     if mode == "paused" {
         let error = result.unwrap_err();
@@ -246,6 +246,31 @@ fn expiry_is_exclusive_and_invalid_entries_block_other_tools() {
     ] {
         assert!(models::parse(&invalid, "codex", end).is_err(), "{invalid}");
     }
+}
+
+#[test]
+fn native_effort_accepts_every_level_the_launcher_starts() {
+    let effort = |tool: &str, native: &[&str]| {
+        Options {
+            repo: None,
+            plot: "slopmeister".into(),
+            name: "slopmeister-test".into(),
+            slot: false,
+            flags: [("tool".into(), vec![tool.into()])].into(),
+            native: native.iter().map(|s| (*s).into()).collect(),
+        }
+        .native_effort()
+        .map(|found| found.map(|(_, value)| value))
+    };
+    for level in ["low", "medium", "high", "xhigh", "max"] {
+        assert_eq!(
+            effort("claude", &["--effort", level]),
+            Ok(Some(level.into()))
+        );
+    }
+    assert!(effort("claude", &["--effort", "bogus"]).is_err());
+    assert!(effort("claude", &["--effort", "xhigh", "--effort", "xhigh"]).is_err());
+    assert!(effort("codex", &["-c", "model_reasoning_effort=\"max\""]).is_err());
 }
 
 #[test]

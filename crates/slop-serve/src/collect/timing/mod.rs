@@ -48,6 +48,11 @@ fn name(path: &Path) -> &str {
 
 fn history(task: &Task, rules: Option<&Regex>, since: i64) -> Value {
     let t = &task.times;
+    let mut entered = t.entered.clone();
+    // Only the removal of the workspace by its worker proves a harvest. A merge or a stop does not.
+    if !task.removed {
+        entered.remove("finalize");
+    }
     let repo = t
         .workspace
         .parent()
@@ -61,7 +66,7 @@ fn history(task: &Task, rules: Option<&Regex>, since: i64) -> Value {
         .map(|(key, n)| (*key, json!({"model":n})))
         .collect::<BTreeMap<_, _>>();
     json!({"tool":task.tool,"session":task.session,"name":label(rules,name(&t.workspace)),
-        "repo":label(rules,repo),"start":t.start,"end":t.end,"entered":t.entered,"stages":stages,
+        "repo":label(rules,repo),"start":t.start,"end":t.end,"entered":entered,"stages":stages,
         "resumed":t.resumed || t.start<since})
 }
 
@@ -180,20 +185,27 @@ pub(crate) fn run(args: &clap::ArgMatches) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/slopmeister/private-patterns"));
     let rules = patterns(&path);
-    let deadline = Instant::now() + Duration::from_secs(4);
+    // The live call answers a person. The history reads every log since a time, and its callers stop it after 20 seconds.
+    let seconds = if args.get_flag("live") { 4 } else { 15 };
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     let (rows, limit) = match (args.get_flag("live"), args.get_one::<String>("since")) {
         (true, None) => {
-            let inv = source::orca(&["terminal", "list"])?;
+            let inv = source::orca(&["terminal", "list"], Duration::from_secs(10))?;
             if inv["truncated"] == true || !inv["nextCursor"].is_null() {
                 return Err("incomplete".into());
             }
             let terminals = inv["terminals"].as_array().ok_or("terminals")?;
-            let tasks = history::tasks(&home, now() / 1000 - 30 * 86400, deadline)?;
+            // A sample of the last month is enough for the estimates.
+            let since = now() / 1000 - 30 * 86400;
+            let (tasks, _) = history::tasks(&home, since, deadline, 128 * 1024 * 1024)?;
             (live(&home, terminals, &tasks, rules.as_ref())?, 256 * 1024)
         }
         (false, Some(s)) => {
             let since = millis(&json!(s)).ok_or("since")? / 1000;
-            let tasks = history::tasks(&home, since, deadline)?;
+            let Ok((tasks, true)) = history::tasks(&home, since, deadline, u64::MAX) else {
+                eprintln!("Session history incomplete. A file was not read in time or at all.");
+                return Err("incomplete".into());
+            };
             (
                 tasks
                     .iter()
@@ -204,9 +216,6 @@ pub(crate) fn run(args: &clap::ArgMatches) -> Result<()> {
         }
         _ => return Err("expected --live or --since".into()),
     };
-    if rows.len() > 200 {
-        return Err("rows".into());
-    }
     let mut output = Vec::new();
     for row in rows {
         serde_json::to_writer(&mut output, &row)?;

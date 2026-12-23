@@ -1,8 +1,9 @@
 use slop_core::{
     config::{Config, Source},
     hosts::{self, Part},
+    ledger,
     lock::Lock,
-    paths::Paths,
+    paths::{self, Paths},
     process,
     release::Digest,
     state,
@@ -438,4 +439,81 @@ fn inventory_rejects_nonregular_and_foreign_owned_inputs_before_parsing() {
             ErrorKind::PermissionDenied
         );
     }
+}
+
+#[test]
+fn a_given_text_file_loses_foreign_write_bits_and_nothing_else_does() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("body.md");
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let set = |path: &Path, mode| fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    let refused = |path: &Path| {
+        let err = paths::read_text(path, 64).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied, "{err}");
+        err.to_string()
+    };
+    fs::write(&file, "text").unwrap();
+    for (before, after) in [
+        (0o666, 0o644),
+        (0o664, 0o644),
+        (0o622, 0o600),
+        (0o600, 0o600),
+        (0o440, 0o440),
+    ] {
+        set(&file, before);
+        assert_eq!(paths::read_text(&file, 64).unwrap(), b"text");
+        assert_eq!(mode(&file), after);
+    }
+    for before in [0o775, 0o2664] {
+        set(&file, before);
+        assert!(refused(&file).contains("mode"));
+        assert_eq!(mode(&file), before);
+    }
+    set(&file, 0o666);
+    assert_eq!(
+        paths::read_mode(&file, 64, 0o022).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    let link = dir.path().join("link");
+    symlink(&file, &link).unwrap();
+    refused(&link);
+    let twin = dir.path().join("twin");
+    fs::hard_link(&file, &twin).unwrap();
+    refused(&twin);
+    assert_eq!(mode(&file), 0o666);
+    fs::remove_file(&twin).unwrap();
+    assert!(refused(Path::new("/etc/passwd")).contains("owner"));
+    assert!(refused(dir.path()).contains("type"));
+    if cfg!(target_os = "macos") {
+        let done = Command::new("/bin/chmod")
+            .args(["+a", "everyone allow write"])
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(done.success());
+    } else {
+        // Version 2, then owner, user 65534, group, mask and others, each with read and write.
+        let mut acl = vec![2, 0, 0, 0];
+        for (tag, id) in [(1, !0), (2, 65534), (4, !0), (16, !0), (32, !0)] {
+            acl.extend([tag, 0, 6, 0]);
+            acl.extend(u32::to_le_bytes(id));
+        }
+        let flags = rustix::fs::XattrFlags::empty();
+        rustix::fs::setxattr(&file, "system.posix_acl_access", &acl, flags).unwrap();
+    }
+    refused(&file);
+    assert_eq!(mode(&file), 0o666);
+}
+
+#[test]
+fn workers_that_finish_together_keep_every_cost_line() {
+    let dir = tempdir().unwrap();
+    let row = serde_json::json!({"kind":"gate"});
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| ledger::record(dir.path(), std::slice::from_ref(&row)).unwrap());
+        }
+    });
+    let text = fs::read_to_string(dir.path().join("cost.jsonl")).unwrap();
+    assert_eq!(text, format!("{row}\n").repeat(16));
 }

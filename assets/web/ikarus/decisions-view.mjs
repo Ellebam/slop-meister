@@ -71,10 +71,10 @@ ${s.ans ? `<h3>${h?.going ? 'Your answer' : h ? 'Your answer, held' : 'You sent'
     const d = D.draft(q), why = S.why[q.n];
     return [`${from}${title}${why ? `<p class="st fail" role="alert">${esc(why)}</p>` : ''}
 ${!q.document && q.shots.length ? `<div class="blk b-img">${q.shots.map((p, i) => `<button type="button" class="shot" data-shot aria-label="Show screenshot ${i + 1} whole"><img alt="Screenshot ${i + 1} of ${q.shots.length}" data-img="${q.n}/${p}"></button>`).join('')}</div>` : ''}
-${q.document ? '<div data-dil></div>' : q.ctx ? `<div class="blk b-ctx md">${md(q.ctx)}</div>` : ''}
-${q.rec ? `<div class="blk b-rec"><h3>Recommendation</h3><div class="md">${md(q.rec)}</div></div>` : ''}
+${q.document ? '<div data-dil></div>' : q.ctx ? `<div class="blk b-ctx md">${md(q.ctx, S.raw === q.n)}</div>` : ''}
+${q.rec ? `<div class="blk b-rec"><h3>Recommendation</h3><div class="md">${md(q.rec, S.raw === q.n)}</div></div>` : ''}
 ${q.table ? `<div class="blk b-tab">${table(q.table)}</div>` : ''}
-<div class="blk b-ans"><h3>${q.kind === 'action' ? 'Approval' : 'Your answer'}</h3>${form(q, d, S.cut[q.n])}
+<div class="blk b-ans"><h3>${q.kind === 'action' ? 'Approval' : 'Your answer'}</h3>${form(q, d, S.cut[q.n], S.raw === q.n)}
 ${q.kind === 'text' || q.kind === 'none' ? '' : `<textarea aria-label="Your own answer or a note" rows="1" maxlength="${LIMIT}" placeholder="${q.kind === 'action' ? 'Add a note' : 'Write your own answer, or add a note'}" data-note>${esc(d.note)}</textarea>${count(d.note.length, S.cut[q.n])}`}</div>
 ${q.closed ? '' : `<p class="sub src"><span>${a ? '' : 'The agent that asks has no session in the scene. '}Goes to the decision board as an answer from ${device}.</span><button type="button" class="pill" data-remove="1" aria-pressed="${S.confirm === q.n}">Remove</button></p>`}`, foot(D, q)];
   }
@@ -111,6 +111,9 @@ ${q.closed ? '' : `<p class="sub src"><span>${a ? '' : 'The agent that asks has 
     $('dz-pos').textContent = at < 0 ? (q ? (S.sent[q.n] ? 'answered' : 'closed') : '') : `${at + 1} of ${n}`;
     for (const b of dz.querySelectorAll('.nv')) b.disabled = n <= (at < 0 ? 0 : 1);
     D.setBar(q); cq.hidden = !c; cq.innerHTML = c;
+    const limit = $('card-limit'), r = card.hidden ? null : D.reviewOf(W.sel), n0 = r ? String(r.n) : '';
+    if (limit.dataset.n !== n0) { if (limit.dataset.n && n0) D.guard(); limit.dataset.n = n0; limit.querySelector('[role=alert]').hidden = true; }
+    limit.hidden = !r; if (r) limit.querySelector('p').textContent = r.ctx;
     chip.firstElementChild.textContent = D.down ? '–' : n; chip.setAttribute('aria-pressed', String(!dz.hidden)); chip.classList.toggle('zero', !D.down && n === 0);
     const titleEl = $('dz-title'); titleEl.replaceChildren(document.createTextNode('Decisions'), Object.assign(document.createElement('span'), {className: 'dz-cnt', textContent: ` · ${n} open`}));
     for (const b of dz.querySelectorAll('[data-sort]')) b.setAttribute('aria-pressed', String(b.dataset.sort === S.sort));

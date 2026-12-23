@@ -27,12 +27,6 @@ fn put(p: impl AsRef<Path>, data: impl AsRef<[u8]>) {
 fn script(p: impl AsRef<Path>, data: impl AsRef<[u8]>) {
     write_file(p.as_ref(), data, 0o700);
 }
-fn xfail(issue: u32, observed_bug: bool, detail: impl std::fmt::Display) -> ! {
-    if observed_bug {
-        panic!("expected #{issue} fix: {detail}");
-    }
-    panic!("unexpected failure (not #{issue}): {detail}");
-}
 fn random_hex(n: usize) -> String {
     let mut bytes = vec![0u8; n];
     fs::File::open("/dev/urandom")
@@ -236,9 +230,8 @@ fn short_path_finds_cargo_in_user_bin() {
     assert!(!t.ws.exists());
 }
 
-// Case 2 (#258): shared umask 0002 leaves a 0o664 keeper config that browser start must repair.
+// Case 2 (#258): shared umask 0002 leaves a 0o664 keeper config that browser start replaces.
 #[test]
-#[should_panic(expected = "expected #258 fix")]
 fn shared_umask_0002_repairs_keeper_config() {
     let t = HostWorld::new("slopmeister-umask");
     let uid = fs::metadata(&t.root).unwrap().uid();
@@ -306,14 +299,11 @@ fn shared_umask_0002_repairs_keeper_config() {
     fs::set_permissions(&config, fs::Permissions::from_mode(0o664)).unwrap();
     let reply = start_browser();
     let mode = config.symlink_metadata().unwrap().mode() & 0o777;
-    if reply["reason"] == "BROWSER_PREREQUISITE: run task browser:install" && mode == 0o600 {
-        return;
-    }
-    xfail(
-        258,
-        reply["reason"] == "BROWSER_STATE_REFUSED" && mode == 0o664,
-        format!("mode={mode:#o} reply={reply}"),
+    assert_eq!(
+        reply["reason"], "BROWSER_PREREQUISITE: run task browser:install",
+        "{reply}"
     );
+    assert_eq!(mode, 0o600);
 }
 
 // Case 3 (#241/#288): linked ~/.slopmeister/checkout confirms an agy launch with a claim,
@@ -464,7 +454,8 @@ fn linked_checkout_confirms_agy_launch() {
     let unverified = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
     assert_eq!(unverified["ok"], false, "{unverified}");
     assert_eq!(
-        unverified["error"], "unverified occupant: caller not bound",
+        unverified["error"],
+        "unverified occupant: no calling terminal, run this in the worker's own terminal",
         "{unverified}"
     );
 

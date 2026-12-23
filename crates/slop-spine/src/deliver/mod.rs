@@ -11,7 +11,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("body-file", 1),
     ],
 }];
-use crate::{Result, arg, candidate, lock::Session, read, receipt::Record, review, ship};
+use crate::{Result, arg, candidate, lock::Session, read_text, receipt::Record, review, ship};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{path::Path, sync::LazyLock};
@@ -19,7 +19,7 @@ use std::{path::Path, sync::LazyLock};
 static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^v?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$").unwrap()
 });
-mod github;
+pub(crate) mod github;
 use review::members::Group;
 
 fn records(s: &Session, id: &str) -> Result<Value> {
@@ -115,7 +115,7 @@ fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String, Vec<Val
     let (branch, base) = selected.ok_or("missing delivery member")?;
     Ok((branch, base, tests))
 }
-pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
+pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> Result<Value> {
     let s = group
         .primary
         .members()
@@ -172,7 +172,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
         return Ok(result);
     }
     let pr = if let (Some(t), Some(b)) = (title, body) {
-        let body = read(Path::new(b), false)?;
+        let body = read_text(Path::new(b))?;
         let pr = github::Request::new(s, &branch, &base, t, &body)?;
         pr.current(s, &sha)?;
         Some(pr)
@@ -224,5 +224,12 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
         pr.write(s, &sha, &mut result)?;
     }
     crate::stage::mark(s, "deliver", 0, "operator")?;
+    if review::used_up(&group.primary)
+        && let Err(e) = ask(group.primary.repo(), None, None)
+    {
+        result["one_more_review"] = json!(format!(
+            "the board did not take the open review question back: {e}"
+        ));
+    }
     Ok(result)
 }

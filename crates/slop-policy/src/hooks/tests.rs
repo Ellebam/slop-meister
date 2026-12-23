@@ -298,6 +298,69 @@ esac
 }
 
 #[test]
+fn a_turn_end_line_reports_a_missing_program_once() {
+    use slop_testkit::api::write_program;
+    use std::{io::Write, process};
+
+    let home = tempfile::tempdir().unwrap();
+    let program = home.path().join("slop");
+    let run = |agy, event: &str, workspace: Option<&str>| {
+        let mut child = process::Command::new("/bin/sh")
+            .args(["-c", &super::turn_end(program.to_str().unwrap(), agy)])
+            .env_remove("SLOPMEISTER_SESSION_WORKSPACE")
+            .envs(workspace.map(|ws| ("SLOPMEISTER_SESSION_WORKSPACE", ws)))
+            .stdin(process::Stdio::piped())
+            .stdout(process::Stdio::piped())
+            .stderr(process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(event.as_bytes()).unwrap();
+        drop(input);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let failed = || {
+        for (agy, second, decision, quiet) in [
+            (false, "stop_hook_active", "block", ""),
+            (
+                true,
+                "continuationActive",
+                "continue",
+                "{\"decision\":\"\"}\n",
+            ),
+        ] {
+            let event = json!({second: false, "text": "it's \"quoted\" $HOME"}).to_string();
+            let reply: serde_json::Value =
+                serde_json::from_str(&run(agy, &event, Some("/work"))).unwrap();
+            assert_eq!(reply["decision"], decision);
+            let reason = reply["reason"].as_str().unwrap();
+            assert!(reason.contains("the slop program is missing or failed"));
+            assert_eq!(run(agy, &event, None), quiet);
+            for again in [
+                json!({second: true}).to_string(),
+                format!("{{\"{second}\": true}}"),
+            ] {
+                assert_eq!(run(agy, &again, Some("/work")), quiet);
+            }
+        }
+    };
+    failed();
+    write_program(&program, "#!/bin/sh\nprintf partial\nexit 1\n", 0o700);
+    failed();
+    write_program(
+        &program,
+        "#!/bin/sh\n[ \"$*\" = 'hook turn-end' ] && cat\n",
+        0o700,
+    );
+    for text in ["", "it's \"quoted\" $HOME \\n"] {
+        let shown = run(false, text, Some("/work"));
+        assert_eq!(shown.trim_end_matches('\n'), text);
+    }
+}
+
+#[test]
 fn signal_transitions_respect_the_directory_lock() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
@@ -512,5 +575,95 @@ fn agy_guard_names_settings_it_cannot_use() {
         rustix::fs::setxattr(&file, "system.posix_acl_access", &acl, flags).unwrap();
         assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o664);
         assert!(reason().contains(writable));
+    }
+}
+
+// Asks the Codex and the agy guard about one command, with the rendered agy rules at home.
+fn refused(cmd: &str) -> [bool; 2] {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join(".gemini/antigravity-cli/settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let rules = crate::api::render(crate::api::Client::Agy, crate::rules::SOURCE).unwrap();
+    fs::write(&file, rules).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    [
+        json!({"tool_name":"Bash","cwd":"/","tool_input":{"command":cmd}}),
+        json!({"toolCall":{"args":{"CommandLine":cmd}},"cwd":"/"}),
+    ]
+    .map(|event| {
+        let agy = event.get("toolCall").is_some();
+        let (status, reply) = guard(agy, &event, root.path(), None, &[]);
+        status != 0 || reply.is_some_and(|r| r.to_string().contains("\"deny\""))
+    })
+}
+
+#[test]
+fn a_written_or_mailed_text_and_a_plain_read_are_no_credential_read() {
+    let text = "glab api projects/1/variables\ndefaults write -g AppleLanguages x\nEOF";
+    for cmd in [
+        format!("cat > note.md <<'EOF'\n{text}\n"),
+        format!("slop mail send --subject 'a (b)' --body-file - <<'EOF'\n{text}"),
+        "glab api projects/1/issues?search=tokenizer".into(),
+        "glab api --method GET 'projects/1/issues?search=token&state=opened' --paginate".into(),
+        "glab api \"projects/1/issues?search=TOKENIZER&state=opened\"".into(),
+        "glab api projects/1/repository/files/keys.md/raw".into(),
+        "gh api --method GET repos/o/r/pulls -F per_page=5".into(),
+    ] {
+        assert_eq!(refused(&cmd), [false; 2], "{cmd}");
+    }
+}
+
+#[test]
+fn every_other_form_is_checked_as_before() {
+    let read = "glab api projects/1/variables";
+    for (start, end) in [
+        ("bash <<'EOF'", ""),
+        ("sh <<'EOF'", ""),
+        ("python3 - <<'EOF'", ""),
+        ("ssh host <<'EOF'", ""),
+        ("cat() { bash; }; cat > n <<'EOF'", ""),
+        ("PATH=/tmp/x cat > n <<'EOF'", ""),
+        ("GIT_EDITOR=sh git commit -F - <<'EOF'", ""),
+        ("git -c core.editor=sh commit -F - <<'EOF'", ""),
+        ("cat > >(sh) <<'EOF'", ""),
+        ("cat <<'EOF' | sh", ""),
+        ("cat > x.sh <<'EOF'", "bash x.sh"),
+        ("cat > n <<'A' <<'EOF'\nA", ""),
+        ("echo $(bash <<'EOF'", ")"),
+        ("cat > n # <<'EOF'", ""),
+        ("cat > n <<-'EOF'\n\tEOF", ""),
+        ("cat > n <<'EO'F\nEOF", ""),
+    ] {
+        let cmd = format!("{start}\n{read}\nEOF\n{end}");
+        assert_eq!(refused(&cmd), [true; 2], "{cmd}");
+    }
+    for cmd in [
+        read,
+        "glab api projects/1/Variables",
+        "glab api projects/1/%76ariables",
+        "glab api projects/1%2Fvariables",
+        "glab api projects/?/variables",
+        "glab api projects/1/issues?search=token&pwd",
+        "glab api projects/1/:ep --placeholder ep=variables",
+        "glab api 'projects/1/variables#a=1'",
+        "glab api projects/1/issues -F a=token",
+        "glab api --method GET projects/1/variables --method POST",
+        "echo $(glab api projects/1/variables)",
+        "true; glab api projects/1/variables",
+        "true && glab api projects/1/variables",
+        "bash -c 'glab api projects/1/variables'",
+        "cat > n <<EOF\n$(glab api projects/1/variables)\nEOF",
+        "cat > n <<'EOF'\nglab api projects/1/variables",
+    ] {
+        assert_eq!(refused(cmd), [true; 2], "{cmd}");
+    }
+    for args in [
+        "-F a=@x",
+        "-F a=5 --method POST",
+        "-F a=5 -X POST",
+        "-F a=5 --input b",
+    ] {
+        let cmd = format!("gh api --method GET repos/o/r/pulls {args}");
+        assert_eq!(refused(&cmd), [false, true], "{cmd}");
     }
 }

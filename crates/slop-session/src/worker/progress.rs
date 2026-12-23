@@ -1,15 +1,49 @@
 use super::{
     MINUTE, ORPHAN,
     ci::{Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget},
+    command::{PR_CHECKS, REVIEW, RUN_WATCH},
 };
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 const STALL: u64 = 15 * MINUTE;
 const COMMAND_LIMIT: u64 = 20 * MINUTE;
 const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
-const DAY: u64 = 1440 * MINUTE;
+const WAIT: u64 = 120 * MINUTE;
+const DAY: u64 = 24 * 60 * MINUTE;
+
+// Workers also write a date or other words before the time.
+static LOOK_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[Ll]ook again .*?\b([01][0-9]|2[0-3]):([0-5][0-9]) UTC\b").unwrap()
+});
+
+// The next such time after the line was written, or a fixed wait for a line without a time.
+fn look_again(line: &str, written: u64) -> u64 {
+    let Some(at) = LOOK_AGAIN.captures(line) else {
+        return written + WAIT;
+    };
+    let number = |i: usize| at[i].parse::<u64>().unwrap_or(0);
+    let time = written / DAY * DAY + (number(1) * 60 + number(2)) * MINUTE;
+    if time + MINUTE > written {
+        time
+    } else {
+        time + DAY
+    }
+}
+
+fn limit(command: &str) -> u64 {
+    match command {
+        // The reviewer itself stops after 30 minutes.
+        REVIEW => 35 * MINUTE,
+        PR_CHECKS | RUN_WATCH => 60 * MINUTE,
+        _ => COMMAND_LIMIT,
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Member {
@@ -22,9 +56,10 @@ pub(super) struct Member {
 
 impl Member {
     pub fn matches(&self, row: &Value) -> bool {
-        row["workspace"] == self.workspace
-            && row["host"] == self.host
-            && row["session"] == self.session
+        self.same_place(row) && row["session"] == self.session
+    }
+    pub fn same_place(&self, row: &Value) -> bool {
+        row["workspace"] == self.workspace && row["host"] == self.host
     }
     pub fn item(&self, review: &str) -> Value {
         json!({"workspace":self.workspace,"host":self.host,"orcaSessionId":self.session,"review":review})
@@ -62,6 +97,13 @@ struct CmdCpu {
     pids: BTreeMap<u32, u64>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Wait {
+    line: String,
+    due: u64,
+    sent: bool,
+}
+
 // Existing watchers store 19 fields in declaration order. Keep `stall` at 19 elements for rollback
 // compatibility; persist extra watch state as sibling keys on the outer worker row in stalls.json.
 #[derive(Default, Serialize, Deserialize)]
@@ -83,11 +125,16 @@ pub(super) struct Progress {
     offered: Option<(String, u64)>,
     limited: bool,
     uncounted: i64,
-    pub board: Option<Value>,
+    // Older releases keep their board receipt here. It ends with its stall, so a rollback cannot reuse it.
+    board: Option<Value>,
     ci: CiState,
     cmd_pause: u64,
     #[serde(skip)]
     cmd_cpu: Option<CmdCpu>,
+    #[serde(skip)]
+    lost: bool,
+    #[serde(skip)]
+    wait: Option<Wait>,
 }
 
 impl Progress {
@@ -100,27 +147,42 @@ impl Progress {
         {
             p.cmd_cpu = Some(cpu);
         }
+        p.lost = row["lost"] == true;
+        p.keep_wait(Some(row));
         Ok(p)
     }
-    pub fn last_wake(&self) -> u64 {
-        self.last_notice
+    pub fn keep_wait(&mut self, row: Option<&Value>) {
+        if self.wait.is_none() {
+            self.wait = row.and_then(|r| serde_json::from_value(r["wait"].clone()).ok());
+        }
     }
-    pub fn latest_progress(&self) -> u64 {
-        self.latest
-    }
-    pub fn last_work(&self) -> u64 {
-        self.work
+    pub fn wait(&mut self, w: &Member, r: &Value, t: u64) -> Option<Value> {
+        // The stall clock already covers a lost agent.
+        if r["activityRead"] != true || r["state"] == ORPHAN {
+            return None;
+        }
+        if r["waiting"] == false {
+            self.wait = None;
+        }
+        let line = r["waitingOn"].as_str()?;
+        if self.wait.as_ref().is_none_or(|wait| wait.line != line) {
+            self.wait = Some(Wait {
+                line: line.into(),
+                due: look_again(line, r["notesAt"].as_u64().unwrap_or(t)),
+                sent: false,
+            });
+        }
+        self.wait
+            .as_ref()
+            .filter(|wait| !wait.sent && wait.due <= t)?;
+        let mut item = w.item("wait-over");
+        item["waitingOn"] = line.into();
+        Some(item)
     }
     pub fn has_stall_notice(&self) -> bool {
         self.notices > 0
     }
-    pub fn has_pending_board(&self) -> bool {
-        self.board.as_ref().is_some_and(|b| b["pending"] == true)
-    }
     pub fn clear_stall(&mut self, t: u64) {
-        if self.has_pending_board() {
-            return;
-        }
         self.notices = 0;
         self.last_notice = 0;
         self.board = None;
@@ -137,6 +199,12 @@ impl Progress {
         if let Some(ref cpu) = self.cmd_cpu {
             out["cmdCpu"] = json!(cpu);
         }
+        if self.lost {
+            out["lost"] = true.into();
+        }
+        if let Some(ref wait) = self.wait {
+            out["wait"] = json!(wait);
+        }
         out
     }
     pub fn sent(&mut self, review: &str, t: u64) {
@@ -145,6 +213,11 @@ impl Progress {
             "over-limit" => self.limited = true,
             "count-unknown" => self.uncounted = -1,
             "ci-stalled" => {}
+            "wait-over" => {
+                if let Some(wait) = self.wait.as_mut() {
+                    wait.sent = true
+                }
+            }
             _ => {
                 self.notices = if review == "nudge" { 1 } else { 2 };
                 self.last_notice = t
@@ -176,12 +249,12 @@ impl Progress {
         true
     }
 
-    pub fn clear_unsent(&mut self, head: &str, action: CiAction, t: u64) {
+    pub fn clear_unsent(&mut self, head: &str, action: CiAction, t: u64) -> bool {
         if self.ci.head != head {
-            return;
+            return false;
         }
         let Some(track) = self.ci.runs.get_mut(&action.id()) else {
-            return;
+            return false;
         };
         match action {
             CiAction::Cancel(_)
@@ -190,11 +263,12 @@ impl Progress {
                 track.cancelled_at = None
             }
             CiAction::Rerun(_) if track.restarted_at == Some(t) => track.restarted_at = None,
-            _ => return,
+            _ => return false,
         }
         if *track == CiRunTrack::default() {
             self.ci.runs.remove(&action.id());
         }
+        true
     }
 
     pub fn ci(&mut self, w: &Member, target: &CiTarget, runs: &[CiRun], t: u64) -> CiDecision {
@@ -401,14 +475,39 @@ impl Progress {
                 self.resumed = t
             }
         }
+        // The loss or return of an agent starts its own window. An agent never seen counts from the arming.
+        let lost = state == ORPHAN && !w.session.is_empty();
+        if lost != self.lost {
+            let from = if self.eligible.is_some() { t } else { w.since };
+            self.restart = from;
+            self.resumed = from;
+        }
+        self.lost = lost;
         self.unread = false;
         self.eligible = Some(eligible);
         if !eligible {
             return None;
         }
-        let nudge = if w.nudged > self.resumed { w.nudged } else { 0 };
-        let pending_nudge = nudge > 0 && self.work <= nudge;
-        let quiet = if self.notices == 0 && !pending_nudge || done {
+        // Files and processes that outlive a lost agent are no sign of its work.
+        let command = if lost {
+            &Value::Null
+        } else {
+            &r["runningCommand"]
+        };
+        let age = command["ageSeconds"].as_u64();
+        let started = age.map_or(0, |s| t.saturating_sub(s.saturating_mul(1000)));
+        let mut nudge = if w.nudged > self.resumed { w.nudged } else { 0 };
+        let mut pending_nudge = nudge > 0 && self.work <= nudge;
+        // A command that started after the last wake is new work.
+        if (self.notices > 0 || pending_nudge) && started > self.last_notice.max(nudge) {
+            self.resumed = self.resumed.max(started);
+            self.restart = self.restart.max(started);
+            nudge = 0;
+            pending_nudge = false;
+        }
+        let quiet = if lost {
+            0
+        } else if self.notices == 0 && !pending_nudge || done {
             self.latest
         } else {
             self.work
@@ -422,15 +521,12 @@ impl Progress {
             self.cmd_cpu = None;
         }
         if self.notices >= 2 {
-            return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
+            return None;
         }
-        let cmd_active = match (
-            r["runningCommand"]["ageSeconds"].as_u64(),
-            r["runningCommand"]["cpuMs"].as_u64(),
-        ) {
-            (Some(secs), Some(cpu)) => {
+        let cmd_active = match (age, command["cpuMs"].as_u64()) {
+            (Some(_), Some(cpu)) => {
                 let mut pids = BTreeMap::new();
-                if let Some(map) = r["runningCommand"]["cpuPids"].as_object() {
+                if let Some(map) = command["cpuPids"].as_object() {
                     for (k, val) in map.iter().take(64) {
                         if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
                             && pid > 0
@@ -441,16 +537,9 @@ impl Progress {
                 }
                 let next = CmdCpu { total: cpu, pids };
                 match self.cmd_cpu.as_ref() {
-                    None => {
-                        if self.cmd_pause == 0 {
-                            self.cmd_pause =
-                                if cpu == 0 && secs.saturating_mul(1000) >= COMMAND_LIMIT {
-                                    t.saturating_sub(COMMAND_LIMIT)
-                                } else {
-                                    t
-                                };
-                        }
-                    }
+                    // Without processor time the command shows no progress after its start.
+                    None if cpu > 0 && self.cmd_pause == 0 => self.cmd_pause = t,
+                    None => {}
                     Some(prev) => {
                         let grew = if !next.pids.is_empty() && !prev.pids.is_empty() {
                             next.pids.iter().any(|(pid, &c)| match prev.pids.get(pid) {
@@ -466,26 +555,35 @@ impl Progress {
                     }
                 }
                 self.cmd_cpu = Some(next);
+                // A command's clock never starts before the command, and a known wait may stay quiet for its own limit.
+                let allowed = limit(command["name"].as_str().unwrap_or(""));
+                self.cmd_pause = self
+                    .cmd_pause
+                    .max(t.min(started.saturating_add(allowed - COMMAND_LIMIT)));
                 t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
             }
             (Some(secs), None) => {
                 // Mixed-version remote host without cpuMs: keep bounded wall-clock fallback.
-                if secs.saturating_mul(1000) < COMMAND_LIMIT {
-                    if self.cmd_pause == 0 {
-                        self.cmd_pause = t;
-                    }
-                    t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
-                } else {
-                    false
+                if self.cmd_pause == 0 {
+                    self.cmd_pause = started
                 }
+                secs.saturating_mul(1000) < COMMAND_LIMIT
+                    && t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+            }
+            // A failed process read neither ends nor renews a command.
+            (None, _) if command == "unknown" => {
+                t < self.cmd_pause.saturating_add(COMMAND_LIMIT) && self.cmd_pause > 0
             }
             (None, _) => {
+                if self.cmd_pause > 0 && state == "working" && r["turnEnded"] != true {
+                    self.restart = t
+                }
                 self.cmd_pause = 0;
                 self.cmd_cpu = None;
                 false
             }
         };
-        let start = if self.latest == 0 {
+        let start = if lost || self.latest == 0 {
             w.since
         } else {
             self.latest
@@ -496,7 +594,7 @@ impl Progress {
                     .max(if done { 0 } else { nudge })
                     .max(self.restart)
                     .saturating_add(STALL),
-                "escalate",
+                "still-stalled",
             )
         } else {
             (

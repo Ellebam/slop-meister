@@ -6,6 +6,41 @@ pub const CODEX_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook guard 2>/d
 pub const AGY_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook agy-guard 2>/dev/null) && [ -n "$reply" ] || reply='{"decision":"deny","reason":"The Slopmeister guard failed, the command is refused."}'
 printf '%s\n' "$reply""#;
 
+/// The line a client runs when a turn ends. When the program is missing or crashes, it gives a launched worker one text
+/// itself, but not at the second stop of a turn, or the worker would never stop.
+pub fn turn_end(program: &str, agy: bool) -> String {
+    let (second, decision, quiet) = if agy {
+        ("continuationActive", "continue", r#"{"decision":""}"#)
+    } else {
+        ("stop_hook_active", "block", "")
+    };
+    format!(
+        r#"event=$(cat)
+if ! reply=$(printf '%s' "$event" | {program} hook turn-end 2>/dev/null); then
+    reply='{quiet}'
+    [ -z "${{SLOPMEISTER_SESSION_WORKSPACE-}}" ] || case "$event" in
+        *'"{second}":true'* | *'"{second}": true'*) ;;
+        *) reply='{{"decision":"{decision}","reason":"The turn end check did not run, because the slop program is missing or failed. Check your mail, the size of your notes and your context by hand and report this once."}}' ;;
+    esac
+fi
+[ -z "$reply" ] || printf '%s\n' "$reply""#
+    )
+}
+
+/// What `slop install` writes for agy, and what a launch expects there.
+pub fn agy_home() -> [(&'static str, serde_json::Value); 2] {
+    [
+        (
+            "slopmeister-guard",
+            json!({"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":AGY_GUARD,"timeout":10}]}]}),
+        ),
+        (
+            "slopmeister-turn-end",
+            json!({"Stop":[{"type":"command","command":turn_end("\"$HOME/.local/bin/slop\"", true),"timeout":10}]}),
+        ),
+    ]
+}
+
 pub fn codex_hash(mut group: serde_json::Value, event: &str) -> String {
     group["event_name"] = json!(event);
     group["hooks"][0]["async"] = json!(false);
@@ -124,9 +159,50 @@ pub(crate) fn has_global_defaults_argv(args: &[&str]) -> Option<bool> {
     Some(false)
 }
 
+// The path of a call that is one literal API read and nothing else, without the name of a repository file. Without quotes
+// the ? also matches a file name, so a query needs a = and has no slash.
+fn plain_read(text: &str) -> Option<String> {
+    // Without quotes this sign starts a second command.
+    if text.contains('&') && !text.contains(['"', '\'']) {
+        return None;
+    }
+    let get = "(?:-X|--method) GET";
+    let parts = r"(?:/[\w:][\w.:-]*)+";
+    let query = r#"(?:\?[\w.,&-]+=[\w.,&=-]*)?["']?(?: --paginate)?"#;
+    let glab = format!("^(?-u:glab api(?: {get})? [\"']?(/?(?:projects|groups){parts}){query})$");
+    let gh = format!(
+        r#"^(?-u:gh api {get} ["']?(/?repos{parts}){query}(?: (?:-F|--field) \w+=[\w.-]+)*)$"#
+    );
+    let path = [glab, gh].iter().find_map(|rule| {
+        let found = regex::Regex::new(rule).ok()?.captures(text.trim_end())?;
+        Some(found.get(1)?.as_str())
+    })?;
+    let mut parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    if parts[0] == "projects" && parts.len() > 4 && parts[2..4] == ["repository", "files"] {
+        parts.remove(4);
+    }
+    Some(parts.join("/"))
+}
+
+// A plain read names a credential endpoint only in its path. Every other command is searched as a whole.
+fn restricted(cmd: &str, read: Option<&str>, policy: &Policy) -> bool {
+    policy.entries().any(|(p, r)| {
+        let rest = cmd.strip_prefix(p).and_then(|s| s.strip_prefix(' '));
+        let (Some(tokens), Some(rest)) = (&r.deny_tokens, rest) else {
+            return false;
+        };
+        let text = read.filter(|_| p == "glab api").unwrap_or(rest);
+        let text = text.to_ascii_lowercase();
+        !p.starts_with("defaults ")
+            && tokens
+                .iter()
+                .any(|t| text.contains(&t.to_ascii_lowercase()))
+    })
+}
+
 // Codex execpolicy enforces forbidden and prompt rules from its rules files. This hook adds only what execpolicy cannot
-// express, which is global defaults writes in forms no prefix rule matches, deny_tokens after a prefix and patches into
-// private memory. Other commands pass.
+// express, which is global defaults writes, including forms no prefix rule can match, deny_tokens after a prefix and
+// patches into private memory. Other commands pass.
 fn codex(
     event: &Value,
     home: &Path,
@@ -143,24 +219,13 @@ fn codex(
         return Some(Some(MEMORY));
     };
     if tool == "Bash" {
+        let read = plain_read(text);
         for cmd in shell::commands(text)? {
             if defaults_global_target(&cmd) {
                 return Some(Some(DEFAULTS_GLOBAL));
             }
-            for (p, r) in policy
-                .entries()
-                .filter(|(p, r)| r.deny_tokens.is_some() && !p.starts_with("defaults "))
-            {
-                if let Some(rest) = cmd.strip_prefix(p).and_then(|s| s.strip_prefix(' ')) {
-                    let rest = rest.to_ascii_lowercase();
-                    if r.deny_tokens
-                        .iter()
-                        .flatten()
-                        .any(|s| rest.contains(&s.to_ascii_lowercase()))
-                    {
-                        return Some(Some(RESTRICTED));
-                    }
-                }
+            if restricted(&cmd, read.as_deref(), policy) {
+                return Some(Some(RESTRICTED));
             }
         }
         if !text.contains("apply_patch") && !text.contains("applypatch") {

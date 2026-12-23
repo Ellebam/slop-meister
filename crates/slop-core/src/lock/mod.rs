@@ -4,6 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 #[must_use = "the lock is released when the handle is dropped"]
 pub struct Lock {
@@ -17,6 +18,23 @@ impl Lock {
 
     pub fn acquire_shared(path: &Path) -> io::Result<Self> {
         Self::acquire_mode(path, true)
+    }
+
+    /// Retry a busy `acquire` or `acquire_shared` until `wait` has passed.
+    pub fn within(wait: Duration, acquire: impl Fn() -> io::Result<Self>) -> io::Result<Self> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match acquire() {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(e);
+                    }
+                    std::thread::sleep(left.min(Duration::from_millis(50)));
+                }
+                result => return result,
+            }
+        }
     }
 
     fn verify_identity(file: &File, path: &Path) -> io::Result<()> {

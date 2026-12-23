@@ -8,9 +8,7 @@ pub(super) const TERMINAL_INPUT: &str = concat!(
     "global relay. The launcher prepares your local task inbox before the model starts. On an ",
     "inbox notice (headers only), run its JSON check to read and process message bodies. If ",
     "setup fails, report it and continue unrelated work. Never borrow a peer's identity. ",
-    "Before every worker turn ends, run `ripe` and the context check in ",
-    "`plot-session/recovery.md`. Automatic context redispatch is the default, without an ",
-    "operator order or Hypergrowth, only after its independent checks. Where the bots are set ",
+    "Automatic context redispatch is the default, without an operator order or Hypergrowth, only after its independent checks. Where the bots are set ",
     "up, keep `bot:Dispatcher` and your recovery owner in task notes, and if unmanaged, mail ",
     "operator blocks and done reports once to `bot:Dispatcher`."
 );
@@ -125,8 +123,8 @@ pub(super) const ALLOW_SHIPPING: &str = concat!(
     "deliver. The helper refuses main and the default branch. On another forge its push-only ",
     "command pushes the branch recorded at launch and new pre-release tags at HEAD. After a ",
     "deliver refusal, fix the cause it names or report it, never push the branch directly ",
-    "with git push. Merge and harvest remain operator-controlled, and in some plots the ",
-    "operator's acceptance orders them."
+    "with git push. Merge and harvest need the operator's order, which in some plots the ",
+    "operator's acceptance or the project line for routine steps gives."
 );
 pub(super) const ORDERED_SHIPPING: &str = concat!(
     "Agent shipping permission for this session is allow, but commit permission is deny, so ",
@@ -136,6 +134,8 @@ pub(super) const ORDERED_SHIPPING: &str = concat!(
 );
 pub(super) const DENY_SHIPPING: &str = concat!(
     "Agent shipping permission for this session is deny. There is no authority to push or ",
-    "create or update a PR through deliver, and a saved shipping denial blocks the deliver ",
-    "helper even on an operator order. Stop and hand off without pushing."
+    "create or update a PR through deliver. Stop and hand off without pushing. On the operator's ",
+    "order the manager or the operator, never this session, restarts it with ",
+    "slop launch <repo> <plot> <name> --redispatch --allow-shipping. That opens slop deliver for ",
+    "this session only, so the push and the pull request of its branch."
 );

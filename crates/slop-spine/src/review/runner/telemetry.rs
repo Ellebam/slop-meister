@@ -1,6 +1,10 @@
 use super::{Choice, Observation};
-use serde_json::Value;
-use std::io::{BufRead, BufReader, Read};
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    sync::LazyLock,
+};
 
 pub(super) const LIMIT: u64 = 1024 * 1024;
 const MISSING: &str = "missing review telemetry";
@@ -42,6 +46,51 @@ fn verify(selection: &Choice, model: &str, effort: &str) -> ParseResult<()> {
         return Err(ParseError::new(EFFORT, "effort_mismatch"));
     }
     Ok(())
+}
+
+// Codex ends its output with one total. The same words earlier come from the reviewer.
+fn codex_total(stderr: &mut File) -> Option<u64> {
+    static TOTAL: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?:^|\n)tokens used\n([\d,]+)\s*$").unwrap());
+    let start = stderr.metadata().ok()?.len().saturating_sub(4096);
+    stderr.seek(SeekFrom::Start(start)).ok()?;
+    let mut end = Vec::new();
+    stderr.read_to_end(&mut end).ok()?;
+    let end = String::from_utf8_lossy(&end);
+    TOTAL.captures(&end)?[1].replace(',', "").parse().ok()
+}
+
+/// The tokens a reviewer named, with null for each value that it did not name.
+pub(super) fn tokens(tool: &str, stdout: &mut File, stderr: &mut File) -> Value {
+    if tool == "codex" {
+        return json!({"input":null,"cache_write":null,"cache_read":null,"output":null,"total":codex_total(stderr)});
+    }
+    let _ = stdout.rewind();
+    let events = BufReader::new(stdout)
+        .split(b'\n')
+        .map_while(std::result::Result::ok);
+    let last = events
+        .filter_map(|line| serde_json::from_slice::<Value>(&line).ok())
+        .filter(|event| event["type"] == "result" || event["event"] == "result")
+        .last()
+        .unwrap_or_default();
+    let agy = &last["result"]["usage"];
+    let models = last["modelUsage"].as_object();
+    let sum = |claude: &str, key: &str| {
+        let models = models
+            .into_iter()
+            .flatten()
+            .map(|(_, usage)| &usage[claude]);
+        let named = models.chain([&agy[key]]).filter_map(Value::as_u64);
+        named.reduce(u64::saturating_add)
+    };
+    json!({
+        "input": sum("inputTokens", "input_tokens"),
+        "cache_write": sum("cacheCreationInputTokens", "cache_write_tokens"),
+        "cache_read": sum("cacheReadInputTokens", "cache_read_tokens"),
+        "output": sum("outputTokens", "output_tokens"),
+        "total": sum("totalTokens", "total_tokens"),
+    })
 }
 
 // The JSONL event stream omits the model and effort. Only the startup block
@@ -502,6 +551,18 @@ pub(super) fn parse(
             response: raw_response,
         });
     }
+    if payload["scenarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| row.get("status").is_some_and(|v| !v.is_string()))
+    {
+        return Err(ParseError {
+            message: "invalid scenario status, expected text",
+            cause: "invalid_evidence",
+            response: raw_response,
+        });
+    }
     let response: Observation = serde_json::from_value(payload).map_err(|_| ParseError {
         message: "missing review verdict",
         cause: "missing_verdict_field",
@@ -692,4 +753,17 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
         assert_eq!(err.message, "invalid reviewer JSON", "{stdout}");
         assert_eq!(err.cause, expected_cause, "{stdout}");
     }
+}
+
+#[test]
+fn agy_names_its_tokens_in_the_result() {
+    use std::io::Write;
+    let usage = json!({"input_tokens":168601,"output_tokens":53153,"thinking_tokens":29931,"cache_read_tokens":2873265,"total_tokens":221754});
+    let [mut stdout, mut stderr] = [(); 2].map(|()| tempfile::tempfile().unwrap());
+    let event = json!({"event":"result","result":{"status":"SUCCESS","usage":usage}});
+    writeln!(stdout, "{event}").unwrap();
+    assert_eq!(
+        tokens("agy", &mut stdout, &mut stderr),
+        json!({"input":168601,"cache_write":null,"cache_read":2873265,"output":53153,"total":221754})
+    );
 }

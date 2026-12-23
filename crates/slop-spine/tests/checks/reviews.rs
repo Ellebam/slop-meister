@@ -50,6 +50,10 @@ fn diff_rejects_bad_evidence() {
             "reason",
         ),
         (json!({"findings":[{"reason":42}]}), "reason"),
+        (
+            json!({"scenarios":[{"id":"retry","status":["FAKE"]}]}),
+            "invalid scenario status, expected text (cause=invalid_evidence",
+        ),
     ] {
         reply["passed"] = true.into();
         script(
@@ -64,26 +68,189 @@ fn diff_rejects_bad_evidence() {
 fn diff_requires_named_scenarios() {
     let w = World::new("");
     w.slop(&["candidate", "freeze"]);
-    for guide in [
-        "No checks",
-        "### Scenario retry: One\n### Scenario  retry : Two",
+    let reply = |scenarios: Value| {
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                "{CODEX}\necho '{}'",
+                json!({"passed":true,"scenarios":scenarios})
+            ),
+        );
+    };
+    reply(json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]));
+    for (guide, why) in [
+        ("No checks", "scenario"),
+        (
+            "### Scenario retry: One\n### Scenario  retry : Two",
+            "scenario",
+        ),
+        (
+            "### Scenario retry: One\n### scenario offline: Two",
+            "guide line 2 ",
+        ),
     ] {
         fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
-        w.fails(DIFF, "scenario");
+        w.fails(DIFF, why);
     }
     fs::write(
         w.repo.join("demo-NOTES.md"),
         "### Scenario retry: One\n### Scenario offline: Two",
     )
     .unwrap();
-    script(
-        &w.home.join("bin/codex"),
-        &format!(
-            r#"{CODEX}
-echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"pass"}}]}}'"#
-        ),
-    );
     assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+    for (status, tests) in [("pass", "passed"), ("fail", "failed")] {
+        w.forget();
+        reply(
+            json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"},{"id":"offline","status":status}]),
+        );
+        assert_eq!(w.slop(DIFF)["tests"], tests);
+    }
+}
+
+#[test]
+fn diff_compares_a_masked_scenario_id() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    // The first ID stays readable. The output hides the others, and both look the same there.
+    let [plain, first, second] = [
+        "coverageofcombinedrepositorygatepass",
+        "ghp_FAKEone",
+        "ghp_FAKEtwo",
+    ];
+    let guide = format!(
+        "### Scenario {plain}: One\n### Scenario {first}: Two\n### Scenario {second}: Three"
+    );
+    fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
+    for (ids, tests) in [
+        (vec!["free_test", plain, first, second], "passed"),
+        (vec!["free_test", plain, first], "incomplete"),
+    ] {
+        let rows: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"id":id,"status":"pass"}))
+            .collect();
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                "{CODEX}\necho '{}'",
+                json!({"passed":true,"scenarios":rows})
+            ),
+        );
+        let review = w.slop(DIFF);
+        assert_eq!(review["tests"], tests, "{review}");
+        assert_eq!(review["scenarios"][1]["id"], plain);
+        assert_eq!(review["scenarios"][2]["id"], "[REDACTED]");
+        assert!(!review.to_string().contains("FAKE"), "{review}");
+    }
+}
+
+#[test]
+fn failure_log_masks_a_key_over_several_plain_lines() {
+    let w = World::new("[profile.default]\nsupport.tool='agy'");
+    let key = |kind: &str| format!("-----{kind} PRIVATE KEY-----");
+    fs::write(
+        w.home.join("lines"),
+        format!(
+            "{}\nFAKEone\n\n{{\"event\":\"tool\"}}\nFAKEtwo\n{}\npassword: |\n  FAKEthree\n{}\n  FAKEfour\nbuild stopped\n",
+            key("BEGIN"),
+            key("END"),
+            r#"{"event":"error","error":"quota used"}"#
+        ),
+    )
+    .unwrap();
+    script(
+        &w.home.join("bin/agy"),
+        "cat >/dev/null\ncat \"$HOME/lines\"\nexit 1",
+    );
+    w.fails(PLAN, "cause=command_failed");
+    let log: Value = state::load(&w.dir.join("review-failure-plan.json")).unwrap();
+    let tail = log["stdout_tail"].as_str().unwrap();
+    assert!(!tail.contains("FAKE"), "{tail}");
+    assert!(tail.ends_with("build stopped\nquota used"), "{tail}");
+}
+
+#[test]
+fn diff_asks_for_a_free_test_before_the_guide() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let reply = |scenarios: Value| {
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                r#"{CODEX}
+cat > "$HOME/input"
+path=$(sed -n 's/.* the guide at \([^ ]*\) .*/\1/p' "$HOME/input")
+cat "$path" > "$HOME/guide"
+echo "$PWD/$path" > "$HOME/path"
+ls -ld . "$path" | cut -c1-10 > "$HOME/mode"
+test ! -e "$HOME/stop" || exit 1
+echo '{}'"#,
+                json!({"passed":true,"scenarios":scenarios})
+            ),
+        );
+    };
+    let home = |name: &str| fs::read_to_string(w.home.join(name)).unwrap();
+    let guide = "## Plan\nShip one change\n### Scenario retry: Known limit\n";
+    fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
+
+    // The prompt of the worker names no free test. Without its result nothing passed.
+    reply(json!([{"id":"retry","status":"pass"}]));
+    assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+    let input = home("input");
+    let free = input.find("free_test").expect("no free test in the prompt");
+    assert!(free < input.find("Check change").unwrap());
+    assert!(!input.contains("Known limit"), "{input}");
+    assert_eq!(home("guide"), guide);
+    assert_eq!(home("mode"), "drwx------\n-rw-------\n");
+    assert!(!Path::new(home("path").trim()).exists());
+    fs::write(w.home.join("stop"), "").unwrap();
+    w.fails(DIFF, "cause=command_failed");
+    assert!(!Path::new(home("path").trim()).exists());
+    fs::remove_file(w.home.join("stop")).unwrap();
+    reply(json!([{"id":"free_test","status":"could_not_run"},{"id":"retry","status":"pass"}]));
+    assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+    reply(json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]));
+    assert_eq!(w.slop(DIFF)["tests"], "passed");
+
+    // Only the exact statement in the plan exempts a change.
+    reply(json!([{"id":"retry","status":"pass"}]));
+    for (line, tests) in [
+        ("Live check: none: no device here", "incomplete"),
+        ("Live check: none: no observable behavior", "passed"),
+        (
+            "Live check: none: no observable behavior\nLive check: run it",
+            "incomplete",
+        ),
+    ] {
+        fs::write(
+            w.repo.join("demo-NOTES.md"),
+            format!("# Demo\n## Plan\nShip one change\n{line}\n### Scenario retry: Known limit\n"),
+        )
+        .unwrap();
+        w.forget();
+        assert_eq!(w.slop(DIFF)["tests"], tests, "{line}");
+        assert_eq!(home("input").contains("free_test"), tests != "passed");
+    }
+    assert_eq!(home("guide"), home("work/demo-NOTES.md"));
+}
+
+#[test]
+fn diff_never_writes_the_guide_through_a_link() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let (other, template) = (w.home.join("other"), w.home.join("template"));
+    fs::write(&other, "keep").unwrap();
+    fs::create_dir(&template).unwrap();
+    std::os::unix::fs::symlink(&other, template.join("support-guide.md")).unwrap();
+    let config = w.home.join("gitconfig");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{text}\n[init]\ntemplateDir = {}\n", template.display()),
+    )
+    .unwrap();
+    w.fails(DIFF, "File exists");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "keep");
 }
 
 #[test]
@@ -130,6 +297,7 @@ echo {tool} >> "$HOME/calls"
     assert_eq!(b["head"], w.git(&["rev-parse", "HEAD"]));
     assert_eq!(w.slop(&support), a);
     assert_eq!(w.slop(&end), b);
+    w.forget();
     assert_eq!(
         fs::read_to_string(w.home.join("calls")).unwrap(),
         "claude\nagy\nclaude\nagy\n"
@@ -245,6 +413,7 @@ fn follow_up_on_verified_squash_only() {
         &w.home.join("bin/git"),
         r#"case "$1" in
 remote) echo https://github.com/example/demo.git ;;
+push) for ref in "$@"; do :; done; exec /usr/bin/git push origin "$ref" ;;
 merge-tree) test ! -f "$HOME/broken" || exit 128; exec /usr/bin/git "$@" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,
@@ -374,6 +543,7 @@ fn requested_neon_keeps_the_pinned_end_review() {
     }
     let neon = w.slop(&run);
     assert_eq!(neon["model"], "gemini-4-neon-high");
+    w.forget();
     assert_eq!(w.slop(&run), neon);
     assert_eq!(w.slop(END), pinned);
     assert!(!w.dir.join("reviews.json").exists());
@@ -495,7 +665,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"{\"pas
         &w.home.join("bin/agy"),
         r#"cat >/dev/null
 echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
-printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finished checks.\n```JSON\n{\"passed\":true,\"score\":9,\"scenarios\":[{\"id\":\"retry\",\"status\":\"pass\"}]}\n```"}}'"#,
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finished checks.\n```JSON\n{\"passed\":true,\"score\":9,\"scenarios\":[{\"id\":\"free_test\",\"status\":\"pass\"},{\"id\":\"retry\",\"status\":\"pass\"}]}\n```"}}'"#,
     );
     let ok = w.slop(DIFF);
     assert_eq!(ok["reviewer_passed"], true);
@@ -510,6 +680,183 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finish
         rows.iter().any(|r| r["stage"] == "support_review"),
         "{timing}"
     );
+}
+
+#[test]
+fn only_the_stop_codex_reports_counts_as_a_safety_stop() {
+    let w = World::new("[profile.default.end_reviewer]\ntool='same'\ntier='default'");
+    let head = w.slop(&["candidate", "freeze"]);
+    let reply = |lines: &str, end: &str| {
+        fs::write(w.home.join("lines"), lines).unwrap();
+        script(
+            &w.home.join("bin/codex"),
+            &format!("cat >/dev/null\n{CODEX}\ncat \"$HOME/lines\" >&2\n{end}"),
+        );
+    };
+    let policy = "ERROR: This content was flagged for possible cybersecurity risk.";
+    let used = "tokens used\n12,345\n";
+    // A reviewer that quotes the text, a negative verdict and an unknown stop are none.
+    for (lines, end, cause) in [
+        (
+            format!("codex\n{policy}\nERROR: stream disconnected\n{used}"),
+            "exit 1",
+            "command_failed",
+        ),
+        (
+            format!("codex\nThe source holds {policy}\n{used}"),
+            "exit 1",
+            "command_failed",
+        ),
+        (
+            "ERROR: This content was refused.\n".into(),
+            "exit 1",
+            "command_failed",
+        ),
+        (format!("{policy}\n"), "kill -KILL $$", "command_failed"),
+        (format!("{policy}\n"), "echo stopped", "non_json_verdict"),
+    ] {
+        reply(&lines, end);
+        w.fails(END, &format!("cause={cause}"));
+    }
+    reply(&format!("{policy}\n"), r#"echo '{"passed":false}'"#);
+    let negative = w.slop(END);
+    assert_eq!(negative["reviewer_passed"], false);
+    assert_eq!(negative["first_stop"], Value::Null);
+
+    reply(&format!("{policy}\n{policy}\n{used}"), "exit 1");
+    w.fails(END, "cause=safety_stop");
+    // The first stop stays, whatever the runs of the other model return before a verdict.
+    let mut other = END.to_vec();
+    other.extend(["--model", "gpt-6.3-astra", "--effort", "high"]);
+    w.fails(&other, "cause=safety_stop");
+    reply("ERROR: stream disconnected\n", "exit 1");
+    w.fails(&other, "cause=command_failed");
+    script(
+        &w.home.join("bin/codex"),
+        &format!(
+            "cat >/dev/null\n{}\necho '{}'",
+            CODEX.replace("gpt-6.2-sol", "gpt-6.3-astra"),
+            r#"{"passed":true}"#
+        ),
+    );
+    let result = w.slop(&other);
+    assert_eq!(result["model"], "gpt-6.3-astra");
+    assert_eq!(result["first_stop"]["cause"], "safety_stop");
+    assert_eq!(result["first_stop"]["model"], "gpt-6.2-sol");
+    assert_eq!(result["subject"], head["id"]);
+    // The stop belongs to its own candidate.
+    fs::write(w.repo.join("change"), "next").unwrap();
+    w.git(&["commit", "-am", "Change more"]);
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&other)["first_stop"], Value::Null);
+}
+
+#[test]
+fn a_stopped_review_leaves_no_reviewer_and_no_copy() {
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process_group};
+    use std::{os::unix::process::CommandExt, process::Child, time::Duration};
+    fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out: {what}");
+    }
+    // A review whose reviewer waits, with its process group and its copy.
+    fn start(w: &World) -> (Child, Pid, PathBuf) {
+        let ready = w.home.join("ready");
+        let _ = fs::remove_file(&ready);
+        script(
+            &w.home.join("bin/codex"),
+            "cat >/dev/null\necho \"$$ $PWD\" > \"$HOME/new\"\nmv \"$HOME/new\" \"$HOME/ready\"\nsleep 300",
+        );
+        let mut run = w.cmd(binary());
+        run.arg("--json").args(DIFF);
+        run.stdout(std::process::Stdio::piped());
+        let child = run.spawn().unwrap();
+        let record = || state::load::<Value>(&w.dir.join("review-run.json")).ok();
+        until("reviewer start", || {
+            ready.exists() && record().is_some_and(|r| r["reviewer"].is_array())
+        });
+        let text = fs::read_to_string(&ready).unwrap();
+        let (pid, copy) = text.trim().split_once(' ').unwrap();
+        let group = Pid::from_raw(pid.parse().unwrap()).unwrap();
+        assert!(Path::new(copy).join("change").exists());
+        (child, group, copy.into())
+    }
+    let running = |group| test_kill_process_group(group).is_ok();
+    let kill = |child: &Child, signal| kill_process(Pid::from_child(child), signal).unwrap();
+    let [w, other] = [World::new(""), World::new("")];
+    for w in [&w, &other] {
+        w.slop(&["candidate", "freeze"]);
+    }
+    let (other_review, other_group, other_copy) = start(&other);
+    let record = w.dir.join("review-run.json");
+
+    for signal in [Signal::INT, Signal::TERM] {
+        let (review, group, copy) = start(&w);
+        kill(&review, signal);
+        let out = review.wait_with_output().unwrap();
+        let reply = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(reply.contains("cause=interrupted"), "{signal:?} {reply}");
+        assert!(!running(group), "{signal:?}");
+        assert!(!copy.exists(), "{signal:?}");
+        assert!(!record.exists(), "{signal:?}");
+    }
+
+    let (mut review, group, copy) = start(&w);
+    kill(&review, Signal::KILL);
+    review.wait().unwrap();
+    assert!(running(group) && copy.exists());
+    script(
+        &w.home.join("bin/codex"),
+        &format!(
+            "cat > \"$HOME/prompt\"\nmkdir -p \"$CARGO_TARGET_DIR/cache/in\" || exit 1\nchmod 500 \"$CARGO_TARGET_DIR/cache\"\necho \"$CARGO_TARGET_DIR\" > \"$HOME/built\"\n{CODEX}\necho '{{\"passed\":true}}'"
+        ),
+    );
+    w.slop(DIFF);
+    until("old reviewer end", || !running(group));
+    assert!(!copy.exists() && !record.exists());
+    // A build of the reviewer goes with its copy.
+    let built = fs::read_to_string(w.home.join("built")).unwrap();
+    let built = Path::new(built.trim());
+    assert!(!built.exists());
+    let place = format!("inside {}.", built.parent().unwrap().display());
+    let prompt = fs::read_to_string(w.home.join("prompt")).unwrap();
+    assert!(prompt.contains(&place), "{prompt}");
+
+    // Only the recorded process and a real folder in the temporary folder may go.
+    let keep = w.home.join("keep");
+    fs::create_dir(&keep).unwrap();
+    let link = tempfile::tempdir().unwrap();
+    let link = link.path().with_extension("link");
+    std::os::unix::fs::symlink(&keep, &link).unwrap();
+    let mut foreign = Command::new("sleep")
+        .arg("300")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    for dir in [&keep, &link] {
+        let old = json!({"dir":dir,"reviewer":[foreign.id(),"Thu Jan  1 00:00:00 1970"]});
+        state::save(&record, &old).unwrap();
+        let out = w.cmd(binary()).arg("--json").args(DIFF).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(said.contains(&dir.display().to_string()), "{said}");
+        assert!(keep.is_dir() && dir.symlink_metadata().is_ok());
+        assert!(foreign.try_wait().unwrap().is_none());
+        assert!(!record.exists());
+    }
+    foreign.kill().unwrap();
+    foreign.wait().unwrap();
+    fs::remove_file(link).unwrap();
+
+    assert!(running(other_group) && other_copy.exists());
+    kill(&other_review, Signal::TERM);
+    other_review.wait_with_output().unwrap();
+    assert!(!running(other_group) && !other_copy.exists());
 }
 
 #[test]
@@ -617,8 +964,9 @@ fn directory_session_runs_explain_plan_and_end_review() {
     assert_eq!(end_claude["result"]["tool"], "claude");
     assert_eq!(end_claude["result"]["reviewer_passed"], true);
     assert!(end_claude["result"].get("head").is_none());
+    fs::remove_file(cfg.join("stages.json")).unwrap();
 
-    // A ## Plan section in directory notes is included as the plan subject, and unsafe notes mode is still refused.
+    // A ## Plan section in directory notes is included as the plan subject, and notes that others can write are repaired.
     fs::write(&notes, "# Demo\n\n## Plan\nDirectory plan body.\n").unwrap();
     let (code, plan_with_section) = run(&[
         "review",
@@ -633,8 +981,29 @@ fn directory_session_runs_explain_plan_and_end_review() {
         plan_with_section["result"]["subject"],
         plan["result"]["subject"]
     );
+    // The heading counts on line 1 and with CRLF line ends, and gives the same plan.
+    for text in [
+        "## Plan\nDirectory plan body.\n",
+        "# Demo\r\n\r\n## Plan\r\nDirectory plan body.\r\n",
+    ] {
+        fs::write(&notes, text).unwrap();
+        fs::remove_file(cfg.join("stages.json")).unwrap();
+        let (code, same) = run(&[
+            "review",
+            "run",
+            "--mode",
+            "plan",
+            "--prompt-file",
+            prompt.to_str().unwrap(),
+        ]);
+        assert_eq!(code, Some(0), "{same}");
+        assert_eq!(
+            same["result"]["subject"], plan_with_section["result"]["subject"],
+            "{text:?}"
+        );
+    }
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o664)).unwrap();
-    let (code, unsafe_notes) = run(&[
+    let (code, repaired) = run(&[
         "review",
         "run",
         "--mode",
@@ -642,14 +1011,9 @@ fn directory_session_runs_explain_plan_and_end_review() {
         "--prompt-file",
         prompt.to_str().unwrap(),
     ]);
-    assert_eq!(code, Some(1), "{unsafe_notes}");
-    assert!(
-        unsafe_notes["error"]
-            .as_str()
-            .unwrap()
-            .contains("unsafe file mode 0664, run chmod 0644"),
-        "{unsafe_notes}"
-    );
+    assert_eq!(code, Some(0), "{repaired}");
+    let mode = fs::metadata(&notes).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o644);
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
 
     // Git-dependent commands still refuse cleanly in a directory session.
@@ -889,4 +1253,337 @@ fn directory_session_readonly_codex_skips_git_repo_check() {
             "{args}"
         );
     }
+}
+
+/// Both reviewers note each start and keep what they were given.
+fn counting() -> (World, impl Fn() -> String) {
+    let w = World::new("");
+    let free = json!({"passed":true,"scenarios":[{"id":"free_test","status":"STATUS"}]});
+    let codex = format!("{CODEX}\necho '{free}' | sed \"s/STATUS/$(cat \"$HOME/free\")/\"");
+    let claude = claude("claude-opus-5-6", json!({"passed":true}));
+    for (tool, reply) in [("codex", codex), ("claude", claude)] {
+        let note = r#"cat > "$HOME/input"
+cp .git/repair.diff "$HOME/repair" 2>/dev/null || :
+test ! -e "$HOME/stop" || exit 1"#;
+        let text = format!("printf '{tool} ' >> \"$HOME/calls\"\n{note}\n{reply}");
+        script(&w.home.join("bin").join(tool), &text);
+    }
+    fs::write(w.home.join("free"), "pass").unwrap();
+    w.slop(&["candidate", "freeze"]);
+    let calls = w.home.join("calls");
+    (w, move || fs::read_to_string(&calls).unwrap())
+}
+
+fn next(w: &World, args: &[&str]) -> String {
+    let reply = w.slop(args);
+    assert_eq!(reply["started"], false, "{reply}");
+    reply["next"].as_str().unwrap().into()
+}
+
+#[test]
+fn each_stage_gets_two_reviews_and_the_second_sees_the_repair() {
+    let (w, calls) = counting();
+    let repair = w.home.join("repair");
+    // Neither a failed review nor one that could not run the product counts.
+    fs::write(w.home.join("stop"), "").unwrap();
+    for args in [PLAN, DIFF, END] {
+        w.fails(args, "cause=command_failed");
+    }
+    fs::remove_file(w.home.join("stop")).unwrap();
+    for status in ["could_not_run", "not_run", "setup_failed", "pass"] {
+        fs::write(w.home.join("free"), status).unwrap();
+        assert_eq!(w.slop(DIFF)["scenarios"][0]["status"], status);
+    }
+    w.slop(PLAN);
+    w.slop(END);
+    assert!(!repair.exists());
+    fs::write(w.repo.join("change"), "two").unwrap();
+    w.git(&["commit", "-am", "Repair"]);
+    w.slop(&["candidate", "freeze"]);
+    w.slop(PLAN);
+    for (args, prompt) in [(DIFF, "Check change"), (END, "Final check")] {
+        w.slop(args);
+        let text = fs::read_to_string(&repair).unwrap();
+        assert!(
+            text.contains("\n-one\n") && text.contains("\n+two\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("diff --git").count(), 1, "{text}");
+        let input = fs::read_to_string(w.home.join("input")).unwrap();
+        assert!(input.contains(".git/repair.diff") && input.contains(prompt));
+        fs::remove_file(&repair).unwrap();
+    }
+    let used = calls();
+    for args in [PLAN, DIFF, END] {
+        let next = next(&w, args);
+        assert!(next.contains("run the affected tests, list what stays open as known limits"));
+        assert!(next.contains("do not ship, mail your manager"));
+        assert!(next.contains("needs its own workspace"), "{next}");
+    }
+    assert_eq!(calls(), used);
+}
+
+#[test]
+fn the_words_of_the_operator_allow_exactly_one_more_review() {
+    let (w, calls) = counting();
+    w.fails(
+        &[END, &["--allowed-by", " "]].concat(),
+        "words of the operator",
+    );
+    let words = "Yes, review the repair once more";
+    let allowed = [END, &["--allowed-by", words]].concat();
+    for args in [&allowed[..], END, END, &allowed] {
+        assert_eq!(w.slop(args)["reviewer_passed"], true);
+    }
+    assert!(next(&w, END).contains("--allowed-by"));
+    assert_eq!(calls(), "claude ".repeat(4));
+    let stages: Vec<Value> = state::load(&w.dir.join("stages.json")).unwrap();
+    let last = stages.last().unwrap();
+    assert_eq!(last["name"], "end_review");
+    assert_eq!(last["allowed_by"], words);
+    assert!(last["last_transition_at"].as_i64() > Some(0));
+}
+
+#[test]
+fn a_security_check_of_one_finding_stays_outside_the_count() {
+    let (w, calls) = counting();
+    let check = &["review", "run", "--mode", "security", "--prompt", "Check"];
+    for args in [check, check, check, DIFF, END] {
+        assert_eq!(w.slop(args)["reviewer_passed"], true);
+    }
+    assert_eq!(calls(), "codex codex codex codex claude ");
+}
+
+#[test]
+fn a_merged_pull_request_starts_a_new_count() {
+    let (w, calls) = counting();
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
+    state::save(&path, &launch).unwrap();
+    // Without an answer about a merge no reviewer starts.
+    let gh = |rows: &str| {
+        let rows = rows.replace('Y', "-01-01T00:00:00Z");
+        script(&w.home.join("bin/gh"), &format!("echo '{rows}'"));
+    };
+    gh("[]");
+    w.slop(END);
+    w.slop(END);
+    gh("");
+    assert!(next(&w, END).contains("GitHub could not be read"));
+    for rows in ["[]", r#"[{"mergedAt":"2001Y"}]"#] {
+        gh(rows);
+        next(&w, END);
+    }
+    gh(r#"[{"mergedAt":"2099Y"},{"mergedAt":"2001Y"}]"#);
+    assert_eq!(w.slop(END)["reviewer_passed"], true);
+    assert_eq!(calls(), "claude claude claude ");
+    // A changed record never becomes an option of Git.
+    let path = w.dir.join("stages.json");
+    let mut stages: Vec<Value> = state::load(&path).unwrap();
+    let file = w.home.join("file");
+    let last = stages.last_mut().unwrap();
+    last["trees"] = json!([format!("--output={}", file.display())]);
+    last["last_transition_at"] = json!(4_102_444_800_i64);
+    state::save(&path, &stages).unwrap();
+    w.slop(END);
+    assert!(!file.exists());
+}
+
+/// A real local board for the Run of this session.
+struct Board(std::process::Child, PathBuf);
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        self.0.wait().unwrap();
+    }
+}
+const RUN: &str = "run_abcdef";
+const PANE: &str = "term_demo";
+impl Board {
+    fn start(w: &World) -> Self {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let config = w.home.join(".config/slop/board.json");
+        fs::write(&config, json!({"actions":true,"port":port}).to_string()).unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(w.repo.join(".git/info/exclude"), ".slopmeister-tmp/\n").unwrap();
+        let tmp = w.repo.join(".slopmeister-tmp");
+        fs::create_dir(&tmp).unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700)).unwrap();
+        let route = json!({"handle":PANE,"run_id":RUN});
+        state::save(&tmp.join("comm-route.json"), &route).unwrap();
+        let mut server = w
+            .cmd(binary())
+            .args(["serve", "board", "--local"])
+            .spawn()
+            .unwrap();
+        let socket = w.home.join(".local/state/slopmeister/board/agent.sock");
+        let start = std::time::Instant::now();
+        while !socket.exists() {
+            assert!(start.elapsed().as_secs() < 60, "no agent socket");
+            assert!(server.try_wait().unwrap().is_none(), "board exited");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Self(server, socket)
+    }
+    fn actions(&self) -> Vec<Value> {
+        use std::io::{BufRead, Write};
+        let mut sock = std::os::unix::net::UnixStream::connect(&self.1).unwrap();
+        writeln!(sock, "{}", json!({"op":"list","run":RUN,"environment":""})).unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(sock).read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        let rows = reply["questions"].as_array().unwrap().iter();
+        rows.map(|q| q["actions"][0].clone()).collect()
+    }
+    /// Answers a question on the page of the board with a note only.
+    fn note(&self, w: &World, number: u8) {
+        use std::io::{Read, Write};
+        let config = fs::read(w.home.join(".config/slop/board.json")).unwrap();
+        let config: Value = serde_json::from_slice(&config).unwrap();
+        let host = format!("127.0.0.1:{}", config["port"]);
+        let send = |head: &str, body: &str| {
+            let mut sock = std::net::TcpStream::connect(&host).unwrap();
+            let kind = "application/x-www-form-urlencoded";
+            write!(sock, "{head} HTTP/1.1\r\nhost: {host}\r\norigin: http://{host}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let mut reply = String::new();
+            sock.read_to_string(&mut reply).unwrap();
+            reply
+        };
+        let page = send("GET /api/questions", "");
+        let token = page.split("\"token\":\"").nth(1).expect(&page);
+        let token = token.split('"').next().unwrap();
+        let body = format!("token={token}&note=later");
+        let reply = send(&format!("POST /api/answer/{number}"), &body);
+        assert!(reply.contains("stored"), "{reply}");
+    }
+}
+/// A command in the terminal of the worker.
+fn in_pane(w: &World, args: &[&str]) -> Value {
+    let mut cmd = w.cmd(binary());
+    let out = cmd
+        .env("ORCA_TERMINAL_HANDLE", PANE)
+        .arg("--json")
+        .args(args);
+    serde_json::from_slice(&out.output().unwrap().stdout).unwrap()
+}
+fn end_verdict(w: &World, passed: bool) {
+    let reply = claude("claude-opus-5-6", json!({"passed":passed}));
+    let reply = format!("printf 'claude ' >> \"$HOME/calls\"\n{reply}");
+    script(
+        &w.home.join("bin/claude"),
+        &format!("cat >/dev/null\n{reply}"),
+    );
+}
+
+#[test]
+fn a_used_up_stage_that_did_not_pass_asks_once_until_delivery() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let board = Board::start(&w);
+    end_verdict(&w, false);
+    in_pane(&w, END);
+    assert_eq!(board.actions(), [Value::Null; 0], "one review is left");
+    in_pane(&w, END);
+    let asked = board.actions();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["kind"], "review");
+    assert_eq!(
+        asked[0]["target"],
+        json!({"task":"demo","stage":"end","used":2})
+    );
+    // The refused try asks nothing new.
+    assert_eq!(in_pane(&w, END)["result"]["started"], false);
+    assert_eq!(board.actions(), asked);
+    // An answer that the worker has not taken yet stays, and the next question still reaches the board.
+    board.note(&w, 1);
+    let words = ["--allowed-by", "The operator allows one more"];
+    let next = in_pane(&w, &[END, &words].concat());
+    let line = next["result"]["one_more_review"].as_str().unwrap();
+    assert!(line.starts_with("Board question 2 "), "{line}");
+    assert_eq!(board.actions().len(), 2);
+    w.slop(&["spine", "gate"]);
+    let shipped = in_pane(&w, DELIVER);
+    assert_eq!(shipped["ok"], true);
+    assert_eq!(shipped["result"]["one_more_review"], Value::Null);
+    assert_eq!(board.actions(), asked, "delivery takes back the open one");
+}
+
+#[test]
+fn a_used_up_stage_that_passed_asks_nothing() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let board = Board::start(&w);
+    end_verdict(&w, false);
+    in_pane(&w, END);
+    end_verdict(&w, true);
+    in_pane(&w, END);
+    assert_eq!(in_pane(&w, END)["result"]["started"], false);
+    assert_eq!(board.actions(), [Value::Null; 0]);
+}
+
+#[test]
+fn a_press_on_the_board_allows_one_review_only() {
+    let (w, calls) = counting();
+    let press = |n: u8| format!("Board question {n}, pressed on the mac");
+    w.slop(END);
+    w.slop(END);
+    w.slop(&[END, &["--allowed-by", &press(7)]].concat());
+    for repeated in [press(7), "board question 7, once more".into()] {
+        w.fails(
+            &[END, &["--allowed-by", &repeated]].concat(),
+            "already used",
+        );
+    }
+    // The number belongs to the task, so it opens no other stage.
+    w.fails(
+        &[DIFF, &["--allowed-by", &press(7)]].concat(),
+        "already used",
+    );
+    w.slop(&[END, &["--allowed-by", &press(77)]].concat());
+    assert_eq!(calls(), "claude ".repeat(4));
+}
+
+/// The board can be stopped or older than this question. The review stands and the worker sees one line.
+#[test]
+fn a_board_that_takes_no_question_leaves_the_review_and_the_delivery_alone() {
+    let (w, calls) = counting();
+    end_verdict(&w, false);
+    let board = Board::start(&w);
+    let socket = board.1.clone();
+    drop(board);
+    in_pane(&w, END);
+    let review = |why: &str| {
+        let reply = in_pane(&w, END);
+        assert_eq!(reply["result"]["reviewer_passed"], false, "{why}: {reply}");
+        let line = reply["result"]["one_more_review"].as_str();
+        let line = line.unwrap_or_else(|| panic!("{why}: {reply}"));
+        assert!(line.contains("board did not take") && !line.contains('\n'));
+    };
+    review("stopped");
+    w.forget();
+    in_pane(&w, END);
+    fs::remove_file(&socket).unwrap();
+    let old = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        for stream in old.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            let mut reader = std::io::BufReader::new(&stream);
+            reader.read_line(&mut line).unwrap();
+            let _ = writeln!(stream, r#"{{"error":"board refused the request"}}"#);
+        }
+    });
+    review("older");
+    // The same board refuses the withdrawal. The delivery goes on and starts no review.
+    w.slop(&["spine", "gate"]);
+    let before = calls();
+    let shipped = in_pane(&w, DELIVER);
+    assert_eq!(shipped["result"]["pushed"], true, "{shipped}");
+    assert_eq!(calls(), before);
 }

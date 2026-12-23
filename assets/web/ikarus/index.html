@@ -12,12 +12,12 @@
 <canvas id="gl" aria-hidden="true"></canvas>
 <canvas id="ov" tabindex="0" role="img" aria-label="Live scene of the agent fleet. Drag to turn. Right-drag, Shift-drag or two fingers move. Pinch or scroll to zoom. Tap an object for details, tap beside it to return to the full view. Arrow keys turn, Shift and arrow keys move, plus and minus zoom, Home shows all. The Agents panel lists every agent as text."></canvas>
 <header id="top">
-  <div id="brand"><div class="brand-row"><h1>IKARUS</h1><span id="world">Live</span><button type="button" id="b-demo" class="mode-btn" aria-pressed="false" title="Show an invented fleet in place of the live one. Press again for the live fleet.">Demo</button></div><small id="tag">connecting</small></div>
+  <div id="brand"><div class="brand-row"><h1>IKARUS</h1><span id="world">Loading</span><button id="b-replay" class="tog">Replay</button><button type="button" id="b-demo" class="mode-btn" aria-pressed="false" title="Show an invented fleet in place of the live one. Press again for the live fleet.">Demo</button></div><small id="tag">connecting</small></div>
   <nav id="glance" aria-label="Fleet at a glance">
-    <button type="button" id="g-need" class="glass" title="Agents that wait for you. Press to visit them one by one."><b>0</b><span>need you</span></button>
+    <button type="button" id="g-need" class="glass" title="Agents that wait for you. Press to visit them one by one."><b>–</b><span>need you</span></button>
     <button type="button" id="g-dz" class="glass" hidden aria-pressed="false" title="Questions that wait for your decision. Press for Decisions."><b>0</b><span>decisions</span></button>
-    <button type="button" id="g-done" class="glass" title="How far the open work is. Press for Agents."><b>0%</b><span>done</span><i class="fbar" aria-hidden="true"></i></button>
-    <button type="button" id="g-work" class="glass" title="Working: an action in the last 45 s, an open turn, or bot chat activity in the last 2 min. Press for Agents."><b>0</b><span>working</span></button>
+    <button type="button" id="g-done" class="glass" title="How far the open work is. Press for Agents."><b>–</b><span>done</span><i class="fbar" aria-hidden="true"></i></button>
+    <button type="button" id="g-work" class="glass" title="Working: the agents and bots that Orca calls working now. Press for Agents."><b>–</b><span>working</span></button>
   </nav>
 </header>
 <aside id="board" class="panel" hidden aria-labelledby="board-title">
@@ -35,12 +35,19 @@
 </aside>
 <aside id="card" class="panel" hidden aria-labelledby="card-title">
   <div class="sgrip" id="card-grip" role="separator" aria-orientation="horizontal" aria-label="Height of details" aria-valuemin="24" aria-valuemax="88" tabindex="0" title="Drag to set the height of details. Arrow keys work too. A double press resets the height."></div>
-  <header><h2 id="card-title"></h2><button type="button" class="pill sfull" id="card-full" aria-pressed="false" aria-label="Full screen" title="Show details on the whole screen. Press again for a sheet."><span>Full<i> screen</i></span></button><button type="button" class="x" id="card-close" aria-label="Close details">×</button></header>
+  <header><h2 id="card-title"></h2><button id="b-focus" class="pill" hidden>Focus</button><button type="button" class="pill sfull" id="card-full" aria-pressed="false" aria-label="Full screen" title="Show details on the whole screen. Press again for a sheet."><span>Full<i> screen</i></span></button><button type="button" class="x" id="card-close" aria-label="Close details">×</button></header>
   <div id="card-actions" hidden><button type="button" id="card-orca-session" class="orca-btn" hidden>Open in Orca</button><a id="card-orca" class="orca-btn" hidden></a><p id="card-orca-err" class="orca-err" role="alert" hidden></p></div>
   <section id="cq" hidden></section>
+  <section id="card-limit" hidden><h3>Review limit</h3><p></p><button type="button" class="da" id="card-review">Allow one more review</button><p class="orca-err" role="alert" hidden></p></section>
   <div id="card-body"></div>
 </aside>
 <footer id="bottom">
+  <button id="b-follow" class="tog" hidden title="Stop following this agent"><span id="following"></span> ×</button>
+  <div id="replay" hidden>
+    <output id="ago" for="scrub"></output>
+    <input id="scrub" aria-label="Replay recent actions" type="range" min="-30" max="0" step="0.05">
+    <button id="b-now" class="tog">Exit replay</button>
+  </div>
   <div id="legend" aria-label="Colour of a light says the kind of action"></div>
   <div id="controls">
     <div class="seg glass" role="group" aria-label="Group by"><span class="lab">Group</span><button type="button" data-mode="project" aria-pressed="true">Plot</button><button type="button" data-mode="machine" aria-pressed="false">Machine</button><button type="button" data-mode="boss" aria-pressed="false">Boss</button></div>
@@ -50,6 +57,6 @@
     <button type="button" class="tog glass" id="b-labels" aria-pressed="true">Labels</button>
   </div>
 </footer>
-<div id="nogl" hidden><p>Ikarus needs WebGL 2. Please open it in a current browser.</p></div>
+<div id="nogl" hidden><p>The picture could not start. Load the page again. If that does not help, open it in a current browser with WebGL 2.</p></div>
 </body>
 </html>

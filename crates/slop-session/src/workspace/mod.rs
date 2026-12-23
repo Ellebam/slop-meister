@@ -28,7 +28,7 @@ pub(crate) fn hash(bytes: &[u8]) -> String {
     slop_core::api::hex::sha256(bytes)
 }
 
-fn absent(pid: u32) -> bool {
+fn exited(pid: u32) -> bool {
     i32::try_from(pid)
         .ok()
         .filter(|&raw| raw > 0)
@@ -42,7 +42,7 @@ fn absent(pid: u32) -> bool {
 }
 
 pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
-    if absent(pid) {
+    if exited(pid) {
         return Ok(None);
     }
     let mut cmd = Process::new("ps");
@@ -61,7 +61,7 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
         }
     })?;
     if out.code != 0 {
-        if out.code == 1 && absent(pid) {
+        if out.code == 1 && exited(pid) {
             return Ok(None);
         }
         return Err(format!("ps failed ({})", out.code));
@@ -69,7 +69,7 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
     let text = String::from_utf8(out.stdout).map_err(|_| "invalid command output from ps")?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return if absent(pid) {
+        return if exited(pid) {
             Ok(None)
         } else {
             Err("invalid process signature".into())
@@ -82,7 +82,7 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
     }
     let identity = parts.next().map(str::trim).unwrap_or_default();
     if identity.is_empty() {
-        return if absent(pid) {
+        return if exited(pid) {
             Ok(None)
         } else {
             Err("invalid process signature".into())
@@ -93,6 +93,19 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
 
 pub(crate) fn signature(pid: u32) -> Result<String, String> {
     signature_if_present(pid)?.ok_or_else(|| "process exited".into())
+}
+
+// `agy` starts itself once more for a moment to look for an update. Only that exact start is no worker.
+// A failed read, another place of the option or a path with a space counts as a worker.
+fn is_agy_updater(pid: u32) -> bool {
+    let args = output(Process::new("ps").args(["-ww", "-p", &pid.to_string(), "-o", "args="]));
+    args.is_ok_and(|line| {
+        let mut words = line.split_whitespace();
+        words
+            .next()
+            .is_some_and(|program| program.rsplit('/').next() == Some("agy"))
+            && words.next() == Some("--bg-updater")
+    })
 }
 
 pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
@@ -108,9 +121,11 @@ pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, Str
             name = cmd;
         }
         if let Some(cwd) = line.strip_prefix('n')
-            && Path::new(cwd).starts_with(ws)
+            // Linux adds this mark when the folder of a running process is gone.
+            && Path::new(cwd.strip_suffix(" (deleted)").unwrap_or(cwd)).starts_with(ws)
             && pid != std::process::id()
             && matches!(name, "codex" | "claude" | "agy" | "opencode")
+            && !(name == "agy" && is_agy_updater(pid))
             && let Some(sig) = signature_if_present(pid)?
         {
             found.push(json!({"pid":pid,"command":name,"cwd":cwd,"signature":sig,"inside":true}));
@@ -182,6 +197,8 @@ pub mod payload;
 mod permissions;
 mod reload;
 mod roles;
+mod shipping;
+pub(crate) use shipping::{allow_shipping, allowed, plot_shipping};
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) use reload::reload;

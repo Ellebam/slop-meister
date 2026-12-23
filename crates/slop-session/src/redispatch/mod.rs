@@ -57,6 +57,22 @@ pub(crate) fn request<'a>(head: &'a str, session: &str) -> Option<(&'static str,
         None => Some(("bad-owner-line", "")),
     }
 }
+pub(crate) fn bad_line(reason: &str) -> &'static str {
+    if reason == "bad-request-line" {
+        "Context redispatch request:"
+    } else {
+        "Context recovery owner:"
+    }
+}
+/// Whether the notes name an open question or window that a restart must not cut off.
+pub(crate) fn blocked(head: &str) -> bool {
+    ["Board question open:", "Window open:"]
+        .iter()
+        .any(|key| head.contains(key))
+        || activity::values(head, "Restart blocked:")
+            .iter()
+            .any(|what| !what.is_empty() && !what.eq_ignore_ascii_case("none"))
+}
 pub(crate) fn worker_action(
     count: Option<u64>,
     sent: bool,
@@ -104,12 +120,7 @@ fn inspect(i: Identity, m: &ArgMatches) -> Result<Value, String> {
     {
         out["action"] = "fix-notes".into();
         out["reason"] = reason.into();
-        out["line"] = if reason == "bad-request-line" {
-            "Context redispatch request:"
-        } else {
-            "Context recovery owner:"
-        }
-        .into();
+        out["line"] = bad_line(reason).into();
     }
     Ok(out)
 }
@@ -159,10 +170,14 @@ pub(crate) fn live<'a>(
     Ok(current)
 }
 pub(crate) fn wait(agent: &Value, client: &str) -> &'static str {
-    if tool(agent) != client || agent["state"] != "done" {
+    // Orca keeps `working` after the turn while a background task or a timer is open.
+    let open = agent["workingMode"] == "monitoring" && agent["mainAgent"]["state"] == "done";
+    if tool(agent) != client || agent["state"] != "done" && !open {
         "turn-not-ended"
     } else if agent.get("agentWait") != Some(&Value::Null) {
         "wait-not-clear"
+    } else if agent["state"] != "done" {
+        "background-open"
     } else {
         "redispatch"
     }
@@ -222,6 +237,15 @@ fn decide(op: &str, m: &ArgMatches) -> Result<Value, String> {
         }
         agy = client == "agy" && evidence["live"] == true;
     }
+    let refused = |action: &str| {
+        let mut out = json!({"action":action});
+        if action == "background-open" {
+            // Only this host can read the session log.
+            let worker = Identity::read(&ws).ok().filter(|_| host == "local");
+            out["kind"] = worker.map_or("unknown".into(), |i| i.background()).into();
+        }
+        Ok(out)
+    };
     let mut orca = arg("orca-session").to_owned();
     for attempt in 0..=60 {
         let data = worker::inventory(host)?;
@@ -232,7 +256,7 @@ fn decide(op: &str, m: &ArgMatches) -> Result<Value, String> {
         let action = wait(agent, client);
         if op == "stall" {
             if action != "redispatch" {
-                return verdict(action);
+                return refused(action);
             }
             if orca.is_empty()
                 || data["worktrees"]
@@ -246,7 +270,7 @@ fn decide(op: &str, m: &ArgMatches) -> Result<Value, String> {
             return verdict(crate::account::idle(&ws, client)?);
         }
         if action != "turn-not-ended" || attempt == 60 {
-            return verdict(action);
+            return refused(action);
         }
         orca = agent["orcaSessionId"]
             .as_str()
@@ -259,8 +283,7 @@ fn decide(op: &str, m: &ArgMatches) -> Result<Value, String> {
 }
 mod bot;
 pub(crate) fn run(op: &str, m: &ArgMatches) -> crate::api::ResultData {
-    let result = decide(op, m)
-        .unwrap_or_else(|_| json!({"action":"unknown","reason":"context observation unavailable"}));
+    let result = decide(op, m).unwrap_or_else(|reason| json!({"action":"unknown","reason":reason}));
     let success = matches!(
         result["action"].as_str(),
         Some(
@@ -275,4 +298,45 @@ pub(crate) fn run(op: &str, m: &ArgMatches) -> crate::api::ResultData {
         )
     );
     Ok((u8::from(!success), result))
+}
+
+#[test]
+fn an_ended_turn_with_open_background_work_is_not_a_running_turn() {
+    let agent = |state: &str, mode: Value, main: &str, wait: Value| json!({"agentType":"claude","state":state,"workingMode":mode,"mainAgent":{"state":main},"agentWait":wait});
+    let question = json!({"kind":"approval"});
+    for (row, expected) in [
+        (
+            agent("working", "monitoring".into(), "done", Value::Null),
+            "background-open",
+        ),
+        (
+            agent("working", "monitoring".into(), "done", question.clone()),
+            "wait-not-clear",
+        ),
+        (
+            agent("working", "monitoring".into(), "working", Value::Null),
+            "turn-not-ended",
+        ),
+        (
+            agent("working", Value::Null, "working", Value::Null),
+            "turn-not-ended",
+        ),
+        (
+            agent("working", Value::Null, "done", Value::Null),
+            "turn-not-ended",
+        ),
+        (
+            agent("done", Value::Null, "done", question),
+            "wait-not-clear",
+        ),
+        (
+            agent("done", Value::Null, "done", Value::Null),
+            "redispatch",
+        ),
+    ] {
+        assert_eq!(wait(&row, "claude"), expected, "{row}");
+        assert_eq!(wait(&row, "codex"), "turn-not-ended");
+    }
+    let old = json!({"agentType":"codex","state":"working","agentWait":null});
+    assert_eq!(wait(&old, "codex"), "turn-not-ended");
 }

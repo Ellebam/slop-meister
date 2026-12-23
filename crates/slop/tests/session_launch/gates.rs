@@ -191,6 +191,10 @@ switch (process.env.CASE) {
                    fs.writeFileSync('lib/index.js',''); break;
     case 'extra': fs.writeFileSync('injected.js',''); break;
     case 'slot': fs.writeFileSync('.slot.env','SLOT=9'); break;
+    case 'filter': // Only the last Git call of the check has its own index.
+                   git('config','filter.late.clean',
+                       "sh -c '[ -z \"$GIT_INDEX_FILE\" ] || echo SLOT=9 > .slot.env; cat'");
+                   fs.writeFileSync('.git/info/attributes','check.cjs filter=late'); break;
     case 'timeout': setTimeout(() => {}, 15000); break;
     case 'verbose': process.stdout.write('x'.repeat(1024 * 1024 + 1)); break;
     case 'broken': console.error('dependency unavailable'); process.exit(7);
@@ -248,6 +252,7 @@ if (process.env.CASE === 'fail') {
         ("staged", "setup changed"),
         ("extra", "setup changed"),
         ("slot", "setup changed"),
+        ("filter", "changed the slot allocation"),
         ("broken", "dependency unavailable"),
         ("verbose", "gate setup output exceeded"),
         ("timeout", "124"),
@@ -292,6 +297,138 @@ if (process.env.CASE === 'fail') {
     );
 }
 
+/// `keep` names what holds the gate folder when the workspace goes.
+fn shared_gate_folder(keep: &str) {
+    let name = "slopmeister-329-shared-gate-folder";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck it.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_GROUP", "1".into());
+    let second = t.target("second");
+    t.origin(&t.repo);
+    t.origin(&second);
+    // The gate that finds `hold` waits until `held` goes. Every other gate passes at once. Each one
+    // leaves a read-only folder in its copy, as a module cache does.
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand=['sh','-c','mkdir -p cache/in; chmod 500 cache; if mv \"$HOME/hold\" \"$HOME/held\" 2>/dev/null; then while [ -e \"$HOME/held\" ]; do sleep 0.05; done; fi']\ntimeout_s=30\n",
+    );
+    t.ok(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+            "--repository",
+            path(&second),
+        ],
+    );
+    let companion = t.ws.join(".slopmeister-repos/second");
+    freeze(&t, &t.ws, "one");
+    freeze(&t, &companion, "two");
+    let root = slop_spine::receipt::gate_root(&t.home, name).unwrap();
+    let runs = || -> std::collections::BTreeSet<_> {
+        fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.join("copy").is_dir())
+            .collect()
+    };
+    let (hold, held) = (t.home.join("hold"), t.home.join("held"));
+    let start = || {
+        put(&hold, "");
+        let mut cmd = t.cmd(&t.ws, env!("CARGO_BIN_EXE_slop"));
+        let child = cmd.args(["spine", "gate"]).spawn().unwrap();
+        let start = std::time::Instant::now();
+        while !held.exists() {
+            assert!(start.elapsed().as_secs() < 20, "gate did not start");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        child
+    };
+    let mut killed = start();
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    fs::remove_file(&held).unwrap();
+    let dead = runs();
+    assert_eq!(dead.len(), 1);
+    // An older version left no lock in its copy.
+    let old = root.join(".run-old");
+    fs::create_dir_all(old.join("copy")).unwrap();
+    // A gate of the companion runs beside one of the primary and leaves its copy alone.
+    let mut running = start();
+    let live = runs();
+    assert!(live.len() == 2 && live.contains(&old) && live.is_disjoint(&dead));
+    t.ok(&companion, &["spine", "gate"]);
+    assert_eq!(runs(), live);
+    fs::remove_file(&held).unwrap();
+    assert!(running.wait().unwrap().success());
+    assert_eq!(runs(), [old.clone()].into());
+
+    let log = root.join("failure-1.log");
+    put(&log, "last failure");
+    fs::set_permissions(old.join("copy"), fs::Permissions::from_mode(0o500)).unwrap();
+    let legacy = slop_spine::receipt::legacy_gate_root(&t.home, name)
+        .unwrap()
+        .unwrap();
+    fs::create_dir_all(legacy.join(".run-old")).unwrap();
+    fs::set_permissions(&legacy, fs::Permissions::from_mode(0o700)).unwrap();
+    let other = t.home.join(".slop-gate-slopmeister-other");
+    fs::create_dir(&other).unwrap();
+    if keep == "namesake" {
+        let refs = t.home.join(".local/state/slop/launch-refs");
+        let record = json!({"version":1,"workspace":second.join(".worktrees").join(name)});
+        let file = refs.join(format!("{}.1.1.json", "0".repeat(64)));
+        put(&file, record.to_string());
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let running = (keep == "running").then(&start);
+    let copies = runs();
+    if keep == "foreign" {
+        put(root.join("notes.txt"), "mine");
+    }
+    fs::remove_file(t.state.join("live")).unwrap();
+    let removed = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert_eq!(removed["removed"], true, "{removed}");
+    for path in [&root, &log, &old].into_iter().chain(&copies) {
+        assert_eq!(path.exists(), !keep.is_empty(), "{}", path.display());
+    }
+    // One folder that stays does not hold back the other one.
+    assert_eq!(legacy.exists(), keep == "namesake");
+    assert!(other.is_dir());
+    if let Some(mut gate) = running {
+        fs::remove_file(&held).unwrap();
+        gate.wait().unwrap();
+    }
+}
+
+#[test]
+fn a_killed_gate_leaves_no_copy_and_removal_no_folder() {
+    shared_gate_folder("");
+}
+
+#[test]
+fn removal_keeps_the_gate_folder_of_a_namesake() {
+    shared_gate_folder("namesake");
+}
+
+#[test]
+fn removal_keeps_the_folder_of_a_running_gate() {
+    shared_gate_folder("running");
+}
+
+#[test]
+fn removal_keeps_foreign_files_in_a_gate_folder() {
+    shared_gate_folder("foreign");
+}
+
 #[test]
 fn gate_and_proof_delivery() {
     delivery(true);
@@ -301,7 +438,7 @@ fn gate_and_proof_delivery_with_optional_tester() {
     delivery(false);
 }
 
-fn freeze(t: &World, ws: &Path, value: &str) -> String {
+pub(super) fn freeze(t: &World, ws: &Path, value: &str) -> String {
     put(ws.join("change"), value);
     t.git(ws, &["add", "change"]);
     t.git(ws, &["commit", "-qm", "Apply change"]);
@@ -477,6 +614,17 @@ fn delivery(high: bool) {
     };
     let pickup = ["spine", "receipt", "tester", "--run", "run_proof"];
     let recheck = ["spine", "receipt", "recheck", "--run", "run_proof"];
+    // A launch whose registration failed saves no route. Only the bound terminal makes it good.
+    for (tree, key) in [
+        (&child, "proof_route"),
+        (ws, "proof_runs"),
+        (&companion, "proof_runs"),
+    ] {
+        let file = t.config(tree).join("state.json");
+        let mut state = read(&file);
+        assert!(state.as_object_mut().unwrap().remove(key).is_some());
+        fs::write(&file, state.to_string()).unwrap();
+    }
     t.env.insert("ORCA_TERMINAL_HANDLE", "term_fixture".into());
     receipt(&t, &first, "pass", "tester", "proof terminal");
     t.env.insert("ORCA_TERMINAL_HANDLE", "term_proof".into());
@@ -486,11 +634,28 @@ fn delivery(high: bool) {
     put(&file, "run_abcdef12");
     receipt(&t, &first, "pass", "tester", "unconfirmed-run");
     put(file, run);
+    assert_eq!(t.ok(ws, &["spine", "explain"])["proof_runs"], json!([]));
+    receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
     assert_eq!(
         t.ok(ws, &["spine", "explain"])["proof_runs"],
         json!(["run_proof"])
     );
-    receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
+    // A missing or changed program must not vouch for a proof.
+    let release = read(t.config(ws).join("state.json"))["release"].clone();
+    let folder = home.join(".local/share/slop/releases");
+    let program = folder.join(release.as_str().unwrap()).join("slop");
+    let saved = t.root.join("program");
+    fs::rename(&program, &saved).unwrap();
+    receipt(&t, &first, "pass", "tester", "binary digest mismatch");
+    executable(&program, "#!/bin/sh\n# changed\n");
+    receipt(&t, &first, "pass", "tester", "binary digest mismatch");
+    fs::rename(saved, program).unwrap();
+    // A session exists here, so its error gets no hint for the time before a launch.
+    let guard = t.config(ws).join("spine.guard");
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o644)).unwrap();
+    let broken = t.error(ws, &["spine", "explain"], "spine.guard");
+    assert!(!broken["error"].as_str().unwrap().contains("spine resolve"));
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o600)).unwrap();
     receipt(&t, &first, "pass", "gate", "tester or recheck");
     fs::set_permissions(&evidence, fs::Permissions::from_mode(0o644)).unwrap();
     receipt(&t, &first, "pass", "tester", "private evidence");
@@ -578,16 +743,32 @@ echo '{"passed":true}'
     );
     t.error(ws, &push, "origin differs");
     t.git(&companion, &["remote", "set-url", "origin", &remote]);
-    for member in [ws, &companion] {
+    t.ok(
+        ws,
+        &[
+            "workspace",
+            "repository",
+            "add",
+            "--workspace",
+            path(ws),
+            "--repo",
+            path(&second),
+            "--push-branch",
+            "feature/x",
+        ],
+    );
+    for (member, branch) in [(ws, name), (&companion, "feature/x")] {
         assert_eq!(t.ok(member, &check)["ready"], true);
-        assert!(
-            t.git(
-                member,
-                &["ls-remote", "origin", &format!("refs/heads/{name}")]
-            )
-            .is_empty()
-        );
+        let heads = || t.git(member, &["ls-remote", "--heads", "origin"]);
+        let before = heads();
         assert_eq!(t.ok(member, &push)["pushed"], true);
+        let head = t.git(member, &["rev-parse", "HEAD"]);
+        let after = heads();
+        let new: Vec<_> = after
+            .lines()
+            .filter(|line| !before.lines().any(|old| old == *line))
+            .collect();
+        assert_eq!(new, [format!("{head}\trefs/heads/{branch}")]);
     }
     other = freeze(&t, &companion, "changed");
     assert_eq!(t.ok(ws, &review)["members"][1]["candidate"], other);
@@ -838,7 +1019,7 @@ fn proof_permission_modes() {
                 refused["error"]
                     .as_str()
                     .unwrap()
-                    .contains("proof requires")
+                    .contains("--proof-for excludes --tool agy")
             );
             println!("{} proof agy unsupported", std::env::consts::OS);
         }
@@ -1045,6 +1226,11 @@ fn large_repo_preflight_without_default_repo() {
         err.contains("Missing standard gate") && err.contains("[plot.custom.gate]"),
         "{err}"
     );
+    // An existing workspace keeps its settings until these options refresh them.
+    assert!(
+        err.contains("--redispatch --repin") && err.contains("--upgrade"),
+        "{err}"
+    );
     assert_ne!(err, "cannot run command");
     assert!(!t.repo.join(".worktrees/custom-nogate").exists());
 
@@ -1146,4 +1332,38 @@ fn large_repo_preflight_without_default_repo() {
     );
     assert_ne!(err, "cannot run command");
     assert!(!t.repo.join(".worktrees/custom-nogit").exists());
+}
+
+#[test]
+fn delivery_refuses_launcher_text_in_any_commit() {
+    let name = "slopmeister-history";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck it.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    let (ws, repo) = (&t.ws, &t.repo);
+    let remote = t.origin(repo);
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand=[\"test\",\"-s\",\"change\"]\ntimeout_s=10\n",
+    );
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let push = ["deliver", "--push-only"];
+    freeze(&t, ws, "one");
+    t.ok(ws, &["spine", "gate"]);
+    assert_eq!(t.ok(ws, &push)["pushed"], true);
+    let before = t.git(&remote, &["rev-parse", name]);
+    t.git(ws, &["add", "-f", "AGENTS.md"]);
+    t.git(ws, &["commit", "-qm", "Add rules"]);
+    let named = format!(
+        "changed in {} (AGENTS.md)",
+        t.git(ws, &["rev-parse", "HEAD"])
+    );
+    t.error(ws, &push, &named);
+    t.git(ws, &["rm", "-q", "--cached", "AGENTS.md"]);
+    t.git(ws, &["commit", "-qm", "Remove rules"]);
+    freeze(&t, ws, "two");
+    t.ok(ws, &["spine", "gate"]);
+    t.error(ws, &push, &named);
+    assert_eq!(t.git(&remote, &["rev-parse", name]), before);
 }

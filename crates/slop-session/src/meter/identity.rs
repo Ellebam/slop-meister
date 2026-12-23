@@ -1,10 +1,10 @@
 use crate::{usage, workspace};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use slop_core::api::state;
 use slop_transcripts::reader;
 use std::path::{Path, PathBuf};
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Identity {
     version: u8,
@@ -65,6 +65,20 @@ impl Identity {
     }
     pub fn count(&self) -> Result<u64, &'static str> {
         count(&self.workspace, &self.tool, &self.session_id)
+    }
+    /// What keeps an ended turn open, from the session log. It names a wait and allows nothing.
+    pub(crate) fn background(&self) -> String {
+        let known = self.open_work().filter(|k| !k.is_empty());
+        known.unwrap_or_else(|| "unknown".into())
+    }
+    /// Empty when the log shows no open work, nothing when this client's log does not tell.
+    pub(crate) fn open_work(&self) -> Option<String> {
+        if self.tool != "claude" {
+            return None;
+        }
+        let path = log(&home().ok()?, &self.tool, &self.session_id).ok()?;
+        let (_, d) = reader::measure(&path).ok()?;
+        Some(d.background(crate::worker::now()).join(", "))
     }
     pub(crate) fn count_with(
         &self,
@@ -164,6 +178,24 @@ pub(crate) fn count_with(
             .map(|(r, _)| r.compactions)
             .ok_or("unknown-figures");
     }
+    let (r, d) = reader::measure(&log(&home, tool, session)?).map_err(|_| "unavailable-meter")?;
+    if d.session.as_deref() != Some(session) || d.role.is_some() {
+        return Err("unknown-session");
+    }
+    if d.cwd.as_deref() != Some(ws) {
+        return Err("other-folder");
+    }
+    if r.batch.truncated
+        || d.model.is_none()
+        || !r.current.zip(r.peak).is_some_and(|(n, max)| n <= max)
+        || tool == "codex" && r.window.unwrap_or(0) == 0
+    {
+        return Err("unknown-figures");
+    }
+    Ok(r.compactions)
+}
+
+fn log(home: &Path, tool: &str, session: &str) -> Result<PathBuf, &'static str> {
     let suffix = format!("-{session}");
     let matches_session = |path: &Path| {
         let stem = path
@@ -184,20 +216,5 @@ pub(crate) fn count_with(
             }
         }
     }
-    let (r, d) =
-        reader::measure(&matched.ok_or("unknown-session")?).map_err(|_| "unavailable-meter")?;
-    if d.session.as_deref() != Some(session) || d.role.is_some() {
-        return Err("unknown-session");
-    }
-    if d.cwd.as_deref() != Some(ws) {
-        return Err("other-folder");
-    }
-    if r.batch.truncated
-        || d.model.is_none()
-        || !r.current.zip(r.peak).is_some_and(|(n, max)| n <= max)
-        || tool == "codex" && r.window.unwrap_or(0) == 0
-    {
-        return Err("unknown-figures");
-    }
-    Ok(r.compactions)
+    matched.ok_or("unknown-session")
 }

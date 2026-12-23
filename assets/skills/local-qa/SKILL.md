@@ -47,13 +47,13 @@ Three arms.
 
 ### 4. The local gates
 
-Read the repository's CI configuration and list the jobs and commands selected by the changed paths. Run every locally runnable job, reusing matching evidence and leaving CI-only jobs named under Weak with their reason.
+Read the repository's CI configuration and list the jobs and commands selected by the changed paths. Run every locally runnable job within the gate rule below, reusing matching evidence and leaving CI-only jobs named under Weak with their reason.
 
-Run each gate named in `Local gates here` once after the break-it pass. Run a gate again only when it failed or a later fix has unbounded impact. Other fixes run affected checks. When a check fails, read the leading `FAIL` summary (file, line, diff and regression marker) before opening raw logs. Apply `prune` and Test failures to failed checks, and tear down only what you started.
+With [routine steps](../merge/SKILL.md#routine-steps) on, run here only the quick static checks and the focused tests. The one full gate is then `slop spine gate` on the final version in `execute-plan`, and it replaces every local run of the same tests. Otherwise run each gate named in `Local gates here`, except `slop spine gate`, once after the break-it pass. Run a gate again only when it failed or a later fix has unbounded impact. Other fixes run affected checks. When a check fails, read the leading `FAIL` summary (file, line, diff and regression marker) before opening raw logs. Apply `prune` and Test failures to failed checks, and tear down only what you started.
 
 ### 5. Prove and record
 
-Run `ripe` against the task and its acceptance. Write `## Validation` in the notes with the date, each acceptance check (PASS, FAIL or Weak, route and output), what you drove and saw, the three break-it arms with `**Security Lens:**`, and local gate results. List every Weak proof and missing route under the handoff's Weak line with one recommendation to close it, never a missing key, seed, service or setting (which goes to your managing bot as an environment gap). A managed worker merges only after its manager relays the answer and reviews the done result, also under Hypergrowth. Continue per `execute-plan`.
+Run `ripe` against the task and its acceptance. Write `## Validation` in the notes with the date, each acceptance check (PASS, FAIL or Weak, route and output), what you drove and saw, the three break-it arms with `**Security Lens:**`, and local gate results. List every Weak proof and missing route under the handoff's Weak line with one recommendation to close it, never a missing key, seed, service or setting (which goes to your managing bot as an environment gap). A managed worker merges only after its manager relays the answer and reviews the done result, also under Hypergrowth, unless [routine steps](../merge/SKILL.md#routine-steps) cover the merge. Continue per `execute-plan`.
 
 ## Rules
 

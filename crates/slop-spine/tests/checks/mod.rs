@@ -1,4 +1,6 @@
+mod cost;
 mod reviews;
+mod rules;
 use super::*;
 
 #[test]
@@ -161,49 +163,78 @@ fn interrupted_and_foreign_session_state_fails_closed() {
 
 #[test]
 fn github_rechecks_workspace_between_branch_and_pr() {
+    for push in [None, Some("feature/x")] {
+        github_delivery(push);
+    }
+}
+
+fn github_delivery(push: Option<&str>) {
     let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    let head = push.unwrap_or("feature");
     let path = w.dir.join("state.json");
     let mut launch: Value = state::load(&path).unwrap();
     launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
+    if let Some(push) = push {
+        launch["ship_target"]["push"] = json!(push);
+    }
     state::save(&path, &launch).unwrap();
     script(
         &w.home.join("bin/git"),
         r#"case "$1" in
 remote) echo https://github.com/example/demo.git ;;
-push) /usr/bin/git "$@" && touch "$HOME/blocked" ;;
+push) for ref in "$@"; do :; done; /usr/bin/git push origin "$ref" && touch "$HOME/blocked" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,
     );
+    // Like GitHub, this knows the request only under the branch that was pushed.
     script(
         &w.home.join("bin/gh"),
-        r#"case "$1 $2" in
+        &r#"for a in "$@"; do case "$a" in --title=*) title=${a#--title=} ;; esac; done
+case "$1 $2" in
 "repo view") echo '{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"}}' ;;
-"pr list") if test -f "$HOME/pr"; then
-printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"feature","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"Test","body":"No review"}]' "$(git rev-parse HEAD)"
+"pr list") if test -f "$HOME/pr" && test "$3 $4" = "--head HEAD_BRANCH"; then
+printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"HEAD_BRANCH","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"%s","body":"No review"}]' "$(git rev-parse HEAD)" "$(cat "$HOME/title")"
 else echo '[]'; fi ;;
-"pr create") echo write >> "$HOME/pr" ;;
+"pr create") test "$3 $4" = "--head HEAD_BRANCH" || exit 1; echo "$title" > "$HOME/title"; echo create >> "$HOME/pr" ;;
+"pr edit") test "$3" = 1 || exit 1; echo "$title" > "$HOME/title"; echo edit >> "$HOME/pr" ;;
 "pr view") echo '{"mergeable":"MERGEABLE"}' ;;
 *) exit 1 ;;
-esac"#,
+esac"#
+        .replace("HEAD_BRANCH", head),
     );
     w.slop(&["candidate", "freeze"]);
     w.slop(&["spine", "gate"]);
     let path = w.home.join("body");
     fs::write(&path, "No review").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-    let args = [
-        "deliver",
-        "--title",
-        "Test",
-        "--body-file",
-        path.to_str().unwrap(),
-    ];
-    w.fails(&args, "workspace check failed");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+    let deliver = |title| {
+        [
+            "deliver",
+            "--title",
+            title,
+            "--body-file",
+            path.to_str().unwrap(),
+        ]
+    };
+    w.fails(&deliver(" "), "empty PR title");
+    w.fails(&deliver("Test"), "workspace check failed");
     assert!(!w.home.join("pr").exists());
     fs::remove_file(w.home.join("blocked")).unwrap();
-    assert_eq!(w.slop(&args)["pr_action"], "created");
-    assert_eq!(w.slop(&args)["pr_action"], "unchanged");
-    assert_eq!(fs::read_to_string(w.home.join("pr")).unwrap(), "write\n");
+    assert_eq!(w.slop(&deliver("Test"))["pr_action"], "created");
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o644);
+    assert_eq!(w.slop(&deliver("Test"))["pr_action"], "unchanged");
+    assert_eq!(w.slop(&deliver("New title"))["pr_action"], "updated");
+    assert_eq!(
+        fs::read_to_string(w.home.join("pr")).unwrap(),
+        "create\nedit\n"
+    );
+    let remote = w.remote.to_str().unwrap();
+    let sent = w.git(&["ls-remote", remote, "refs/heads/feature*"]);
+    assert_eq!(
+        sent,
+        format!("{}\trefs/heads/{head}", w.git(&["rev-parse", "HEAD"]))
+    );
 }
 
 #[test]
@@ -247,7 +278,7 @@ fn rejects_mismatched_metadata_but_reports_advice() {
         &tool,
         &claude(
             "claude-fable-5-2",
-            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"retry","status":"pass"}]})
+            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]})
                 .to_string()
                 .into(),
         ),
@@ -258,6 +289,7 @@ fn rejects_mismatched_metadata_but_reports_advice() {
     assert_eq!(result["reasons"][0], "Fixed");
     assert_eq!(result["scenarios"][0]["status"], "pass");
     assert_eq!(w.slop(&args), result);
+    w.forget();
     script(
         &tool,
         &claude(
@@ -432,6 +464,150 @@ exec /usr/bin/git "$@""#,
 }
 
 #[test]
+fn frozen_copies_keep_remote_branches() {
+    // The second reading follows a fetch, which must change nothing. The old protocol shows Git the
+    // task branch of the source, which must not become the default branch.
+    let w = World::new(
+        r#"mutation={command=['sh','-c','show() { for r in main master HEAD; do git rev-parse -q --verify origin/$r || echo none; done; git symbolic-ref -q refs/remotes/origin/HEAD || echo unnamed; }; show > "$HOME/seen"; git remote >> "$HOME/seen"; git -c protocol.version=0 fetch -q origin || exit 1; show > "$HOME/again"; git remote >> "$HOME/again"'],timeout_s=10}
+[profile.default]
+stability='high'
+"#,
+    );
+    let seen = || {
+        w.slop(&["candidate", "freeze"]);
+        assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+        let read = |name| fs::read_to_string(w.home.join(name)).unwrap();
+        assert_eq!(read("seen"), read("again"));
+        read("seen").strip_suffix("origin\n").unwrap().to_owned()
+    };
+    // Without remote branches a comparison must stop, not use the local ones.
+    assert_eq!(seen(), "none\nnone\nnone\nunnamed\n");
+    w.git(&["remote", "remove", "origin"]);
+    assert_eq!(seen(), "none\nnone\nnone\nunnamed\n");
+    let old = w.git(&["rev-parse", "main"]);
+    let commit = |parent: &str| w.git(&["commit-tree", "-p", parent, "-m", "Next", "main^{tree}"]);
+    let published = commit(&old);
+    let unpushed = commit(&published);
+    let master = commit(&unpushed);
+    let track = |name: &str, id: &str| {
+        w.git(&["update-ref", &format!("refs/remotes/origin/{name}"), id]);
+    };
+    w.git(&["remote", "add", "origin", w.remote.to_str().unwrap()]);
+    track("main", &published);
+    track("master", &master);
+    let without_default = format!("{published}\n{master}\nnone\nunnamed\n");
+    assert_eq!(seen(), without_default);
+    // A pushed task branch must not become the default branch of the copy.
+    track("feature", &w.git(&["rev-parse", "HEAD"]));
+    assert_eq!(seen(), without_default);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    let expected = format!("{published}\n{master}\n{published}\nrefs/remotes/origin/main\n");
+    for local in [&old, &unpushed] {
+        w.git(&["branch", "-f", "main", local]);
+        assert_eq!(seen(), expected, "{local}");
+    }
+    // Here only the remote branch reaches this shallow boundary.
+    fs::write(w.repo.join(".git/shallow"), format!("{published}\n")).unwrap();
+    w.git(&["branch", "-f", "main", &old]);
+    assert_eq!(seen(), expected);
+    // The default branch can belong to another remote, and the copy has only `origin`.
+    w.git(&["update-ref", "refs/remotes/upstream/dev", &unpushed]);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/upstream/dev",
+    ]);
+    assert_eq!(
+        seen(),
+        format!("{published}\n{master}\n{unpushed}\nunnamed\n")
+    );
+}
+
+#[test]
+fn quality_check_in_a_frozen_copy_reads_new_commits() {
+    let command = format!(
+        r#"mutation={{command=['sh','-c','"{}" quality --inventory > "$HOME/found" 2>&1'],timeout_s=60}}
+[profile.default]
+stability='high'
+"#,
+        binary().display()
+    );
+    let w = World::new(&command);
+    let patterns = w.home.join(".config/slopmeister/private-patterns");
+    fs::create_dir_all(patterns.parent().unwrap()).unwrap();
+    fs::write(&patterns, "SYNTHETIC_99\n").unwrap();
+    fs::set_permissions(patterns, fs::Permissions::from_mode(0o600)).unwrap();
+    w.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    // The task branch is on `origin` too. It must not hide its own commits from the check.
+    w.git(&["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+    // Only the history still has the planted text.
+    for text in ["SYNTHETIC_99", "one"] {
+        fs::write(w.repo.join("change"), text).unwrap();
+        w.git(&["commit", "-am", "Change text"]);
+    }
+    w.slop(&["candidate", "freeze"]);
+    w.fails(&["spine", "gate"], "gate exit 1");
+    let planted = w.git(&["rev-parse", "--short", "HEAD~1"]);
+    let found = fs::read_to_string(w.home.join("found")).unwrap();
+    assert!(
+        found.contains(&format!("commit:{planted}:1: private")),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_partial_source_needs_only_the_files_of_its_own_branches() {
+    let w = World::new(
+        r#"mutation={command=['sh','-c','cat change; git rev-parse -q --verify origin/main > "$HOME/seen" || echo none > "$HOME/seen"; test ! -e "$HOME/compare" || git diff --quiet origin/main'],timeout_s=10}
+[profile.default]
+stability='high'
+"#,
+    );
+    // Like after a fetch in a partial clone, a file of `origin/main` is not on the disk.
+    w.git(&["checkout", "-q", "main"]);
+    fs::write(w.repo.join("later"), "later").unwrap();
+    w.git(&["add", "later"]);
+    let tree = w.git(&["write-tree"]);
+    let later = w.git(&["commit-tree", "-p", "main", "-m", "Later", &tree]);
+    let blob = w.git(&["rev-parse", ":later"]);
+    w.git(&["rm", "-qf", "later"]);
+    w.git(&["checkout", "-q", "feature"]);
+    w.git(&["update-ref", "refs/remotes/origin/main", &later]);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    let pack = w.repo.join(".git/objects/pack");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("pack-partial.promisor"), "").unwrap();
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+    let seen = || fs::read_to_string(w.home.join("seen")).unwrap();
+    assert_eq!(seen(), format!("{later}\n"));
+    fs::remove_file(
+        w.repo
+            .join(format!(".git/objects/{}/{}", &blob[..2], &blob[2..])),
+    )
+    .unwrap();
+    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+    assert_eq!(seen(), "none\n");
+    fs::write(w.home.join("compare"), "").unwrap();
+    w.fails(&["spine", "gate"], "gate exit 128");
+}
+
+#[test]
 fn damage_in_a_frozen_copy_leaves_the_source_unchanged() {
     fn objects(dir: &Path, found: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -449,6 +625,7 @@ fn damage_in_a_frozen_copy_leaves_the_source_unchanged() {
 stability='high'
 "#,
     );
+    w.git(&["fetch", "origin"]);
     fs::write(w.repo.join("extra"), "new\n").unwrap();
     let shallow = w.repo.join(".git/shallow");
     for source in ["full", "shallow"] {

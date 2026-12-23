@@ -140,19 +140,14 @@ for (const mode of [
           window.__footObs.observe(document.getElementById('dq-foot'), {childList: true, subtree: true, characterData: true});
           document.querySelector('.b-rec a').addEventListener('pointerdown', e => { window.__touchDown = e.pointerType; }, {once: true});
         });
-        const extraPages = [];
-        const onExtra = p => extraPages.push(p);
-        context.on('page', onExtra);
         await touch('touchStart', [[lb.x + lb.width / 2, lb.y + lb.height / 2]]);
         const downCheck = await page.evaluate(() => {
           const footMuts = window.__footMuts + window.__footObs.takeRecords().length;
           window.__footObs.disconnect();
           return {pointerType: window.__touchDown, footMuts};
         });
-        await touch('touchEnd', []);
-        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-        context.off('page', onExtra);
-        for (const p of new Set([...extraPages, ...context.pages().filter(x => x !== page)])) await p.close().catch(() => {});
+        // Cancel the touch. A raw touchEnd opens the link only sometimes and its page can come late.
+        await touch('touchCancel', []);
         await cdp.detach();
         assert.equal(downCheck.pointerType, 'touch', 'real CDP touchStart must fire touch pointerdown on the Decisions link');
         assert.equal(downCheck.footMuts, 0, 'touch pointerdown inside Decisions must not mutate #dq-foot');

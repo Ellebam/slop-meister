@@ -27,6 +27,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("remote-binary", 1),
         ("redispatch", 0),
         ("repin", 0),
+        ("allow-shipping", 0),
         ("upgrade", 0),
         ("reload", 0),
         ("confirm", 0),
@@ -143,6 +144,9 @@ impl Options {
         if self.has("repin") && !self.has("redispatch") {
             return Err("--repin requires --redispatch".into());
         }
+        if self.has("allow-shipping") && !self.has("redispatch") {
+            return Err("--allow-shipping requires --redispatch".into());
+        }
         if self.has("directory")
             && (self.repo.is_some()
                 || self.slot
@@ -160,8 +164,8 @@ impl Options {
         if let Some(issue) = self.get("issue-id").or(self.get("issue")) {
             crate::claims::number(issue)?;
         }
-        if self.has("proof-for")
-            && (count(&[
+        if self.has("proof-for") {
+            let excluded = [
                 "issue",
                 "issue-id",
                 "repository",
@@ -170,12 +174,17 @@ impl Options {
                 "abandon",
                 "confirm",
                 "reload",
-            ]) > 0
-                || !matches!(self.tool(), "codex" | "claude"))
-        {
-            return Err(
-                "proof requires a new Claude or Codex session without a claim or group".into(),
-            );
+                "managed-by",
+            ];
+            let mut found = excluded.iter().find(|k| self.has(k)).map(|k| k.to_string());
+            if !matches!(self.tool(), "codex" | "claude") {
+                found = found.or(Some(format!("tool {}", self.tool())));
+            }
+            if let Some(option) = found {
+                return Err(format!(
+                    "--proof-for excludes --{option}. Start a new Claude or Codex session without a claim, group or manager"
+                ));
+            }
         }
         // SSH runs the selected executable through a shell on the paired host.
         if let Some(path) = self.get("remote-binary")
@@ -189,9 +198,6 @@ impl Options {
                     .all(|c| c.is_ascii_alphanumeric() || b"/_-.".contains(&c)))
         {
             return Err("invalid --remote-binary path or missing --host".into());
-        }
-        if self.has("managed-by") && self.has("proof-for") {
-            return Err("conflicting session owners".into());
         }
         if count(&["abandon", "redispatch", "reload", "confirm"]) > 1
             || self.has("abandon") != self.has("handoff")
@@ -334,6 +340,7 @@ pub(crate) mod input;
 pub(crate) mod live;
 mod models;
 mod recovery;
+pub(crate) use recovery::timestamp_utc;
 mod session;
 pub(crate) mod tier;
 pub(crate) use session::{execute, prepare};
@@ -350,7 +357,7 @@ pub(crate) fn run(
     } else {
         (
             0,
-            execute(&opts, render, None, None, &mut false).map_err(|e| (1, e))?,
+            execute(&opts, render, None, None, &mut None).map_err(|e| (1, e))?,
         )
     };
     if report && code == 0 && value["confirmed"] == true {

@@ -10,6 +10,7 @@ For fresh workers, follow [Choose the worker command](../assets/skills/plot-sess
 
 ## Contents
 
+- [Transfer a worker](#transfer-a-worker)
 - [Rust test candidate](#rust-test-candidate)
 - [Fixed delivery](#fixed-delivery)
 - [How each tool starts](#how-each-tool-starts)
@@ -28,11 +29,34 @@ Fresh launches and slot starts default to Claude Code. Use `--tool` to select an
 
 Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, Claude Code, Codex and agy start with the default model and effort in `assets/spine.toml`. An ordinary redispatch keeps the worker's saved pin while the tool can use it, and an operator-ordered `--redispatch --repin` re-resolves the tool, model, effort, reviewers and gate from current settings. `--kind <kind>` and `--tier default|light <reason>` pick the model tier instead. [Swarm mode](../assets/skills/plot-session/swarm-mode.md) owns the tiers, the model check and short-term overrides. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
 
-`--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line.
+`--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line. `--issue` and `--note` refuse text on stdin before any write, also with `--preflight`, because that text would be lost. To start with your own text, put it in a file and use `--issue-id <n> < kickoff.md`. The launcher never waits for input here, so an open pipe that has sent nothing by the end of the checks counts as empty. With `--host` that point comes before the request goes to the other host, so its own checks give a slow producer no extra time.
 
-`--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager. The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
+`--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager, unless that manager [moves the worker to another bot](#transfer-a-worker). The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
 
-`--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
+`--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. Without an order an owner may launch one, only for the free test and only when support cannot reach the product. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
+
+## Transfer a worker
+
+Only the saved manager can move its worker to another registered bot, and only after the worker's turn has ended. Nobody can move a worker whose manager no longer answers.
+
+1. The old manager reads its inbox, settles its open board questions for the worker and writes the rest into a new kickoff. Mail already sent to it stays with it.
+2. The old manager redispatches the worker from its Home Chat and names the new bot in `--managed-by`, with the same `--host` as before. A bot on another host is `<host>:bot:<name>`, as `orca bot list` shows it.
+3. The launcher stops the worker, saves the new manager in the worker's workspace and its companions and starts the worker again. The worker stays on the old manager's stall watch.
+4. The new manager runs the launch with `--managed-by bot:<name> --confirm` at once, with `--host` only when the worker runs on another host than the new manager. This puts the worker on its own stall watch.
+5. The old manager drops the worker from its stall watch only after the new one has confirmed.
+
+```
+slop launch <repo> <plot> <name> --redispatch --managed-by bot:<new> < kickoff.md
+slop launch <repo> <plot> <name> --confirm --managed-by bot:<new>
+```
+
+The launcher writes nothing when another bot runs the first command, the new bot is not registered, its host is not in the `bots` group of the `hosts.json` on the worker's host, the turn still runs or the [owner roster](host-meter.md#transfer-plot-ownership) gives the plot a fixed manager. `--preflight` makes the same checks.
+
+When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. It names itself as in step 4, also when the error prints another retry command. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms, also when the new session runs but was not confirmed.
+
+A plain `--redispatch` never changes the manager and checks no caller, because the host timer uses it. The check of the calling bot trusts the chat ID in its environment.
+
+If a restart comes between steps 3 and 4, the old stall watch no longer knows the worker's session, so step 4 should follow at once.
 
 ## Preview roles
 
@@ -90,13 +114,13 @@ For Codex the launcher compares the workspace hook file with the two commands ge
 
 ## Git in a prepared worktree
 
-The delivered agreement governs Git authority. `commit = "allow"` grants standing permission to commit. Denied commit permission requires your exact order for any commit-producing command, including `commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`. Follow the agreement's shipping rules for a direct push, and use the [deliver skill](../assets/skills/deliver/SKILL.md) for delivery through its fixed helper. An ask-first session sends a direct push and a denied commit-producing command to the reviewer. An unattended plot applies those rules without a routine client prompt. If the client asks for approval, answer that request separately. One approval leaves saved permissions intact. Git itself runs with your account's rights. [OpenCode](opencode.md#worker) and [agy](agy.md#global-settings) refuse instead of asking.
+The delivered agreement governs Git authority. `commit = "allow"` grants standing permission to commit. Denied commit permission requires your exact order for any commit-producing command, including `commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`. Follow the agreement's shipping rules for a direct push, and use the [deliver skill](../assets/skills/deliver/SKILL.md) for delivery through its fixed helper. An ask-first session sends a direct push and a denied commit-producing command to the reviewer. A session with full permission applies those rules without a routine client prompt. If the client asks for approval, answer that request separately. One approval leaves saved permissions intact. Git itself runs with your account's rights. [OpenCode](opencode.md#worker) and [agy](agy.md#global-settings) refuse instead of asking.
 
 Git selects the name, email, signing key and signing format for each checkout. An `includeIf "gitdir:..."` rule matches the Git directory. A companion worktree can sit inside the primary worktree and still use its own repository’s identity. Run [`slop doctor` in each worktree](launcher-native.md#rust-test-candidate) to check `git:identity` and `git:signing`.
 
 Launch and delivery leave global Git configuration unchanged. The launcher sets no `GIT_AUTHOR_*` or `GIT_COMMITTER_*` overrides. Slopmeister installs no Git hooks. Repository hooks run normally. A signature identifies the signing key. It grants no approval.
 
-**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately refuses a committed change under a delivered root. The guard ignores a root change the remote default branch already holds, so a branch can take newer tracked configuration from it. A later merge, reset or checkout can write tracked configuration back under a delivered root. Redispatch, the configuration check and the deliver helper then put the delivered copies back over each entry that still equals HEAD, from private copies in the state directory. `slop install drift` only reports such an entry as drift and writes nothing. A link that leaves the repository, an untracked link or a session change refuses with nothing written. A workspace without a private copy of a file it must put back refuses, and needs a fresh launch. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
+**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately checks every commit since the launch that the remote default branch lacks. Under a delivered root it refuses launcher text, an old text from the file's history, a file the project does not track and a removed project file, and it names the commit. A line of the delivered copy with three or more words that the project's own file lacks counts as launcher text. Another change to the project's own tracked file passes, and so does newer tracked configuration from the default branch. A later merge, reset or checkout can write tracked configuration back under a delivered root. Redispatch, the configuration check and the deliver helper then put the delivered copies back over each entry that still equals HEAD, from private copies in the state directory. `slop install drift` only reports such an entry as drift and writes nothing. A link that leaves the repository, an untracked link or a session change refuses with nothing written. A workspace without a private copy of a file it must put back refuses, and needs a fresh launch. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
 
 ## Directory sessions
 

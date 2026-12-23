@@ -1,4 +1,5 @@
 use super::{memory, shell};
+use crate::render;
 use crate::rules::{self, Policy};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -100,6 +101,15 @@ pub(super) fn decision(
             "reason": super::DEFAULTS_GLOBAL
         }));
     }
+    let read = super::plain_read(line);
+    if commands
+        .iter()
+        .any(|cmd| super::restricted(cmd, read.as_deref(), policy))
+    {
+        return Some(json!({"decision":"deny","reason":super::RESTRICTED}));
+    }
+    // The generated patterns cannot tell a path from a word. A plain read was judged above.
+    let judged = read.map_or_else(Vec::new, |_| render::api_words(policy));
     let bot = bot(cwd, home);
     // Keep Python's command order, compiling each rule only once.
     let mut remaining = commands.as_slice();
@@ -116,6 +126,9 @@ pub(super) fn decision(
             return if local { deny(invalid(i + 1)) } else { None };
         };
         if local && bot && policy.entries().any(|(p, r)| r.terminal_input && p == body) {
+            continue;
+        }
+        if judged.iter().any(|s| s == body) {
             continue;
         }
         let Some(matched) = first_match(body, remaining) else {

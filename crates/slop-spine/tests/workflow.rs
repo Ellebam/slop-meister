@@ -111,9 +111,10 @@ impl World {
         );
     }
     fn new(profile: &str) -> Self {
+        // The TMPDIR of a gate can exceed the Unix socket path limit.
         let tmp = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()
+            .tempdir_in("/tmp")
             .unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let repo = home.join("work");
@@ -216,6 +217,10 @@ echo '{{"passed":true,"score":8}}'"#
         )
         .unwrap();
         w
+    }
+    /// Starts a new count, for a test that repeats a review for another reason.
+    fn forget(&self) {
+        fs::remove_file(self.dir.join("stages.json")).unwrap();
     }
     fn absent(&self) {
         assert_eq!(self.git(&["ls-remote", "origin", "refs/heads/feature"]), "");

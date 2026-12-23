@@ -62,7 +62,7 @@ task slot:up -- '<remote-repository>' <plot> <name> \
   --host agent-host --managed-by bot:Lead --tool claude --issue-id <ticket> < kickoff.md
 ```
 
-Use `--tool claude`, `--tool codex`, or `--tool agy` (for plots with `target.unattended = true`). Pass `slot:up` only for plots declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
+Use `--tool claude`, `--tool codex`, or `--tool agy` (unless the remote host sets it to [ask first](permissions.md)). Pass `slot:up` only for plots declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
 
 To test a trusted receiver without installing it, add `--remote-binary /absolute/path/to/slop` with `--host` on that launch. Both preflight and launch run that executable over the usual SSH route. Use an owned path with only letters, digits, dots, underscores, slashes and hyphens. The worker keeps its installed release pin. Omit the option for the installed receiver.
 
@@ -120,7 +120,7 @@ Use `codex --host-name` for Codex.
 
 ## Recover on the owning machine
 
-A failed preflight leaves no worktree or claim behind. A launch that stops before it changes task state reports `remote launch refused:` with the remote reason, so fix that cause and retry. From slot reservation onward, readiness failures keep `uncertain_mutation:` with the failed item, elapsed check time and a fix. Post-workspace start failures keep `uncertain_mutation:` with the cause, what exists on the remote host and a locally built retry command (keeping `--host` and omitting pinned-only flags). Feature, route and protocol refusals keep their short codes. Bare `uncertain_mutation` means either an unclassified post-write failure occurred or the reply was lost or malformed, so the remote may have changed state. If SSH drops after launch begins or the launch reports `uncertain_mutation`, inspect `agent-host`'s Orca and remote claim records before retrying. Never treat an SSH timeout as proof that nothing started.
+A failed preflight leaves no worktree or claim behind. A launch that stops before it changes task state reports `remote launch refused:` with the remote reason, so fix that cause and retry. A request with a wrong field reports `remote launch refused: invalid request:` and names that field. From slot reservation onward, a failure reports `uncertain_mutation:` with the reason a local caller reads and what exists on the remote host, or `no workspace`. Start failures add a locally built retry command (keeping `--host` and the issue, and omitting pinned-only flags). Feature refusals keep their short codes. Bare `uncertain_mutation` means the reply was lost or malformed, so the remote may have changed state. If SSH drops after launch begins or the launch reports `uncertain_mutation`, inspect `agent-host`'s Orca and remote claim records before retrying. Never treat an SSH timeout as proof that nothing started.
 
 Keep `--host agent-host` on every remote retry, redispatch, or abandonment, and pass `agent-host` paths. Run [claim reconciliation](issue-claims.md) and [slot release](slots.md) on the owning machine itself. No recovery command grants permission to stop a worker, delete work, or close an issue.
 

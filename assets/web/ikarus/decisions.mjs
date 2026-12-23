@@ -1,6 +1,6 @@
 // Decisions: the open questions of the decision board inside Ikarus. The page reads them from the board and sends each answer to it.
 // The Ikarus server sees no question and no answer. This file holds the state and the rules that protect a decision:
-// a guard after each change of the question, a lock on a question that came by itself, and a hold of 5 s with Undo before an answer leaves.
+// a guard after each change of the question, a lock on a question that came by itself, and a hold of 5 s with Undo for ordinary answers.
 import {boardApi} from './decisions-api.mjs';
 import {EMPTY, LIMIT, ansOf, foot} from './decisions-form.mjs';
 import {view} from './decisions-view.mjs';
@@ -25,7 +25,7 @@ export function startDecisions(E, origin) {
   // sel is the number of the question in the pane. full is the Full screen toggle. list shows the queue in place of the pane where the panel has one column.
   // arm is the time from which a send counts again. lock is the number of a question that takes no send until the operator acts on it. last is the answer that the one-line receipt shows above the question that followed it.
   // held lists the answers that have not left the page yet, the latest last. why has the reason of a question that the board did not store, and fail is the number of the latest one.
-  const S = {sel: 0, sort: saved.dz.sort, full: saved.dz.full, list: false, draft: {}, sent: {}, why: {}, fail: 0, confirm: 0, last: null, held: [], back: false, arm: 0, lock: 0, cut: {}};
+  const S = {sel: 0, sort: saved.dz.sort, full: saved.dz.full, list: false, draft: {}, sent: {}, why: {}, fail: 0, confirm: 0, raw: 0, last: null, held: [], back: false, arm: 0, lock: 0, cut: {}};
   // Q has the questions in the order of the board's time, the longest wait first. down says that the board is out of reach. from is where the mouse pointer was when a question came in.
   const D = {E, W, S, Q: [], device: 'none', down: false, from: null, $, dz, dq: $('dq'), scroll: $('dq-scroll'), foot: $('dq-foot'), bar: $('dz-bar'), grip: $('dz-grip'), chip, cq: $('cq'), card};
   document.body.classList.toggle('touch', matchMedia('(pointer:coarse)').matches);
@@ -50,8 +50,11 @@ export function startDecisions(E, origin) {
   D.nameOf = q => { const a = D.agent(q), base = baseName(q, a); return multiHost(base) ? `${base} ${hostLabel(q, a)}` : base; }; // a bot shows with its name, and with its host only when the same name spans hosts
   D.draft = q => S.draft[q.n] ??= {...EMPTY, many: [], rank: []};
   D.armed = () => !E.leaving && performance.now() >= S.arm;
+  // A question for one more review stands on the card of its agent and not in the queue. Without a card in the scene it waits in the queue.
+  const isReview = q => q.acts?.length === 1 && q.acts[0].kind === 'review';
+  D.reviewOf = a => a && D.Q.find(q => isReview(q) && !S.sent[q.n] && !q.closed && D.agent(q) === a) || null;
   // the open questions in the order of the queue
-  D.order = () => { const o = D.Q.filter(q => !S.sent[q.n] && !q.closed); return S.sort === 'agent' ? [...new Set(o.map(D.whoKey))].flatMap(k => o.filter(q => D.whoKey(q) === k)) : o; };
+  D.order = () => { const o = D.Q.filter(q => !S.sent[q.n] && !q.closed && !(isReview(q) && D.agent(q))); return S.sort === 'agent' ? [...new Set(o.map(D.whoKey))].flatMap(k => o.filter(q => D.whoKey(q) === k)) : o; };
   D.heldOf = n => S.sent[n]?.pending || S.held.find(h => h.n === n);
   D.shown = () => dz.hidden ? null : D.byN(S.sel) || null;
   D.oneColumn = () => S.list && getComputedStyle(D.dq).display === 'none'; // the queue stands in place of the question
@@ -68,7 +71,7 @@ export function startDecisions(E, origin) {
   D.unlock = () => { if (!S.lock) return; unread.delete(S.lock); S.lock = 0; const hold = !D.armed();
     for (const b of D.foot.querySelectorAll('[data-lock]')) { b.removeAttribute('data-lock'); if (!hold) { b.removeAttribute('aria-disabled'); b.classList.add('lit'); } }
     const w = D.foot.querySelector('.why'); if (w) { w.textContent = hold ? 'Send comes on in a moment.' : 'Send is on.'; w.classList.toggle('on', !hold); w.toggleAttribute('data-soon', hold); } D.hint(); }; // the line stays, so no button moves under the pointer. It turns green only when Send is on.
-  // An immediate reply must not displace a held answer from Undo.
+  // Keep immediate replies off the Undo stack so a slow request cannot hide an earlier answer during its 5 s hold.
   // `ans` is markup that is escaped already. `fields` is what the board gets.
   D.send = (q, how, ans, note, fields) => { if (!D.armed()) return; const l = D.order(), nx = l[l.indexOf(q) + 1] || l.find(o => o !== q);
     S.sent[q.n] = {how, ans, note}; delete S.why[q.n]; if (S.fail === q.n) S.fail = 0; S.last = {n: q.n, at: nx ? nx.n : 0}; S.confirm = 0; S.sel = nx ? nx.n : 0; lock(S.sel);
@@ -95,18 +98,18 @@ export function startDecisions(E, origin) {
   const flush = () => { for (const h of [...S.held]) leave(h); };
 
   // ---- the question in the pane
-  // The camera goes to the agent that asks. Its card stays shut: the question is in Decisions, and a press on the agent in the scene still opens the card.
+  // Decisions highlights the asking agent without flying the camera into it or disturbing the map layout.
   let seen = [null, true], focused = null;
   function focus(q) { const a = q && D.agent(q);
-    if (a) { if (!card.hidden) E.select(null); E.select(a, {openCard: false, quiet: true}); }
-    else if (focused && W.sel === focused && card.hidden) E.select(null, {quiet: true});
+    if (a) { if (!card.hidden) E.select(null); E.select(a, {openCard: false, quiet: true, fly: false}); }
+    else if (focused && W.sel === focused && card.hidden) E.select(null, {quiet: true, fly: false});
     focused = a || null;
     seen = [W.sel, card.hidden]; }
   // Decisions takes the place of the Agents list. It opens on the question that waits longest, and the keyboard focus goes with it.
   D.toggle = (on = dz.hidden, restoring = false) => { const had = dz.contains(document.activeElement); if (on && !board.hidden) $('board-close').click();
     dz.hidden = !on; S.list = false; S.back = false; S.confirm = 0;
     if (!restoring) uiState.update(s => { if (on) s.panel = 'dz'; else if (s.panel === 'dz') s.panel = null; });
-    if (on) { const cur = D.byN(S.sel), q = cur && !S.sent[S.sel] && !cur.closed ? cur : D.order()[0]; S.sel = q ? q.n : 0; if (S.lock !== S.sel) S.lock = 0; if (!restoring) E.select(null); if (card.hidden) focus(q); refresh(); }
+    if (on) { const cur = D.byN(S.sel), q = cur && !S.sent[S.sel] && !cur.closed ? cur : D.order()[0]; S.sel = q ? q.n : 0; if (S.lock !== S.sel) S.lock = 0; if (!restoring) E.select(null, {quiet: card.hidden, fly: false}); if (card.hidden) focus(q); refresh(); }
     else focus(null); // a question that nobody acted on stays locked across a close
     D.keep(); if (on) D.into(); else if (had) chip.focus(); };
   E.closeDecisions = () => D.toggle(false);
@@ -118,7 +121,7 @@ export function startDecisions(E, origin) {
   });
   // a question that came by itself stays locked until the operator acts on it, also after a move away and back
   D.show = (q, locks) => { if (!q) return; if (S.last && q.n !== S.last.at) S.last = null; if (S.fail === q.n) S.fail = 0; S.sel = q.n; S.confirm = 0; locks ||= unread.has(q.n); S.lock = locks ? q.n : 0; if (locks) { lock(q.n); D.guard(); }
-    S.list = false; S.back = false; if (dz.hidden) { if (!board.hidden) $('board-close').click(); dz.hidden = false; uiState.update(s => { s.panel = 'dz'; }); } E.select(null); focus(q); D.keep(); D.scroll.scrollTop = 0; D.into(); };
+    S.list = false; S.back = false; if (dz.hidden) { if (!board.hidden) $('board-close').click(); dz.hidden = false; uiState.update(s => { s.panel = 'dz'; }); } E.select(null, {quiet: card.hidden, fly: false}); focus(q); D.keep(); D.scroll.scrollTop = 0; D.into(); };
   D.nav = dir => { const l = D.order(), at = l.indexOf(D.shown()); if (l.length) D.show(l[at < 0 ? 0 : (at + dir + l.length) % l.length]); };
   // Ikarus opens and closes its card by itself, also from the scene. Decisions follows it without stealing the camera back.
   function watch() { if (W.sel === seen[0] && card.hidden === seen[1]) return; const opened = !card.hidden && seen[1], closed = card.hidden && !seen[1]; seen = [W.sel, card.hidden];
@@ -205,6 +208,18 @@ export function startDecisions(E, origin) {
     // the question in the pane does not move while the operator works on it: only the parts around it change
     D.keep(null, !!was && D.shown() === was && !!was.closed === shut);
     if (again) { again = false; refresh(); } }
+
+  // The button stays the same element while the card draws again. A press counts only for the question that the card shows, never for the next one that is on its way.
+  const review = $('card-review'), shows = () => $('card-limit').dataset.n; let aimed = '', asking = false;
+  review.addEventListener('pointerdown', () => { aimed = shows(); });
+  review.addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); });
+  review.addEventListener('click', async e => { const q = D.reviewOf(W.sel), err = review.nextElementSibling; if (asking || !q || !D.armed() || String(q.n) !== shows() || e.detail && String(q.n) !== aimed) return;
+    asking = true; review.setAttribute('aria-busy', 'true'); err.hidden = true; let reply;
+    try { reply = await api.answer(q, [['action', '1']]); } catch { reply = {error: 'Decisions cannot reach the board. Answer in the chat of the agent.'}; }
+    asking = false; review.removeAttribute('aria-busy');
+    if (reply.outcome) D.Q = D.Q.filter(o => o !== q);
+    if (reply.outcome !== 'stored') { err.textContent = `Not stored: ${reply.outcome ? CLOSED[reply.outcome] ?? 'the board says ' + reply.outcome : reply.error}`; err.hidden = false; }
+    refresh(); });
 
   view(D); input(D);
   new MutationObserver(watch).observe(card, {attributes: true, attributeFilter: ['hidden'], childList: true, characterData: true, subtree: true});

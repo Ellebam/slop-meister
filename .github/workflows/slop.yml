@@ -18,6 +18,7 @@ env:
   RUST_TEST_THREADS: 4
   TARGET: x86_64-unknown-linux-musl
 
+# Conditions compare the repository ID, because a rename keeps it.
 jobs:
   dependencies:
     runs-on: ubuntu-24.04
@@ -64,7 +65,7 @@ jobs:
       - id: hotfix
         name: Test the changed crate
         if: >-
-          github.repository == 'Ellebam/slop-meister' &&
+          github.repository_id == '1413165074' &&
           github.event_name == 'pull_request' && github.base_ref == 'main' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           startsWith(github.head_ref, 'hotfix/')
@@ -159,7 +160,7 @@ jobs:
   attest:
     needs: [dependencies, build, mac]
     if: >-
-      github.repository == 'Ellebam/slop-meister' &&
+      github.repository_id == '1413165074' &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))
     strategy:
@@ -202,7 +203,7 @@ jobs:
     if: >-
       !cancelled() && needs.attest.result == 'success' && needs.tests.result == 'success' &&
       github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-      github.repository == 'Ellebam/slop-meister'
+      github.repository_id == '1413165074'
     environment: release-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -259,10 +260,13 @@ jobs:
         run: *setup
 
   # Normal builds run the workspace suite on Linux and macOS. Hotfixes finish Linux in followup.
+  # When GitHub drops the mac job (cancelled or abandoned), the commit status mac-local of a local run replaces it, never for tags.
   tests:
     needs: [build, followup, mac]
     if: always()
     runs-on: ubuntu-24.04
+    permissions:
+      statuses: read
     steps:
       - env:
           BUILD: ${{ needs.build.result }}
@@ -270,6 +274,9 @@ jobs:
           FOLLOWUP: ${{ needs.followup.result }}
           MAC: ${{ needs.mac.result }}
           MAC_REQUIRED: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          MAC_LOCAL: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           test "$BUILD" = success
           if [[ "$HOTFIX" == success ]]; then
@@ -277,7 +284,11 @@ jobs:
           else
             test "$HOTFIX" = skipped
           fi
-          if [[ "$MAC_REQUIRED" == true ]]; then
+          if [[ "$MAC_REQUIRED" == true && "$MAC_LOCAL" == true && "$MAC" =~ ^(cancelled|abandoned)$ ]]; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \
+              --jq '.statuses[] | select(.context == "mac-local") | .state')
+            test "$state" = success
+          elif [[ "$MAC_REQUIRED" == true ]]; then
             test "$MAC" = success
           else
             test "$MAC" = skipped

@@ -6,6 +6,11 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
+/// The allocator of musl holds one lock for all threads, which stalls parallel reads.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn add(
     parent: &mut Command,
     path: &'static [&'static str],
@@ -245,7 +250,12 @@ fn main() -> ExitCode {
     if let Some(code) = slop_session::api::run(&path, matches, slop_setup::api::workspace_tree) {
         return code;
     }
-    if let Some(code) = slop_spine::api::run(&path, matches, slop_session::api::submit_proof) {
+    if let Some(code) = slop_spine::api::run(
+        &path,
+        matches,
+        slop_session::api::submit_proof,
+        slop_session::api::replace_review_question,
+    ) {
         return code;
     }
     if let Some(code) = slop_policy::api::run(&path, matches) {

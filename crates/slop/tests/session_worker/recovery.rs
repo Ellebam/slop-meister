@@ -10,8 +10,8 @@ echo "$kickoff" | grep -Fxq 'Dispatcher: bot:Dispatcher'
 echo launch >> "$HOME/launches"
 printf '{"ok":true,"result":{"workspace":"%s/demo","confirmed":true}}\n' "$HOME"
 "#;
-fn prepare(w: &World, ws: &Path) -> PathBuf {
-    let digest = release(&w.home, FAKE, false);
+fn prepare(w: &World, ws: &Path, fake: &[u8]) -> PathBuf {
+    let digest = release(&w.home, fake, false);
     release(&w.home, b"#!/bin/sh\nexit 1\n", true);
     let config = ws.join(".slopmeister-config");
     write_file(&config.join("spine.lock.toml"), "", 0o600);
@@ -143,7 +143,7 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     assert_eq!(sweep(&status, true, false)["reason"], "session-state");
     assert!(!marker.exists());
     status["worktrees"][0]["agents"] = json!([agent]);
-    let state = prepare(&w, &ws);
+    let state = prepare(&w, &ws, FAKE);
     let run = |dry| sweep(&status, dry, false);
     assert_eq!(run(true)["action"], "would-redispatch");
     let reported = || {
@@ -202,7 +202,7 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     let store = w.home.join(".local/state/slopmeister/board/board.sqlite3");
     private_dir(store.parent().unwrap());
     let db = rusqlite::Connection::open(store).unwrap();
-    db.execute_batch("CREATE TABLE question (run TEXT, environment TEXT); INSERT INTO question VALUES ('run_abcdef','');").unwrap();
+    db.execute_batch("CREATE TABLE question (run TEXT, environment TEXT, details TEXT NOT NULL DEFAULT '{}'); INSERT INTO question (run, environment) VALUES ('run_abcdef','');").unwrap();
     assert_eq!(run(false)["action"], "question-not-clear");
     db.execute_batch("DELETE FROM question").unwrap();
     drop(db);
@@ -219,6 +219,118 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
         "unavailable-meter"
     );
     assert_eq!(decision("verify", &status, 1)["action"], "unknown-figures");
+}
+
+#[test]
+fn a_restart_that_waits_or_fails_keeps_the_worker_and_mails_once() {
+    const STARTS: &[u8] = br#"#!/bin/sh
+cat >/dev/null
+echo launch >>"$HOME/launches"
+case "$(cat "$HOME/start")" in
+    works) printf '{"ok":true,"result":{"workspace":"%s/demo","confirmed":true}}\n' "$HOME"; exit ;;
+    stops) rm "$HOME"/.local/state/slop/launch/*.json ;;
+esac
+echo '{"ok":false,"error":"terminal closure not confirmed; exists: private-canary"}'
+exit 1
+"#;
+    // What the first start does, what the next one does, the terminals in between, and the outcome.
+    // `held` drains the host for one run.
+    for (first, next, between, terminals, launches, last) in [
+        ("refuses", "refuses", "", "", 2, "launch-failed"),
+        ("stops", "works", "", "[]", 2, "redispatched"),
+        ("stops", "works", "held", "[]", 2, "redispatched"),
+        ("stops", "works", "", "", 1, "skipped"),
+    ] {
+        let w = World::new();
+        let ws = w.home.join("demo");
+        private_dir(&ws);
+        identity(&ws, "claude", SESSION);
+        let state = prepare(&w, &ws, STARTS);
+        let mut saved: Value = load(&state).unwrap();
+        saved["tool"] = "claude".into();
+        saved["manager_run"] = "bot:Demo".into();
+        save(&state, &saved).unwrap();
+        fs::write(
+            ws.join("demo-NOTES.md"),
+            format!("Context redispatch request: {SESSION}\nContext recovery owner: host:local\n"),
+        )
+        .unwrap();
+        let log = w
+            .home
+            .join(format!(".claude/projects/demo/{SESSION}.jsonl"));
+        let compact = json!({"type":"system","subtype":"compact_boundary"});
+        let usage = json!({"input_tokens":42,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0});
+        let rows = [
+            json!({"type":"user","cwd":ws,"sessionId":SESSION,"message":{"content":"x"}}),
+            compact.clone(),
+            compact.clone(),
+            compact,
+            json!({"type":"assistant","cwd":ws,"sessionId":SESSION,"message":{"model":"sample","id":"sample","usage":usage}}),
+            json!({"type":"user","cwd":ws,"sessionId":SESSION,"toolUseResult":{"id":"t1","recurring":true,"durable":false,"nextFireAt":1}}),
+        ]
+        .map(|r| format!("{r}\n"))
+        .concat();
+        write_file(&log, &rows, 0o600);
+        let mut agent = json!({"state":"working","workingMode":"monitoring","mainAgent":{"state":"done"},"agentWait":null,"agentType":"claude","hasLivePty":true,"orcaSessionId":"live","updatedAt":10});
+        let run = |agents: Value, terminals: &str| {
+            let status = json!({"truncated":false,"worktrees":[{"path":ws,"hostId":"local","agents":agents}]});
+            let mut cmd = w.slop(&["meter", "run"]);
+            cmd.env_remove("XDG_STATE_HOME")
+                .env("TEST_WORKERS", status.to_string())
+                .env("TEST_TERMINALS", terminals);
+            result(&mut cmd, 0)["actions"][0].clone()
+        };
+        let mails = || {
+            let calls = fs::read_to_string(w.home.join("calls")).unwrap();
+            let sent = calls.matches("orchestration send --to bot:Demo --type handoff");
+            (sent.count(), calls)
+        };
+        let handled = w.home.join(".local/state/slop/host-meter-handled.json");
+
+        let waits = run(json!([agent]), "");
+        assert_eq!(waits["action"], "background-open", "{waits}");
+        assert_eq!((&waits["kind"], mails().0), (&json!("timer"), 0));
+        let mut kept: Value = load(&handled).unwrap();
+        kept["waits"][0]["since"] = 1.into();
+        save(&handled, &kept).unwrap();
+        assert_eq!(run(json!([agent]), "")["mail"], "sent");
+        assert_eq!(run(json!([agent]), "")["mail"], Value::Null);
+        assert_eq!(mails().0, 1);
+        assert!(mails().1.contains("still open: timer"));
+
+        // The worker ends its timer, so the restart starts and fails.
+        let ended = json!({"type":"user","cwd":ws,"sessionId":SESSION,"toolUseResult":{"id":"t1"}});
+        write_file(&log, format!("{rows}{ended}\n"), 0o600);
+        agent["state"] = "done".into();
+        fs::write(w.home.join("start"), first).unwrap();
+        let failed = run(json!([agent]), "");
+        assert_eq!(failed["action"], "launch-failed", "{failed}");
+        assert_eq!(failed["reason"], "terminal closure not confirmed");
+        assert_eq!((&failed["mail"], mails().0), (&json!("sent"), 2));
+        assert!(!mails().1.contains("private-canary"));
+
+        // One more try, unless something can still run in the workspace. Then nothing more.
+        let agents = if first == "refuses" {
+            json!([agent])
+        } else {
+            json!([])
+        };
+        fs::write(w.home.join("start"), next).unwrap();
+        if between == "held" {
+            let roster = handled.with_file_name("roster.json");
+            let drained = json!({"drained":sha256(STARTS),"plots":{},"active":{}});
+            save(&roster, &drained).unwrap();
+            assert_eq!(run(agents.clone(), terminals)["action"], "owner-held");
+            fs::remove_file(roster).unwrap();
+        }
+        let second = run(agents.clone(), terminals);
+        assert_eq!(second["action"], last, "{second}");
+        assert_eq!(second["mail"], Value::Null);
+        let third = run(agents, terminals);
+        assert!(third.is_null() || third["reason"] == "already-handled");
+        let started = fs::read_to_string(w.home.join("launches")).unwrap();
+        assert_eq!((started.lines().count(), mails().0), (launches, 2));
+    }
 }
 
 #[test]
@@ -258,7 +370,7 @@ fn agy_recovery_reads_committed_bindings_in_a_readable_store() {
     let ws = w.home.join("demo");
     private_dir(&ws);
     identity(&ws, "agy", SESSION);
-    let state = prepare(&w, &ws);
+    let state = prepare(&w, &ws, FAKE);
     let mut saved: Value = load(&state).unwrap();
     saved["tool"] = "agy".into();
     save(&state, &saved).unwrap();
@@ -396,4 +508,47 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
             assert_eq!(current, member);
         }
     }
+}
+
+/// An answer on the board names the Run that asked. A restarted worker sits in a new terminal and must still get it.
+#[test]
+fn a_restarted_worker_keeps_its_run() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    prepare(&w, &ws, FAKE);
+    let orca = w.home.join("bin/restarted-orca");
+    write_file(
+        &orca,
+        r#"#!/bin/sh
+set -eu
+echo "$*" >> "$HOME/orca-calls"
+run() { printf '{"ok":true,"result":{"run":{"id":"%s","objective":"demo","coordinator_handle":"term_new","legacy":0}}}' "$1"; }
+case "$1 $2" in
+    "terminal list") printf '{"ok":true,"result":{"truncated":false,"terminals":[{"handle":"term_new","worktreePath":"%s/demo"}]}}' "$HOME" ;;
+    "orchestration run-current") echo '{"ok":true,"result":{"run":null}}' ;;
+    "orchestration run-use") run "$4" ;;
+    "orchestration run-create") run run_other ;;
+esac
+"#,
+        0o700,
+    );
+    // The launcher calls this start alone, so it takes no --json.
+    let out = Command::new(env!("CARGO_BIN_EXE_slop"))
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("PATH", "/usr/bin:/bin")
+        .arg("__inbox")
+        .current_dir(&ws)
+        .env("PLOT_SESSION_ORCA", &orca)
+        .env("ORCA_TERMINAL_HANDLE", "term_new")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let records = w.home.join("installed/tmp/plot-session");
+    let run = fs::read_to_string(records.join("demo.run")).unwrap();
+    assert_eq!(run.trim(), "run_abcdef");
+    let calls = fs::read_to_string(w.home.join("orca-calls")).unwrap();
+    assert!(calls.contains("run-use --id run_abcdef --from term_new"));
+    assert!(!calls.contains("run-create"), "{calls}");
 }

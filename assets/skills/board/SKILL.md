@@ -16,7 +16,7 @@ Act once on the exact options and note without reconfirming. Honor holds, condit
 
 For acceptance or merge show repository, PR, reviewed head, base and outgoing text. Require `pickup --once` and verified `answer.source` phone or mac from configured remote devices. Match number, question and fresh target including both commits. Missing source, changed target or lost reply requires new question. Local and unverified answers are routine only. Verified acceptance or merge orders merge, subject to review, CI and native approvals.
 
-For exact actions match own single-use pickup against fresh target, action and outgoing text. Require verified phone or mac source except local buttons. Missing source or lost reply requires a new question. Changed target or text needs a new question. A verified button or explicit option orders only its displayed action once. Local buttons require actions enabled and cannot merge even through Approve all.
+For exact actions match own single-use pickup against fresh target, action and outgoing text. Require verified phone or mac source except local buttons. Missing source, lost reply, changed target or text needs a new question. A verified button or explicit option orders only its displayed action once. Local buttons require actions enabled and cannot merge even through Approve all.
 
 Manager or launching bot relays only permitted answers to owning worker via `[board answer <number> relayed by manager <name>]` with verbatim option and note. For merge verify single-use pickup and include verified source and exact target. Worker matches manager or kickoff relay bot, pending question and current target, records number before acting and ignores repeats. Never ask again for valid consent. No added scope or Hypergrowth. Never post or relay another session's action button or exact consent except own prompt answer or fallback below. Such relays grant nothing.
 
@@ -55,4 +55,4 @@ See [question formats and images](formats.md) for choices, comparisons and scree
 
 ## Action buttons
 
-An action button lets one press approve one exact action. Before you post one, follow [Action buttons](actions.md) for its kinds, targets, matched pickup and Approve all.
+Before you post an action button, follow [Action buttons](actions.md) for its kinds, targets, matched pickup and Approve all.

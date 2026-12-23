@@ -12,7 +12,7 @@ pub(crate) mod activity;
 mod bindings;
 pub use bindings::{Binding, agy_bindings};
 mod measure;
-pub use measure::{Attachment, Details, Event, Kind, measure};
+pub use measure::{Attachment, Details, Event, Kind, measure, measure_rows};
 mod records;
 mod sqlite;
 pub mod timing;
@@ -155,7 +155,7 @@ fn scan(
     cursor: &[u8],
     budget: &mut usize,
     mut activity: Option<&mut activity::Facts>,
-    mut details: Option<&mut Details>,
+    mut details: Option<(&mut Details, measure::Each)>,
 ) -> Result<(Cursor, bool), Unavailable> {
     let record = if details.is_some() { LARGE } else { RECORD };
     let mut state = Cursor::load(&file, cursor)?;
@@ -182,7 +182,7 @@ fn scan(
         let body = line.strip_suffix(b"\n").unwrap_or(&line);
         if state.skipping || body.len() > record {
             state.skipping = !complete;
-            if let Some(d) = details.as_mut() {
+            if let Some((d, _)) = details.as_mut() {
                 d.incomplete = true;
             }
             truncated = true;
@@ -196,18 +196,19 @@ fn scan(
                     if let Some(facts) = &mut activity {
                         facts.observe(&row, state.offset);
                     }
-                    if let Some(d) = details.as_mut() {
+                    if let Some((d, each)) = details.as_mut() {
                         d.observe(
                             &row,
                             state.summary.requests != before.0,
                             state.summary.compactions != before.1,
                             subagent,
                         )?;
+                        each(&row, d);
                     }
                 }
                 Err(_) => {
                     truncated = true;
-                    if let Some(d) = details.as_mut() {
+                    if let Some((d, _)) = details.as_mut() {
                         d.incomplete = true;
                     }
                 }

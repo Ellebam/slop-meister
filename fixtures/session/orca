@@ -21,7 +21,10 @@ case "$1 $2" in
     "automations runs") result=$TEST_RUNS; result='{"runs":'"$result"'}' ;;
     "automations "*) result='{"automation":{"id":"wake"}}' ;;
     "worktree ps") result=$TEST_WORKERS ;;
-    "terminal list") result='{"truncated":false,"terminals":[{"handle":"term_demo","worktreePath":"'"$HOME"'/demo"}]}' ;;
+    "account list") result=${TEST_LIMITS:-null} ;;
+    "terminal list")
+        result='[{"handle":"term_demo","worktreePath":"'"$HOME"'/demo"}]'
+        result='{"truncated":false,"terminals":'"${TEST_TERMINALS:-$result}"'}' ;;
     "orchestration run-current")
         case " $* " in
             *" --full "*)
@@ -30,6 +33,12 @@ case "$1 $2" in
             *) result='{"runId":"run_demo"}' ;;
         esac ;;
     "orchestration check")
+        case "$* ${TEST_CHECK-}" in
+            *" slow") echo $$ >"$TEST_CALLS.slow"; sleep 5 ;;
+            *" down") echo '{"ok":false,"error":{"code":"runtime_unavailable"}}'; exit 1 ;;
+            *" run") echo '{"ok":false,"error":{"code":"run_not_found"}}'; exit 1 ;;
+            *" --peek "*) printf '{"ok":true,"result":{"messages":%s}}\n' "${TEST_MAIL:-[]}"; exit 0 ;;
+        esac
         echo '{"_keepalive":true}'
         result='{"deliveryId":"delivery_demo","messages":[{"id":"msg_two","body":"response","from_handle":"term_demo","extra":1}]}' ;;
     "orchestration request-show")

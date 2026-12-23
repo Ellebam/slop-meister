@@ -7,10 +7,18 @@ pub(super) fn check(b: &Board, enabled: bool) {
         b.deny("post", json!({"question":question(&merge)}));
         return;
     }
+    let review = json!({"kind":"review","target":{"task":"demo","stage":"end","used":2}});
+    let n = b.post(question(&review));
+    b.web(
+        &format!("/api/answer/{n}"),
+        &format!("action=1&token={}", b.token()),
+        400,
+    );
+    b.call("withdraw", json!({"number":n}));
     let commit = |text: &str| json!({"kind":"commit","text":text,"target":{"directory":"/demo","branch":"test","head":"a".repeat(40),"tree":"b".repeat(40)}});
     let action = commit("Test");
     let stale = commit("Different");
-    for (n, item, status) in [(1, &merge, 400), (2, &action, 200)] {
+    for (n, item, status) in [(n + 1, &merge, 400), (n + 2, &action, 200)] {
         assert_eq!(b.post(question(item)), n);
         b.web(
             &format!("/api/answer/{n}"),
@@ -18,8 +26,8 @@ pub(super) fn check(b: &Board, enabled: bool) {
             status,
         );
     }
-    b.deny("take", json!({"number":2,"expect":[action]}));
-    let answer = &b.call("take", json!({"number":2,"expect":stale}))["answer"];
+    b.deny("take", json!({"number":n + 2,"expect":[action]}));
+    let answer = &b.call("take", json!({"number":n + 2,"expect":stale}))["answer"];
     assert!(answer["matched"].is_null());
     assert_eq!(
         answer["reason"],

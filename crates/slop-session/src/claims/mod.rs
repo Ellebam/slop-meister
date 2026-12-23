@@ -242,12 +242,13 @@ pub(crate) fn execute(
 }
 
 fn recover_pending_delivery(ws: &Path, saved: &Value, r: &mut Value) -> Result<(), String> {
-    let handle = std::env::var("ORCA_TERMINAL_HANDLE")
-        .map_err(|_| "unverified occupant: caller not bound")?;
-    let worker = crate::workspace::calling(ws, &handle)
-        .map_err(|_| "unverified occupant: caller not bound")?;
+    let handle = std::env::var("ORCA_TERMINAL_HANDLE").map_err(
+        |_| "unverified occupant: no calling terminal, run this in the worker's own terminal",
+    )?;
+    let worker =
+        crate::workspace::calling(ws, &handle).map_err(|e| format!("unverified occupant: {e}"))?;
     let identity = crate::meter::identity::Identity::read(ws)
-        .map_err(|_| "unverified occupant: caller not bound")?;
+        .map_err(|e| format!("unverified occupant: {e}"))?;
     if identity.tool != "agy" || saved["tool"] != "agy" {
         return Err("unverified occupant: not an agy session".into());
     }
@@ -298,7 +299,7 @@ pub(crate) fn lifecycle(
         || r["plot"] != saved["plot"]
         || saved["worktree"] != r["workspace"]
         || saved["commit"] != "allow"
-        || saved["shipping"] != "allow"
+        || crate::workspace::plot_shipping(&saved) != "allow"
         || saved["ship_target"]["remote"] != repo.remote
         || plot.is_some_and(|p| r["plot"] != p)
         || expected.is_some_and(|n| n != id)

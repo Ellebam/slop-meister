@@ -90,6 +90,19 @@ fn refused(reason: String) -> Refusal {
     Refusal::Launch(format!("{}{reason}", super::REFUSED))
 }
 
+fn invalid(field: &str) -> Refusal {
+    refused(format!("invalid request: {field}"))
+}
+
+/// Name an unknown or missing field. Other parser messages repeat the value, so they stay here.
+fn bad_field(error: &serde_json::Error) -> Refusal {
+    let text = error.to_string();
+    if text.starts_with("unknown field") || text.starts_with("missing field") {
+        return invalid(text.split(", ").next().unwrap_or(&text));
+    }
+    invalid("a field has the wrong type")
+}
+
 impl From<Error> for Refusal {
     fn from(error: Error) -> Self {
         Self::Protocol(error)
@@ -165,53 +178,71 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 options,
                 input,
                 manager,
-            } = serde_json::from_value(payload.clone()).map_err(|_| BAD)?;
+            } = serde_json::from_value(payload.clone()).map_err(|e| bad_field(&e))?;
             options.validate().map_err(refused)?;
-            // Older senders expect Codex when the tool is omitted.
-            if !options.has("tool") && !options.reuse()
-                || options.has("host")
-                || options.slot != (request.op() == Operation::Slots)
-                || options.has("proof-for")
-                || options.has("abandon")
-                || options
-                    .repo
-                    .iter()
-                    .chain(options.all("repository"))
-                    .chain(options.all("push-branch").iter().step_by(2))
-                    .any(|r| {
-                        !Path::new(r).is_absolute() && !r.starts_with("~/")
-                            || r.split('/').any(|p| p == "..")
-                    })
-            {
+            // Older senders expect Codex when the tool is omitted. They only understand the short code.
+            if !options.has("tool") && !options.reuse() {
                 return Err(BAD);
             }
-            check(&host, "orca")?;
+            if options.slot != (request.op() == Operation::Slots) {
+                return Err(invalid("slot does not match the operation"));
+            }
+            for flag in ["host", "proof-for", "abandon"] {
+                if options.has(flag) {
+                    return Err(invalid(&format!("--{flag} is not available remotely")));
+                }
+            }
+            if options
+                .repo
+                .iter()
+                .chain(options.all("repository"))
+                .chain(options.all("push-branch").iter().step_by(2))
+                .any(|r| {
+                    !Path::new(r).is_absolute() && !r.starts_with("~/")
+                        || r.split('/').any(|p| p == "..")
+                })
+            {
+                return Err(invalid(
+                    "repository needs an absolute or ~/ path on the remote host",
+                ));
+            }
+            let check = |feature| {
+                check(&host, feature).map_err(|e| match e {
+                    Error::InvalidRequest => invalid("host is not set up under this name"),
+                    e => e.into(),
+                })
+            };
+            check("orca")?;
             if options.slot {
-                check(&host, "slots")?
+                check("slots")?
             }
             if options.has("issue") || options.has("issue-id") {
-                check(&host, "github")?
+                check("github")?
             }
+            let route_error = || invalid("--managed-by does not match a known manager host");
             match (options.get("managed-by"), manager.as_deref()) {
                 (None, None) => (),
                 (Some(local), Some(route)) => {
-                    let (sender, bot) = route.split_once(':').ok_or(BAD)?;
+                    let (sender, bot) = route.split_once(':').ok_or_else(route_error)?;
                     let inventory = workspace::home()
-                        .map_err(|_| BAD)?
+                        .map_err(refused)?
                         .config()
                         .join("hosts.json");
-                    if local != bot
+                    // A transfer names the new manager with its host. The launcher checks the old one.
+                    let transfer = options.has("redispatch")
+                        && matches!(crate::mail::route(local), Ok((Some(_), _, true)));
+                    if local != bot && !transfer
                         || sender == host
                         || !slop_core::api::validate::is_bot(bot)
                         || !hosts::read(&inventory, Part::Bots)
                             .is_ok_and(|v| v.iter().any(|s| s == sender))
                     {
-                        return Err(BAD);
+                        return Err(route_error());
                     }
                 }
-                _ => return Err(BAD),
+                _ => return Err(route_error()),
             }
-            let mut written = false;
+            let mut written = None;
             let result = launch::execute(
                 &options,
                 render,
@@ -219,17 +250,20 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 manager.as_deref(),
                 &mut written,
             );
-            result.map_err(|reason| match reason.as_str() {
-                launch::WORKSPACE_EXISTS => Refusal::Launch("workspace_exists".into()),
-                crate::claims::ALREADY_CLAIMED => Refusal::Launch("issue_already_claimed".into()),
-                _ if written
-                    && (reason.starts_with("readiness (")
-                        || crate::clients::retry_phase_marker(&reason).is_some()) =>
-                {
-                    Refusal::Launch(format!("{}{reason}", super::PARTIAL))
+            result.map_err(|reason| match (reason.as_str(), written) {
+                (launch::WORKSPACE_EXISTS, _) => Refusal::Launch("workspace_exists".into()),
+                (crate::claims::ALREADY_CLAIMED, _) => {
+                    Refusal::Launch("issue_already_claimed".into())
                 }
-                _ if written => Error::UncertainMutation.into(),
-                _ => refused(reason),
+                (_, None) => refused(reason),
+                (_, Some(ws)) => {
+                    let state = if crate::clients::strip_retry_marker(&reason).is_some() {
+                        String::new()
+                    } else {
+                        format!("; exists: {}", crate::clients::describe_existing(&ws, ""))
+                    };
+                    Refusal::Launch(format!("{}{reason}{state}", super::PARTIAL))
+                }
             })
         }
         _ => Err(Error::Unavailable.into()),

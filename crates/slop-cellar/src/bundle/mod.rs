@@ -1,24 +1,26 @@
 use crate::repo::{Repo, Result, fail, usage};
 use std::{fs, path::PathBuf, time::Duration};
 
-pub(crate) fn path(r: &Repo) -> Result<PathBuf> {
-    if cfg!(target_os = "macos") && r.mode == "drive" {
-        return Ok(crate::drive::backups(r)?
-            .join(format!("vault-history-{}.bundle", crate::drive::alias(r)?)));
+/// The copy that survives the loss of this disk, when the host has a place for one.
+pub(crate) fn outside(r: &Repo) -> Result<Option<PathBuf>> {
+    if let Some(file) = r.config.get("paths.bundle").and_then(|v| v.as_str()) {
+        return Ok(Some(file.into()));
     }
-    Ok(r.config
-        .get("paths.bundle")
-        .and_then(|v| v.as_str())
-        .map(PathBuf::from)
-        .unwrap_or(
-            r.dir
-                .parent()
-                .ok_or_else(usage)?
-                .join("vault-history.bundle"),
-        ))
+    if cfg!(target_os = "macos") && r.mode == "drive" {
+        let name = format!("vault-history-{}.bundle", crate::drive::alias(r)?);
+        return Ok(Some(crate::drive::backups(r)?.join(name)));
+    }
+    Ok(None)
 }
 pub(crate) fn save(r: &Repo) -> Result<&'static str> {
-    let dest = path(r)?;
+    let dest = match outside(r)? {
+        Some(file) => file,
+        None => r
+            .dir
+            .parent()
+            .ok_or_else(usage)?
+            .join("vault-history.bundle"),
+    };
     let parent = dest.parent().ok_or_else(usage)?;
     fs::create_dir_all(parent)?;
     if parent.canonicalize()?.starts_with(r.root.canonicalize()?) {

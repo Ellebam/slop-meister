@@ -21,7 +21,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
   function buildBoard() { rows = []; heads = []; hosts = []; const frag = document.createDocumentFragment(); $('board-title').textContent = 'Agents · ' + (sort === 'group' ? 'by ' + (W.mode === 'project' ? 'plot' : W.mode) : SORTS[sort][0]); for (const s of document.querySelectorAll('#board-tools [data-sort]')) s.setAttribute('aria-pressed', String(s.dataset.sort === sort));
     // the live Agents panel opens with the state of each host in every grouping
     if (W.hostText) { const box = el('div', 'hosts'); for (const m of W.machines) { const p = el('p'); box.append(p); hosts.push({m, p}); } frag.append(box); }
-    for (const g of groups()) { const sec = el('section', 'grp'), h = el('h3'), hm = el('span', 'gm'), hb = el('div', 'pbar'), hi = el('i'), gf = el('small', 'gf'); hb.append(hi); h.append(el('span', 'gt', g.title), hm); sec.append(h, hb); if (W.groupFinish) sec.append(gf); heads.push({g, hm, hb, gf});
+    for (const g of groups()) { const sec = el('section', 'grp'), h = el('h3'), hm = el('span', 'gm'), hb = el('div', 'pbar'), hi = el('i'), gf = el('small', 'gf'); hb.append(hi); h.append(el('span', 'gt', g.title), hm); sec.append(h, hb); if (g.lead && W.waveText) sec.append(gf); heads.push({g, hm, hb, gf});
       for (const a of g.list) { const b = el('button', 'row'), d = el('i', 'dot'), n = el('span', 'n'), nt = document.createTextNode(''), tg = el('small'), s = el('span', 's'), bar = el('div', 'bar'), pb = el('div', 'pbar'), pi = el('i'), ov = el('span', 'ov'), m = el('small', 'm');
         b.type = 'button'; n.append(nt, tg); pb.append(pi); bar.append(pb, ov); b.append(d, n, s, bar); if (W.metaText) b.append(m);
         b.addEventListener('click', () => { if (E.phone) toggleBoard(false); select(a); api.ret = E.phone; }); sec.append(b); rows.push({a, b, nt, tg, s, bar, pb, ov, m}); }
@@ -37,21 +37,23 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
   function refreshBoard() { if (sort !== 'group') { const now = flat(); if (now.length !== rows.length || now.some((a, i) => rows[i].a !== a)) { const at = body.scrollTop; buildBoard(); body.scrollTop = at; return; } }
     for (const h of hosts) setTxt(h.p, h.m.name + ' · ' + W.hostText(h.m)); if (done) refreshDone();
     for (const r of rows) { const a = r.a; if (r.nt.data !== a.name) r.nt.data = a.name; setTxt(r.tg, W.mode === 'machine' ? a.project.name : a.machine.name); setTxt(r.s, W.stateWord(a));
-      r.b.dataset.state = stateKey(a); r.b.dataset.over = a.over && a.state !== 'gone' ? '1' : '';
+      const st = stateKey(a), ovFlag = a.over && a.state !== 'gone' ? '1' : '';
+      if (r.b.dataset.state !== st) r.b.dataset.state = st;
+      if (r.b.dataset.over !== ovFlag) r.b.dataset.over = ovFlag;
       const hasProgress = typeof a.progress === 'number', cells = a.state === 'gone' ? 0 : min(a.over || 0, OVER_CELLS);
-      r.bar.hidden = !hasProgress && !cells;
-      r.pb.hidden = !hasProgress;
+      if (r.bar.hidden !== (!hasProgress && !cells)) r.bar.hidden = !hasProgress && !cells;
+      if (r.pb.hidden !== !hasProgress) r.pb.hidden = !hasProgress;
       if (hasProgress) fill(r.pb, a.progress, true);
-      else { r.pb.firstChild.style.width = '0%'; delete r.pb.dataset.unknown; }
+      else if (r.pb.firstChild.style.width !== '0%' || r.pb.dataset.unknown !== undefined) { r.pb.firstChild.style.width = '0%'; delete r.pb.dataset.unknown; }
       if (r.ov.childElementCount !== cells) r.ov.replaceChildren(...Array.from({length: cells}, () => el('i')));
-      if (W.metaText) { r.b.dataset.stale = a.status === 'connected' ? '' : '1'; setTxt(r.m, W.metaText(a)); } }
+      if (W.metaText) { const sl = a.status === 'connected' ? '' : '1'; if (r.b.dataset.stale !== sl) r.b.dataset.stale = sl; setTxt(r.m, W.metaText(a)); } }
     for (const h of heads) { const g = h.g, p = g.p ? W.projProgress(g.p) : W.groupProgress(g.list.filter(a => !a.lead)), on = g.list.filter(a => !a.faded), busy = on.filter(a => a.state === 'work' || a.state === 'think').length;
       const parts = []; if (g.p) parts.push(W.projText(g.p)); if (typeof p === 'number') parts.push(pct(p)); parts.push(busy + ' of ' + on.length + ' busy');
       const head = parts.join(' · '), unseen = g.m && W.hostText?.(g.m) === 'host unknown';
       setTxt(h.hm, !unseen ? head : g.list.length ? 'host unknown · ' + head : 'host unknown');
       h.hb.hidden = typeof p !== 'number';
       if (typeof p === 'number') fill(h.hb, p, true);
-      if (W.groupFinish) setTxt(h.gf, [g.lead ? W.waveText(g.lead) : '', W.groupFinish(g.list)].filter(Boolean).join(' · ')); } }
+      if (g.lead && W.waveText) setTxt(h.gf, W.waveText(g.lead)); } }
   const sheet = attachSheet({
     panel: board, grip: $('board-grip'), fullBtn: $('board-full'), defaultFrac: 0.56,
     initialHeight: init?.height, initialFull: init?.full,

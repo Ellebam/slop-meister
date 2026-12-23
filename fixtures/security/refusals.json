@@ -3,7 +3,8 @@
     ["--tool", "agy"],
     ["--tool", "opencode"],
     ["--tool", "codex", "--issue", "17"],
-    ["--tool", "claude", "--repository", "demo"]
+    ["--tool", "claude", "--repository", "demo"],
+    ["--tool", "claude", "--managed-by", "bot:Demo"]
   ],
   "service": [
     [["action", "jira-write"], 1, "NATIVE_APPROVAL_REQUIRED"],

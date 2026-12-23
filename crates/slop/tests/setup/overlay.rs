@@ -75,6 +75,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
         t.ok(&["render"]);
         t.ok(&["render", "--check"]);
         assert_eq!(text(dist.join("codex/AGENTS.md")), "Private Codex");
+        assert_eq!(text(dist.join("agy/AGENTS.md")), "Private agy");
         assert_eq!(
             text(dist.join("orca/bots/Example/SOUL.md")),
             "Private job\nShared"
@@ -86,6 +87,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
         t.ok(&["install", "--diff"]);
         t.ok(&["install"]);
         assert_eq!(text(home.join(".codex/AGENTS.md")), "Private Codex");
+        assert_eq!(text(home.join(".gemini/AGENTS.md")), "Private agy");
         let installed = text(home.join(".codex/rules/permissions.rules"));
         let expected = rendered.lines().filter(|line| {
             line.contains("], decision=\"forbidden\",")
@@ -116,6 +118,14 @@ fn private_render_install_and_launch_share_overlay_inputs() {
         );
         assert_eq!(text(stage.join("src/permissions.toml")), policy);
     }
+    let rules = ".gemini/AGENTS.md";
+    put(home.join(rules), "Old rules");
+    let preview = t.ok(&["install", "--diff", rules]);
+    assert!(preview.contains(rules), "{preview}");
+    t.ok(&["install", "--reset", rules]);
+    assert_eq!(text(home.join(rules)), "Private agy");
+    t.ok(&["install", "--rollback", rules]);
+    assert_eq!(text(home.join(rules)), "Old rules");
     fs::rename(&dist, root.join("rendered")).unwrap();
     put(&manifest, "duplicate");
     t.check(&["render"], "two bot manifests");
@@ -131,6 +141,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
     let launched = slop_setup::api::workspace_tree(&paths, &release).unwrap();
     for file in [
         "codex/AGENTS.md",
+        "agy/AGENTS.md",
         "codex/plots/slopmeister.md",
         "codex/skills/sample/SKILL.md",
         "codex/rules/permissions.rules",
@@ -618,6 +629,40 @@ fn update_refreshes_manifestless_bot_skills_and_preserves_own_files() {
     assert_eq!(text(bot.join("skills/board/SKILL.md")), expected);
     assert_eq!(text(bot.join("NOTES.md")), "solo notes");
     assert_eq!(text(bot.join("skills/own/SKILL.md")), "solo own skill");
+
+    // One unsafe bot folder is named, the others are refreshed.
+    let bad = t.home.join(".orca/bots/Bad");
+    put(bad.join("bot.json"), "{}");
+    put(bad.join("skills/own/SKILL.md"), "bad own skill");
+    t.cwd = t.root.join("old-stage");
+    t.ok(&["install"]);
+    t.cwd = t.home.clone();
+    let (real, moved) = (bad.join("skills"), bad.join("moved"));
+    fs::rename(&real, &moved).unwrap();
+    symlink(&moved, &real).unwrap();
+    fs::remove_file(paths.data().join("current")).unwrap();
+    fs::remove_file(paths.data().join("previous")).unwrap();
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+    let partial = t.ok(&["update", "--rollback"]);
+    assert!(
+        partial.contains("restored previous release")
+            && partial.contains(".orca/bots/Bad (unsafe parent directory")
+            && !partial.contains(".orca/bots/Solo"),
+        "{partial}"
+    );
+    assert_eq!(text(bot.join("skills/board/SKILL.md")), expected);
+    assert_eq!(text(moved.join("board/SKILL.md")), "OLD MANIFESTLESS BOARD");
+
+    // After the repair, the printed command works from any folder.
+    fs::remove_file(&real).unwrap();
+    fs::rename(&moved, &real).unwrap();
+    let (_, repair) = partial.trim().split_once("run: ").unwrap();
+    let mut shell = t.cmd("/bin/sh");
+    shell.current_dir("/").args(["-c", repair]);
+    t.run(shell, "", "");
+    assert_eq!(text(real.join("board/SKILL.md")), expected);
+    assert_eq!(text(real.join("own/SKILL.md")), "bad own skill");
 
     // Outside a checkout and without bots.toml, plain install --diff still refuses.
     let empty = Setup::new();

@@ -1,9 +1,11 @@
 import {execFileSync, spawn} from 'node:child_process';
+import {readFile, rename, writeFile} from 'node:fs/promises';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {publishSnapshot} from '../../host/ikarus/snapshot.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const slop = process.env.IKARUS_TEST_BINARY ?? join(root, 'target/debug/slop');
@@ -41,4 +43,13 @@ export async function viewer(directory, live, config, port = 0) {
     throw Error('Embedded viewer did not apply the published snapshots');
   }
   return {sync, stop};
+}
+
+// The Node writer drops the state of Orca, which the Rust collector sends. This puts it back for the page tests.
+export async function publish(directory, snapshot) {
+  await publishSnapshot(directory, snapshot);
+  const file = join(directory, snapshot.host.id + '.json'), next = join(directory, '.state-' + snapshot.host.id);
+  const value = JSON.parse(await readFile(file, 'utf8')), states = new Map(snapshot.sessions.map(s => [s.id, s.state]));
+  for (const session of value.sessions) if (states.get(session.id)) session.state = states.get(session.id);
+  await writeFile(next, JSON.stringify(value), {mode: 0o640}); await rename(next, file);
 }

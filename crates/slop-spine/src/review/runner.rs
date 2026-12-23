@@ -8,7 +8,10 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     os::unix::process::CommandExt,
     path::Path,
-    sync::LazyLock,
+    sync::{
+        LazyLock,
+        atomic::{AtomicI32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -25,6 +28,7 @@ pub struct Observation {
 pub struct RunOutcome {
     pub observation: Observation,
     pub duration: Duration,
+    pub tokens: serde_json::Value,
 }
 
 #[derive(Debug)]
@@ -33,6 +37,7 @@ pub struct RunFailure {
     pub cause: &'static str,
     pub spawned: bool,
     pub duration: Duration,
+    pub tokens: serde_json::Value,
     pub exit_code: Option<i32>,
     pub response: Option<String>,
     pub stdout_tail: Option<String>,
@@ -46,6 +51,7 @@ impl RunFailure {
             cause: "pre_spawn",
             spawned: false,
             duration: Duration::ZERO,
+            tokens: serde_json::Value::Null,
             exit_code: None,
             response: None,
             stdout_tail: None,
@@ -83,7 +89,7 @@ static INSTALLED: LazyLock<[Regex; 8]> = LazyLock::new(|| {
 
 // The one masking rule for review output and the failure log. Group 1 is the label that stays
 // readable. Mask before any cut, a partial credential is still private.
-pub(super) fn redact(text: &str) -> String {
+pub fn redact(text: &str) -> String {
     const LABEL: &str = r"(?:password|passwd|passphrase|secret|credentials?|api[\s_-]?key|(?:access|auth|signing|private|secret)[\s_-]*key|token)";
     const QUOTED: &str = r#"\\*(?:"{3}(?s:.*?)"{3}|(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*)[^\s,;)}\]]*)"#;
     // A value can hold further labels, as in credentials: {"password": "x"}.
@@ -218,6 +224,21 @@ fn redact_tail(text: &str) -> String {
     tail.to_owned()
 }
 
+pub(super) const SAFETY_STOP: &str = "safety_stop";
+
+// Codex reports the error that ends a run on its last line, only the used tokens can follow.
+// The same words anywhere else come from the reviewer or from the reviewed change.
+fn safety_stop(stderr: &str) -> bool {
+    static STOP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:^|\n)ERROR: This (?:content|request) (?:was|has been) flagged for possible ",
+            r"(?:cybersecurity|biological) risk[^\n]*(?:\ntokens used\n[\d,]+)?\s*$"
+        ))
+        .unwrap()
+    });
+    STOP.is_match(stderr)
+}
+
 fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
     let len = file.metadata().ok()?.len();
     if len == 0 {
@@ -240,6 +261,8 @@ fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
     if jsonl {
         // Keep only non-tool diagnostic summaries from NDJSON streams, never raw tool output.
         let mut lines = Vec::new();
+        // Plain lines can hold one private value, also around an event, so mask them together.
+        let mut plain = String::new();
         for line in aligned.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -260,8 +283,12 @@ fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
                     }
                 }
             } else {
-                lines.push(redact_tail(trimmed));
+                plain.push_str(line);
+                plain.push('\n');
             }
+        }
+        if !plain.is_empty() {
+            lines.insert(0, redact_tail(plain.trim_end()));
         }
         let joined = lines.join("\n");
         let redacted = redact_tail(&joined);
@@ -294,13 +321,55 @@ fn schema() -> serde_json::Value {
     }})
 }
 
+static STOP: AtomicI32 = AtomicI32::new(0);
+extern "C" fn interrupt(signal: i32) {
+    STOP.store(signal, Ordering::Relaxed)
+}
+unsafe extern "C" {
+    fn signal(signal: i32, handler: usize) -> usize;
+}
+
+// The reviewer has its own process group, so a signal to the review does not reach it.
+pub(super) fn catch_signals() -> std::io::Result<()> {
+    const IGNORED: usize = 1;
+    for sig in [Signal::INT, Signal::TERM, Signal::HUP] {
+        // SAFETY: the command owns these dispositions until exit. The handler only stores an atomic.
+        let old = unsafe { signal(sig.as_raw(), interrupt as extern "C" fn(i32) as usize) };
+        if old == usize::MAX {
+            return Err(std::io::Error::last_os_error());
+        }
+        // A review started with nohup outlives its terminal.
+        if sig == Signal::HUP && old == IGNORED {
+            // SAFETY: as above, this puts the earlier disposition back.
+            unsafe { signal(sig.as_raw(), IGNORED) };
+        }
+    }
+    Ok(())
+}
+
+// End a reviewer. It gets the time to end the commands it started in groups of their own.
+pub(super) fn stop(group: Pid, mut reap: impl FnMut()) {
+    for signal in [Signal::TERM, Signal::KILL] {
+        let _ = kill_process_group(group, signal);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            reap();
+            if test_kill_process_group(group).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 pub fn execute(
     cwd: &Path,
     selection: &Choice,
     prompt: &str,
-    session: Option<&crate::lock::Session>,
+    scratch: Option<&super::Scratch>,
     directories: &[std::path::PathBuf],
 ) -> std::result::Result<RunOutcome, Box<RunFailure>> {
+    let session = scratch.map(|scratch| scratch.s);
     let council = session.is_none();
     let full = session
         .map(|s| crate::resolve::full_permission(&selection.tool, &s.settings.plot))
@@ -308,6 +377,18 @@ pub fn execute(
         .map_err(RunFailure::pre_spawn)?
         .unwrap_or(false);
     let mut cmd = crate::ship::child(cwd, &selection.tool).map_err(RunFailure::pre_spawn)?;
+    if let Some(scratch) = scratch {
+        // Generated files name the checkout, so a build must not reach the target of the worktree.
+        cmd.env("CARGO_TARGET_DIR", scratch.dir.join("target"));
+    }
+    // Only a request. A reviewer that writes elsewhere leaves its files there.
+    let place = match scratch {
+        Some(scratch) if full => format!(
+            " Keep every file and copy you make inside {}.",
+            scratch.dir.display()
+        ),
+        _ => String::new(),
+    };
     let model = &selection.model;
     let effort = &selection.effort;
     let mut input = tempfile::tempfile().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
@@ -317,7 +398,7 @@ pub fn execute(
         "Review read-only."
     };
     let prompt = format!(
-        "{role} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action), scenarios (unique id, status, reason) and guide_findings (scenario, problem). Put scratch guide wording and path notes in guide_findings, separate from product findings. Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
+        "{role}{place} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action), scenarios (unique id, status, reason) and guide_findings (scenario, problem). Put scratch guide wording and path notes in guide_findings, separate from product findings. Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
     );
     let message = json!({"role":"user","content":prompt});
     match selection.tool.as_str() {
@@ -434,8 +515,11 @@ pub fn execute(
             if cwd.as_os_str().as_encoded_bytes().contains(&b'\n') {
                 return Err(RunFailure::pre_spawn("invalid review directory"));
             }
-            schema_file =
-                tempfile::NamedTempFile::new().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
+            schema_file = match scratch {
+                Some(scratch) => tempfile::NamedTempFile::new_in(&scratch.dir),
+                None => tempfile::NamedTempFile::new(),
+            }
+            .map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
             serde_json::to_writer(&schema_file, &schema())
                 .map_err(|_| RunFailure::pre_spawn("cannot write verdict schema"))?;
             cmd.arg("exec");
@@ -516,12 +600,25 @@ pub fn execute(
             cause,
             spawned: true,
             duration: start.elapsed(),
+            tokens: telemetry::tokens(&selection.tool, output, diagnostics),
             exit_code,
             response: redacted_response,
             stdout_tail,
             stderr_tail: read_tail(diagnostics, false),
         })
     };
+    let recorded = scratch.map_or(Ok(true), |scratch| scratch.reviewer(group));
+    if recorded != Ok(true) && (recorded.is_err() || matches!(child.try_wait(), Ok(None))) {
+        stop(group, || drop(child.try_wait()));
+        return Err(fail(
+            "cannot record the reviewer",
+            "record_failed",
+            None,
+            None,
+            &mut output,
+            &mut diagnostics,
+        ));
+    }
     let exit_code;
     loop {
         match child.try_wait() {
@@ -538,17 +635,36 @@ pub fn execute(
                     ));
                 }
                 if !status.success() {
-                    return Err(fail(
+                    let mut failure = fail(
                         "reviewer command failed",
                         "command_failed",
                         status.code(),
                         None,
                         &mut output,
                         &mut diagnostics,
-                    ));
+                    );
+                    if codex
+                        && status.code() == Some(1)
+                        && failure.stderr_tail.as_deref().is_some_and(safety_stop)
+                    {
+                        failure.message = "the provider stopped the reviewer for safety".into();
+                        failure.cause = SAFETY_STOP;
+                    }
+                    return Err(failure);
                 }
                 exit_code = status.code();
                 break;
+            }
+            Ok(None) if STOP.load(Ordering::Relaxed) != 0 => {
+                stop(group, || drop(child.try_wait()));
+                return Err(fail(
+                    "review interrupted",
+                    "interrupted",
+                    None,
+                    None,
+                    &mut output,
+                    &mut diagnostics,
+                ));
             }
             Ok(None) if start.elapsed() < Duration::from_secs(1800) && within_limits() => {
                 std::thread::sleep(Duration::from_millis(20))
@@ -629,6 +745,7 @@ pub fn execute(
         Ok(observation) => Ok(RunOutcome {
             observation,
             duration: start.elapsed(),
+            tokens: telemetry::tokens(&selection.tool, &mut output, &mut diagnostics),
         }),
         Err(err) => Err(fail(
             err.message,

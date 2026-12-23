@@ -15,4 +15,4 @@ In primary worktree write prompt naming subject, criteria, files and UI screensh
 slop review council --prompt-file <subject-file> --dir <subject-directory> --round 1 > "$log"
 ```
 
-Record deliberate `--skip <tool>`. Verify scores and reasons. Keep failed or absent members as unavailable or no score with reason. Never substitute or invent. Stop and report failed command or missing reasons. Prune and fix only in scope. Increment round and ask before fourth. Publish one combined table with fixes and remaining issues in PR or final reply.
+Record deliberate `--skip <tool>`. Verify scores and reasons. Keep failed or absent members as unavailable or no score with reason. Never substitute or invent. Stop and report failed command or missing reasons. Prune and fix only in scope. Run another round only when the operator asks, with the next round number. Publish one combined table with fixes and remaining issues in PR or final reply.

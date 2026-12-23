@@ -70,6 +70,14 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
         data["permissions"]["additionalDirectories"],
         json!([ws.join(".slopmeister-tmp")])
     );
+    // The session state hook stays first, the turn end check comes beside it.
+    let stops = data["hooks"]["Stop"].as_array().unwrap();
+    let ends: Vec<_> = stops
+        .iter()
+        .map(|stop| stop["hooks"][0]["command"].as_str().unwrap())
+        .map(|command| command.contains("pinned slop' hook turn-end"))
+        .collect();
+    assert_eq!(ends, [false, true]);
     assert_eq!(
         data["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
         300
@@ -193,9 +201,8 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
         );
         assert!(lines[5].starts_with("End with one done report"));
         assert!(
-            text.contains(
-                "saved shipping denial blocks the deliver helper even on an operator order"
-            )
+            text.contains("--redispatch --allow-shipping")
+                && !text.contains("even on an operator order")
         );
         assert!(text.contains("Stop and hand off without pushing."));
         assert!(!text.contains("operator instruction may approve the fixed deliver command"));
@@ -216,9 +223,8 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
     for doc in ["AGENTS.md", "CLAUDE.md"] {
         let text = std::str::from_utf8(&deny_deny[doc].0).unwrap();
         assert!(
-            text.contains(
-                "saved shipping denial blocks the deliver helper even on an operator order"
-            )
+            text.contains("--redispatch --allow-shipping")
+                && !text.contains("even on an operator order")
         );
         assert!(text.contains("grants no push or remote write."));
         assert!(!text.contains("create commits or push"));
@@ -237,7 +243,7 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
                 "explicit operator instruction may approve the fixed deliver command once"
             )
         );
-        assert!(!text.contains("saved shipping denial blocks the deliver helper"));
+        assert!(!text.contains("--allow-shipping"));
         assert!(!text.contains("commit or push"));
     }
 }
@@ -332,6 +338,56 @@ fn disappearing_pid_is_skipped_without_failing_occupants() {
         "{} {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn only_the_update_check_of_agy_is_no_occupant() {
+    use std::process::{Command, Stdio};
+
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    // A real program that accepts every argument and waits on its open stdin.
+    let source = ws.join("agy.rs");
+    fs::write(
+        &source,
+        "fn main() { std::io::stdin().read_line(&mut String::new()).unwrap(); }",
+    )
+    .unwrap();
+    let agy = ws.join("agy");
+    // Cargo can run with a PATH without the compiler and then names it in RUSTC.
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc).arg("-o").args([&agy, &source]).status();
+    assert!(built.unwrap().success());
+    let other = ws.join("other");
+    fs::hard_link(&agy, &other).unwrap();
+    let start = |program: &Path, args: &[&str]| {
+        let mut cmd = Command::new(program);
+        Reap(cmd.args(args).stdin(Stdio::piped()).spawn().unwrap())
+    };
+    let count = |children: &[&Reap]| -> Vec<u64> {
+        let rows: String = children
+            .iter()
+            .map(|c| format!("p{}\ncagy\nn{}\n", c.0.id(), ws.display()))
+            .collect();
+        let found = super::collect_occupants(&ws, &rows).unwrap();
+        found.iter().map(|v| v["pid"].as_u64().unwrap()).collect()
+    };
+    let id = |child: &Reap| u64::from(child.0.id());
+
+    let worker = start(&agy, &["--conversation", "one"]);
+    let updater = start(&agy, &["--bg-updater", "--app_data_dir=antigravity-cli"]);
+    assert_eq!(count(&[&worker, &updater]), [id(&worker)]);
+
+    let second = start(&agy, &[]);
+    assert_eq!(count(&[&worker, &second]), [id(&worker), id(&second)]);
+    // The option hides nothing in another place, in a longer word or on another program.
+    let later = start(&agy, &["--conversation", "--bg-updater"]);
+    let longer = start(&agy, &["--bg-updater-off"]);
+    let foreign = start(&other, &["--bg-updater"]);
+    assert_eq!(
+        count(&[&later, &longer, &foreign]),
+        [id(&later), id(&longer), id(&foreign)]
     );
 }
 

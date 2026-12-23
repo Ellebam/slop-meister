@@ -20,6 +20,7 @@ fn validate_after_last_override() {
         ("support.enabled=false", "cannot disable support"),
         ("support.tier='light'", "strong"),
         ("worker.tier='unknown'", "unknown"),
+        ("worker.effort='hihg'", "worker effort must be"),
         (
             "support.tool='agy'\nsupport.model='claude-opus-5-6'\nsupport.effort='high'",
             "strong",

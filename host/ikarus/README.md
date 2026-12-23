@@ -16,7 +16,7 @@ target/debug/slop collect
 target/debug/slop serve ikarus --port 0
 ```
 
-Open the printed loopback address. Run `slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary for progress and recent completions. For offline replay, `slop collect --recording FILE` takes an absolute path to a JSON inventory with terminals, runs, messages and optional bots, progress and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
+Open the printed loopback address. Run `slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary for progress and recent completions. For offline replay, `slop collect --recording FILE` takes an absolute path to a JSON inventory with worktrees, runs, messages and optional bots and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
 
 For two machines, use `IKARUS_SEND_TARGET=user@host` with continuous collection, the existing sender identity and `IKARUS_KNOWN_HOSTS` pointing to the pinned host file. The forced command `slop receive DIRECTORY HOST` accepts `snapshot` or `snapshot-stream` from SSH. Give the viewer and receiver the same comma-separated `IKARUS_SENDERS`. The viewer listens on loopback port 8790 unless `--port` or `IKARUS_PORT` selects another port. Set `IKARUS_VIEWER_URL` on the receiver to its loopback HTTP address. Set `IKARUS_ORIGIN` for the private HTTPS site and `IKARUS_BOARD_ORIGIN` for Decisions. Change settings at startup without a rebuild.
 
@@ -40,7 +40,11 @@ See [the host guide](../README.md#ikarus) for service boundaries and [agent host
 
 ## The page
 
-Drag to turn the scene, Shift-drag to move it and use the wheel or a pinch to zoom. A click or a tap on an object opens its card, and Escape or **Show all** takes you back. With **Auto** on, the camera frames the whole fleet and then rests until the scene changes.
+Drag to turn the scene, Shift-drag to move it and use the wheel or a pinch to zoom. A click or a tap on an object opens its card, and Escape or **Show all** takes you back. With **Auto** on, the camera frames the whole fleet and then rests until the scene changes. It goes back to the full view after ten seconds without input.
+
+To follow one agent, open its card and choose **Focus**. Press its name at the bottom, touch the scene or press Escape to stop.
+
+**Replay** shows the actions of the last 30 seconds again. Drag the slider or use the arrow keys. The states and counters stay live. Choose **Exit replay** or press Escape to return. The page saves nothing of it.
 
 **Group** chooses how the scene is arranged:
 
@@ -48,34 +52,29 @@ Drag to turn the scene, Shift-drag to move it and use the wheel or a pinch to zo
 - **Machine** groups the agents by the machine they run on.
 - **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you.
 
-**Agents** lists every agent as text, with its state, its progress bar and its expected finish, the agents that need you first. It ends with **Done today**, the tasks finished since your local midnight. On a phone the panels open as bottom sheets you can drag up. The counters at the top show the agents that need you, the share of known work done, the agents working now and the open Decisions.
+**Agents** lists every agent as text, with its state, its progress bar and its time in the current step, the agents that need you first. The bar of a ticket is the share of the steps finished on the way to acceptance. The bar of a freeform session is the ticked share of its checklist. It ends with **Done today**, the tasks finished since your local midnight. On a phone the panels open as bottom sheets you can drag up. The counters at the top show the agents that need you, the share of known work done, the agents working now and the open Decisions.
 
 A bot shows its own image in a frame of its own colour, and every other agent shows the glyph of its tool. With reduced motion turned on in your system, nothing flies.
 
 ### Live and Demo
 
-**Live** is the default. The badge next to the title reads Live, turns amber with **Reconnecting** when the feed drops, and the line under it shows how many machines send and how many actions arrive per minute. An event that arrives more than a minute late counts as history and does not fly.
+**Live** is the default. The badge next to the title reads Loading until a machine has sent, then Live. It turns amber with **Reconnecting** when the feed drops. It reads Paused when newer pages took every place, until you press a key or touch the page. The line under it shows how many machines send and how many actions arrive per minute. An event that arrives more than a minute late counts as history and does not fly.
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
 
 ### What each state means
 
-Each agent shows one state. Only a permission prompt, or a question from an agent that no manager in view looks after, calls you.
+Each agent shows one state. Only a prompt, or a question from an agent that no manager in view looks after, calls you.
 
 | Card word | What you see | What it means |
 |---|---|---|
-| `working` | Bright light, bolts and outward rings | An action or message in the last 45 seconds. A bot works for two minutes after its last chat |
-| `turn open` | Dimmer light, inward rings | An open turn with no recent action, such as a long command |
-| `quiet` | Faint light | An open turn with nothing new for five minutes |
-| `turn ended` | Faint light | The turn ended without a question |
-| `needs you · question`, `plan answer` or `acceptance` | Tremble, need colour, beacon | The turn asks you something, and no manager in view answers for it |
+| `working` | Bright light, bolts and outward rings | Orca says that the agent is in a turn. This holds for bots too |
+| `needs you · question`, `plan answer` or `acceptance` | Tremble, need colour, beacon | The agent asks you something or waits at a prompt, and no manager in view answers for it |
 | `needs you · approval` | Tremble, red, beacon | A Claude Code permission prompt waits for you |
 | `waits for manager` | Faint light | A worker asks its manager, and the manager answers |
-| `task done` | Steady green ring | The turn ended in the acceptance stage |
-| `harvest` | Pulsing green ring | The session is closing its task |
 | `disconnected`, `orphaned` | Faint light | The terminal is gone or left behind, and the agent leaves the counts |
 | `stale · <last state>` | Its last picture | The machine sent nothing fresh, so the state is unknown |
-| `idle` | Faint light | No turn fact is known |
+| `idle` | Faint light | The agent does not work and asks nothing |
 
 A fact that the feed does not carry reads `unknown`, never an invented value.
 
@@ -113,11 +112,11 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
-**Turn state** comes from the same file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
+**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
-**Progress** uses checklists and timing from earlier sessions. The collector runs `slop spine-timing --live` for current estimates and `slop spine-timing --since` with a UTC timestamp for recent completions. It reads local session records so that removing a finished workspace leaves its times available. It hides names when private rules are missing or invalid. The Node collector caches typical durations in the owner-only file `progress-medians.json`. A freeform session can show a bar without a tracked ticket. Without enough data, the finish time stays unknown.
+**Progress** uses checklists, the gates in the launcher state and timing from the session records. The furthest step counts. The Rust collector runs `slop spine-timing --since` with a UTC timestamp once a minute for the steps and the recent completions and joins them by session number. The Node collector here also runs `slop spine-timing --live` for estimates. The command reads local session records so that removing a finished workspace leaves its times available. Only spine tasks count as finished tasks, freeform sessions do not. A task also stays uncounted when its launch session ended before the asked time and the session after it has no launch text. When a session file could not be read in time or at all, `--since` ends with an error and the page keeps its last good reading for five minutes. It hides names when private rules are missing or invalid. The Node collector caches typical durations in the owner-only file `progress-medians.json`. A freeform session can show a bar without a tracked ticket. The page shows no estimates.
 
 **Token use** on an agent card adds up the available counts for Claude Code, Codex and Antigravity. For a worker, totals cover sessions in its worktree, including earlier runs. For a bot, they cover its latest session. The collector reads live activity first, so counts can take time to catch up. Missing counts stay off the card.
 

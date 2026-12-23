@@ -3,6 +3,7 @@ use std::os::unix::fs::MetadataExt;
 
 const GH: &str = r#"#!/bin/sh
 set -eu
+if test "$1 $2" = "issue view"; then printf 'Mode: freeform\n\nFrom the issue.\n'; exit 0; fi
 test "$1 $2 $3 $4" = "api --hostname github.com -X"
 cd "$PLOT_SESSION_STATE_DIR"
 labels='[{"name":"agent:claimed"}]'
@@ -102,6 +103,22 @@ fn managed_claim_and_release_follow_confirmed_delivery() {
             json!(t.state.join(format!("{name}.md")).canonicalize().unwrap())
         );
         t.error(&bot, &managed, "workspace exists");
+        // The preflight answer must refuse what the restart itself would refuse.
+        let preflight = |issue| {
+            let mut args = managed.to_vec();
+            args[5] = issue;
+            args.extend(["--redispatch", "--preflight"]);
+            t.reply(&bot, &args)
+        };
+        assert_eq!(preflight("17")["ok"], true);
+        let other = preflight("18");
+        assert!(
+            other["ok"] == false
+                && other["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("issue association")),
+            "{other}"
+        );
         let head = t.git(&t.ws, &["rev-parse", "HEAD"]);
         if !close {
             clearance(&mut t, &bot, &head);
@@ -124,6 +141,133 @@ fn managed_claim_and_release_follow_confirmed_delivery() {
             );
         }
         cleanup(&t, &bot, name, &head, close);
+    }
+}
+
+fn github_world(name: &str) -> World {
+    let mut t = World::new(name);
+    let gh = t.tools.join("gh");
+    fs::remove_file(&gh).unwrap();
+    executable(gh, GH);
+    let origin = "https://github.com/example/demo.git";
+    t.git(&t.repo, &["remote", "add", "origin", origin]);
+    private_dir(&t.home.join(".slopmeister/checkout"));
+    private_dir(&t.state);
+    t.kickoff = "Mode: freeform\n\nOrders from the caller.";
+    t
+}
+
+fn with_stdin(t: &World, args: &[&str], stdin: Stdio) -> Value {
+    let mut child = t
+        .cmd(&t.home, "sh")
+        // The closed case needs a shell, because a child otherwise always has an input.
+        .args(["-c", r#"[ "$1" = closed ] && exec <&-; shift; exec "$@""#])
+        .args(["sh", args[0], SLOP, "--json"])
+        .args(&args[1..])
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Keep a piped input open and silent until the launch ends.
+    let input = child.stdin.take();
+    let out = child.wait_with_output().unwrap();
+    drop(input);
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn issue_launch_refuses_text_on_stdin_and_never_waits_for_it() {
+    for kind in ["empty", "closed", "silent"] {
+        let name = format!("slopmeister-input-{kind}");
+        let t = github_world(&name);
+        let args = [
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            &name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+            "--issue",
+            "17",
+        ];
+        if kind == "empty" {
+            for extra in [&[][..], &["--preflight"]] {
+                t.refuses_text(&[&args, extra].concat(), "--issue-id 17");
+            }
+            assert!(!t.ws.exists());
+            assert!(t.git(&t.repo, &["branch", "--list", &name]).is_empty());
+            assert!(!t.state.join("claimed").exists());
+        }
+        let stdin = if kind == "silent" {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
+        let reply = with_stdin(&t, &[&[kind][..], &args].concat(), stdin);
+        assert_eq!(reply["result"]["confirmed"], true, "{kind}: {reply}");
+        let kickoff = text(t.state.join(format!("{name}.md")));
+        assert!(kickoff.contains("From the issue."), "{kind}: {kickoff}");
+        assert_eq!(read(t.config(&t.ws).join("issue.json"))["phase"], "claimed");
+    }
+}
+
+#[test]
+fn printed_retry_keeps_the_issue_when_no_issue_file_was_written() {
+    for flag in ["--issue", "--issue-id"] {
+        let name = format!("slopmeister-retry{}", &flag[1..]);
+        let mut t = github_world(&name);
+        t.env.insert("TEST_ORCA_ADD_FAIL", "1".into());
+        let args = [
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            &name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+            flag,
+            "17",
+        ];
+        let failed = t.reply(&t.home, &args);
+        let msg = failed["error"].as_str().unwrap();
+        assert!(!t.config(&t.ws).join("issue.json").exists(), "{msg}");
+        let retry = msg.split_once("retry: slop ").unwrap().1;
+        assert!(retry.contains(&format!("{flag} 17")), "{msg}");
+        let retry = retry.trim_end_matches(" < <kickoff-file>");
+        t.env.remove("TEST_ORCA_ADD_FAIL");
+        let args: Vec<_> = retry.split_whitespace().collect();
+        assert_eq!(t.ok(&t.home, &args)["confirmed"], true);
+        let saved = read(t.config(&t.ws).join("issue.json"));
+        assert_eq!(
+            (&saved["issue"], &saved["phase"]),
+            (&json!(17), &json!("claimed"))
+        );
+        let wanted = if flag == "--issue" {
+            "From the issue."
+        } else {
+            "Orders from the caller."
+        };
+        assert!(text(t.state.join(format!("{name}.md"))).contains(wanted));
+
+        let recover = ["launch", path(&t.repo), "slopmeister", &name];
+        t.refuses_text(
+            &[&recover[..], &["--confirm", "--issue", "17"]].concat(),
+            "--issue-id 17",
+        );
+        // A worker that started had its issue saved, so a missing file is a lost one.
+        fs::remove_file(t.config(&t.ws).join("issue.json")).unwrap();
+        t.error(
+            &t.home,
+            &[&recover[..], &["--redispatch", "--issue-id", "18"]].concat(),
+            "missing or unreadable issue association",
+        );
     }
 }
 
@@ -380,16 +524,28 @@ fn clearance(t: &mut World, bot: &Path, head: &str) {
         assert_eq!(blocked["result"]["checks"]["leak_scan"], false, "{blocked}");
         assert_eq!(blocked["result"]["sent"], false);
         assert!(!blocked.to_string().contains(marker));
-        if leak.exists() {
-            assert!(
-                blocked["result"]["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("--inventory")
-            );
-        }
+        let why = blocked["result"]["error"].as_str().unwrap();
+        assert!(
+            why.contains("failed: private identifier or secret found"),
+            "{why}"
+        );
     }
     fs::remove_file(leak).unwrap();
+    // A check that could not run is no leak, and each cause has its own text.
+    let refused = |cause: &str| {
+        let blocked = t.reply(bot, &push);
+        let why = blocked["result"]["error"].as_str().unwrap();
+        assert!(why.contains(cause), "{why}");
+        assert_eq!(blocked["result"]["sent"], false);
+    };
+    fs::remove_file(&patterns).unwrap();
+    refused("set SLOPMEISTER_PRIVATE_PATTERNS");
+    put(&patterns, "SYNTHETIC_99");
+    let head = "refs/remotes/origin/HEAD";
+    let base = t.git(ws, &["symbolic-ref", head]);
+    t.git(ws, &["symbolic-ref", "--delete", head]);
+    refused("cannot verify origin/HEAD");
+    t.git(ws, &["symbolic-ref", head, base.trim()]);
     let stale = t.reply(
         bot,
         &[&push[..11], &["deadbee", "--head", "deadbee"]].concat(),

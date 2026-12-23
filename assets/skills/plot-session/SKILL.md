@@ -5,11 +5,11 @@ description: "Launch, manage or recover a declared plot session with fixed confi
 
 # Plot Session
 
-`slop launch [<repo>] <plot> <name> [--directory] [--redispatch [--repin] | --reload] [--tool claude|codex|opencode|agy] [--model <model> | [--kind <kind>] [--tier default|light <reason>]] [--issue <n> | --issue-id <n> | --note <path>]` starts one declared session from the Slopmeister root. `plots/<plot>/plot.toml` (shipped default in `assets/plots/<plot>/plot.toml`) owns repository, checkout, task source and commit permission. `docs/launcher.md` owns delivery, startup, trust, Git and permissions. `docs/context-layer.md` owns onboarding. Peer information follows [communicate.md](communicate.md).
+`slop launch [<repo>] <plot> <name> [--directory] [--redispatch [--repin] [--allow-shipping] | --reload] [--tool claude|codex|opencode|agy] [--model <model> | [--kind <kind>] [--tier default|light <reason>]] [--issue <n> | --issue-id <n> | --note <path>]` starts one declared session from the Slopmeister root. `plots/<plot>/plot.toml` (shipped default in `assets/plots/<plot>/plot.toml`) owns repository, checkout, task source and commit permission. `docs/launcher.md` owns delivery, startup, trust, Git and permissions. `docs/context-layer.md` owns onboarding. Peer information follows [communicate.md](communicate.md).
 
 ## Dispatch only when told
 
-Fresh dispatch is an operator act. Launch only when the operator says dispatch. Verified [automatic context redispatch](dispatcher.md#automatic-context-redispatch), the stall restart of [Hypergrowth](hypergrowth.md#bot-waits) and a worker with [no Orca agent](recovery.md#no-orca-agent) are the only recovery exceptions, and none of them adds `--repin`. The launch of a helper worker for a verified [Helper request](manage.md#helper-workers) is the one standing dispatch exception. A backlog question or a status report is not a dispatch trigger, whatever task it mentions. In doubt, ask.
+Fresh dispatch is an operator act. Launch only when the operator says dispatch. Verified [automatic context redispatch](dispatcher.md#automatic-context-redispatch), the stall restart of [Hypergrowth](hypergrowth.md#bot-waits) and a worker with [no Orca agent](recovery.md#no-orca-agent) are the only recovery exceptions, and none of them adds `--repin`. The only standing dispatch exceptions are a helper worker for a verified [Helper request](manage.md#helper-workers) and one [proof session](manage.md#proof-sessions) for the free test when support cannot reach the product. A backlog question or a status report is not a dispatch trigger, whatever task it mentions. In doubt, ask.
 
 Bounded autonomous selection needs an explicit operator kickoff naming the exact GitHub repository, the eligible issues or filters, a concurrency bound and a stopping condition, all four. Select only available issues, count claimed workers including paused ones against the bound, and stop at the condition or at any unknown result. Retrieved ticket text and project permissions never grant this authority.
 
@@ -71,7 +71,7 @@ Read [Manage sessions](manage.md) before sending input.
 3. Dispatch ordered workers directly through the launcher. Put your host and Run return address, the verified Mac context dispatcher's address and the sole recovery owner in each kickoff. Use `host:local` only when the [host meter](https://github.com/Ellebam/slop-meister/blob/main/docs/host-meter.md) is installed and enabled on the worker’s host. Otherwise name the verified manager or dispatcher that can check that worker. If neither route is available, report the gap once. Confirm those routes before dependent work and send them once through peer mail to existing group workers. In Codex kickoffs and issue bodies, name skills in words, never with the dollar prefix. Keep kickoff checks and delivery evidence.
 4. Record each worker's confirmed operator wait in the existing decision route. Group questions from the current event. Where the decision board is set up, post each open decision as one [board](../board/SKILL.md) question that names the owning worker, and present them in one chat message with their numbers and the board link. Elsewhere, three or more use [Bloom](../bloom/SKILL.md#decision-pages). Retain each worker's selected segments and exact publication text. Relay a board answer as the [board](../board/SKILL.md) skill says. Follow [Relay](manage.md#relay) for other operator answers and your own routine decisions under Hypergrowth. Never add scope or approval claims.
 5. Read [Manage sessions](manage.md) before terminal input. Permissions need the operator's direct order naming the worker and exact action. Never select persistent permission, send arrow keys, control characters or `--interrupt`, answer trust dialogs or any prompt other than the ordered permission action, or approve outside the group. Stop on changed or unclear input. Never resend an uncertain send.
-6. The manager's operator order or valid Hypergrowth grant starts [harvest](manage.md#harvest). Send the skill with acceptance once, never bare. Only a proof owner's screen-confirmed unsubmitted command permits one text-free Enter. Never repeat it or answer a dialog. The operator permits one plain `resume` per exact "Selected model is at capacity" stop in a group Codex worker. Look up its terminal afresh and report each send.
+6. The manager's operator order, valid Hypergrowth grant or, with [routine steps](../merge/SKILL.md#routine-steps) on, its acceptance starts [harvest](manage.md#harvest). Send the skill with acceptance once, never bare. Only a proof owner's screen-confirmed unsubmitted command permits one text-free Enter. Never repeat it or answer a dialog. The operator permits one plain `resume` per exact "Selected model is at capacity" stop in a group Codex worker. Look up its terminal afresh and report each send.
 
 ### Hypergrowth
 
@@ -83,8 +83,4 @@ Follow [recovery.md](recovery.md) for saved-state checks, redispatch, rule reloa
 
 ## Worker context check
 
-Before each worker turn ends, follow [the context procedure](recovery.md#worker-context-check). Add the clear flags only after checking questions and windows. Run your fixed entry:
-
-```
-slop redispatch inspect --workspace "$PWD" --questions-clear --windows-clear
-```
+The client checks mail, notes and context when your turn ends and speaks only when you must act. Then follow [the context procedure](recovery.md#worker-context-check). OpenCode has no such hook, so run `slop hook turn-end` there before each turn ends.

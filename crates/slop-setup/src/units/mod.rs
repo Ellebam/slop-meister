@@ -70,7 +70,10 @@ fn reload_mac(
             code => return success(code),
         }
     }
-    Err(io::Error::other("launchd did not stop in time"))
+    Err(io::Error::other(format!(
+        "launchd did not stop {label} in time. Start it again with: launchctl bootstrap {domain} {}",
+        crate::update::shell_arg(Path::new(path))
+    )))
 }
 
 fn validate(unit: &Unit) -> io::Result<()> {
@@ -254,6 +257,19 @@ pub(crate) fn run(modules: &[Module], check: bool) -> io::Result<String> {
         apply(&home, &jobs, mac, service)?;
     }
     Ok(format!("{} enabled units", jobs.len()))
+}
+
+#[test]
+fn a_job_that_does_not_stop_is_named_with_its_start_command() {
+    let error = reload_mac("slop-demo", "/u/a b.plist", true, |_| Ok(0), |_| ())
+        .unwrap_err()
+        .to_string();
+    let domain = format!("gui/{}", rustix::process::getuid().as_raw());
+    assert!(
+        error.contains("slop-demo")
+            && error.contains(&format!("launchctl bootstrap {domain} '/u/a b.plist'")),
+        "{error}"
+    );
 }
 
 #[test]
