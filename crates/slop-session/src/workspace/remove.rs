@@ -538,8 +538,9 @@ pub(crate) fn remains(ws: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
         return Err(WORKSPACE_EXISTS.into());
     }
     let state = saved(ws)?;
-    if !state.is_null() && state["worktree"] != json!(ws) {
-        return Err(WORKSPACE_EXISTS.into());
+    // The state of another workspace says nothing about the files here.
+    if !state.is_null() && state["worktree"].as_str().map(Path::new) != Some(ws) {
+        return Err(holds(ws, ".slopmeister-config/state.json"));
     }
     let mut found = vec![];
     let mut stack = vec![ws.to_owned()];

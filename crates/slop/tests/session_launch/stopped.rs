@@ -644,6 +644,11 @@ fn a_failed_folder_launch_finishes_with_the_same_command() {
     fs::remove_file(t.ws.join("AGENTS.md")).unwrap();
     put(t.ws.join(".slopmeister-tmp/.tmpAbC123"), "half");
     put(t.ws.join(".slopmeister-config/.tmpAbC123"), "half");
+    // Another spelling of the path is still this folder.
+    let state = t.ws.join(".slopmeister-config/state.json");
+    let mut row = read(&state);
+    row["worktree"] = json!(path(&t.ws).replace("/sessions/", "//sessions/"));
+    put(&state, row.to_string());
     t.ok(&t.home, &args);
     assert!(t.ws.join("AGENTS.md").is_file());
     assert_eq!(references(&t).len(), 1);
@@ -692,7 +697,7 @@ fn a_failed_folder_launch_keeps_every_other_file() {
     let state = t.ws.join(".slopmeister-config/state.json");
     let row = json!({"worktree":t.repo,"files":{"mine.txt":[sha256("work"), 0o644]}});
     put(&state, row.to_string());
-    t.error(&t.home, &args, "workspace exists");
+    t.error(&t.home, &args, "state.json");
     assert_eq!(text(&mine), "work");
     fs::remove_file(mine).unwrap();
     fs::remove_file(state).unwrap();
