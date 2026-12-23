@@ -25,7 +25,7 @@ The [check workflow](../.github/workflows/check.yml) runs lint, quality and host
 When GitHub drops the `mac` job because no machine is free, run it on a local Mac. One run can cover several finished pull requests.
 
 1. Make a scratch clone on current `origin/main` and merge each finished head with `git merge --no-ff <sha>`. Take only heads of this repository. Never run code from a fork on your own machine.
-2. Run the commands of the `mac` job in the [candidate workflow](../.github/workflows/slop.yml) unchanged, with its `TARGET`, `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`.
+2. Run the commands of the `mac` job in the [candidate workflow](../.github/workflows/slop.yml) unchanged, with its `TARGET`, `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Set `GIT_CONFIG_GLOBAL=/dev/null` for them, because personal Git settings such as commit signing can fail tests that pass on GitHub.
 3. Only when all commands pass, run `gh api repos/Ellebam/slop-meister/statuses/<sha> -f state=success -f context=mac-local -f description="Mac job passed locally on <combined commit>, <time> UTC"` for each merged head.
 4. Rerun only the `tests` job with `gh run rerun --job <id>`. It accepts the status only when the `mac` job was dropped, never for a tag, a fork or a failed `mac` job.
 5. A merge makes a new commit on `main`. When `git diff <combined commit> origin/main` is empty, set the status on that commit too and rerun its `tests` job. Otherwise `main` stays red until a run covers it.
