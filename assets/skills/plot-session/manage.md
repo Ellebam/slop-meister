@@ -44,7 +44,7 @@ Use `host:local` only when the [host meter](https://github.com/Ellebam/slop-meis
 
 Find the terminal on its machine immediately before sending. Use `terminal list --worktree path:<worktree>` for repository workers. For directory sessions, confirm the launcher's `tmp/plot-session/<name>.orca` handle in a fresh list. Project only `handle`, `agentIdentity` and `title`, never previews. Refuse missing, closed or ambiguous handles. Typing replaces Claude's greyed suggestions. Confirm the send from its receipt and report machine, session and exact text in the action's handoff. Managing grants no commit, push, merge, secret or customer-write authority. Remote reach follows `docs/remote-dispatch.md`. Use the configured host alias and the installed command on that host. An unavailable remote command is a failed read.
 
-For a GitHub repository without the Orca app, set up one watch as the header of [github-watch.sh](github-watch.sh) says. Never write your own loop.
+For a GitHub repository without the Orca app, set up one watch with `slop ci watch` as the [guide](https://github.com/Ellebam/slop-meister/blob/main/docs/orca.md#watch-a-repository-without-the-orca-app) says. Never write your own loop.
 
 ## Nudge a stalled worker
 

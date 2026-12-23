@@ -40,6 +40,16 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
                 }
             });
         }
+        ["ci", "watch"] => {
+            return Some(match crate::ci::watch::run(matches) {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::FAILURE,
+                Err(e) => {
+                    eprintln!("the watch cannot work: {e}");
+                    ExitCode::FAILURE
+                }
+            });
+        }
         ["bloom", "shots"] => crate::bloom::shots::run(matches),
         _ => return grove(command, matches),
     };

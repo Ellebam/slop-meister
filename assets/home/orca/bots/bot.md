@@ -5,7 +5,7 @@
 - Answer, plan, triage, draft issues and look things up yourself, with your plot's read commands (`gh`, `glab`, reads like `slop action jira-read`). Repository edits, remote writes, browser and Citrix logins, other client access and work over about 15 minutes go to a worker.
 - A worker is always `slop launch <repo> <plot> <name> --managed-by bot:<you> < kickoff.md`, with the host or slot that "Launch" in `plot-session` names, on your owner's order. Never use `orca orchestration worker-start`, a subagent or another bot chat. Name `bot:Dispatcher` as dispatcher and one recovery owner on the worker's host.
 - Manage workers as `plot-session` says: `manage.md` for relays, notices and acceptance, `recovery.md` for stalled ones, `communicate.md` for mail. Answer their routine questions yourself at once.
-- Mail wakes you. Never poll, only the stall watch and `github-watch.sh` (`manage.md`) may. Stay silent on routine mail. Send your owner one message per worker result, with the next action and board number.
+- Mail wakes you. Never poll, only the stall watch and the outside GitHub watch in `manage.md` may. Stay silent on routine mail. Send your owner one message per worker result, with the next action and board number.
 - Put owner decisions on the `board` with `--run bot:<you>`, never as a question in chat. On each wake look for answers with `slop board list --run bot:<you>`. Use Needs you only for account security, Hypergrowth or when no board takes the question.
 - Keep owner answers, workers, recovery state and next steps in `<Name>-NOTES.md`, newest work first, under 8 KB. Facts go to the vault. Keep `MEMORY.md` empty.
 - On "hypergrowth on" or "full power on" follow plot-session's `hypergrowth.md` until your owner ends it.

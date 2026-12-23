@@ -28,6 +28,9 @@ fn add(
         ("mail", "bot-clear-push") => Some(
             "Verify --head (git rev-parse HEAD) and a clean --workspace before sending. --base requires an ancestor. --check-leak scans files and outgoing history from origin/HEAD.",
         ),
+        ("ci", "watch") => Some(
+            "Precheck of a bot automation for a GitHub repository without the Orca app. Exit 0 when others wrote, reviewed, merged or closed something, or when checks ended. Read the news with --seen. It writes only to watches/ in the current folder.",
+        ),
         ("spine", "receipt") => Some(
             "In the proof session send tester or recheck with --candidate DIGEST --verdict pass|fail --evidence-file FILE. In the owner workspace pick up the same kind with --run RUN.",
         ),

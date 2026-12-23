@@ -1,14 +1,21 @@
 use slop_core::Command;
 
-pub const COMMANDS: &[Command] = &[Command {
-    path: &["ci", "rerun"],
-    flags: &[("run", 1), ("cwd", 1), ("status", 0)],
-}];
+pub const COMMANDS: &[Command] = &[
+    Command {
+        path: &["ci", "rerun"],
+        flags: &[("run", 1), ("cwd", 1), ("status", 0)],
+    },
+    Command {
+        path: &["ci", "watch"],
+        flags: &[("repo", 1), ("seen", 0)],
+    },
+];
 
 mod azure;
 mod forge;
 mod report;
 pub(crate) mod session;
+pub(crate) mod watch;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

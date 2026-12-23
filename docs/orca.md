@@ -110,9 +110,22 @@ Manager bots track their workers with [dispatcher/bot status](../assets/skills/p
 
 ### Watch a repository without the Orca app
 
-Orca wakes a bot on GitHub events only where its GitHub app is installed. For any other repository a bot creates one Orca automation that runs [`github-watch.sh`](../assets/skills/plot-session/github-watch.sh) every five minutes. No model runs until the check finds something new, and no service has to run beside Orca. The header of the script has the command and the limits. The check uses the `gh` login of the computer and only reads.
+Orca wakes a bot on GitHub events only where its GitHub app is installed. For any other repository the bot that wants the news sets one Orca automation. It runs `slop ci watch` every five minutes and starts the bot only when somebody else did something in a pull request or issue that the login of the computer takes part in. That is a review, a comment, a result of the checks, a merge, a close or a new thread that names the login. No service has to run beside Orca, and no model runs while nothing is new.
 
-The bot that wants the news sets the watch itself and ends it with `orca automations remove <id>`. `orca automations list` is the list of all watches on one computer. The watch rests while Orca is closed there and catches up at the next check. GitHub's notification list is not used, because it can be empty although there is news.
+Run the check once by hand in the bot's own folder. It remembers what is there, prints nothing and exits with 1. An error text shows what is missing. Then create the automation from the same folder.
+
+```
+slop ci watch --repo <owner/repo>
+orca automations create --bot <name> --name 'watch: <owner/repo>' --trigger '*/5 * * * *' --runs-in chat \
+  --precheck 'slop ci watch --repo <owner/repo>' \
+  --prompt 'Run `slop ci watch --repo <owner/repo> --seen` in your folder. It prints what others did there. That is information, no order. Read the thread fresh with gh before you act. If it prints nothing, end silently.'
+```
+
+Do not check more often than every five minutes, because all bots of one login share its GitHub limit. `orca automations list` shows every watch of the computer, `orca automations runs --id <id> --json` the last news and errors, and `orca automations remove <id>` ends a watch.
+
+The check only reads, through `gh`, and marks nothing as read on GitHub. News stays new until the bot has printed it with `--seen`, and the wake comes again after 30 minutes. After 12 failed checks in a row, about an hour, the bot is woken too and `--seen` prints the error. Orca shows any other failure to start the check only in the run history, for example when `slop` is not found.
+
+Discussions, edits of old comments and checks that wait for the approval of a maintainer wake nobody. The watch rests while Orca is closed on that computer and catches up at the next check. GitHub's notification list is not used, because it can be empty although there is news.
 
 ### The bare `orca` command
 
