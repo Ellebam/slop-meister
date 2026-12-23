@@ -31,6 +31,18 @@ fn iso(minutes: i64) -> String {
         .unwrap()
 }
 
+fn old_notes(work: &Path, text: &str) {
+    let name = work.file_name().unwrap().to_str().unwrap();
+    let path = work.join(format!("{name}-NOTES.md"));
+    fs::write(&path, text).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(3 * 60 * 60))
+        .unwrap();
+}
+
 struct Timer<'a> {
     world: &'a World,
     bot: PathBuf,
@@ -387,17 +399,7 @@ fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
     timer.stop();
 
     // A wait whose time has passed wakes the manager once with the line, also after a new arming.
-    let old_notes = |text: &str| {
-        let path = timer.work.join("demo-NOTES.md");
-        fs::write(&path, text).unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3 * 60 * 60))
-            .unwrap();
-    };
-    old_notes("- Waiting on: build of the pull request\n");
+    old_notes(&timer.work, "- Waiting on: build of the pull request\n");
     timer.arm("0");
     let item = timer.due()["workers"][0].clone();
     assert_eq!(item["review"], "wait-over");
@@ -457,6 +459,58 @@ fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
     )
     .unwrap();
     assert_eq!(timer.arm("0"), json!({"watch":"armed","active":1}));
+    timer.stop();
+}
+
+#[test]
+fn new_wake_drops_handled_entries_and_keeps_unread_ones() {
+    let w = World::new();
+    let mut timer = Timer::new(&w);
+    let session = |n: usize| format!("00000000-0000-0000-0000-{n:012}");
+    let works = ["handled", "unread", "new"].map(|name| w.home.join(name));
+    let mut rows = vec![];
+    let mut args: Vec<String> = WATCH.iter().map(|s| s.to_string()).collect();
+    for (i, work) in works.iter().enumerate() {
+        private_dir(work);
+        rows.push(json!({"path":work,"agents":[{"agentType":"codex","orcaSessionId":session(i),"hasLivePty":true,"state":"working","agentWait":null}]}));
+        let path = work.to_str().unwrap();
+        args.extend(["--member", "local", path, &session(i), "0"].map(String::from));
+    }
+    timer.record["worktrees"] = json!(rows);
+    old_notes(&works[0], "- Waiting on: build\n");
+    old_notes(&works[1], "- Waiting on: review\n");
+    fs::write(works[2].join("new-NOTES.md"), "- Waiting on: none\n").unwrap();
+    timer.worker(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut due = timer.due();
+    assert_eq!(due["workers"].as_array().unwrap().len(), 2, "{due}");
+    let stalls = timer.folder.join("stalls.json");
+    wait(|| load::<Value>(&stalls).is_ok_and(|v| v["workers"][1]["wait"]["sent"] == true));
+
+    // The launcher replaces a restarted worker in the roster only, so its old entries stay here.
+    let mut old = due["workers"][1].clone();
+    old["orcaSessionId"] = session(9).into();
+    due["workers"][1] = old.clone();
+    old["review"] = "redispatch".into();
+    due["workers"].as_array_mut().unwrap().push(old);
+    save(&timer.folder.join("due.json"), &due).unwrap();
+    fs::write(works[0].join("handled-NOTES.md"), "- Waiting on: merge\n").unwrap();
+    old_notes(&works[2], "- Waiting on: gate\n");
+    // A roster written without a new arming starts the next check.
+    let path = timer.folder.join("roster.json");
+    let mut roster: Value = load(&path).unwrap();
+    roster["workers"][2]["nudged"] = 1.into();
+    save(&path, &roster).unwrap();
+    wait(|| load::<Value>(&stalls).is_ok_and(|v| v["workers"][2]["wait"]["sent"] == true));
+    let left: Vec<Value> = timer.due()["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| json!([v["review"], v["waitingOn"]]))
+        .collect();
+    assert_eq!(
+        json!(left),
+        json!([["wait-over", "review"], ["wait-over", "gate"]])
+    );
     timer.stop();
 }
 
