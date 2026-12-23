@@ -542,6 +542,11 @@ fn steps(
     if o.has("abandon") {
         return super::recovery::abandon(o, &ws, &home, issue);
     }
+    let policy = match o.tool() {
+        "claude" if !o.has("reload") => super::live::claude_profile(dispatcher.is_some())?
+            .map_or(policy, clients::Policy::Claude),
+        _ => policy,
+    };
     if launching && !o.has("preflight") {
         clients::preflight_start(o, &ws, &home, &policy, &pin, reuse, probe.is_some())?;
     }
@@ -580,6 +585,7 @@ fn steps(
     let mut repin_record = None;
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home, stopped)?;
+        workspace::clean(&ws)?;
         workspace::upgrade(&ws, &mut state, &delivery)?;
         if next.is_some() {
             workspace::allow_shipping(&ws, &mut state, &delivery)?;
@@ -715,10 +721,9 @@ fn steps(
     } else {
         home.clone()
     };
-    let profile = if probe.is_some() && o.tool() == "claude" {
-        super::live::claude_profile(&login)?
-    } else {
-        None
+    let store = match &policy {
+        clients::Policy::Claude(dir) => dir,
+        _ => &login,
     };
     let trust_err = |e: String| {
         if probe.is_some() {
@@ -743,15 +748,8 @@ fn steps(
     }
     // From here on each step names the stop itself.
     *stopped = None;
-    let flags = clients::trust(
-        profile.as_deref().unwrap_or(&login),
-        o,
-        trust_root,
-        &ws,
-        &pin.binary,
-        &previous,
-    )
-    .map_err(&trust_err)?;
+    let flags =
+        clients::trust(store, o, trust_root, &ws, &pin.binary, &previous).map_err(&trust_err)?;
     // If an upgrade rotated `.codex/hooks.json` while another client is active, rotate any
     // existing Codex hook trust for this workspace too so a later `--repin --tool codex` works.
     if !previous.is_empty() && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
@@ -770,9 +768,7 @@ fn steps(
                 .map_err(&trust_err)?;
         }
     }
-    let policy = if let Some(dir) = profile {
-        clients::Policy::Claude(dir)
-    } else if flags.is_empty() {
+    let policy = if flags.is_empty() {
         policy
     } else {
         clients::Policy::Codex(flags)
@@ -780,7 +776,7 @@ fn steps(
     drop(pin);
 
     if let Some((name, open)) = dispatcher {
-        return crate::dispatch::start(o, &state, &settings, name, open);
+        return crate::dispatch::start(o, policy, &state, &settings, name, open);
     }
     let (mut result, evidence) = clients::start(
         o,

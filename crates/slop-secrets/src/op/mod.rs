@@ -16,7 +16,7 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-use slop_core::api::{config::Config, paths::Paths};
+use slop_core::api::{config::Config, paths::Paths, state};
 use slop_policy::api::{Decision, wrapped_command};
 use std::{
     env, ffi::OsString, os::unix::process::CommandExt, path::Path, process::Command as Child,
@@ -40,6 +40,7 @@ pub(crate) fn enabled(key: &str) -> bool {
 }
 
 use crate::{
+    action::profile,
     approval::{self, Request, origin::WORKSPACE},
     env as inputs, metadata,
     tier::{self, Result},
@@ -97,8 +98,21 @@ fn exec(mut cmd: Child) -> Result<u8> {
     let _ = cmd.exec();
     Err("command could not start")
 }
+/// The SHA-256 of the list of denied commands that the launcher wrote into the workspace.
+fn delivered(ws: &Path) -> Option<String> {
+    let saved = state::load::<serde_json::Value>(&profile::state_file(ws).ok()?).ok()?;
+    saved["files"][".claude/access-settings.json"][0]
+        .as_str()
+        .map(str::to_owned)
+}
 fn guard(args: &[String]) -> Result<()> {
-    if wrapped_command(&args.iter().map(OsString::from).collect::<Vec<_>>()) == Decision::Deny {
+    let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+    let ws = env::var_os(WORKSPACE);
+    let ws = ws.as_deref().map(Path::new);
+    // Without a saved digest the empty one matches no file, so the command is denied.
+    let digest = ws.and_then(delivered).unwrap_or_default();
+    let ws = ws.map(|ws| (ws, digest.as_str()));
+    if wrapped_command(&args, ws) == Decision::Deny {
         return Err(DENIED);
     }
     Ok(())

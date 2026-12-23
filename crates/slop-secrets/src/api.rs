@@ -45,11 +45,19 @@ fn action_run(action: &str, argv: &[OsString]) -> crate::tier::Result<u8> {
                 .ok_or("ARGUMENTS_NOT_SUPPORTED")
         })
         .collect::<crate::tier::Result<Vec<_>>>()?;
-    let tmp = if cfg!(target_os = "macos") {
-        "/private/tmp"
-    } else {
-        "/tmp"
-    };
+    // The result of a session goes with its workspace. `load_read` has checked that workspace, while
+    // TMPDIR can name the folder of another session. A bot has no workspace.
+    let scratch = crate::approval::origin::workspace()
+        .map(|ws| ws.join(".slopmeister-tmp"))
+        .ok()
+        .filter(|dir| profile::private_folder(dir));
+    let tmp = scratch.unwrap_or_else(|| {
+        if cfg!(target_os = "macos") {
+            "/private/tmp".into()
+        } else {
+            "/tmp".into()
+        }
+    });
     let dir = tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(tmp)

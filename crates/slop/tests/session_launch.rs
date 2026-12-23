@@ -109,7 +109,7 @@ impl World {
         executable(
             tools.join("lsof"),
             r#"#!/bin/sh
-if test -f "$PLOT_SESSION_STATE_DIR/live" -o -n "$TEST_AGENT_LEFT" && test -z "$TEST_CWD_ELSEWHERE"; then
+if test -f "$PLOT_SESSION_STATE_DIR/live" -o -n "$TEST_AGENT_LEFT" && test -z "$TEST_CWD_ELSEWHERE" && ! grep -qs idle "$PLOT_SESSION_STATE_DIR/live"; then
     printf 'p%s\nc%s\nn%s\n' "$TEST_PID" "${TEST_TOOL:-codex}" "$TEST_WS"
 fi
 exit 0

@@ -731,6 +731,12 @@ esac
     );
     let results = h.join("results");
     fs::create_dir(&results).unwrap();
+    let scratch = ws.join(".slopmeister-tmp");
+    let elsewhere = h.join("elsewhere");
+    for dir in [&scratch, &elsewhere] {
+        fs::create_dir(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
 
     let run_read = |bin: &Path, args: &[&str]| {
         s.command("/usr/bin/bwrap")
@@ -773,6 +779,11 @@ esac
             .arg("--ro-bind")
             .arg(h)
             .arg(h)
+            .arg("--bind")
+            .args([
+                scratch.canonicalize().unwrap(),
+                scratch.canonicalize().unwrap(),
+            ])
             .arg("--ro-bind")
             .arg(h.join("provider"))
             .arg("/usr/bin/op")
@@ -794,6 +805,10 @@ esac
     assert!(first.status.success(), "{first:?}");
     let r: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(r["result"], "JIRA_CONTEXT_PASS");
+    // The result goes with the workspace.
+    let file = Path::new(r["result_file"].as_str().unwrap());
+    assert!(file.starts_with(&scratch), "{r}");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
 
     // 2. Repeated reads in the same session via updated R2 re-exec verified R1 and keep passing.
     for args in [
@@ -825,7 +840,19 @@ esac
     )
     .unwrap();
 
-    // 4. When the pinned release is missing, refuse with a clear message naming what is invalid.
+    // 4. A link in place of the scratch folder receives no result.
+    fs::remove_dir_all(&scratch).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &scratch).unwrap();
+    let linked = run_read(&r2_bin, &["jira-read", "--issue", "DEMO-1"]);
+    assert!(linked.status.success(), "{linked:?}");
+    let r: Value = serde_json::from_slice(&linked.stdout).unwrap();
+    assert!(
+        r["result_file"].as_str().unwrap().starts_with("/tmp/"),
+        "{r}"
+    );
+    assert_eq!(elsewhere.read_dir().unwrap().count(), 0);
+
+    // 5. When the pinned release is missing, refuse with a clear message naming what is invalid.
     fs::remove_file(&r1_bin).unwrap();
     let missing = run_read(&r2_bin, &["jira-read", "--issue", "DEMO-1"]);
     assert!(!missing.status.success());

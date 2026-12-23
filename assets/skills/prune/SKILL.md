@@ -4,7 +4,7 @@ description: "Check plans, findings and drafts for need and evidence. Read only.
 
 # Prune
 
-Read only. Prefer existing tools, inline or delete pass-throughs. Keep runners at real interfaces. Extract after three real duplications, abstract after three callers. Name what each new rule, script, process, document, test, file kind or recurring record replaces or why nothing can go. Cut unsupported additions. Document constraints and decisions, comment why.
+Read only. Prefer existing tools, inline or delete pass-throughs. Keep runners at real interfaces. Extract after three real duplications, abstract after three callers. Name what each new rule, script, process, document, test, file kind or recurring record replaces or why nothing can go. Cut unsupported additions. Document constraints and decisions, omit history, comment why.
 
 Verify inputs, setup and impact first. Keep security, loss, irreversible actions, authority, recovery, required behavior and demonstrated reachable harm. Explicitly exclude speculative low-impact cases. Preserve verdicts and follow Test failures. Extra review defects are findings, never added scenarios.
 

@@ -70,7 +70,7 @@ For a finished task, a fresh read-only helper, not the author, compares each vau
 
 Then clean up. A task that keeps its worktree stops its resources, mails the handoff and uses stop-only removal.
 
-1. Remove the temporary files this session made outside its workspace and the scratch repositories it made inside, because removal refuses a nested repository with unsaved work.
+1. Remove the temporary files this session made outside its workspace. Scratch repositories inside go with it, unless removal names one that holds the only copy of work.
 2. Shut down the containers, simulators, servers, browsers and other processes this session started, and only those. Record each in the notes at its start, a PID with its `ps -o lstart= -p <pid>` time, a container name or a device ID, or reuse a receipt such as a slot record. Stop a PID only while that time matches, and a device only through the plot's cleanup route while it shows this session's boot. Confirm each is gone, report one that stays.
 3. [Mail](../plot-session/communicate.md#exchange-and-check) the result and cleanup command to your manager, or `bot:Dispatcher` if unmanaged.
 4. Run the removal yourself.

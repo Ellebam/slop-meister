@@ -29,7 +29,7 @@ flowchart LR
     C -. "No answer" .-> S["Search, then open"]
 ```
 
-The [code base](../assets/plots/code/plot.md) owns the read-first instruction and search fallback. Each plot's `target.md` names its project, vault home and context path in its last paragraph. Plot policy can precede that pointer. The [inject middle plot](../assets/plots/inject/target.md) passes that point through, adding its vault-ownership rules.
+The [code base](../assets/plots/code/plot.md) owns the read-first instruction and search fallback. Each plot's `target.md` names its context path. Plot policy can precede that pointer. The [inject middle plot](../assets/plots/inject/target.md) passes that point through, adding its vault-ownership rules.
 
 - Plots composed on the inject template also read every note in the vault's `conventions/` folder when it exists. Their [conventions fragment](../assets/plots/inject/conventions.md) owns this and the bloat-report duty.
 - Freeform plots compose on the [freeform base](../assets/plots/freeform/plot.md), which owns their discovery instructions and workflow whether the worker uses a repository worktree or a directory.

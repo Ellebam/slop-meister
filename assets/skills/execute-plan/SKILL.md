@@ -6,7 +6,7 @@ description: "Run the approved spine plan through proof, shipping and handoff."
 
 Never expand scope or reopen the plan. Continue in this worker through testing handoff unless halted. Read each procedure at its step, run approved proof and record results in notes.
 
-Verify the operator's answer (or a routine plan answer made by you or your wave's manager under a valid [Hypergrowth](../plot-session/SKILL.md#hypergrowth) grant) under the working agreement's evidence rules. This procedure grants no missing decision, access or remote action.
+If the plan had an open operator decision, verify the operator's answer (or a routine plan answer made by you or your wave's manager under a valid [Hypergrowth](../plot-session/SKILL.md#hypergrowth) grant) under the working agreement's evidence rules. This procedure grants no missing decision, access or remote action.
 
 ## Record and resume
 
@@ -21,7 +21,7 @@ A follow-up for the same issue reuses a plan answer only after reading the opera
 For each saved member, run snapshot, freeze and gate commands in that member’s worktree, using its absolute path for `--cwd`. Keep each digest and proof. Any repository added after proof needs updated scope and combined proof before shipping.
 
 1. Run `implement` against the approved plan and record changed files, focused gates and nominal behavior under `## Implementation`.
-2. Run `local-qa`, all break-it arms and applicable local gates, then `ripe`. Fix step 5 findings there unless the approach changes. Apply Test failures (including its test-only scope exception) and stop on product scope or approach drift. With `commit = "allow"`, make the snapshot commit staging named task files only. With `commit = "deny"`, do not commit.
+2. Run `local-qa`, all break-it arms and applicable local gates, then `ripe`. Fix step 5 findings there unless the approach changes. Apply Test failures. A further file the fix needs is a routine choice, record it. Stop when the acceptance or the task itself must change or no approach inside the order works. With `commit = "allow"`, make the snapshot commit staging named task files only. With `commit = "deny"`, do not commit.
 3. Freeze the proven tree via `slop candidate freeze --cwd <absolute-checkout>`. With commits allowed verify the tree matches the committed snapshot. Run `test-guide` and record its path, scenario IDs and expected results. Keep that candidate for the clean checkout check.
 4. Promote or fix real defects shown by your adversarial cases: Verify against code. Invoke `prune` first, fix defects inside `## Scope`, keep security escalations and pick permanent tests by [Test purpose](../implement/SKILL.md#test-purpose), recording dropped cases with reasons. Apply [behavior proof](../local-qa/SKILL.md#3-the-break-it-pass) to each distinct changed behavior or trust boundary, restore exact bytes and rerun affected checks. If the tree changed, commit the fixes when allowed. In both cases freeze the final tree again as in step 3. Use only its new digest for the gate.
 5. Check [tests and security](../deliver/SKILL.md#2-tests-and-security). A PR CI tracer pushes earlier only on the operator’s order for this delivery.

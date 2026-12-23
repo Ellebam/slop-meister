@@ -39,9 +39,28 @@ External removal of a slot workspace is refused with its named `slot:down` comma
 
 Git checks every registered worktree, companions included. Changed, staged and untracked files refuse as unsaved work. Ignored files do not, and they go with the workspace. An edited tracked file that `git status` hides through the assume-unchanged or skip-worktree flag refuses too, and the message names it. This includes a tracked `.claude/settings.local.json`. A flag without an edit, a delivered file that matches its launch record and a path that sparse checkout leaves out do not count. Use `--force` only to confirm the loss. Commits stay on their branch.
 
-A detached HEAD or a different checked-out branch refuses removal, naming the expected branch and how to switch back. A nested checkout refuses in every case, submodules included, and the message names it. Remove it separately so its records and claims survive. A refusal preserves the directory and registration. Directory sessions skip only the check for unsaved work.
+A detached HEAD or a different checked-out branch refuses removal, naming the expected branch and how to switch back. A nested checkout refuses in every case, submodules included, and the message names it. Remove it separately so its records and claims survive. Only a repository in `.slopmeister-tmp` can go with the workspace, as [Scratch repositories](#scratch-repositories) describes. A refusal preserves the directory and registration. Directory sessions skip only the check for unsaved work.
 
-Git removes the worktree, then the command deletes the rest. Only directories inside the selected tree gain owner write permission. The [delivered service-action lock](service-actions.md) stays unchanged. If Git refuses and still registers the workspace, recursive deletion does not start. After a Git worktree is gone, the command makes Orca forget it, as [Orca's sidebar](#orcas-sidebar) describes.
+### Scratch repositories
+
+A repository in `.slopmeister-tmp` goes with the workspace when no work is lost with it. Each commit of its references, its stash entries and the HEAD of each worktree must also exist in a repository of the session or on a remote of the clone. The check reads the saved remote branches and asks no server. A remote that is a local folder does not count. Uncommitted changes refuse, also new files that its settings hide. These repositories refuse too, because work in them can be out of sight.
+
+- It has files marked assume-unchanged or skip-worktree.
+- It is a shallow clone, Git cannot read it or its `.git` is a link.
+- It is a worktree of a repository outside the scratch folder.
+- It owns an existing checkout outside the scratch folder or inside a `.git` folder, or its settings name another work tree.
+- A rebase, merge, `git am`, cherry-pick, revert or bisect in it has not finished.
+- It has a submodule that is or was checked out, or files in the empty folder of one.
+- It holds Git LFS files or its settings name Git LFS.
+- Its settings name a filter program.
+
+When the main checkout itself is a shallow clone, every scratch repository refuses. The message names the repository and the reason, with the commits.
+
+A repository without a commit goes. So does one that has no remote and shares no first commit with a repository of the session, because tests create such repositories. A directory session has no repository to compare with, so there it refuses. The command names each repository on standard error before it removes anything and lists them in the result as `scratch_repositories`. A worker that removes itself has the names in its result log. Plain files and bare repositories in the scratch folder go without a check.
+
+### Deletion
+
+Git removes the worktree, then the command deletes the rest. The launch files `<name>.md`, `.command`, `.run` and `.orca` go too when the command file names this workspace. The tier record `<name>.tier` stays. Only directories inside the selected tree gain owner write permission. The [delivered service-action lock](service-actions.md) stays unchanged. If Git refuses and still registers the workspace, recursive deletion does not start. After a Git worktree is gone, the command makes Orca forget it, as [Orca's sidebar](#orcas-sidebar) describes.
 
 ## Recover a forgotten worktree
 
@@ -61,7 +80,7 @@ Run `slop workspace forget` with Orca open to forget every removed local worktre
 
 ## A worker removes its own worktree
 
-For finished or handed-back work, [harvest](../assets/skills/harvest/SKILL.md) runs `cd <main-checkout> && slop workspace remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace and the inbox is at least as recent.
+For finished or handed-back work, [harvest](../assets/skills/harvest/SKILL.md) runs `cd <main-checkout> && slop workspace remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace.
 
 Finished and unfinished harvests require a nonempty UTF-8 report on standard input. Use a quoted here-document, as below, with a delimiter absent from the report. The parent writes the report to the private 0600 result log and flushes it to standard output before forking. The report counts as delivered in that log. The client may close before showing the output. A manager, dispatcher or proof owner that sent harvest reads the complete report from the exact result log on the worker host and passes it on. Confirm shutdown separately from report delivery. Input must close within five seconds and fit in 65,536 bytes. Terminal control characters other than newline and tab are refused. Missing, blank, unreadable or oversized input and failed report delivery refuse shutdown. Ordinary removal without `--self` reads no report. No removal command reads a session transcript.
 

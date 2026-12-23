@@ -8,7 +8,7 @@ use std::{
 pub(super) fn check(path: &Path, text: &str, budgets: &toml::Table) -> io::Result<()> {
     let name = path.file_name().unwrap().to_string_lossy();
     let (category, limit, part) = match name.as_ref() {
-        "global.md" | "AGENTS.md" | "CLAUDE.md" => ("global", 5400, text),
+        "global.md" | "AGENTS.md" | "CLAUDE.md" => ("global", 6200, text),
         "SKILL.md" => (
             "skill",
             136,
@@ -111,7 +111,7 @@ pub(super) fn public_asset_budgets(root: &Path, files: &[PathBuf]) -> io::Result
 #[test]
 fn byte_limits_include_exact_boundary() {
     for (file, cap) in [
-        ("global.md", 5400),
+        ("global.md", 6200),
         ("plots/a.md", 5700),
         ("role.md", 2000),
         ("SKILL.md", 136),

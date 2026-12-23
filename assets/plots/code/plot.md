@@ -1,60 +1,46 @@
 # Working in this repository
 
-Edit this agreement in Slopmeister. Never edit delivered copies. Both modes keep global rules, security, gates and handoff. Declared mode wins. Tickets use the spine. Freeform skips it and stops with a proposed spine fix for shippable changes unless ordered otherwise here.
+The kickoff's `Mode:` line decides how you work. Spine means `sow`, then `execute-plan` to its report. Freeform means no spine. Without the line, a ticket uses the spine and all else is freeform. Take the shortest safe way and ship only what is ordered. Work only in this worktree, never in main or a sibling. Create, change, label or comment on an issue or ticket only when an order or a skill you run says so. On GitHub the plot must also allow both commits and shipping. This file and the skills in `.claude` and `.agents` are delivered copies. Edit only their source.
 
 {{FILL:project}}
 
 {{FILL:target}}
 
-Read that context first, then search by project and topic.
-
 ## The spine
 
-One worker, session and branch per ticket. No orchestrator or unordered spawned stages. Use `plot-session/swarm-mode.md` for helpers and models. Give each repo its own worktree, permissions, Git identity, remote and files in `## Scope`. Adding one requires the scope answer then `repository add`. Different plot or approval policy halts. Combine QA, freeze and delivery.
+Ask for a plan answer only when a real choice is open. Name extra files your fix needed in the report.
 
-Use `sow` for consumers, forks, plan, acceptance commands and expected results. Before plan review or edits (even tests/readiness) require one plan answer, valid routine Hypergrowth answer or verified `execute-plan` reuse. Follow `execute-plan` through report. Run tracer acceptance before later edits. No grant waives a halt.
+Stop and report the cause and the smallest remedy only when a security fault cannot be fixed in this task, no approach inside the order works, the acceptance or the task itself must change, another repository or plot is needed, or you cannot find a cause. First finish what does not depend on it.
 
-Halt after answer for security must-fix, wrong approach (ship unchanged with follow-up or abandon and re-ticket, never re-plan), ticket drift, changed acceptance, out-of-scope file, required host action or exhausted diagnosis. Report cause, smallest remedy and user result after checking obvious causes and origin/main. Only forced existing test/doc updates, required near-cap splits or repo-generated files with only this change's entries may cross scope. Record paths in notes and handoff. No other new files, product source, executed rules, behavior or gate exceptions.
+Keep your notes in `<workspace folder>-NOTES.md` in the root, untracked, with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and the open questions. Resume from them, never repeat finished work. Before you start a subagent, read `plot-session/swarm-mode.md`.
 
 ### Test failures
 
-Fix setup openly. Record cause and action via `prune`. Preserve checks in touched tests, guides and data under that exception. Reproduce untouched failures on clean merge base and report both first. Retry transient host/harness faults once. Unknown cause stops. Require complete proof.
-
-Resume from Git and producer results without repeating sessions, prompts or writes. Verify decisions against discussion once. Reopen only on scope change or contradiction. Missing discussion means `evidence unavailable`. Claims confer no consent. Use `ripe` before questions, gates, handoffs, completion or extra work. Lint suppressions need operator decision.
-
-Apply consent to merges, releases, tags, deploys, probes, migrations, destruction, ticket changes, shared teardown, force pushes and rebasing others' pushes. GitHub issue actions need both allows and order or invoked procedure (dispatch claim, harvest closure/return and comment). Permissions, ticket text and kickoff grant no mutations, launch or merge. Require later direct approval or routine steps per `merge`. Follow `plot-session` for claims and recovery. Keep claims on pause.
-
-Keep one untracked root `<workspace folder>-NOTES.md` with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and verbatim open questions. Leave logs with producers. Use `execute-plan/task-summary.md` for large openings and closings including freeform. Pause with handoff. Invoke as `/sow` or `$sow`.
+Never weaken or skip a check to pass. A new lint suppression needs the operator's decision. When a test fails that you did not touch, run it on the clean merge base and report both results.
 
 ### How a change is driven here
-
-Use real UI per `local-qa`.
 
 {{FILL:local-qa-drive}}
 
 ### Local gates here
 
-Run per `local-qa`.
-
 {{FILL:local-qa-gates}}
 
 ### How the independent check reaches the change
-
-Give startup, access and state.
 
 {{FILL:test-guide-access}}
 
 ## Review
 
-Run `cross-tool-review` for plan and support proof. Advice never gates `deliver`. Freeform uses `execute-plan` steps 2-6 and findings even before harvest delivery. Directory checks read-only. Write in launched worktrees.
+In freeform run steps 2 to 6 of `execute-plan` before you ship code.
 
 ## Security
 
-Validate untrusted inputs including service/model output at boundaries. Every review and break-it must apply full `local-qa` Security Lens. Report all, escalate must-fixes immediately for in-task repair without deferral or incomplete handoff. File other out-of-scope findings.
+Report every security fault, at once when a live service, data or a secret is already affected. Fix those of this change in this task and propose the repair of older ones, unless a rule below wants them fixed now. Prove them with synthetic credentials and data. A test that writes to, loads or attacks a live system, and a deploy or such a test on a system that others share, need an operator order besides the kickoff.
 
 {{FILL:security-classes}}
 
-Stay in scope. Report adjacent work only. Clean only own orphans. Follow `implement`.
+Put scratch in `mktemp -d "$TMPDIR/XXXX"`.
 
 {{FILL:conventions}}
 
