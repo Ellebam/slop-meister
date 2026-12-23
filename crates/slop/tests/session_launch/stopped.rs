@@ -724,7 +724,15 @@ fn an_unowned_terminal_is_named_with_the_way_out() {
     // The launcher closes no terminal that it does not own.
     let live = t.state.join("live");
     assert!(live.exists());
+    fs::remove_file(&live).unwrap();
+    let again = t.launch(&args);
+    assert_eq!(again["ok"], true, "{again}");
+    // A person closed the terminal that the launch waits for, so only a restart goes on.
     fs::remove_file(live).unwrap();
+    let confirm = t.launch(&["--confirm"]);
+    let error = confirm["error"].as_str().unwrap();
+    assert!(error.contains("has no open terminal"), "{error}");
+    assert!(error.contains("--redispatch"), "{error}");
     let again = t.launch(&args);
     assert_eq!(again["ok"], true, "{again}");
 }

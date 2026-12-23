@@ -703,16 +703,17 @@ pub(crate) fn start(
     let mut create_retries = 0u32;
     if o.has("confirm") {
         start = state::load(&pending).map_err(|_| "no pending launch")?;
+        let open = known(ws, &home, &o.name)?;
         if start["workspace"] != json!(ws)
             || start["tool"] != o.tool()
-            || start["terminal"] != json!(known(ws, &home, &o.name)?)
+            || open.is_some() && start["terminal"] != json!(open)
         {
             return Err("pending launch mismatch".into());
         }
-        if start["terminal"].is_null() {
+        if open.is_none() {
             return Err(wrap(
-                "the launch stopped before its terminal".into(),
-                "no terminal started",
+                "the launch has no open terminal".into(),
+                "nothing to confirm",
                 RetryPhase::Redispatch,
             ));
         }
