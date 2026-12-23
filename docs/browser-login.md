@@ -39,7 +39,7 @@ A new profile copies from the operator's `Default` Chrome profile the `Bookmarks
 
 ## One Chrome per profile
 
-A failed start keeps its state when the new tab may still be open. A page has about 50 seconds to load.
+A page that holds a frame from another extension can lose its tab. The route blocks 1Password's frames, so a 1Password update or another extension is a possible cause, not a proven diagnosis. A failed start keeps its state when the new tab may still be open. A page has about 50 seconds to load.
 
 The first start selects [headed or headless Chrome](browser-runtime.md#private-display). Later sessions share it. Each state owns its own tab. See [browser runtime](browser-runtime.md#one-chrome-per-profile) for startup, locking and cleanup.
 
@@ -68,6 +68,8 @@ The input helper uses native DOM input setters, input and change events and a DO
 Some services put the login form in an embedded frame from another origin, so a step can name one frame. The helper then works only in the one direct child frame at that origin and path, and it refuses none or several. The frame's document checks its own destination, fields and control, as a top-level page does. That document cannot see the top page, so the helper also checks that the tab stays on the step's address and that the top page shows the frame element at the centre of each field and the control. It does these checks before input and again before the click. Deeper frames and page-tool work inside a frame are out of scope.
 
 The helper has two more actions for a program that decides from its own code and not from a model. `look` reports the page's path and which of the named selectors are visible. `press` clicks the one visible match only on the exact page and only when its text is exactly the expected word. The `browser` entry offers neither.
+
+A step can take a code that arrives by mail while the `fill` is open. The approval route sets no time limit on an approved command, so the helper stops its own 55-second limit at that step and waits up to ten minutes. It listens on a socket in the owner-only state folder. `slop browser code STATE` reads the code from standard input and hands it over. The helper takes one fitting code, then starts a new 55-second limit and goes on. The wait ends early when the tab closes or the calling process stops. `run` and a second `fill` are refused from the start of such a `fill` until it ends, because a snapshot could hold the code. No command line, output or state file holds the code. The reply that carried it stays in the message store, where any process of the operator's user can read it. The code is valid once and for minutes, so nothing cleans it up. The mailbox is the second lock of such an account, so an agent with access to it holds that lock too. The [skill](../assets/skills/browser-login/login.md#mailed-codes) owns the limits.
 
 Snapshots show filled passwords. Guards check before (except alert answers) and after page actions because Chrome can reveal saved values. A filled password or code, or a frame that does not answer, blocks the action or withholds its output and deletes its snapshot. The helper clears passwords and codes after each step and usernames at the end of the fill, because a later step can need the username. Console capture is disabled because sites can log input. `run-code` would repeat its code and stays refused. Fill observes only bounded same-origin POST outcomes around a verified submit. See the [submit report](../assets/skills/browser-login/login.md#submit-report) for its fields and limits.
 
