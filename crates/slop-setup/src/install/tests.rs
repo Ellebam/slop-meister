@@ -540,6 +540,15 @@ fn agy_merge_refuses_a_deny_the_guard_cannot_evaluate() {
         "{error}"
     );
     assert!(super::settings::merge(home, path, source, None).is_ok());
+    // A rule of an old build is named with its own file and number, not with those of the home file.
+    let build =
+        br#"{"permissions":{"deny":["command(git push)","command(regex:^(?=gh )gh api)"]}}"#;
+    let held = br#"{"permissions":{"deny":["command(a)","command(b)"]}}"#;
+    let error = super::settings::merge(home, path, build, Some(held)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "dist/agy/settings.json of this build has invalid deny rule #2. In a checkout run slop render again, or run the command in ~/.local/share/slop/current"
+    );
 }
 
 #[test]
