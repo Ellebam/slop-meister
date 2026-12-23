@@ -176,14 +176,16 @@ export function startDecisions(E, origin) {
   function draw() { const o = $('dz-shot'), key = shown, [n, p] = key.split('/').map(Number), l = D.byN(n).shots, pos = `${l.indexOf(p) + 1} of ${l.length}`, [img, word] = o.children;
     o.setAttribute('aria-label', `Close screenshot ${pos}`); img.alt = `Screenshot ${pos}`; img.hidden = true; word.textContent = l.length > 1 ? pos : '';
     Promise.resolve(shots.get(key)).then(src => { if (shown !== key) return; if (src) { img.src = src; img.hidden = false; } else word.textContent = `${pos} · did not load from the board`; }); }
-  D.zoom = b => { const img = b.querySelector('img'); if (!img?.src) return; shown = img.dataset.img;
+  D.zoom = b => { const img = b.querySelector('img'); if (shown || !img?.src) return; shown = img.dataset.img;
     const o = Object.assign(document.createElement('button'), {type: 'button', id: 'dz-shot'}); o.append(document.createElement('img'), document.createElement('span')); o.addEventListener('click', D.unzoom);
     D.swipe(o, () => [o.firstChild], turn); document.body.append(o); draw(); o.focus(); };
   function turn(dir) { const o = $('dz-shot'), [n, p] = shown.split('/').map(Number), l = D.byN(n)?.shots ?? [], to = l[l.indexOf(p) + dir]; if (!o || !to) return false; shown = `${n}/${to}`; draw(); D.slide([o.firstChild], dir * 80); return true; }
-  D.unzoom = () => { const o = $('dz-shot'); if (!o) return false; o.remove(); const b = D.scroll.querySelector(`[data-img="${shown}"]`)?.parentElement; if (b) b.focus({preventScroll: true}); else D.into(); /* no press in Decisions, so a second Enter sends nothing */ shown = ''; return true; };
+  D.unzoom = () => { const o = $('dz-shot'); if (!o) return false; o.remove(); const b = D.scroll.querySelector(`[data-img="${shown}"]`)?.parentElement || D.scroll.querySelector('.shot') || $('dq-title'); /* one that did not load has no button, so the first one takes the focus and a second Enter sends nothing. A question that the board closed has none. */ b.focus({preventScroll: true}); shown = ''; return true; };
   D.scroll.addEventListener('click', e => { const b = e.target.closest('.shot'); if (b) D.zoom(b); });
   addEventListener('keydown', e => { if (!shown) return; const dir = !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) && {ArrowLeft: -1, ArrowRight: 1}[e.key]; // before the keys of Decisions, so a key does one thing
-    if (e.key === 'Escape') D.unzoom(); else if (dir) { e.preventDefault(); if (!e.repeat) turn(dir); } else return; e.stopImmediatePropagation(); }, true);
+    if (e.key === 'Escape') D.unzoom(); else if (dir) { e.preventDefault(); if (!e.repeat) turn(dir); } else if (e.key === 'Tab') e.preventDefault(); // the focus stays on the screenshot
+    else if (e.key.length > 1 || e.ctrlKey || e.metaKey) return; else if (e.key.toLowerCase() === 'z' && S.held.length) { D.unzoom(); return; } // Z still takes back an answer, any other letter does not change the question behind it
+    e.stopImmediatePropagation(); }, true);
 
   // ---- a reload for a new release (app.mjs). It waits while an answer is held or on its way, while a "not stored" notice stands, and while the operator types.
   // The drafts of the open questions and the question in the pane wait in the tab, and the next page takes them at its first read of the board.

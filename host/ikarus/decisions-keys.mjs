@@ -46,7 +46,7 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
     if ('rstep' in ds) return D.keep(() => { const [k, s] = ds.rstep.split(','); d.lo ??= q.min; d.hi ??= q.max; d[k] = min(q.max, max(q.min, d[k] + +s)); if (d.lo > d.hi) k === 'lo' ? d.hi = d.lo : d.lo = d.hi; });
     if ('clear' in ds) return D.keep(() => { d.num = d.lo = d.hi = null; });
     if ('remove' in ds && ds.remove !== '2') { D.keep(() => { S.confirm = ds.remove === '1' ? q.n : 0; }); (S.confirm ? D.foot.querySelector('[data-remove="0"]') : scroll.querySelector('[data-remove="1"]'))?.focus({preventScroll: true}); return; }
-    if (!D.armed()) return D.into(); // every press below sends. A press inside the guard only puts the focus on the question.
+    if (!D.armed()) return 'shot' in ds ? undefined : D.into(); // every press below sends. A press inside the guard only puts the focus on the question. An open screenshot keeps the focus.
     if (was) { for (const b of D.foot.querySelectorAll('[data-lock]')) b.setAttribute('data-hold', ''); D.guard(); return D.unlock(); } // the first press on a locked button switches it on and sends nothing. The guard holds it, so a double press sends nothing too.
     if ('cryptic' in ds) return D.keep(() => D.send(q, 'quick', '', CRYPTIC, fields(q, {note: CRYPTIC, text: CRYPTIC}, 'only')));
     if ('rec' in ds) return D.keep(() => D.send(q, 'sent', inline(ansOf(q, recDraft(q))), note, fields(q, d, 'rec')));

@@ -5,13 +5,13 @@ import {standInBoard, startIkarus, launchBrowser, question} from './decisions-bo
 
 const PHONE = {width: 390, height: 844}, DESKTOP = {width: 1440, height: 900};
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
-const images = [1, 2, 3, 4].map(position => ({position, type: 'image/png', bytes: 70, data: PIXEL}));
+const images = [1, 2, 3, 4].map(position => ({position, type: 'image/png', bytes: 70, data: Buffer.concat([Buffer.from(PIXEL, 'base64'), Buffer.from([position])]).toString('base64')})); // each one has its own bytes
 const long = Array.from({length: 40}, (_, i) => `Line ${i + 1} of the context.`).join('\n\n');
 const wide = {headers: Array.from({length: 40}, (_, i) => 'Column ' + i), rows: [Array(40).fill('value')]};
 const QUESTIONS = () => [
   question(1, {title: 'First', context: long, recommendation: 'Take A.', options: ['A', 'B'], images}),
   question(2, {title: 'Second', input: {type: 'number', min: 1, max: 9}}),
-  question(3, {title: 'Third', options: ['C', 'D'], table: wide}),
+  question(3, {title: 'Third', options: ['C', 'D'], table: wide, images: [images[0], {...images[1], data: 'no picture!'}]}),
 ];
 
 let browser;
@@ -38,13 +38,14 @@ async function decisions(t, viewport, motion = 'reduce') {
   return {page, board, send, drag, swipe, over, middle, title, at, quiet};
 }
 const shot = page => page.locator('#dz-shot span').innerText();
+const shows = (page, nth) => page.waitForFunction(n => { const o = document.querySelector('#dz-shot img'); return !o.hidden && o.src === document.querySelectorAll('.shot img')[n].src; }, nth - 1); // the picture itself, not only its position
 const openShot = async page => { await page.waitForFunction(() => { const l = [...document.querySelectorAll('.shot img')]; return l.length === 4 && l.every(i => i.naturalWidth); }); await page.locator('.shot').nth(1).click(); await page.locator('#dz-shot img').waitFor(); };
 
 test('phone: a sideways swipe flips the enlarged screenshots, follows the finger and stops at both ends', {timeout: 120000}, async t => {
   const {page, send, drag, swipe, at, quiet} = await decisions(t, PHONE, 'no-preference'), left = () => swipe([300, 400], [100, 400]), right = () => swipe([100, 400], [300, 400]);
   await openShot(page); assert.equal(await shot(page), '2 of 4');
   await drag([300, 400], [200, 400]); await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector('#dz-shot img')).transform).e === -100); // the picture follows the finger
-  await send('touchEnd', []); assert.equal(await shot(page), '3 of 4');
+  await send('touchEnd', []); assert.equal(await shot(page), '3 of 4'); await shows(page, 3);
   await left(); assert.equal(await shot(page), '4 of 4'); await left(); assert.equal(await shot(page), '4 of 4');
   for (const place of ['3 of 4', '2 of 4', '1 of 4', '1 of 4']) { await right(); assert.equal(await shot(page), place); }
   await page.touchscreen.tap(195, 400); await page.locator('#dz-shot').waitFor({state: 'detached'});
@@ -54,24 +55,52 @@ test('phone: a sideways swipe flips the enlarged screenshots, follows the finger
 test('desktop: the arrow keys flip the enlarged screenshots, a held key flips one, and Escape closes', {timeout: 120000}, async t => {
   const {page, at, quiet} = await decisions(t, DESKTOP), press = key => page.keyboard.press(key), yaw = () => page.evaluate(() => { window.__ikarus.cs.auto = false; return window.__ikarus.cam.yaw; });
   await openShot(page); const before = await yaw();
-  for (const [key, place] of [['ArrowRight', '3 of 4'], ['ArrowRight', '4 of 4'], ['ArrowRight', '4 of 4'], ['ArrowLeft', '3 of 4'], ['ArrowLeft', '2 of 4'], ['ArrowLeft', '1 of 4'], ['ArrowLeft', '1 of 4']]) { await press(key); assert.equal(await shot(page), place); }
+  for (const [key, place] of [['ArrowRight', '3 of 4'], ['ArrowRight', '4 of 4'], ['ArrowRight', '4 of 4'], ['ArrowLeft', '3 of 4'], ['ArrowLeft', '2 of 4'], ['ArrowLeft', '1 of 4'], ['ArrowLeft', '1 of 4']]) { await press(key); assert.equal(await shot(page), place); await shows(page, +place[0]); }
   await page.keyboard.down('ArrowRight'); for (let i = 0; i < 4; i++) await page.keyboard.down('ArrowRight'); await page.keyboard.up('ArrowRight');
   assert.equal(await shot(page), '2 of 4'); assert.equal(await yaw(), before, 'the galaxy does not turn');
   await press('Escape'); await page.locator('#dz-shot').waitFor({state: 'detached'}); await at('First');
-  await press('ArrowRight'); await at('Second', 'after Escape the arrows flip the questions again'); await quiet();
+  await press('j'); await at('Second', 'J works right after the screenshot is closed'); await press('k'); await at('First');
+  await press('ArrowRight'); await at('Second', 'after Escape the arrows flip the questions again');
+  await press('ArrowRight'); await page.locator('#dq-scroll [data-note]').click(); await page.keyboard.type('jkfz'); assert.equal(await page.locator('#dq-scroll [data-note]').inputValue(), 'jkfz'); await at('Third'); await quiet();
+});
+
+// Each case opens the first screenshot of the third question. Its second one did not load.
+const OPEN = {
+  'a letter does not change the question behind it, and the arrows still flip it': async ({page, press, at}) => {
+    await press('j'); await at('Third'); await press('f'); assert.equal(await page.locator('#dz.full').count(), 0);
+    await press('ArrowRight'); assert.match(await shot(page), /^2 of 2/); await press('ArrowLeft'); assert.equal(await shot(page), '1 of 2');
+    await press('Escape'); await closed(page); await press('k'); await at('Second'); },
+  'the arrows flip the questions after one that did not load': async ({page, press, at}) => {
+    await press('ArrowRight'); assert.match(await shot(page), /^2 of 2 · did not load/); await press('Escape'); await closed(page); await press('ArrowLeft'); await at('Second'); },
+  'Enter closes it, also right after a flip to the question': async ({page, press, at}) => {
+    await press('Escape'); await closed(page); await press('ArrowLeft'); await at('Second'); await press('ArrowRight'); await page.locator('.shot').first().click(); await press('Enter'); await closed(page); await at('Third'); },
+  'Tab stays on it': async ({page, press}) => { await press('Shift+Tab'); await press('Enter'); await closed(page); },
+  'Z takes back the answer to the question before': async ({page, press, at, board}) => {
+    await press('Escape'); await closed(page); await press('k'); await at('Second'); await press('+'); await page.waitForTimeout(800); await page.locator('#dq-foot [data-send]').click(); await at('Third');
+    await page.locator('.shot').first().click(); await press('z'); await closed(page); await at('Second'); await page.waitForTimeout(5600); assert.equal(board.answers.size, 0); },
+  'the arrows flip on when the board closes the question': async ({page, press, at, board}) => {
+    const mine = board.open.get(3); board.open.delete(3); board.closed.set(3, 'taken'); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await closed(page);
+    await press('ArrowLeft'); await at('Second'); board.open.set(3, mine); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '3'); },
+};
+const closed = page => page.locator('#dz-shot').waitFor({state: 'detached', timeout: 5000});
+for (const [name, run] of Object.entries(OPEN)) test('desktop, an open screenshot: ' + name, {timeout: 60000}, async t => {
+  const it = await decisions(t, DESKTOP), {page, at, quiet} = it, press = key => page.keyboard.press(key);
+  await press('k'); await at('Third'); await page.waitForFunction(() => document.querySelector('.shot img')?.naturalWidth && document.querySelectorAll('.shot').length === 1);
+  await page.locator('.shot').click(); assert.equal(await shot(page), '1 of 2'); await run({...it, press}); await quiet();
 });
 
 test('phone: a sideways swipe flips the questions, keeps the draft, sends nothing, and leaves the other gestures alone', {timeout: 120000}, async t => {
   const {page, over, middle, swipe, send, at, quiet} = await decisions(t, PHONE), note = page.locator('#dq-scroll [data-note]');
   await page.locator('#dz-full').click();
   await over('#dq-title', -1); await at('First', 'it stops at the first question');
+  assert.ok(await page.locator('#dq-scroll').evaluate(s => [...s.children].every(c => !c.style.transform)), 'the question does not follow the finger with reduced motion');
   await note.fill('my reason'); await page.locator('.opt').nth(1).click();
   await over('#dq-title', 1); await at('Second');
   assert.equal(await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && a.effect.target?.closest?.('#dz')).length), 0, 'no sliding with reduced motion');
   // the number control, a field and a wide table keep their own gestures
   await over('.num .read', 1); await at('Second', 'number control'); await over('#dq-scroll [data-note]', 1); await at('Second', 'text field');
   await over('#dq-title', 1); await at('Third'); await over('#dq-title', 1); await at('Third', 'it stops at the last question');
-  await over('.tw td', -1); await at('Third', 'wide table');
+  await over('.tw td', 1); await page.waitForFunction(() => document.querySelector('#dq-scroll .tw').scrollLeft > 0); await over('.tw td', -1); await at('Third', 'a wide table scrolls');
   await over('#dq-title', -1); await over('#dq-title', -1); await at('First');
   assert.equal(await note.inputValue(), 'my reason'); assert.equal(await page.locator('.opt input').nth(1).isChecked(), true);
   // up and down scrolls, a finger that rested or a second finger flips nothing
