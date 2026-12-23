@@ -54,7 +54,7 @@ Validate untrusted inputs including service/model output at boundaries. Every re
 
 {{FILL:security-classes}}
 
-Stay in scope. Report adjacent work only. Clean only own orphans. Follow `implement`.
+Follow `implement`. Put scratch in `mktemp -d "$TMPDIR/XXXX"`. Clean only own orphans.
 
 {{FILL:conventions}}
 

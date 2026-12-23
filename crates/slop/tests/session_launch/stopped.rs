@@ -907,14 +907,473 @@ fn a_name_that_an_older_program_shared_restarts_only_its_owner() {
     assert_eq!(again["ok"], true, "{again}");
     assert!(files(&t)[0].contains(path(&owner)));
     fs::remove_file(t.state.join("live")).unwrap();
+    let [_, _, orca, _] = files(&t);
     t.ok(&t.home, &["workspace", "remove", path(&owner)]);
 
-    // The inbox of the removed workspace stays with that workspace.
+    // An older program left these files. The inbox of the removed workspace stays with it.
     put(t.state.join("slopmeister-twins.run"), "run_second\n");
+    put(t.state.join("slopmeister-twins.orca"), orca);
     enter(&mut t, &first);
     let last = t.launch(&restart);
     assert_eq!(last["ok"], true, "{last}");
     let [command, _, _, run] = files(&t);
     assert!(command.contains(path(&t.ws)));
     assert_eq!(run, "run_fixture\n");
+}
+
+/// Every path below a folder with its content, so that any change to it shows.
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut stack = vec![root.to_owned()];
+    while let Some(path) = stack.pop() {
+        let meta = path.symlink_metadata().unwrap();
+        let content = if meta.is_dir() {
+            stack.extend(path.read_dir().unwrap().map(|e| e.unwrap().path()));
+            vec![]
+        } else if meta.is_symlink() {
+            fs::read_link(&path)
+                .unwrap()
+                .into_os_string()
+                .into_encoded_bytes()
+        } else {
+            fs::read(&path).unwrap()
+        };
+        found.insert(path, content);
+    }
+    found
+}
+
+fn launch_files(t: &World, name: &str) -> Vec<PathBuf> {
+    let names = ["md", "command", "orca", "run", "tier"];
+    names.map(|e| t.state.join(format!("{name}.{e}"))).into()
+}
+
+#[test]
+fn removal_takes_nothing_from_a_running_neighbour() {
+    let mut t = world("slopmeister-finished");
+    assert_eq!(t.launch(&TOOL)["ok"], true);
+    fs::remove_file(t.state.join("live")).unwrap();
+    let finished = t.ws.clone();
+    // The second session starts later and is still running while the first one goes.
+    t.ws = t.repo.join(".worktrees/slopmeister-running");
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    assert_eq!(t.launch(&TOOL)["ok"], true);
+    assert!(t.state.join("live").exists());
+    for ws in [&finished, &t.ws] {
+        let clone = ws.join(".slopmeister-tmp/claude/scratchpad/clone");
+        t.git(&t.repo, &["clone", "-q", path(&t.repo), path(&clone)]);
+        put(ws.join(".slopmeister-tmp/.tmpread/result"), "a result");
+        let name = ws.file_name().unwrap().to_str().unwrap();
+        // Claude on macOS keeps its scratch outside the workspace without its own variable.
+        let command = text(t.state.join(format!("{name}.command")));
+        for key in ["TMPDIR", "CLAUDE_CODE_TMPDIR"] {
+            let set = format!(" {key}={} ", path(&ws.join(".slopmeister-tmp")));
+            assert!(command.contains(&set), "{command}");
+        }
+        for file in launch_files(&t, name).iter().filter(|f| !f.exists()) {
+            put(file, "{}");
+        }
+    }
+    let running = t.ws.join(".slopmeister-tmp/claude/scratchpad/clone");
+    t.git(
+        &running,
+        &["commit", "-q", "--allow-empty", "-m", "only here"],
+    );
+    put(running.join("unsaved"), "work");
+    put(t.ws.join("unsaved"), "work");
+    let gate = slop_spine::receipt::gate_root(&t.home, "slopmeister-running").unwrap();
+    fs::create_dir_all(gate.join(".run-live/copy")).unwrap();
+    let meta = t.repo.join(".git/worktrees/slopmeister-running");
+    let kept = || {
+        let files = launch_files(&t, "slopmeister-running");
+        let roots = [t.ws.clone(), gate.clone(), meta.clone()];
+        roots
+            .iter()
+            .chain(&files)
+            .map(|p| snapshot(p))
+            .collect::<Vec<_>>()
+    };
+    let before = kept();
+
+    let removed = t.ok(&t.home, &["workspace", "remove", path(&finished)]);
+    assert_eq!(removed["removed"], true, "{removed}");
+    assert!(!finished.exists());
+    assert!(
+        before == kept(),
+        "the running session lost or changed a file"
+    );
+    let reference = |ws: &Path| {
+        let rows = references(&t);
+        rows.iter().any(|r| read(r)["workspace"] == json!(ws))
+    };
+    assert!(reference(&t.ws) && !reference(&finished));
+    let left: Vec<_> = launch_files(&t, "slopmeister-finished")
+        .into_iter()
+        .filter(|f| f.exists())
+        .collect();
+    // The tier record is the only one that a later look at the branch needs.
+    assert_eq!(left, [t.state.join("slopmeister-finished.tier")]);
+    // The running session itself cannot be removed.
+    t.error(
+        &t.home,
+        &["workspace", "remove", path(&t.ws), "--force"],
+        "occupied",
+    );
+    assert!(before == kept());
+}
+
+#[test]
+fn a_namesake_keeps_the_launch_files() {
+    let name = "slopmeister-same";
+    let t = world(name);
+    assert_eq!(t.launch(&TOOL)["ok"], true);
+    fs::remove_file(t.state.join("live")).unwrap();
+    // A later launch of the same name in another repository wrote these files.
+    let command = t.state.join(format!("{name}.command"));
+    let other = text(&command).replace(path(&t.repo), "/another/repository");
+    put(&command, &other);
+    t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert_eq!(text(&command), other);
+    assert!(t.state.join(format!("{name}.md")).exists());
+}
+
+#[test]
+fn a_scratch_repository_goes_only_when_nothing_is_lost() {
+    let t = world("slopmeister-scratch");
+    put(t.repo.join("file"), "one");
+    t.git(&t.repo, &["add", "file"]);
+    t.git(&t.repo, &["commit", "-qm", "two"]);
+    assert_eq!(t.launch(&TOOL)["ok"], true);
+    fs::remove_file(t.state.join("live")).unwrap();
+    let scratch = t.ws.join(".slopmeister-tmp");
+    let clone = |name: &str, args: &[&str]| {
+        let dir = scratch.join("deep").join(name);
+        t.git(&t.repo, &[&["clone", "-q"], args, &[path(&dir)]].concat());
+        dir
+    };
+    let commit = |dir: &Path| {
+        t.git(dir, &["commit", "-q", "--allow-empty", "-m", "only here"]);
+        t.git(dir, &["rev-parse", "HEAD"])
+    };
+    let remove = ["workspace", "remove", path(&t.ws), "--force"];
+    let refuses = |dir: &Path, why: &str| {
+        let reply = t.error(
+            &t.home,
+            &remove,
+            "nested checkout must be removed separately",
+        );
+        let error = reply["error"].as_str().unwrap();
+        assert!(error.contains(path(dir)) && error.contains(why), "{error}");
+        assert!(t.ws.join("file").exists() && dir.exists());
+        fs::remove_dir_all(dir).unwrap();
+    };
+
+    let repo = path(&t.repo);
+    let file = format!("file://{repo}");
+    // A commit on a branch, on a detached HEAD, in a stash and in a linked worktree.
+    let dir = clone("branch", &[repo]);
+    refuses(&dir, &commit(&dir));
+    let dir = clone("detached", &[repo]);
+    t.git(&dir, &["checkout", "-q", "--detach"]);
+    refuses(&dir, &commit(&dir));
+    let dir = clone("stash", &[repo]);
+    put(dir.join("file"), "changed");
+    t.git(&dir, &["stash", "-q"]);
+    refuses(&dir, &t.git(&dir, &["rev-parse", "refs/stash"]));
+    let dir = clone("unsaved", &[repo]);
+    put(dir.join("new"), "work");
+    refuses(&dir, "uncommitted");
+    // So can a flag on a file.
+    let dir = clone("flagged", &[repo]);
+    let name = t
+        .git(&dir, &["ls-files"])
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    t.git(&dir, &["update-index", "--assume-unchanged", &name]);
+    put(dir.join(&name), "work");
+    refuses(&dir, "hides");
+    // The settings of a clone can hide new files from a plain status.
+    let dir = clone("quiet", &[repo]);
+    t.git(&dir, &["config", "status.showUntrackedFiles", "no"]);
+    put(dir.join("new"), "work");
+    refuses(&dir, "uncommitted");
+    // Without its remote a clone still shares the first commit with the project.
+    let dir = clone("no-remote", &[repo]);
+    t.git(&dir, &["remote", "remove", "origin"]);
+    refuses(&dir, &commit(&dir));
+    let dir = clone("single", &["--single-branch", "--branch", "main", &file]);
+    t.git(&dir, &["remote", "remove", "origin"]);
+    refuses(&dir, &commit(&dir));
+    let bundle = t.root.join("project.bundle");
+    t.git(&t.repo, &["bundle", "create", "-q", path(&bundle), "main"]);
+    let dir = clone("bundle", &["--branch", "main", path(&bundle)]);
+    t.git(&dir, &["remote", "remove", "origin"]);
+    refuses(&dir, &commit(&dir));
+    // The oldest commit of a shallow clone is not the first one of the project.
+    let dir = clone("shallow", &["--depth", "1", &file]);
+    t.git(&dir, &["remote", "remove", "origin"]);
+    refuses(&dir, "shallow");
+    // A remote in the same scratch folder goes too, so it saves nothing.
+    let bare = scratch.join("bare.git");
+    t.git(&t.repo, &["clone", "-q", "--bare", repo, path(&bare)]);
+    let dir = clone("pushed", &[path(&bare)]);
+    let id = commit(&dir);
+    t.git(&dir, &["push", "-q", "origin", "HEAD"]);
+    refuses(&dir, &id);
+    // Git reads the workspace itself when the inner Git folder is damaged.
+    let dir = scratch.join("deep/damaged");
+    fs::create_dir_all(dir.join(".git")).unwrap();
+    refuses(&dir, "Git cannot read it");
+    let dir = clone("lost-object", &[repo]);
+    put(
+        dir.join(".git/refs/heads/lost"),
+        format!("{}\n", "1".repeat(40)),
+    );
+    refuses(&dir, "Git cannot read it");
+    let dir = scratch.join("deep/link");
+    fs::create_dir_all(&dir).unwrap();
+    symlink(t.repo.join(".git"), dir.join(".git")).unwrap();
+    refuses(&dir, "");
+    // An unpacked archive can bring its own settings. Its program never runs.
+    let dir = clone("filter", &[repo]);
+    let ran = t.root.join("ran");
+    let program = format!("touch {}; cat", path(&ran));
+    let more = dir.join(".git/more");
+    t.git(
+        &dir,
+        &["config", "-f", path(&more), "filter.own.clean", &program],
+    );
+    t.git(&dir, &["config", "include.path", path(&more)]);
+    put(dir.join(".git/info/attributes"), "* filter=own\n");
+    put(dir.join("file"), "two");
+    refuses(&dir, "program");
+    assert!(!ran.exists());
+    // A worktree of a real repository keeps its record there.
+    let dir = scratch.join("deep/linked");
+    t.git(&t.repo, &["worktree", "add", "-q", "--detach", path(&dir)]);
+    refuses(&dir, "outside");
+    t.git(&t.repo, &["worktree", "prune"]);
+    // A checkout elsewhere keeps its staged files in the repository that made it.
+    let elsewhere = t.root.join("elsewhere");
+    let own = |dir: &Path| {
+        let args = ["worktree", "add", "-q", "--detach", path(&elsewhere)];
+        t.git(dir, &args);
+        put(elsewhere.join("staged"), "work");
+        t.git(&elsewhere, &["add", "staged"]);
+    };
+    let dir = clone("owner", &[repo]);
+    own(&dir);
+    refuses(&dir, "checkout elsewhere");
+    fs::remove_dir_all(&elsewhere).unwrap();
+    // So does one that a test repository made.
+    let dir = scratch.join("deep/foreign-owner");
+    fs::create_dir_all(&dir).unwrap();
+    t.git(&dir, &["init", "-q"]);
+    commit(&dir);
+    own(&dir);
+    refuses(&dir, "checkout elsewhere");
+    fs::remove_dir_all(&elsewhere).unwrap();
+
+    // These go: a clean clone, one with a pushed commit, test repositories and a marker file.
+    let clean = clone("clean", &[repo]);
+    // The record of a deleted checkout holds nothing back.
+    own(&clean);
+    fs::remove_dir_all(&elsewhere).unwrap();
+    let shipped = clone("shipped", &[repo]);
+    t.git(
+        &shipped,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.test/project.git",
+        ],
+    );
+    let id = commit(&shipped);
+    t.git(&shipped, &["update-ref", "refs/remotes/origin/task", &id]);
+    let foreign = scratch.join("deep/foreign");
+    let empty = scratch.join("deep/empty");
+    for dir in [&foreign, &empty] {
+        fs::create_dir_all(dir).unwrap();
+        t.git(dir, &["init", "-q"]);
+    }
+    commit(&foreign);
+    put(foreign.join("new"), "fixture");
+    let tree = scratch.join("deep/foreign-tree");
+    t.git(
+        &foreign,
+        &["worktree", "add", "-q", "--detach", path(&tree)],
+    );
+    commit(&tree);
+    put(scratch.join("cache/.git"), "");
+    let mut goes = [clean, shipped, foreign, empty, tree];
+    goes.sort();
+    // A `.git` outside the scratch folder still refuses.
+    let outside = t.ws.join("outside");
+    t.git(&t.repo, &["clone", "-q", repo, path(&outside)]);
+    refuses(&outside, "");
+    put(outside.join(".git"), "");
+    refuses(&outside, "");
+    // The output names each repository, also in the result.
+    let mut cmd = t.cmd(&t.home, SLOP);
+    let out = cmd.arg("--json").args(remove).output().unwrap();
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(
+        reply["result"]["scratch_repositories"],
+        json!(goes),
+        "{reply}"
+    );
+    let log = String::from_utf8(out.stderr).unwrap();
+    for dir in &goes {
+        assert!(
+            log.contains(&format!("scratch repository goes too: {}\n", path(dir))),
+            "{log}"
+        );
+    }
+    assert!(!t.ws.exists());
+}
+
+/// Git keeps work in places that neither its references nor `git status` show.
+#[test]
+fn a_scratch_repository_with_work_out_of_sight_stays() {
+    let t = world("slopmeister-sight");
+    put(t.repo.join("file"), "one");
+    t.git(&t.repo, &["add", "file"]);
+    // The project has a submodule that a plain clone leaves empty.
+    let head = t.git(&t.repo, &["rev-parse", "HEAD"]);
+    let link = format!("160000,{head},module");
+    fs::create_dir(t.repo.join("module")).unwrap();
+    t.git(
+        &t.repo,
+        &["update-index", "--add", "--cacheinfo", link.as_str()],
+    );
+    t.git(&t.repo, &["commit", "-qm", "two"]);
+    t.git(&t.repo, &["commit", "-q", "--allow-empty", "-m", "three"]);
+    let started = t.launch(&TOOL);
+    assert_eq!(started["ok"], true, "{started}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    let scratch = t.ws.join(".slopmeister-tmp");
+    let remove = ["workspace", "remove", path(&t.ws), "--force"];
+    let clone = |name: &str| {
+        let dir = scratch.join(name);
+        t.git(&t.repo, &["clone", "-q", path(&t.repo), path(&dir)]);
+        dir
+    };
+    let commit = |dir: &Path| {
+        t.git(dir, &["commit", "-q", "--allow-empty", "-m", "only here"]);
+        t.git(dir, &["rev-parse", "HEAD"])
+    };
+    let refuses = |dir: &Path, why: &str| {
+        assert_eq!(t.git(dir, &["status", "--porcelain"]), "");
+        let error = t.error(&t.home, &remove, why)["error"].to_string();
+        assert!(error.contains(path(dir)), "{error}");
+        fs::remove_dir_all(dir).unwrap();
+    };
+
+    // An edit that a stopped rebase put aside.
+    let dir = clone("rebase");
+    put(dir.join("file"), "work");
+    let editor = ["config", "sequence.editor", "sed -i.bak s/^pick/edit/"];
+    t.git(&dir, &editor);
+    t.git(&dir, &["rebase", "-q", "-i", "--autostash", "HEAD~1"]);
+    refuses(&dir, "has not finished");
+    // The commit where a bisect started, and one that a merge has not taken in yet.
+    let dir = clone("bisect");
+    t.git(&dir, &["checkout", "-q", "--detach", "HEAD~1"]);
+    commit(&dir);
+    t.git(&dir, &["bisect", "start", "origin/main", "origin/main~2"]);
+    refuses(&dir, "has not finished");
+    let dir = clone("merge");
+    t.git(&dir, &["checkout", "-q", "--detach"]);
+    let id = commit(&dir);
+    t.git(&dir, &["checkout", "-q", "main"]);
+    t.git(
+        &dir,
+        &["merge", "-q", "--no-ff", "--no-commit", "-s", "ours", &id],
+    );
+    refuses(&dir, "has not finished");
+    // A file in the empty folder of a submodule, and the repository of one without a checkout.
+    let dir = clone("module");
+    put(dir.join("module/new"), "work");
+    refuses(&dir, "submodules");
+    let dir = clone("modules");
+    let hidden = dir.join(".git/modules/module");
+    t.git(&t.repo, &["clone", "-q", "--bare", ".", path(&hidden)]);
+    refuses(&dir, "submodules");
+    // Large files have only a pointer in the commit.
+    let dir = clone("large");
+    put(dir.join(".git/lfs/objects/content"), "work");
+    refuses(&dir, "large files");
+    let dir = clone("large-elsewhere");
+    t.git(&dir, &["config", "lfs.storage", "large"]);
+    refuses(&dir, "large files");
+    // The project has the newest stash entry, but not the older one.
+    let dir = clone("stashes");
+    for text in ["older", "newer"] {
+        put(dir.join("file"), text);
+        t.git(&dir, &["stash", "-q"]);
+    }
+    let older = t.git(&dir, &["rev-parse", "stash@{1}"]);
+    t.git(&t.repo, &["fetch", "-q", path(&dir), "refs/stash"]);
+    refuses(&dir, &older);
+    // Newer Git can keep the name of a parked edit in a table instead of a file.
+    let dir = scratch.join("table");
+    let mut cmd = t.cmd(&t.repo, "git");
+    cmd.args(["clone", "-q", "--ref-format=reftable", ".", path(&dir)]);
+    if cmd.output().unwrap().status.success() {
+        t.git(&dir, &["checkout", "-q", "-b", "side", "HEAD~1"]);
+        commit(&dir);
+        t.git(&t.repo, &["fetch", "-q", path(&dir), "side"]);
+        t.git(&dir, &["checkout", "-q", "main"]);
+        put(dir.join("file"), "work");
+        t.git(&dir, &["merge", "-q", "--squash", "--autostash", "side"]);
+        refuses(&dir, "has not finished");
+    }
+    // A checkout below the Git folder.
+    let dir = clone("below");
+    let tree = dir.join(".git/tree");
+    t.git(&dir, &["worktree", "add", "-q", "--detach", path(&tree)]);
+    put(tree.join("new"), "work");
+    refuses(&dir, "checkout elsewhere");
+    // Settings that place the checkout of a test repository elsewhere.
+    let elsewhere = t.root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let dir = scratch.join("placed");
+    fs::create_dir(&dir).unwrap();
+    t.git(&dir, &["init", "-q"]);
+    commit(&dir);
+    t.git(&dir, &["config", "core.worktree", path(&elsewhere)]);
+    refuses(&dir, "another work tree");
+    // A joined history makes a commit look older than a pushed one, or the project look younger.
+    let dir = clone("joined");
+    let far = "https://example.test/project.git";
+    t.git(&dir, &["remote", "set-url", "origin", far]);
+    t.git(&dir, &["checkout", "-q", "--orphan", "old"]);
+    let id = commit(&dir);
+    t.git(&dir, &["checkout", "-q", "main"]);
+    let root = t.git(&t.repo, &["rev-list", "--max-parents=0", "main"]);
+    fs::create_dir_all(dir.join(".git/info")).unwrap();
+    put(dir.join(".git/info/grafts"), format!("{root} {id}\n"));
+    refuses(&dir, &id);
+    let dir = clone("younger");
+    t.git(&dir, &["remote", "remove", "origin"]);
+    let id = commit(&dir);
+    let tree = t.git(&t.repo, &["rev-parse", "main^{tree}"]);
+    let old = t.git(&t.repo, &["commit-tree", &tree, "-m", "old"]);
+    t.git(&t.repo, &["replace", "--graft", &root, &old]);
+    refuses(&dir, &id);
+
+    // A plain clone of a project with a submodule goes. A branch can have any name.
+    clone("plain");
+    let dir = scratch.join("named");
+    let mut cmd = t.cmd(&t.repo, "git");
+    cmd.args(["clone", "-q", "--ref-format=reftable", ".", path(&dir)]);
+    if cmd.output().unwrap().status.success() {
+        t.git(&dir, &["branch", "sequencer"]);
+    }
+    t.ok(&t.home, &remove);
+    assert!(!t.ws.exists());
 }

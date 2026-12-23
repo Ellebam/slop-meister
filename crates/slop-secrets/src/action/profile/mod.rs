@@ -1,5 +1,5 @@
 mod provider;
-pub(crate) use provider::{execute, serve};
+pub(crate) use provider::{execute, private_folder, serve};
 
 use super::transport::{self, Result};
 use crate::{approval::origin, op, tier};

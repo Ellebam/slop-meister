@@ -1883,10 +1883,7 @@ fn old_board_record_gets_a_second_wake_and_no_question() {
         assert_eq!(saved["workers"][0]["stall"][16], json!({"pending":true}));
         return;
     }
-    let tmp = tempfile::Builder::new()
-        .prefix("w")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let tmp = slop_testkit::api::TestHome::new().unwrap();
     let home = tmp.path().canonicalize().unwrap();
     let bot = home.join(".orca/bots/demo");
     use std::os::unix::fs::PermissionsExt;
