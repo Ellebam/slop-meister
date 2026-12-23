@@ -102,7 +102,8 @@ fn codex(stderr: impl Read, selection: &Choice) -> ParseResult<()> {
         .read_to_end(&mut prefix)
         .map_err(|_| ParseError::new(MISSING, "missing_telemetry"))?;
     let mut lines = prefix.split(|b| *b == b'\n');
-    let version = lines.find(|l| !l.starts_with(b"WARNING: ") && !l.starts_with(b"- "));
+    let notices: [&[u8]; 3] = [b"WARNING: ", b"Warning: ", b"- "];
+    let version = lines.find(|l| !notices.iter().any(|n| l.starts_with(n)));
     if !version.is_some_and(|l| l.starts_with(b"OpenAI Codex v"))
         || lines.next() != Some(b"--------")
     {
@@ -590,11 +591,16 @@ fn codex_requires_the_startup_header_even_if_the_reply_claims_the_pin() {
     let header = "OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: gpt-6.2-sol\nprovider: openai\nsandbox: read-only\nreasoning effort: high\n--------\n";
     let check = |text: &str| parse(&reply[..], text.as_bytes(), &choice, false);
     assert!(check(header).unwrap().passed);
+    // Codex 0.180.0 prints this line before its header.
+    let notice =
+        "Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.\n";
+    assert!(check(&format!("{notice}{header}")).unwrap().passed);
     for (bad, expected) in [
         (header.replace("gpt-6.2-sol", "other"), MODEL),
         (header.replace("high", "low"), EFFORT),
         (header.replace("reasoning effort: high\n", ""), MISSING),
         (String::new(), MISSING),
+        (notice.into(), MISSING),
     ] {
         assert_eq!(
             check(&format!("{bad}user\n{header}")).unwrap_err().message,
