@@ -8,7 +8,7 @@ Run `slop --json meter run --dry-run` to see which workers qualify without reser
 
 An `owner-held` result leaves the request available for a later run. Check the host drain and plot owner. For `unconfirmed-run`, check that the saved terminal and Run still match the live workspace.
 
-For `question-not-clear`, check the [decision board](board.md), including outstanding answers. An unreadable board also blocks recovery. For `unknown-mode`, check the first five lines of the saved kickoff for `Mode: spine` or `Mode: freeform`.
+For `question-not-clear`, check the [decision board](board.md), including outstanding answers. `board-unreadable` means that the board could not be read, which also blocks recovery. For `unknown-mode`, check the first five lines of the saved kickoff for `Mode: spine` or `Mode: freeform`.
 
 If other users can read the agy folder and database, the meter checks the workspace in a private temporary copy of the database and its write-ahead log. This keeps SQLite from creating files in the agy folder. An unsafe path, a rollback journal or a change during the copy gives `unavailable-meter`. If a write interrupted the copy, retry after it finishes. If the database and log together exceed 64 MiB, the meter stays unavailable until their combined size falls within that limit. The reader removes its copy on return. A forced stop can leave a private copy in the temporary folder.
 
@@ -19,6 +19,16 @@ If other users can read the agy folder and database, the meter checks the worksp
 `background-open` means that the turn has ended, but the client still waits for something. The `kind` field names it as `command`, `helper agent`, `timer` or `watch`, or several of them. It is read from the Claude session log and is only a label. It never allows a restart. `unknown` means that the log shows no match or that the worker runs another client. A turn that still runs gives `turn-not-ended`.
 
 The job stops nothing. After 30 minutes in this state it sends the worker's manager one mail with the kind. The restart follows by itself once the work ends.
+
+### A check refuses the restart
+
+Some results are normal waits and give no mail. These are `turn-not-ended`, `wait-not-clear`, `question-not-clear`, `open-question-or-window`, `other-owner`, `owner-held` and `already-handled`. Every other refusal, for example `unconfirmed-run`, `bad-owner-line` or `below-threshold`, keeps the worker without its restart until someone corrects the cause. After 30 minutes the worker's manager gets one mail for each reason. A normal wait before that mail starts the 30 minutes again. After the mail the same reason stays silent for the rest of the session.
+
+The mail names itself as an automatic notice and uses the saved terminal of the worker as its sender. If that terminal is missing or belongs to another workspace, the row shows `"mail":"not-sent"` with the cause in `mailError`, and the next run tries again.
+
+### The Claude sign-in has ended
+
+`slop worker status` shows `claude-login` as the `wait` of a worker whose last answer is the client's own sign-in error. The armed worker watch wakes the manager once for each host. It wakes again only after a worker of that host got an answer in between.
 
 ### A restart fails
 

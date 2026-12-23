@@ -465,6 +465,125 @@ fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
 }
 
 #[test]
+fn an_ended_sign_in_wakes_once_for_each_host() {
+    let w = World::new();
+    let mut timer = Timer::new(&w);
+    let ids = [1, 2].map(|n| format!("00000000-0000-0000-0000-{n:012}"));
+    let works = ["one", "two"].map(|name| w.home.join(name));
+    let mut trees = vec![];
+    let mut args: Vec<String> = WATCH.iter().map(|s| s.to_string()).collect();
+    for (work, id) in works.iter().zip(&ids) {
+        private_dir(work);
+        identity(work, "claude", id);
+        let agent = json!({"agentType":"claude","orcaSessionId":id,"hasLivePty":true,"state":"done","agentWait":null,"lastAssistantMessage":"text","stateStartedAt":ago(1).unix_timestamp() * 1000});
+        trees.push(json!({"path":work,"agents":[agent]}));
+        args.extend(["--member", "local", work.to_str().unwrap(), id, "0"].map(String::from));
+    }
+    timer.record["worktrees"] = json!(trees);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    // Each row is a minute newer than the one before it.
+    let clock = std::cell::Cell::new(90);
+    let write = |n: usize, rows: &[&str]| {
+        let log = w
+            .home
+            .join(format!(".claude/projects/demo/{}.jsonl", ids[n]));
+        let mut text = fs::read_to_string(&log).unwrap_or_default();
+        for kind in rows {
+            clock.set(clock.get() - 1);
+            let mut row = json!({"type":"assistant","cwd":works[n],"sessionId":ids[n],"timestamp":iso(clock.get()),"message":{"model":"<synthetic>","content":[{"type":"text","text":"Login expired. Please run /login"}]}});
+            match *kind {
+                "answer" => row["message"]["model"] = "sample".into(),
+                "command" => {}
+                error => {
+                    row["isApiErrorMessage"] = true.into();
+                    row["isSidechain"] = (error == "sidechain").into();
+                    let auth = matches!(error, "sidechain" | "signed-out");
+                    row["error"] = if auth { "authentication_failed" } else { error }.into();
+                }
+            }
+            text.push_str(&format!("{row}\n"));
+        }
+        write_file(&log, text, 0o600);
+    };
+    let stalls = timer.folder.join("stalls.json");
+    // Runs one whole check. The check drops the mark when it saves its state.
+    let wakes = || {
+        let mut state: Value = load(&stalls).unwrap();
+        state["mark"] = true.into();
+        save(&stalls, &state).unwrap();
+        let path = timer.folder.join("roster.json");
+        let mut roster: Value = load(&path).unwrap();
+        let next = roster["workers"][0]["nudged"].as_u64().unwrap() + 1;
+        roster["workers"][0]["nudged"] = next.into();
+        save(&path, &roster).unwrap();
+        wait(|| load::<Value>(&stalls).is_ok_and(|v| v["mark"].is_null()));
+        // The manager reads the reminder, so the next wake needs a new one.
+        let due: Value = load(&timer.folder.join("due.json")).unwrap_or_default();
+        let _ = fs::remove_file(timer.folder.join("due.json"));
+        let of = |v: &Value| json!([v["workspace"], v["host"], v["review"]]);
+        let due = due["workers"].as_array();
+        due.map_or(vec![], |a| a.iter().map(of).collect())
+    };
+    let none = Vec::<Value>::new();
+    let woken = |n: usize| vec![json!([works[n], "local", "claude-login"])];
+
+    // A worker that writes about a sign-in, and an error of a helper.
+    write(0, &["answer"]);
+    write(1, &["answer", "sidechain", "command"]);
+    timer.worker(&args);
+    wait(|| stalls.exists());
+    assert_eq!(wakes(), none);
+
+    // Without any answer of the model there are no figures, but the reason still shows.
+    fs::remove_file(
+        w.home
+            .join(format!(".claude/projects/demo/{}.jsonl", ids[1])),
+    )
+    .unwrap();
+    write(0, &["signed-out"]);
+    write(1, &["signed-out"]);
+    assert_eq!(wakes(), woken(0));
+    let calls = fs::read_to_string(w.home.join("calls")).unwrap();
+    assert!(calls.contains("one on local: the Claude sign-in on this host has ended"));
+    let status = timer.worker(&["status", "--environment", "local"]);
+    for row in status["workers"].as_array().unwrap() {
+        assert_eq!(row["wait"], "claude-login", "{row}");
+        assert_eq!(row.get("signedOut"), None);
+    }
+    // No repeat, not after a new arming, a new try or another error.
+    assert_eq!(wakes(), none);
+    timer.stop();
+    timer.worker(&args);
+    wait(|| stalls.exists());
+    assert_eq!(wakes(), none);
+    write(0, &["signed-out"]);
+    write(1, &["server_error"]);
+    assert_eq!(wakes(), none);
+
+    // One worker answers again. The old error of the other one stays quiet, a new one wakes.
+    write(1, &["answer"]);
+    assert_eq!(wakes(), none);
+    let status = timer.worker(&["status", "--environment", "local"]);
+    assert_eq!(status["workers"][0]["wait"], Value::Null);
+    write(1, &["signed-out"]);
+    assert_eq!(wakes(), woken(1));
+    // The reported worker leaves, then the one with the last answer.
+    timer.worker(&args[..WATCH.len() + 5]);
+    write(0, &["signed-out"]);
+    assert_eq!(wakes(), none);
+    timer.worker(&args);
+    write(1, &["answer"]);
+    assert_eq!(wakes(), none);
+    timer.worker(&args[..WATCH.len() + 5]);
+    write(0, &["signed-out"]);
+    assert_eq!(wakes(), woken(0));
+    // Both the answer and the next error can fall between two checks.
+    write(0, &["answer", "signed-out"]);
+    assert_eq!(wakes(), woken(0));
+    timer.stop();
+}
+
+#[test]
 fn new_wake_drops_handled_entries_and_keeps_unread_ones() {
     let w = World::new();
     let mut timer = Timer::new(&w);

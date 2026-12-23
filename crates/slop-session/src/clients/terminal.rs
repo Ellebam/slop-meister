@@ -141,6 +141,17 @@ fn bound(home: &Path, name: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// The saved terminal of a worker, as the sender of a job that has none. Orca also takes a closed one.
+pub(crate) fn sender(ws: &Path, home: &Path, name: &str) -> Result<String, String> {
+    let handle = bound(home, name)?.ok_or("the worker has no saved terminal")?;
+    let list = orca(&["terminal", "list", "--limit", "1000"])?;
+    let mut rows = list["terminals"].as_array().into_iter().flatten();
+    if rows.any(|r| r["handle"] == handle && r["worktreePath"] != serde_json::json!(ws)) {
+        return Err("the saved terminal belongs to another workspace now".into());
+    }
+    Ok(handle)
+}
+
 /// Whether the launcher files of this name belong to another workspace, which only an older program
 /// allowed. Without both terminals nobody can tell, so the files count as those of this workspace.
 pub(crate) fn taken(ws: &Path, home: &Path, name: &str) -> Result<bool, String> {

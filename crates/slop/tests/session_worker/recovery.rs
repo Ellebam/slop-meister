@@ -191,7 +191,10 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     fs::remove_file(roster).unwrap();
     assert_eq!(sweep(&status, false, true)["action"], "unconfirmed-run");
     let launches = w.home.join("launches");
-    assert!(!marker.exists() && !launches.exists());
+    let kept: Value = load(&marker).unwrap();
+    assert_eq!(kept["sessions"], json!([]));
+    assert_eq!(kept["waits"][0]["reason"], "unconfirmed-run");
+    assert!(!launches.exists());
     for flag in ["Board question open: 1", "Window open: demo"] {
         fs::write(&notes, format!("{ready}{flag}\n")).unwrap();
         assert_eq!(run(false)["reason"], "open-question-or-window");
@@ -282,7 +285,7 @@ exit 1
         };
         let mails = || {
             let calls = fs::read_to_string(w.home.join("calls")).unwrap();
-            let sent = calls.matches("orchestration send --to bot:Demo --type handoff");
+            let sent = calls.matches("send --from term_demo --to bot:Demo --type handoff");
             (sent.count(), calls)
         };
         let handled = w.home.join(".local/state/slop/host-meter-handled.json");
@@ -331,6 +334,110 @@ exit 1
         let started = fs::read_to_string(w.home.join("launches")).unwrap();
         assert_eq!((started.lines().count(), mails().0), (launches, 2));
     }
+}
+
+#[test]
+fn a_lasting_refusal_mails_once_and_a_normal_wait_never() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "codex", SESSION);
+    let state = prepare(&w, &ws, FAKE);
+    let mut saved: Value = load(&state).unwrap();
+    saved["manager_run"] = "bot:Demo".into();
+    save(&state, &saved).unwrap();
+    let log = w
+        .home
+        .join(format!(".codex/sessions/rollout-demo-{SESSION}.jsonl"));
+    let rows = [
+        json!({"type":"session_meta","payload":{"id":SESSION,"cwd":ws}}),
+        json!({"type":"turn_context","payload":{"model":"sample"}}),
+        json!({"type":"compacted"}),
+        json!({"type":"compacted"}),
+        json!({"type":"compacted"}),
+        json!({"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":1000,"last_token_usage":{"input_tokens":42,"output_tokens":1,"total_tokens":43}}}}),
+    ];
+    write_file(&log, rows.map(|r| format!("{r}\n")).concat(), 0o600);
+    let notes = ws.join("demo-NOTES.md");
+    let ready =
+        format!("Context redispatch request: {SESSION}\nContext recovery owner: host:local\n");
+    fs::write(&notes, &ready).unwrap();
+    // The Run of the worker, its turn and the terminals that Orca lists.
+    let run = |id: &str, turn: &str, terminals: &str| {
+        let agent = json!({"state":turn,"agentWait":null,"agentType":"codex","hasLivePty":true,"orcaSessionId":"live","updatedAt":10});
+        let status =
+            json!({"truncated":false,"worktrees":[{"path":ws,"hostId":"local","agents":[agent]}]});
+        let mut cmd = w.slop(&["meter", "run"]);
+        cmd.env_remove("XDG_STATE_HOME")
+            .env("TEST_WORKERS", status.to_string())
+            .env("TEST_TERMINALS", terminals)
+            .env("TEST_RUN", id);
+        result(&mut cmd, 0)["actions"][0].clone()
+    };
+    let (wrong, right) = ("run_123456", "run_abcdef");
+    let file = w.home.join(".local/state/slop/host-meter-handled.json");
+    // Lets a refusal stand for longer than 30 minutes.
+    let age = |reason: &str| {
+        let wait = json!({"session":SESSION,"reason":reason,"since":1,"mailed":false});
+        save(&file, &json!({"version":1,"sessions":[],"waits":[wait]})).unwrap();
+    };
+    let waits = || load::<Value>(&file).unwrap()["waits"].clone();
+    let mails = || {
+        let calls = fs::read_to_string(w.home.join("calls")).unwrap();
+        let sent = calls.matches("send --from term_demo --to bot:Demo --type handoff");
+        (sent.count(), calls)
+    };
+
+    let first = run(wrong, "done", "");
+    assert_eq!(
+        (&first["action"], mails().0),
+        (&json!("unconfirmed-run"), 0)
+    );
+    age("unconfirmed-run");
+    // Another workspace has the saved terminal now, so the notice waits for the next run.
+    let foreign = r#"[{"handle":"term_demo","worktreePath":"/other"}]"#;
+    let kept = run(wrong, "done", foreign);
+    assert_eq!((&kept["mail"], mails().0), (&json!("not-sent"), 0));
+    assert!(kept["mailError"].to_string().contains("another workspace"));
+    // A closed terminal still names the sender.
+    assert_eq!(run(wrong, "done", "[]")["mail"], "sent");
+    for _ in 0..2 {
+        assert_eq!(run(wrong, "done", "")["mail"], Value::Null);
+    }
+    let (count, calls) = mails();
+    assert_eq!(count, 1);
+    assert!(calls.contains("Reason: unconfirmed-run") && calls.contains("automatic notice"));
+
+    // A turn that runs and an open question mail nothing and end the refusal before them.
+    age("unconfirmed-run");
+    assert_eq!(run(wrong, "working", "")["action"], "turn-not-ended");
+    assert_eq!(waits(), json!([]));
+    let store = w.home.join(".local/state/slopmeister/board/board.sqlite3");
+    private_dir(store.parent().unwrap());
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.execute_batch("CREATE TABLE question (run TEXT, environment TEXT, details TEXT NOT NULL DEFAULT '{}'); INSERT INTO question (run, environment) VALUES ('run_abcdef','');").unwrap();
+    drop(db);
+    age("question-not-clear");
+    assert_eq!(run(right, "done", "")["action"], "question-not-clear");
+    assert_eq!((waits(), mails().0), (json!([]), 1));
+
+    // A board that nobody can read is no open question.
+    fs::write(&store, "no database").unwrap();
+    age("board-unreadable");
+    assert_eq!(run(right, "done", "")["mail"], "sent");
+    // A bad line in the notes counts only once the turn has ended.
+    fs::write(&notes, ready.replace("host:local", "nobody")).unwrap();
+    age("bad-owner-line");
+    assert_eq!(run(right, "working", "")["mail"], Value::Null);
+    age("bad-owner-line");
+    let bad = run(right, "done", "");
+    assert_eq!(bad["mail"], "sent", "{bad}");
+    // Missing notes and notes that nobody can read ask for nothing.
+    fs::remove_file(&notes).unwrap();
+    assert!(run(right, "done", "").is_null());
+    symlink("/dev/null", &notes).unwrap();
+    assert!(run(right, "done", "").is_null());
+    assert_eq!(mails().0, 3);
 }
 
 #[test]

@@ -14,6 +14,11 @@ args=$*
 number=${args#*--retry-request }
 number=${number%% *}
 kept=${TEST_CALLS-}.$number
+# As the real one: a job without a terminal must name its sender.
+case "${ORCA_TERMINAL_HANDLE-} $* " in
+    " orchestration send"*" --from "*) ;;
+    " orchestration send "*) echo '{"ok":false,"error":{"code":"no_active_sender_terminal"}}'; exit 1 ;;
+esac
 case "$1 $2" in
     "bot list") result='{"bots":[{"id":"demo","name":"Demo","agent":"'"${TEST_CLIENT:-claude}"'"}]}' ;;
     "bot chats") result='{"bot":"Demo","chats":[{"self":true,"id":"chat","home":true}]}' ;;

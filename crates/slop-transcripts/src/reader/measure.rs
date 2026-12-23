@@ -39,6 +39,10 @@ pub struct Details {
     pub role: Option<&'static str>,
     pub model: Option<String>,
     pub startup: Option<[Option<u64>; 3]>,
+    /// When Claude last answered.
+    pub answered: Option<String>,
+    /// When Claude's sign-in ended, unless a later row shows an answer or another error.
+    pub signed_out: Option<String>,
     turn: u64,
     last: Option<[u8; 32]>,
     positions: BTreeMap<[u8; 32], usize>,
@@ -177,6 +181,15 @@ impl Details {
         let mut limit = tag == "assistant"
             && row["error"] == "rate_limit"
             && (sub || row["isSidechain"] != true);
+        if tag == "assistant" && !sub && row["isSidechain"] != true {
+            let at = label(&row["timestamp"]);
+            if row["isApiErrorMessage"] == true {
+                self.signed_out = at.filter(|_| row["error"] == "authentication_failed");
+            } else if msg["model"] != "<synthetic>" {
+                self.answered = at;
+                self.signed_out = None;
+            }
+        }
         if sub {
             self.role = Some("subagent")
         }

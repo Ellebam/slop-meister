@@ -1189,6 +1189,14 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
             Some("slop review run"),
         ),
         ("gh run watch 12", Some("gh run watch")),
+        (
+            "gh run watch 12 --exit-status --interval 60",
+            Some("gh run watch"),
+        ),
+        (
+            "gh pr checks 7 --watch --interval 60",
+            Some("gh pr checks --watch"),
+        ),
         ("gh pr checks 7", None),
         ("gh pr view 7 --watch", None),
         ("slop gate run --prompt review run", None),

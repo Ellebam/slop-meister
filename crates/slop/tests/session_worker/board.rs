@@ -59,7 +59,8 @@ fn drive(action: &str, lost: Option<Value>, code: i32, ops: &[&str]) -> Value {
             "local",
             "--question-json",
         ]);
-        cmd.arg(question)
+        cmd.env("ORCA_TERMINAL_HANDLE", "term_bot")
+            .arg(question)
             .args([
                 "--worker-subject",
                 "uncertain",

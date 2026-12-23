@@ -362,12 +362,40 @@ pub(super) fn stop(group: Pid, mut reap: impl FnMut()) {
     }
 }
 
+/// A client that does not know an option ends with this line before it reads its input. Codex can
+/// print a warning about its folder first.
+const NO_EFFORT: &str = "error: unexpected argument '--effort' found";
+
 pub fn execute(
     cwd: &Path,
     selection: &Choice,
     prompt: &str,
     scratch: Option<&super::Scratch>,
     directories: &[std::path::PathBuf],
+) -> std::result::Result<RunOutcome, Box<RunFailure>> {
+    let run = |old| attempt(cwd, selection, prompt, scratch, directories, old);
+    match run(false) {
+        // Codex before 0.180.0 takes the effort only as a setting.
+        Err(e)
+            if selection.tool == "codex"
+                && e.exit_code == Some(2)
+                && e.stderr_tail
+                    .as_deref()
+                    .is_some_and(|s| s.lines().any(|line| line == NO_EFFORT)) =>
+        {
+            run(true)
+        }
+        done => done,
+    }
+}
+
+fn attempt(
+    cwd: &Path,
+    selection: &Choice,
+    prompt: &str,
+    scratch: Option<&super::Scratch>,
+    directories: &[std::path::PathBuf],
+    old_effort: bool,
 ) -> std::result::Result<RunOutcome, Box<RunFailure>> {
     let session = scratch.map(|scratch| scratch.s);
     let council = session.is_none();
@@ -531,18 +559,13 @@ pub fn execute(
                     cmd.arg("--skip-git-repo-check");
                 }
             }
-            cmd.args([
-                "--ephemeral",
-                "--color",
-                "never",
-                "--model",
-                model,
-                "--config",
-                &format!("model_reasoning_effort='{effort}'"),
-                "--output-schema",
-            ])
-            .arg(schema_file.path())
-            .arg("-")
+            cmd.args(["--ephemeral", "--color", "never", "--model", model]);
+            if old_effort {
+                cmd.args(["--config", &format!("model_reasoning_effort='{effort}'")]);
+            } else {
+                cmd.args(["--effort", effort]);
+            }
+            cmd.arg("--output-schema").arg(schema_file.path()).arg("-")
         }
         _ => return Err(RunFailure::pre_spawn("unsupported reviewer")),
     };

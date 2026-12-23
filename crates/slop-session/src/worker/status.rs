@@ -72,6 +72,8 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
             "ci",
             "task",
             "turnEnded",
+            "answered",
+            "signedOut",
         ] {
             r.as_object_mut().unwrap().remove(key);
         }

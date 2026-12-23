@@ -1,5 +1,5 @@
 use super::{
-    ORPHAN,
+    ORPHAN, SIGNED_OUT,
     command::is_wait,
     watch::{load, save},
 };
@@ -18,12 +18,19 @@ pub(super) fn stalled(due: &[Value]) -> String {
             .collect::<String>()
     };
     let mut out = String::new();
-    for v in due.iter().filter(|v| matches!(class(v), 0 | 3)) {
+    for v in due.iter().filter(|v| matches!(class(v), 0 | 3 | 4)) {
         let path = Path::new(v["workspace"].as_str().unwrap_or(""));
         let worker = plain(path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
         if v["review"] == "wait-over" {
             out.push_str(&format!(
                 " {worker}: still waits after its time, its line is `waitingOn` in that file."
+            ));
+            continue;
+        }
+        if v["review"] == SIGNED_OUT {
+            let host = plain(v["host"].as_str().unwrap_or(""));
+            out.push_str(&format!(
+                " {worker} on {host}: the Claude sign-in on this host has ended. Its workers wait until the operator signs in there."
             ));
             continue;
         }
@@ -165,6 +172,7 @@ fn class(v: &Value) -> u8 {
         Some("ci-stalled") => 2,
         // Its only wake must survive a new arming, which clears the stalls.
         Some("wait-over") => 3,
+        Some(SIGNED_OUT) => 4,
         _ => 1,
     }
 }

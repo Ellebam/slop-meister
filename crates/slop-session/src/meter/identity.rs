@@ -17,6 +17,9 @@ pub(crate) struct Identity {
     pub terminal: Option<String>,
 }
 
+/// When Claude last answered, and when its sign-in ended if nothing came after that.
+pub(crate) type Login = (Option<String>, Option<String>);
+
 #[derive(Default)]
 pub(crate) struct AgyStore(Option<Result<Vec<reader::Binding>, &'static str>>);
 
@@ -84,16 +87,19 @@ impl Identity {
         &self,
         store: &mut AgyStore,
         load: &mut impl FnMut(&Path) -> Result<Vec<reader::Binding>, &'static str>,
+        login: &mut Login,
     ) -> Result<u64, &'static str> {
-        count_with(&self.workspace, &self.tool, &self.session_id, store, load)
+        let (ws, tool) = (&self.workspace, &self.tool);
+        count_with(ws, tool, &self.session_id, store, load, login)
     }
 
     pub(crate) fn checked_run(&self) -> Result<String, &'static str> {
         let id = self.bound_run()?;
-        if crate::board::clear(&id) != Ok(true) {
-            return Err("question-not-clear");
+        match crate::board::clear(&id) {
+            Ok(true) => Ok(id),
+            Ok(false) => Err("question-not-clear"),
+            Err(_) => Err("board-unreadable"),
         }
-        Ok(id)
     }
 
     pub(crate) fn bound_run(&self) -> Result<String, &'static str> {
@@ -148,7 +154,8 @@ pub(crate) fn home() -> Result<PathBuf, &'static str> {
         .ok_or("unavailable-meter")
 }
 pub(crate) fn count(ws: &Path, tool: &str, session: &str) -> Result<u64, &'static str> {
-    count_with(ws, tool, session, &mut AgyStore::default(), &mut load_agy)
+    let (store, login) = (&mut AgyStore::default(), &mut Login::default());
+    count_with(ws, tool, session, store, &mut load_agy, login)
 }
 
 pub(crate) fn count_with(
@@ -157,6 +164,7 @@ pub(crate) fn count_with(
     session: &str,
     store: &mut AgyStore,
     load: &mut impl FnMut(&Path) -> Result<Vec<reader::Binding>, &'static str>,
+    login: &mut Login,
 ) -> Result<u64, &'static str> {
     let home = home()?;
     if tool == "agy" {
@@ -179,6 +187,8 @@ pub(crate) fn count_with(
             .ok_or("unknown-figures");
     }
     let (r, d) = reader::measure(&log(&home, tool, session)?).map_err(|_| "unavailable-meter")?;
+    // A session that fails at its first answer has no figures, but its sign-in error counts.
+    *login = (d.answered, d.signed_out);
     if d.session.as_deref() != Some(session) || d.role.is_some() {
         return Err("unknown-session");
     }
