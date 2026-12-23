@@ -524,16 +524,28 @@ fn clearance(t: &mut World, bot: &Path, head: &str) {
         assert_eq!(blocked["result"]["checks"]["leak_scan"], false, "{blocked}");
         assert_eq!(blocked["result"]["sent"], false);
         assert!(!blocked.to_string().contains(marker));
-        if leak.exists() {
-            assert!(
-                blocked["result"]["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("--inventory")
-            );
-        }
+        let why = blocked["result"]["error"].as_str().unwrap();
+        assert!(
+            why.contains("failed: private identifier or secret found"),
+            "{why}"
+        );
     }
     fs::remove_file(leak).unwrap();
+    // A check that could not run is no leak, and each cause has its own text.
+    let refused = |cause: &str| {
+        let blocked = t.reply(bot, &push);
+        let why = blocked["result"]["error"].as_str().unwrap();
+        assert!(why.contains(cause), "{why}");
+        assert_eq!(blocked["result"]["sent"], false);
+    };
+    fs::remove_file(&patterns).unwrap();
+    refused("set SLOPMEISTER_PRIVATE_PATTERNS");
+    put(&patterns, "SYNTHETIC_99");
+    let head = "refs/remotes/origin/HEAD";
+    let base = t.git(ws, &["symbolic-ref", head]);
+    t.git(ws, &["symbolic-ref", "--delete", head]);
+    refused("cannot verify origin/HEAD");
+    t.git(ws, &["symbolic-ref", head, base.trim()]);
     let stale = t.reply(
         bot,
         &[&push[..11], &["deadbee", "--head", "deadbee"]].concat(),

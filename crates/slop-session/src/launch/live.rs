@@ -144,14 +144,14 @@ fn host(digest: &Digest, nonce: &str, render: Renderer) -> Result<Value, String>
         probe(home, tool, digest, render).map_err(|reason| {
             // Never forward a native error or transcript to the release caller.
             let stage = match reason.as_str() {
-                "unexpected first reply" | "wrong first reply" | "missing first reply" => {
-                    "first reply"
-                }
+                "unexpected first reply" | "missing first reply" => "first reply",
                 "wrong permission mode" => "permission check",
                 "delivery unconfirmed, check the terminal then use --confirm" => "confirmation",
                 "unconfirmed terminal stop" | "terminal closure not confirmed" => "cleanup",
                 _ => "launch",
             };
+            let rule = reason.strip_prefix(clients::WRONG);
+            let stage = rule.map_or(stage.into(), |rule| format!("first reply: {rule}"));
             format!("{tool} live start failed during {stage}")
         })?;
     }
