@@ -136,6 +136,25 @@ fn a_reference_cannot_contradict_the_state() {
 }
 
 #[test]
+fn a_restart_without_its_release_names_the_upgrade() {
+    let t = world("slopmeister-gone");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let state = t.config(&t.ws).join("state.json");
+    let saved = read(&state)["release"].clone();
+    let release = next(&t, "next");
+    let releases = t.home.join(".local/share/slop/releases");
+    fs::remove_dir_all(releases.join(saved.as_str().unwrap())).unwrap();
+    let refused = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("--redispatch --upgrade"), "{refused}");
+    assert_eq!(read(&state)["release"], saved);
+    let again = t.launch(&[&TOOL[..], &["--redispatch", "--upgrade"]].concat());
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(read(&state)["release"], release);
+}
+
+#[test]
 fn a_stopped_upgrade_finishes_with_the_same_command() {
     let t = world("slopmeister-upgrade");
     let first = t.launch(&TOOL);
@@ -227,6 +246,20 @@ fn a_failed_companion_leaves_nothing_behind() {
     assert_eq!(references(&t).len(), 1);
     let added = t.ok(&t.home, &add);
     assert_eq!(added["repositories"].as_array().unwrap().len(), 2);
+
+    // A repeated launch looks for work in every member before it removes one.
+    unstart(&t);
+    let companion = t.ws.join(".slopmeister-repos/companion");
+    put(companion.join("untracked.txt"), "work");
+    let launch = [&TOOL[..], &["--repository", path(&second)]].concat();
+    let kept = t.launch(&launch);
+    let error = kept["error"].as_str().unwrap_or_default();
+    assert!(error.contains("untracked.txt"), "{kept}");
+    assert!(companion.join("untracked.txt").exists() && t.ws.join("AGENTS.md").exists());
+    fs::remove_file(companion.join("untracked.txt")).unwrap();
+    let again = t.launch(&launch);
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(references(&t).len(), 2);
 }
 
 #[test]
@@ -246,8 +279,8 @@ fn a_stopped_launch_finishes_with_the_same_command() {
     let second = t.launch(&TOOL);
     assert_eq!(second["ok"], true, "{second}");
     // Every kind of work keeps the folder, and the refusal names it.
+    unstart(&t);
     let keep = |file: &str| {
-        unstart(&t);
         let kept = t.launch(&TOOL);
         let error = kept["error"].as_str().unwrap_or_default();
         assert!(error.contains(file), "{file} {kept}");

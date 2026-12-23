@@ -1,6 +1,7 @@
 use slop_core::Command;
 
-pub(crate) const WORKSPACE_EXISTS: &str = "workspace exists, inspect it before redispatch";
+pub(crate) const WORKSPACE_EXISTS: &str =
+    "workspace exists, inspect it, then continue it with --confirm or --redispatch";
 pub(crate) const NO_SAVED_TOOL: &str = "workspace has no saved tool, pass --tool";
 /// The documented worker tool when neither `--tool` nor a saved workspace names one.
 pub(crate) const DEFAULT_TOOL: &str = "claude";

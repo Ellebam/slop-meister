@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const STORAGE: &str = ".slopmeister-repos";
+pub(crate) const STORAGE: &str = ".slopmeister-repos";
 
 fn checkout(path: &str) -> Result<PathBuf, String> {
     let repo = if let Some(part) = path.strip_prefix("~/") {
@@ -73,12 +73,10 @@ impl Member {
             .filter(|v| !v.starts_with('.') && !v.chars().any(char::is_control))
             .ok_or("invalid checkout name")?;
         let path = ws.join(STORAGE).join(base);
-        if path.parent().unwrap().is_symlink()
-            || path.symlink_metadata().is_ok()
-            || !git(&repo, &["for-each-ref", &format!("refs/heads/{name}")])?.is_empty()
-        {
-            return Err("repository destination or task branch exists".into());
+        if path.parent().unwrap().is_symlink() {
+            return Err("unsafe repository destination".into());
         }
+        workspace::unused(&repo, &path, name)?;
         Ok(Self {
             roots: roots(&repo)?,
             push: push(&repo, branch)?,
@@ -385,22 +383,27 @@ impl Delivery<'_> {
             self.home,
         )?;
         pin::ensure(&ws.join(STORAGE))?;
-        super::checkout_worktree(&member.repo, path, &task, &member.roots)?;
-        self.pin.record(path)?;
-        let dir = workspace::location(path)?;
-        pin::ensure(&dir)?;
-        pin::ensure(&path.join(".slopmeister-tmp"))?;
-        bind(path, &dir, &mut child, &member.roots, &member.push)?;
-        workspace::payload::write(path, &payload)?;
-        child["roots"] = json!(member.roots);
-        child["files"] = workspace::files(
-            path,
-            &member.roots.iter().map(String::as_str).collect::<Vec<_>>(),
-        )?;
-        child["spine_digest"] = slop_spine::lock::pin(&dir, self.settings)?.into();
-        state::save(&dir.join("state.json"), &child).map_err(|_| "cannot persist companion")?;
-        workspace::verify(path)?;
-        rows.push(record(path, &child)?);
+        workspace::take_back(&member.repo, path, &task)?;
+        let mut add = || -> Result<Value, String> {
+            super::checkout_worktree(&member.repo, path, &task, &member.roots)?;
+            self.pin.record(path)?;
+            let dir = workspace::location(path)?;
+            pin::ensure(&dir)?;
+            bind(path, &dir, &mut child, &member.roots, &member.push)?;
+            child["roots"] = json!(member.roots);
+            child["files"] = workspace::payload::rows(&payload);
+            child["spine_digest"] = slop_spine::lock::pin(&dir, self.settings)?.into();
+            state::save(&dir.join("state.json"), &child).map_err(|_| "cannot persist companion")?;
+            workspace::payload::write(path, &payload)?;
+            workspace::verify(path)?;
+            record(path, &child)
+        };
+        rows.push(
+            add().map_err(|e| match workspace::take_back(&member.repo, path, &task) {
+                Ok(()) => e,
+                Err(left) => format!("{e}. The companion stays: {left}"),
+            })?,
+        );
         s["repositories"] = json!(rows);
         state::save(&workspace::location(ws)?.join("state.json"), s)
             .map_err(|_| "cannot persist membership")?;

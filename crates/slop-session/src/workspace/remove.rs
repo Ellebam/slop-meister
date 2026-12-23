@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     clients,
-    launch::{input, pin},
+    launch::{WORKSPACE_EXISTS, input, pin},
     plots, remote, repository, slots,
 };
 use serde_json::{Value, json};
@@ -120,11 +120,18 @@ fn checked(
     Ok(id)
 }
 
+/// The saved state, or null when a launch stopped before it.
+fn saved(ws: &Path) -> Result<Value, String> {
+    match state::load(&location(ws)?.join("state.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+        found => found.map_err(|_| "unreadable session state".into()),
+    }
+}
+
 /// Edited files that `git status` leaves out because of an assume-unchanged or skip-worktree flag.
 /// Compares them through a scratch index without flags, so the index of the worktree stays as it is.
 fn hidden(ws: &Path, finish: bool) -> Result<Vec<String>, String> {
-    let state: Value =
-        state::load(&location(ws)?.join("state.json")).map_err(|_| "missing session state")?;
+    let state = saved(ws)?;
     let mut rows = String::new();
     for row in git(ws, &["ls-files", "-v", "--stage", "-z"])?.split_terminator('\0') {
         let (tag, entry) = row.split_once(' ').ok_or("unreadable Git index")?;
@@ -318,8 +325,169 @@ fn vacant(ws: &Path) -> Result<(), String> {
     }
 }
 
-/// Completes a slot release that stopped after Git's link, Git's record or the worktree was gone.
-fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Value, String> {
+/// Removes a checked worktree. Its branch stays.
+fn delete(root: &Path, path: &Path, name: &str, (dev, ino): (u64, u64)) -> Result<(), String> {
+    repository::registered(root, path, name)?;
+    worktree_locked(root, path, &git_dir(path)?)?;
+    make_writable(path, Some((dev, ino)))?;
+    let arg = path.to_str().ok_or("invalid path")?;
+    let Err(err) = git(root, &["worktree", "remove", "--force", arg]) else {
+        return Ok(());
+    };
+    if listed(root, path).unwrap_or(true) {
+        return Err(format!(
+            "cannot remove worktree {}: {err}. Inspect worktree locks or permissions and retry.",
+            repository::sanitize(arg)
+        ));
+    }
+    // Git already removed its worktree metadata; verify the directory identity before cleanup
+    // so no replacement directory is touched and no half-removed worktree remains.
+    match path.symlink_metadata() {
+        Ok(meta)
+            if !meta.file_type().is_symlink()
+                && meta.is_dir()
+                && meta.uid() == rustix::process::getuid().as_raw()
+                && (meta.dev(), meta.ino()) == (dev, ino) =>
+        {
+            make_writable(path, Some((dev, ino)))?;
+            fs::remove_dir_all(path).map_err(|e| {
+                format!(
+                    "Git removed worktree metadata, but deleting {} failed ({}). Inspect the directory before removing it.",
+                    repository::sanitize(arg),
+                    repository::sanitize(&e.to_string())
+                )
+            })
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err("workspace replaced".into()),
+    }
+}
+
+fn branch(repo: &Path, name: &str) -> Result<bool, String> {
+    let name = format!("refs/heads/{name}");
+    Ok(!git(repo, &["for-each-ref", &name])?.is_empty())
+}
+
+/// The companions in the folder of a session, each with its repository.
+fn companions(ws: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let storage = ws.join(repository::STORAGE);
+    if absent(&storage) {
+        return Ok(vec![]);
+    }
+    private(&storage)?;
+    let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let mut found = vec![];
+    for entry in fs::read_dir(&storage).map_err(|_| "cannot inspect companions")? {
+        let path = entry.map_err(|_| "cannot inspect companions")?.path();
+        let dir = PathBuf::from(git(&path, &common)?);
+        found.push((dir.parent().ok_or("missing repository")?.into(), path));
+    }
+    Ok(found)
+}
+
+/// The first file that the launch did not write as it is now.
+fn work(ws: &Path) -> Result<Option<String>, String> {
+    let status = git(ws, &["status", "--porcelain", "-z", "--untracked-files=no"])?;
+    // Git still holds the content of a missing file.
+    let edited = status.split_terminator('\0').find(|row| {
+        let state = row.get(..2).unwrap_or_default();
+        !state.chars().all(|c| matches!(c, ' ' | 'D'))
+    });
+    if let Some(row) = edited {
+        return Ok(Some(row.get(3..).unwrap_or(row).into()));
+    }
+    let state = saved(ws)?;
+    for (name, row) in state["files"].as_object().into_iter().flatten() {
+        let path = ws.join(name);
+        if row[0].is_string() && !absent(&path) && json!(super::hash(&read(&path)?)) != row[0] {
+            return Ok(Some(name.clone()));
+        }
+    }
+    let others = git(ws, &["ls-files", "--others", "-z"])?;
+    let other = others.split_terminator('\0').find(|name| {
+        // `nested` looks at every checkout, and a stopped write leaves a temporary file.
+        !name.ends_with('/')
+            && !name.starts_with(".slopmeister-tmp/.tmp")
+            && state["files"].get(*name).is_none()
+    });
+    if let Some(name) = other {
+        return Ok(Some(name.into()));
+    }
+    Ok(hidden(ws, true)?.into_iter().next())
+}
+
+/// Refuses when the folder or the branch of a new launch holds anything but the remains of a launch
+/// whose worker never started.
+pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
+    let shown = repository::sanitize(&ws.to_string_lossy());
+    if absent(ws) {
+        if !branch(repo, name)? {
+            return Ok(());
+        }
+        if listed(repo, ws)? {
+            return Err(format!(
+                "Git still lists the missing worktree {shown}. Remove that record, then repeat the command"
+            ));
+        }
+        if !pin::launched(ws, None)? {
+            return Err(format!("task branch exists: {name}"));
+        }
+    } else {
+        let dir = location(ws)?;
+        if ["pending.json", "issue.json"]
+            .iter()
+            .any(|file| !absent(&dir.join(file)))
+            || !pin::workers(ws)?.is_empty()
+        {
+            return Err(WORKSPACE_EXISTS.into());
+        }
+        identity(ws)?;
+        repository::registered(repo, ws, name)?;
+        worktree_locked(repo, ws, &git_dir(ws)?)?;
+        slots::settled(repo, ws)?;
+        vacant(ws)?;
+        let mut inside = vec![ws.to_owned()];
+        for (root, path) in companions(ws)? {
+            unused(&root, &path, name)?;
+            inside.push(path);
+        }
+        nested(ws, &inside)?;
+        if let Some(file) = work(ws)? {
+            return Err(format!(
+                "workspace {shown} exists and holds work: {}",
+                repository::sanitize(&file)
+            ));
+        }
+    }
+    let head = format!("refs/heads/{name}");
+    git(repo, &["merge-base", "--is-ancestor", &head, "HEAD"])
+        .map(drop)
+        .map_err(|_| format!("branch {name} has commits that the checkout does not have"))
+}
+
+/// Removes what a launch left whose worker never started. The reference goes last, because it shows
+/// a repeat that the branch belongs to the launch.
+pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
+    unused(repo, ws, name)?;
+    if !absent(ws) {
+        for (root, path) in companions(ws)? {
+            take_back(&root, &path, name)?;
+        }
+        delete(repo, ws, name, identity(ws)?)?;
+    }
+    if branch(repo, name)? {
+        git(repo, &["branch", "--quiet", "-d", name])?;
+    }
+    pin::retire(ws)
+}
+
+/// Completes a removal that stopped after Git's link, Git's record or the worktree was gone.
+fn finish(
+    repo: &Path,
+    ws: &Path,
+    slot: Option<(&str, &str)>,
+    force: bool,
+) -> Result<Value, String> {
     let name = ws.file_name().unwrap().to_str().unwrap();
     let id = if absent(ws) {
         None
@@ -328,18 +496,22 @@ fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Va
     };
     let record = registration(repo, ws)?;
     vacant(ws)?;
-    if id.is_none() && record.is_none() && !slots::holds(plot, n)? {
+    let held = slot.map_or(Ok(false), |(plot, n)| slots::holds(plot, n))?;
+    if !held && (slot.is_none() || id.is_none() && record.is_none()) {
         slots::settled(repo, ws)?;
+    }
+    if !held && id.is_none() && record.is_none() {
         pin::retire(ws)?;
-        return Ok(json!({"workspace":ws,"removed":false,"branches_kept":true}));
+        gates(ws, name);
+        return Ok(json!({"workspace":ws,"removed":slot.is_none(),"branches_kept":true}));
     }
     if let Some(dir) = &record {
         let config = dir.join("slopmeister-config");
         let s: Value = state::load(&config.join("state.json"))
             .map_err(|_| "missing or invalid session state")?;
         if s["version"] != 3
-            || s["plot"] != plot
-            || s["allocation"] != ".slot.env"
+            || slot.is_some_and(|(plot, _)| s["plot"] != plot)
+            || s["allocation"] != json!(slot.map(|_| ".slot.env"))
             || !s["session"].is_null()
             || s.get("task").is_some_and(|v| v != name)
         {
@@ -362,19 +534,26 @@ fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Va
     if !pin::launched(ws, id)? && (record.is_none() || pin::launched(ws, None)?) {
         return Err("no launch record confirms this slot".into());
     }
-    let slot = slots::owned(repo, ws, plot, Some(n), true)?;
-    if id.is_some() && !force {
+    let owned = slot
+        .map(|(plot, n)| slots::owned(repo, ws, plot, Some(n), true))
+        .transpose()?;
+    if let Some((plot, n)) = slot
+        && id.is_some()
+        && !force
+    {
         return Err(format!(
             "Git's link to this worktree is gone, so nobody can tell whether unsaved work is lost. Inspect {} first. To delete it anyway run: {}",
             clients::quote(&repository::sanitize(&ws.to_string_lossy())),
             slots::command(repo, plot, name, n, true)
         ));
     }
-    slot.stop()?;
-    // Stopping a stack can take minutes, so the state can differ now.
-    vacant(ws)?;
-    clear()?;
-    slot.check()?;
+    if let Some(slot) = &owned {
+        slot.stop()?;
+        // Stopping a stack can take minutes, so the state can differ now.
+        vacant(ws)?;
+        clear()?;
+        slot.check()?;
+    }
     if let Some(id) = id {
         make_writable(ws, Some(id))?;
         fs::remove_dir_all(ws).map_err(|e| {
@@ -389,7 +568,9 @@ fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Va
         let path = ws.to_str().ok_or("invalid path")?;
         git(repo, &["worktree", "remove", "--force", path])?;
     }
-    slot.release()?;
+    if let Some(slot) = owned {
+        slot.release()?;
+    }
     pin::retire(ws)?;
     gates(ws, name);
     Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
@@ -426,7 +607,7 @@ pub(super) fn execute(
             None
         };
         match (lost, n) {
-            (Some(_), Some(n)) => return finish(repo, ws, plot, n, force),
+            (Some(_), Some(n)) => return finish(repo, ws, Some((plot, n)), force),
             (None, Some(_)) => (),
             (lost, None) => {
                 let slot_file = absent(&ws.join(".slot.env")).then_some(".slot.env");
@@ -437,6 +618,15 @@ pub(super) fn execute(
                 }
             }
         }
+    }
+    if slot.is_none() && absent(ws) && pin::launched(ws, None)? {
+        let Some(repo) = repo else {
+            vacant(ws)?;
+            pin::retire(ws)?;
+            gates(ws, name);
+            return Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}));
+        };
+        return finish(repo, ws, None, force);
     }
     let s = inspect(ws, partial)?;
     if s["directory"] != repo.is_none() || s.get("task").is_some_and(|v| v != name) {
@@ -516,47 +706,7 @@ pub(super) fn execute(
             return Err("workspace replaced".into());
         }
         if let Some(root) = root {
-            let root = Path::new(root);
-            repository::registered(root, path, name)?;
-            worktree_locked(root, path, &git_dir(path)?)?;
-            make_writable(path, Some((dev, ino)))?;
-            if let Err(err) = git(
-                root,
-                &[
-                    "worktree",
-                    "remove",
-                    "--force",
-                    path.to_str().ok_or("invalid path")?,
-                ],
-            ) {
-                if listed(root, path).unwrap_or(true) {
-                    return Err(format!(
-                        "cannot remove worktree {}: {err}. Inspect worktree locks or permissions and retry.",
-                        repository::sanitize(&path.to_string_lossy())
-                    ));
-                }
-                // Git already removed its worktree metadata; verify the directory identity before cleanup
-                // so no replacement directory is touched and no half-removed worktree remains.
-                match path.symlink_metadata() {
-                    Ok(meta)
-                        if !meta.file_type().is_symlink()
-                            && meta.is_dir()
-                            && meta.uid() == rustix::process::getuid().as_raw()
-                            && (meta.dev(), meta.ino()) == (dev, ino) =>
-                    {
-                        make_writable(path, Some((dev, ino)))?;
-                        fs::remove_dir_all(path).map_err(|e| {
-                            format!(
-                                "Git removed worktree metadata, but deleting {} failed ({}). Inspect the directory before removing it.",
-                                repository::sanitize(&path.to_string_lossy()),
-                                repository::sanitize(&e.to_string())
-                            )
-                        })?;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    _ => return Err("workspace replaced".into()),
-                }
-            }
+            delete(Path::new(root), path, name, (dev, ino))?;
         } else {
             make_writable(path, Some((dev, ino)))?;
             fs::remove_dir_all(path).map_err(|_| "failed to remove directory session")?;

@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
 };
 pub type Files = BTreeMap<String, (Vec<u8>, u32)>;
@@ -367,31 +367,53 @@ pub(crate) fn agy_repin(
     Ok(files)
 }
 
+/// The folders of a payload.
+fn folders(files: &Files) -> BTreeSet<&Path> {
+    let parents = files.keys().filter_map(|name| Path::new(name).parent());
+    super::REQUIRED
+        .iter()
+        .map(Path::new)
+        .chain(parents)
+        .flat_map(Path::ancestors)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .collect()
+}
+
+/// What `files` reads after `write`. A launch saves it first, so every file it writes is known.
+pub(crate) fn rows(files: &Files) -> Value {
+    let mut rows = json!({});
+    for dir in folders(files) {
+        rows[dir.to_string_lossy().as_ref()] = json!([null, 0o755]);
+    }
+    for (name, (bytes, mode)) in files {
+        rows[name] = json!([super::hash(bytes), mode]);
+    }
+    rows
+}
+
 pub fn write(ws: &Path, files: &Files) -> Result<(), String> {
     for root in super::ROOTS {
         if ws.join(root).symlink_metadata().is_ok() {
             return Err("configuration already exists".into());
         }
     }
-    for path in super::REQUIRED {
-        fs::create_dir_all(ws.join(path)).map_err(|e| e.to_string())?;
+    let error = |e: std::io::Error| e.to_string();
+    for dir in folders(files) {
+        let path = ws.join(dir);
+        fs::create_dir(&path).map_err(error)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(error)?;
     }
+    // A stop leaves a whole file or none, so nobody takes a cut one for work.
+    let tmp = ws.join(".slopmeister-tmp");
+    crate::launch::pin::ensure(&tmp)?;
     for (name, (bytes, mode)) in files {
-        let path = ws.join(name);
-        let parent = path.parent().unwrap();
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        if parent.canonicalize().ok().as_deref() != Some(parent) {
-            return Err("unsafe workspace directory".into());
-        }
-        let mut f = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(*mode)
-            .open(path)
-            .map_err(|e| e.to_string())?;
-        f.write_all(bytes)
-            .and_then(|_| f.set_permissions(fs::Permissions::from_mode(*mode)))
-            .map_err(|e| e.to_string())?;
+        let mut file = tempfile::NamedTempFile::new_in(&tmp).map_err(error)?;
+        file.write_all(bytes).map_err(error)?;
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(*mode))
+            .map_err(error)?;
+        file.persist_noclobber(ws.join(name))
+            .map_err(|e| error(e.error))?;
     }
     Ok(())
 }

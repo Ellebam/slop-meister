@@ -46,12 +46,16 @@ impl Pin {
     }
     /// Keep the installed releases until a state names this one. The caller holds the launch lock
     /// already, so the order is the roster, the launch lock and then the releases.
-    pub fn hold(&self) -> Result<Lock, String> {
+    pub fn hold(&self, saved: bool) -> Result<Lock, String> {
         let guard = Lock::releases(&home()?.data(), true)
             .map_err(|e| crate::repository::sanitize(&e.to_string()))?;
-        pinned(&self.release).map_err(|e| {
-            format!("{e}. An update can have removed it. Run the same command again")
-        })?;
+        if saved {
+            self::saved(&self.release)?;
+        } else {
+            pinned(&self.release).map_err(|e| {
+                format!("{e}. An update can have removed it. Run the same command again")
+            })?;
+        }
         Ok(guard)
     }
 
@@ -77,6 +81,13 @@ impl Pin {
         // An older program removes releases only by this file, and it would miss this workspace.
         drop_file(&root.join("launch-index.json"))
     }
+}
+
+/// The program of the release that a workspace has saved.
+pub(super) fn saved(release: &Digest) -> Result<PathBuf, String> {
+    pinned(release).map_err(|e| {
+        format!("{e}. The saved release is gone or changed. Restart with --redispatch --upgrade")
+    })
 }
 
 fn drop_file(path: &Path) -> Result<(), String> {
@@ -132,23 +143,30 @@ pub(crate) fn namesakes(ws: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found.into_iter().collect())
 }
 
+/// The records of the workers that started in this workspace.
+pub(crate) fn workers(ws: &Path) -> Result<Vec<PathBuf>, String> {
+    let launch = home()?.state().join("launch");
+    if absent(&launch) {
+        return Ok(vec![]);
+    }
+    private(&launch)?;
+    let id = launch.join(hash(ws.as_os_str().as_encoded_bytes()));
+    let mut found = vec![id.with_extension("json"), id.with_extension("stopped")];
+    found.retain(|path| !absent(path));
+    Ok(found)
+}
+
 /// Drop the records of a workspace that is gone.
 pub(crate) fn retire(ws: &Path) -> Result<(), String> {
     if !absent(ws) {
         return Err("workspace exists, preserve its launch reference".into());
     }
-    let launch = home()?.state().join("launch");
-    if !absent(&launch) {
-        private(&launch)?;
-        let id = launch.join(hash(ws.as_os_str().as_encoded_bytes()));
-        for path in [id.with_extension("json"), id.with_extension("stopped")] {
-            match state::load::<Value>(&path) {
-                Ok(record) if record["workspace"] == json!(ws) && record["version"] == 1 => {
-                    drop_file(&path)?;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => (),
-                _ => return Err("worker identity changed".into()),
+    for path in workers(ws)? {
+        match state::load::<Value>(&path) {
+            Ok(record) if record["workspace"] == json!(ws) && record["version"] == 1 => {
+                drop_file(&path)?;
             }
+            _ => return Err("worker identity changed".into()),
         }
     }
     references(ws)?.iter().try_for_each(|path| drop_file(path))

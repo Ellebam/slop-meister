@@ -130,12 +130,14 @@ pub(super) fn run(
             pin.release = slop_core::api::release::Digest::try_from(
                 release.as_str().ok_or("missing release")?.to_owned(),
             )?;
-            pin.binary = workspace::pinned(&pin.release)?;
+            pin.binary = pin::saved(&pin.release)?;
         }
         Some(prior)
     } else {
-        if ws.symlink_metadata().is_ok() {
-            return Err(super::WORKSPACE_EXISTS.into());
+        match &repo {
+            Some(repo) => workspace::unused(repo, &ws, &o.name)?,
+            None if workspace::absent(&ws) => (),
+            None => return Err(super::WORKSPACE_EXISTS.into()),
         }
         None
     };
@@ -491,7 +493,7 @@ pub(super) fn run(
     }
     // Look as late as possible, so a slow producer has the time of all checks.
     o.refuse_text(input)?;
-    let releases = pin.hold()?;
+    let releases = pin.hold(reuse && !o.has("upgrade"))?;
     let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
         Some(Claim::begin(
             repo.as_deref().ok_or("issue requires repository")?,
@@ -541,6 +543,9 @@ pub(super) fn run(
             )?);
         }
     }
+    if let Some(repo) = repo.as_deref().filter(|_| !reuse) {
+        workspace::take_back(repo, &ws, &o.name)?;
+    }
     let allocation = if o.slot && !reuse {
         let slot = slots::reserve(
             repo.as_ref().unwrap(),
@@ -576,20 +581,22 @@ pub(super) fn run(
     let dir = workspace::location(&ws)?;
     pin::ensure(&dir)?;
     pin::ensure(&ws.join(".slopmeister-tmp"))?;
-    if let Some(files) = payload {
+    if let Some(files) = &payload {
         if !directory {
             repository::bind(&ws, &dir, &mut state, &roots, &plan.push)?;
         }
-        workspace::payload::write(&ws, &files)?;
         state["roots"] = json!(roots);
-        state["files"] =
-            workspace::files(&ws, &roots.iter().map(String::as_str).collect::<Vec<_>>())?;
+        state["files"] = workspace::payload::rows(files);
     }
     if state["spine_digest"].is_null() {
         state["spine_digest"] = slop_spine::lock::pin(&dir, &settings)?.into();
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
     drop(releases);
+    // The state knows every file before it exists, so a repeat can tell work from remains.
+    if let Some(files) = payload {
+        workspace::payload::write(&ws, &files)?;
+    }
     if o.has("redispatch") {
         // Every restart does this, so it also repairs a transfer that stopped halfway.
         repository::share_manager(&ws, &state)?;

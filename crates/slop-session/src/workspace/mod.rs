@@ -189,7 +189,7 @@ pub(crate) use shipping::{allow_shipping, allowed, plot_shipping};
 pub(crate) mod tests;
 pub(crate) use reload::{reload, upgrade};
 mod remove;
-pub(crate) use remove::{forget, remove};
+pub(crate) use remove::{forget, remove, take_back, unused};
 
 mod retire;
 pub(crate) use retire::{calling, retire};
