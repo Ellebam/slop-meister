@@ -173,7 +173,10 @@ impl Details {
         let mut known = true;
         let mut update = None;
         let mut event = request;
-        let mut limit = false;
+        // Claude writes a usage limit as an answer of the model `<synthetic>`.
+        let mut limit = tag == "assistant"
+            && row["error"] == "rate_limit"
+            && (sub || row["isSidechain"] != true);
         if sub {
             self.role = Some("subagent")
         }
@@ -229,7 +232,6 @@ impl Details {
                 if let Some(model) = label(&msg["model"]) {
                     self.model = Some(model)
                 }
-                limit = row["error"] == "rate_limit";
                 let u = &msg["usage"];
                 if u.is_object() {
                     let counts = [

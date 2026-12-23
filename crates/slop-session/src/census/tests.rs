@@ -22,7 +22,7 @@ fn census(home: &Path) -> Value {
     fs::create_dir_all(index.parent().unwrap()).unwrap();
     fs::write(
         index,
-        "## Engagements\n| Name | ID |\n|---|---|\n| North | north |\n## Archived\n| South | south |\n## Own\n| Tools | tools |\n",
+        "## Engagements\n| Name | ID |\n|---|---|\n| North | north |\n| East | far-east |\n## Archived\n| South | south |\n| [[x\\|X]] | acme.test |\n## Own\n| Tools | tools |\n",
     )
     .unwrap();
     let mut command = clap::Command::new("census");
@@ -331,4 +331,96 @@ fn a_chat_with_too_many_attachments_still_counts() {
         let path = path.canonicalize().unwrap();
         assert!(crate::usage::startup(path.to_str().unwrap()).is_err());
     }
+}
+
+/// Claude writes its own errors as an answer of the model `<synthetic>`.
+fn failure(error: &str, cwd: &str) -> Value {
+    let mut row = answer("e1", cwd, json!([{"type":"text","text":"private words"}]));
+    row["error"] = error.into();
+    row["message"]["model"] = "<synthetic>".into();
+    row
+}
+
+fn refused(text: &str) -> Value {
+    let mut row = output("t1", text);
+    row["message"]["content"][0]["is_error"] = true.into();
+    row
+}
+
+#[test]
+fn a_run_with_only_a_usage_limit_is_listed_once() {
+    let home = tempfile::tempdir().unwrap();
+    let logs = home.path().join(".claude/projects/demo");
+    let limit = |cwd: &str| failure("rate_limit", cwd);
+    let work = |cwd: &str| answer("a1", cwd, json!([]));
+    let [only, later, first] = ["only", "later", "first"].map(|n| format!("/work/tools-{n}"));
+    let runs = [
+        ("only", vec![user("go"), limit(&only), limit(&only)]),
+        ("error", vec![failure("server_error", "/work/tools-error")]),
+        ("later", vec![work(&later), limit(&later)]),
+        ("first", vec![limit(&first), work(&first)]),
+        // The helper belongs to a run that worked.
+        ("later/subagents/agent-1", vec![limit(&later)]),
+        // A client plot, a client in an own name and a folder of no plot are only a count.
+        ("client", vec![limit("/work/north-secret")]),
+        ("named", vec![limit("/work/tools-far-east-secret")]),
+        ("dotted", vec![limit("/work/tools-Acme__test-secret")]),
+        ("none", vec![limit("/work/secret")]),
+    ];
+    for (name, rows) in runs {
+        write(&logs.join(format!("{name}.jsonl")), &rows);
+    }
+    let result = census(home.path());
+    assert_eq!(
+        result["limit_only_runs"],
+        json!({"W1":{"runs":[{"host":"local","task":"tools-only"}],"unnamed":4}})
+    );
+    let cells = result["cells"].as_array().unwrap();
+    let sum = |key: &str| cells.iter().map(|c| c[key].as_u64().unwrap()).sum::<u64>();
+    // The two runs that worked are the only sessions.
+    let sums = ["limit_hits", "requests", "sessions"].map(sum);
+    assert_eq!(sums, [9, 2, 2]);
+    let text = result.to_string();
+    assert!(!text.contains("private words") && !text.contains("secret"));
+
+    // Without the client list no name is safe.
+    assert!(!super::named("tools", "tools-only", None));
+}
+
+#[test]
+fn refused_actions_count_by_cause_and_keep_their_text() {
+    let causes = r#"auto:Merge Without Review|by the auto mode classifier. Reason: [Merge Without Review] secret
+auto:other|by the auto mode classifier. Reason: [Secret reason] secret
+auto:unexplained|by the auto mode classifier. Reason: The server-side check secret
+auto:no-verdict-leading-cd|no verdict for Bash: auto mode reviewed this call without its leading cd
+auto:no-verdict-error|The classifier gave no verdict (error) secret
+builtin-safety|Blocked by the built-in Claude Code safety check secret
+settings-deny|Permission to use Bash with command rm secret has been denied.
+user-rejected|The user doesn't want to proceed with this tool use. secret
+harness-sleep-block|Blocked: sleep 30 followed by secret
+route:service-cert|{"error":"CERTIFICATE_ACCESS_FAILED"} secret"#;
+    // The client repeats a refused command as a whole, however long it is.
+    let command = "secret\n".repeat(100);
+    let long = format!("Permission to use Bash with command {command} has been denied.");
+    let home = tempfile::tempdir().unwrap();
+    let mut rows = vec![answer("a1", "/work/tools-1", json!([]))];
+    let mut expected = std::collections::BTreeMap::new();
+    for (cause, text) in causes.lines().filter_map(|line| line.split_once('|')) {
+        expected.insert(cause, 1);
+        rows.push(refused(text));
+    }
+    expected.insert("settings-deny", 2);
+    // An ordinary failure, a result that only quotes a refusal and another week do not count.
+    let mut late = refused(&long);
+    late["timestamp"] = "2026-01-02T00:00:00Z".into();
+    rows.extend([
+        refused(&long),
+        refused("no such file"),
+        output("t1", &long),
+        late,
+    ]);
+    write(&home.path().join(".claude/projects/demo/main.jsonl"), &rows);
+    let result = census(home.path());
+    assert_eq!(result["stops"], json!({"W1":{"tools":expected}}));
+    assert!(!result.to_string().to_lowercase().contains("secret"));
 }
