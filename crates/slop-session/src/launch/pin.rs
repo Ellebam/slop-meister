@@ -143,6 +143,21 @@ pub(crate) fn namesakes(ws: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found.into_iter().collect())
 }
 
+/// Another existing workspace with this name. A damaged record names no workspace, so it stops no launch.
+/// The folder of a companion has the name of its repository and no launcher files.
+pub(super) fn holder(ws: &Path) -> Result<Option<PathBuf>, String> {
+    let rows = state::records(&home()?.state())
+        .map_err(|e| crate::repository::sanitize(&e.to_string()))?;
+    Ok(rows.into_iter().flatten().find(|other| {
+        other != ws
+            && other.file_name() == ws.file_name()
+            && !other
+                .parent()
+                .is_some_and(|dir| dir.ends_with(crate::repository::STORAGE))
+            && !absent(other)
+    }))
+}
+
 /// The records of the workers that started in this workspace.
 pub(crate) fn workers(ws: &Path) -> Result<Vec<PathBuf>, String> {
     let launch = home()?.state().join("launch");
