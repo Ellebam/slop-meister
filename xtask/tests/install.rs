@@ -11,7 +11,7 @@ fn verify_before_switching() {
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     let gh = dir.path().join("gh");
     let calls = dir.path().join("gh-calls");
-    let write_gh = |expected_ref: &str| {
+    let write_cert = |signer: &str, id: &str, expected_ref: &str| {
         slop_testkit::api::write_program(
             &gh,
             format!(
@@ -23,12 +23,16 @@ echo called >> "{calls}"
 shift 3
 [ "$1" = "--bundle" ] && [ -f "$2" ] || exit 1
 shift 2
-[ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners" ]
+[ "$*" = "--repo {signer} --signer-workflow {signer}/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners --format json --jq .[].verificationResult.signature.certificate.sourceRepositoryIdentifier" ]
+echo {id}
 "#,
                 calls = calls.display()
             ),
             0o700,
         );
+    };
+    let write_gh = |expected_ref: &str| {
+        write_cert("Ellebam/slop-meister", "1413165074", expected_ref);
     };
     write_gh("refs/pull/42/merge");
     let target = if cfg!(target_os = "macos") {
@@ -113,4 +117,14 @@ shift 2
     assert!(run(&second, &good, "main").status.success());
     assert_eq!(fs::read(root.join("current/slop")).unwrap(), b"second");
     assert_eq!(fs::read(root.join("previous/slop")).unwrap(), b"first");
+
+    // After the rename the name differs and the repository ID stays.
+    let third = stage(b"third");
+    write_cert("Ellebam/slopmeister", "1", "refs/heads/main");
+    let out = run(&third, &good, "main");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("attestation refused"));
+    write_cert("Ellebam/slopmeister", "1413165074", "refs/heads/main");
+    assert!(run(&third, &good, "main").status.success());
+    assert_eq!(fs::read(root.join("current/slop")).unwrap(), b"third");
 }
