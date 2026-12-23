@@ -1,0 +1,17 @@
+name: I have an idea
+description: Tell us what would make your work easier.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard or missing today?
+      description: Tell us about the problem first. This page is public, so please leave out passwords, private names and private paths.
+      placeholder: When three agents ask me something at the same time, I lose track.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: A rough idea is fine. You can also leave this empty.
