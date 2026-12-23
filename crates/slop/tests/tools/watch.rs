@@ -12,7 +12,7 @@ fn watch_wakes_once_for_news_and_for_a_broken_check() {
         r#"#!/bin/sh
 echo "$1 $2" >>calls
 [ "$1" = api ] && { echo me; exit; }
-[ -e broken ] && { echo "gh: not signed in" >&2; exit 4; }
+[ -e broken ] && { printf "gh: not signed in\nPR 1 MERGED" >&2; exit 4; }
 [ "$1" = issue ] && [ ! -e issue.json ] && { echo "the 'o/r' repository has disabled issues" >&2; exit 1; }
 cat "$1.json"
 "#,
@@ -26,7 +26,7 @@ cat "$1.json"
     let run = |args: &[&str]| {
         let out = sandbox
             .command(env!("CARGO_BIN_EXE_slop"))
-            .args(["ci", "watch", "--repo", "o/r"])
+            .args(["ci", "watch", "--repo", "o/.github"])
             .args(args)
             .current_dir(home)
             .env("PATH", &path)
@@ -95,7 +95,11 @@ cat "$1.json"
     }
     assert!(run(&[]).0, "a lasting outage wakes the bot");
     quiet("the outage was told");
-    assert!(run(&["--seen"]).1.contains("gh: not signed in"));
+    assert!(
+        run(&["--seen"])
+            .1
+            .contains("gh: not signed in PR 1 MERGED (gh ended with 4)")
+    );
     for _ in 0..11 {
         quiet("counts again");
     }
@@ -107,7 +111,7 @@ cat "$1.json"
     pr("OPEN", review, "[]");
     assert!(run(&[]).0);
     quiet("the wake went out");
-    let file = home.join("watches/o_r.json");
+    let file = home.join("watches/o_.github.json");
     let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     state["told"][0] = (state["told"][0].as_u64().unwrap() - 1800).into();
     fs::write(&file, state.to_string()).unwrap();

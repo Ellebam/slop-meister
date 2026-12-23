@@ -29,6 +29,14 @@ struct State {
     told: Option<(u64, usize, bool)>,
 }
 
+/// Text from outside must not start a line of its own or fill the state file.
+fn clean(text: &str) -> String {
+    text.replace(char::is_control, " ")
+        .chars()
+        .take(1000)
+        .collect()
+}
+
 fn gh(args: &[&str], start: Instant) -> Result<String, String> {
     let mut cmd = Command::new("gh");
     cmd.args(args).env("GH_PROMPT_DISABLED", "1");
@@ -41,7 +49,10 @@ fn gh(args: &[&str], start: Instant) -> Result<String, String> {
     match out.code {
         0 => String::from_utf8(out.stdout).map_err(|_| "gh: unreadable answer".into()),
         124 => Err("gh: no answer in time".into()),
-        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
+        code => {
+            let error = String::from_utf8_lossy(&out.stderr);
+            Err(format!("{} (gh ended with {code})", clean(error.trim())))
+        }
     }
 }
 
@@ -101,8 +112,7 @@ fn lines(kind: &str, thread: &Value, me: &str) -> (String, BTreeSet<String>) {
         all.push(format!("{commit} all listed checks passed"));
     }
     let id = format!("{kind} {}", thread["number"]);
-    // A name from outside must not start a line of its own.
-    let line = |l: String| format!("{id} {l}").replace(char::is_control, " ");
+    let line = |l: String| clean(&format!("{id} {l}"));
     let set = all.into_iter().map(line).collect();
     (id, set)
 }
@@ -171,8 +181,8 @@ fn load(path: &std::path::Path) -> io::Result<State> {
 /// Returns whether to wake the bot. With `seen` it prints the news for the bot and forgets them.
 pub fn run(args: &clap::ArgMatches) -> io::Result<bool> {
     let part = |s: &str| {
-        !s.is_empty()
-            && !s.starts_with(['-', '.'])
+        !matches!(s, "" | "." | "..")
+            && !s.starts_with('-')
             && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     };
