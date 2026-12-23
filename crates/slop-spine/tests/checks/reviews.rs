@@ -1440,6 +1440,27 @@ impl Board {
         let rows = reply["questions"].as_array().unwrap().iter();
         rows.map(|q| q["actions"][0].clone()).collect()
     }
+    /// Answers a question on the page of the board with a note only.
+    fn note(&self, w: &World, number: u8) {
+        use std::io::{Read, Write};
+        let config = fs::read(w.home.join(".config/slop/board.json")).unwrap();
+        let config: Value = serde_json::from_slice(&config).unwrap();
+        let host = format!("127.0.0.1:{}", config["port"]);
+        let send = |head: &str, body: &str| {
+            let mut sock = std::net::TcpStream::connect(&host).unwrap();
+            let kind = "application/x-www-form-urlencoded";
+            write!(sock, "{head} HTTP/1.1\r\nhost: {host}\r\norigin: http://{host}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let mut reply = String::new();
+            sock.read_to_string(&mut reply).unwrap();
+            reply
+        };
+        let page = send("GET /api/questions", "");
+        let token = page.split("\"token\":\"").nth(1).expect(&page);
+        let token = token.split('"').next().unwrap();
+        let body = format!("token={token}&note=later");
+        let reply = send(&format!("POST /api/answer/{number}"), &body);
+        assert!(reply.contains("stored"), "{reply}");
+    }
 }
 /// A command in the terminal of the worker.
 fn in_pane(w: &World, args: &[&str]) -> Value {
@@ -1478,9 +1499,18 @@ fn a_used_up_stage_that_did_not_pass_asks_once_until_delivery() {
     // The refused try asks nothing new.
     assert_eq!(in_pane(&w, END)["result"]["started"], false);
     assert_eq!(board.actions(), asked);
+    // An answer that the worker has not taken yet stays, and the next question still reaches the board.
+    board.note(&w, 1);
+    let words = ["--allowed-by", "The operator allows one more"];
+    let next = in_pane(&w, &[END, &words].concat());
+    let line = next["result"]["one_more_review"].as_str().unwrap();
+    assert!(line.starts_with("Board question 2 "), "{line}");
+    assert_eq!(board.actions().len(), 2);
     w.slop(&["spine", "gate"]);
-    assert_eq!(in_pane(&w, DELIVER)["ok"], true);
-    assert_eq!(board.actions(), [Value::Null; 0], "delivery takes it back");
+    let shipped = in_pane(&w, DELIVER);
+    assert_eq!(shipped["ok"], true);
+    assert_eq!(shipped["result"]["one_more_review"], Value::Null);
+    assert_eq!(board.actions(), asked, "delivery takes back the open one");
 }
 
 #[test]

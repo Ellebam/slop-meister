@@ -19,7 +19,11 @@ pub fn replace(ws: &Path, stage: Option<&str>, question: Option<Value>) -> Resul
     };
     let list = client.ask(json!({"op":"list"}))?;
     for old in list["questions"].as_array().ok_or(BAD)? {
-        if is(old) && stage.is_none_or(|s| old["actions"][0]["target"]["stage"] == s) {
+        // An answer that the worker has not taken yet is no longer open.
+        if is(old)
+            && old["state"] != "answered"
+            && stage.is_none_or(|s| old["actions"][0]["target"]["stage"] == s)
+        {
             client.ask(json!({"op":"withdraw","number":old["number"]}))?;
         }
     }
