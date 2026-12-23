@@ -768,6 +768,7 @@ fn post_approval_record_removal_fails_immediately_without_waiting() {
         home.join(".config/slopmeister/op"),
         home.join(".local/state/slop/launch"),
         ws.join(".claude"),
+        ws.join(".slopmeister-config"),
     ] {
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -802,9 +803,14 @@ fn post_approval_record_removal_fails_immediately_without_waiting() {
         0o600,
     );
     put(home.join("t2.env"), "X=op://T2/Item/field\n", 0o600);
+    let denied = r#"{"permissions":{"deny":[]}}"#;
+    put(ws.join(".claude/access-settings.json"), denied, 0o600);
     put(
-        ws.join(".claude/access-settings.json"),
-        r#"{"permissions":{"deny":[]}}"#,
+        ws.join(".slopmeister-config/state.json"),
+        &serde_json::json!({
+            "files": {".claude/access-settings.json": [hex::sha256(denied), 0o600]}
+        })
+        .to_string(),
         0o600,
     );
     let record_path = home.join(".local/state/slop/launch").join(format!(

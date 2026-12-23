@@ -17,7 +17,7 @@ struct Permissions {
     deny: Vec<String>,
 }
 
-pub(crate) fn settings(path: &Path, forbidden: u32) -> Option<Vec<String>> {
+fn read(path: &Path, forbidden: u32) -> Option<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
@@ -30,12 +30,20 @@ pub(crate) fn settings(path: &Path, forbidden: u32) -> Option<Vec<String>> {
     if bytes.len() > limit as usize {
         return None;
     }
+    Some(bytes)
+}
+
+fn deny(bytes: &[u8]) -> Option<Vec<String>> {
     Some(
-        serde_json::from_slice::<Settings>(&bytes)
+        serde_json::from_slice::<Settings>(bytes)
             .ok()?
             .permissions
             .deny,
     )
+}
+
+pub(crate) fn settings(path: &Path, forbidden: u32) -> Option<Vec<String>> {
+    deny(&read(path, forbidden)?)
 }
 
 pub(crate) fn pattern<'a>(
@@ -75,7 +83,7 @@ fn disclosure(args: &[&str]) -> bool {
         || args.iter().any(|w| w.starts_with("--no-masking"))
 }
 
-pub(crate) fn wrapped(args: &[&str], workspace: Option<&Path>) -> Option<Decision> {
+pub(crate) fn wrapped(args: &[&str], workspace: Option<(&Path, &str)>) -> Option<Decision> {
     let mut args = args.to_vec();
     let name = Path::new(*args.first()?).file_name()?.to_str()?;
     if name.is_empty() || args.iter().any(|w| w.contains('\0')) {
@@ -87,11 +95,15 @@ pub(crate) fn wrapped(args: &[&str], workspace: Option<&Path>) -> Option<Decisio
         return Some(Decision::Deny);
     }
     let command = args.join(" ");
-    if let Some(root) = workspace {
+    if let Some((root, delivered)) = workspace {
         if !root.is_absolute() || root.join(".claude").symlink_metadata().ok()?.is_symlink() {
             return None;
         }
-        for rule in settings(&root.join(".claude/access-settings.json"), 0o022)? {
+        let list = read(&root.join(".claude/access-settings.json"), 0o022)?;
+        if slop_core::api::hex::sha256(&list) != delivered {
+            return None;
+        }
+        for rule in deny(&list)? {
             if let Some(body) = rule.strip_prefix("Bash(") {
                 let body = body.strip_suffix(')')?;
                 let prefix = body.strip_suffix(" *").unwrap_or(body);

@@ -48,6 +48,7 @@ fn host_global_defaults_rules_never_preapprove_bare_writes() {
     use slop_policy::api::{Decision, wrapped_command};
     use std::ffi::OsString;
     let argv = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
+    let wrapped_command = |argv: &[OsString]| wrapped_command(argv, None);
 
     let claude: serde_json::Value =
         serde_json::from_slice(&render(Client::Claude, SOURCE).unwrap()).unwrap();
