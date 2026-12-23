@@ -188,11 +188,20 @@ pub(crate) fn pinned(release: &Digest) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn verify(ws: &Path) -> Result<Value, String> {
-    inspect(ws, false)
+    check(ws, false, false)
 }
 
 /// `finish` accepts missing files, because a removal that stopped halfway already deleted some.
 pub(crate) fn inspect(ws: &Path, finish: bool) -> Result<Value, String> {
+    check(ws, finish, false)
+}
+
+/// Accepts files of the previous release, because an upgrade that stopped halfway left some.
+pub(crate) fn restartable(ws: &Path) -> Result<Value, String> {
+    check(ws, false, true)
+}
+
+fn check(ws: &Path, finish: bool, upgrade: bool) -> Result<Value, String> {
     let dir = location(ws)?;
     private(&dir)?;
     let s: Value =
@@ -218,16 +227,20 @@ pub(crate) fn inspect(ws: &Path, finish: bool) -> Result<Value, String> {
         .map(|v| v.as_str().ok_or("invalid root"))
         .collect::<Result<Vec<_>, _>>()?;
     let found = files(ws, &roots)?;
-    // Removal makes folders writable first, so only the mode of a file counts.
-    let rest = |saved: &Value| {
-        found.as_object().unwrap().iter().all(|(name, row)| {
-            saved
-                .get(name)
-                .is_some_and(|old| row == old || row[0].is_null() && old[0].is_null())
-        })
+    let saved = s["files"].as_object().ok_or("missing saved files")?;
+    let changed = |name: &&String| {
+        let (row, old) = (&found[name.as_str()], &s["files"][name.as_str()]);
+        // Removal makes folders writable first, so only the mode of a file counts.
+        let removing = row.is_null() || !old.is_null() && row[0].is_null() && old[0].is_null();
+        let previous = !row.is_null() && *row == s["previous"]["files"][name.as_str()];
+        row != old && !(finish && removing) && !(upgrade && previous)
     };
+    let names = found.as_object().unwrap().keys();
+    if let Some(name) = names.chain(saved.keys()).find(changed) {
+        let name = crate::repository::sanitize(name);
+        return Err(format!("workspace configuration changed: {name}"));
+    }
     if !ROOTS.iter().all(|r| roots.contains(r))
-        || found != s["files"] && !(finish && rest(&s["files"]))
         || !finish && REQUIRED.iter().any(|d| !ws.join(d).is_dir())
     {
         return Err("workspace configuration changed".into());

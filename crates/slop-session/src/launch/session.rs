@@ -116,7 +116,13 @@ pub(super) fn run(
             if ws.canonicalize().ok().as_deref() != Some(&ws) {
                 return Err("missing or unsafe workspace. Check the saved workspace path.".into());
             }
-            workspace::verify(&ws).map_err(|e| format!("{e}. Check the saved workspace files."))
+            // A restart finishes the upgrade that a stop left halfway.
+            let saved = if o.has("redispatch") {
+                workspace::restartable(&ws)
+            } else {
+                workspace::verify(&ws)
+            };
+            saved.map_err(|e| format!("{e}. Check the saved workspace files."))
         })?;
         if !o.has("upgrade")
             && let Some(release) = prior.get("release")
@@ -188,7 +194,13 @@ pub(super) fn run(
     }
     let mut branches = plan.branches();
     if let Some(prior) = prior.as_ref().filter(|v| v["repositories"].is_array()) {
-        repository::verified_members(&ws, prior, &mut branches, o.has("allow-shipping"))?;
+        repository::verified_members(
+            &ws,
+            prior,
+            &mut branches,
+            o.has("allow-shipping"),
+            o.has("redispatch"),
+        )?;
     }
     let mut grants = Vec::new();
     let vault = std::env::var_os("SLOPMEISTER_VAULT")
@@ -479,6 +491,7 @@ pub(super) fn run(
     }
     // Look as late as possible, so a slow producer has the time of all checks.
     o.refuse_text(input)?;
+    let releases = pin.hold()?;
     let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
         Some(Claim::begin(
             repo.as_deref().ok_or("issue requires repository")?,
@@ -524,6 +537,8 @@ pub(super) fn run(
             previous = Some(paths.release(&old));
         }
         super::recovery::stop(o, &ws, &home)?;
+        workspace::upgrade(&ws, &mut state, &delivery)?;
+        upgraded = upgrade;
         if next.is_some() {
             workspace::allow_shipping(&ws, &mut state, &delivery)?;
         }
@@ -533,12 +548,6 @@ pub(super) fn run(
                     "slot recovery failed. {e}. Inspect the allocated slot before retrying."
                 ))
             })?;
-        }
-        if upgrade {
-            workspace::reload(&ws, &state, &delivery)?;
-            state["files"] = workspace::verify(&ws)?["files"].take();
-            state["release"] = json!(pin.release);
-            upgraded = true;
         }
         if let (Some(guard), Some(info)) = (repin_guard, repin.as_ref()) {
             repin_record = Some(super::recovery::apply_repin(
@@ -576,6 +585,8 @@ pub(super) fn run(
                 .map_err(|_| "cannot create session notes")?;
         }
     }
+    // The reference comes before the state, so the clean-up never misses a workspace.
+    pin.record(&ws)?;
     let dir = workspace::location(&ws)?;
     pin::ensure(&dir)?;
     pin::ensure(&ws.join(".slopmeister-tmp"))?;
@@ -592,6 +603,7 @@ pub(super) fn run(
         state["spine_digest"] = slop_spine::lock::pin(&dir, &settings)?.into();
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
+    drop(releases);
     if o.has("redispatch") {
         // Every restart does this, so it also repairs a transfer that stopped halfway.
         repository::share_manager(&ws, &state)?;
@@ -602,88 +614,6 @@ pub(super) fn run(
                 "slot preparation {e}. Inspect the allocated slot before recovery."
             ))
         })?;
-    }
-    if let Err(err) = pin.record(&ws) {
-        let kept = if !reuse {
-            if allocation.is_some() {
-                "the workspace, branch and slot were kept"
-            } else if directory {
-                "the workspace was kept"
-            } else {
-                "the workspace and branch were kept"
-            }
-        } else {
-            "the existing workspace was kept"
-        };
-        let mut status = vec![kept, "nothing was deleted"];
-        if reuse && o.has("redispatch") {
-            status.push("previous worker stopped");
-        }
-        if upgraded {
-            status.push("configuration upgraded");
-        }
-        if repin_record.is_some() {
-            status.push("workspace re-pinned");
-        }
-        if !plan.companions.is_empty() {
-            status.push("requested companions were not attached");
-        }
-        if o.has("confirm") {
-            status.push("existing terminal left unchanged");
-        } else if !o.has("reload") {
-            status.push("no terminal started");
-        }
-        let note = status.join(", ");
-        if workspace::pinned(&pin.release).is_ok() {
-            if dispatcher.is_some() {
-                if reuse {
-                    return Err(format!(
-                        "{err}; {note}; inspect the folder before repeating slop dispatch"
-                    ));
-                }
-                let ws_q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
-                return Err(format!(
-                    "{err}; {note}; remove the unused folder with slop workspace remove {ws_q} before repeating slop dispatch"
-                ));
-            }
-            if !o.has("reload") && probe.is_none() {
-                let phase = if o.has("confirm") {
-                    clients::RetryPhase::Confirm
-                } else {
-                    clients::RetryPhase::Redispatch
-                };
-                let mut msg = clients::format_post_write(o, &ws, &err, &note, phase, remote_mode);
-                if !plan.companions.is_empty() && !remote_mode {
-                    let ws_q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
-                    let cmds = plan
-                        .companions
-                        .iter()
-                        .map(|c| {
-                            let rq = clients::quote(&repository::sanitize(&c.repo.to_string_lossy()));
-                            if c.push != o.name {
-                                let pq = clients::quote(&repository::sanitize(&c.push));
-                                format!(
-                                    "slop workspace repository add --workspace {ws_q} --repo {rq} --push-branch {pq}"
-                                )
-                            } else {
-                                format!(
-                                    "slop workspace repository add --workspace {ws_q} --repo {rq}"
-                                )
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join("; ");
-                    msg.push_str(&format!(
-                        "; after redispatch attach companions with: {cmds}"
-                    ));
-                }
-                return Err(msg);
-            }
-            return Err(format!("{err}; {note}"));
-        }
-        return Err(format!(
-            "{err}; {note}, and it cannot continue on this build"
-        ));
     }
     if o.has("reload") {
         return workspace::reload(&ws, &state, &delivery);

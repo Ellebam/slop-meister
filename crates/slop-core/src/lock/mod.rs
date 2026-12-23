@@ -37,6 +37,29 @@ impl Lock {
         }
     }
 
+    /// Hold the installed releases below `data`. An update takes this lock for its switch and its
+    /// clean-up. A launch shares it from the check of its release until its state names that release.
+    pub fn releases(data: &Path, shared: bool) -> io::Result<Self> {
+        let path = data.join("update.lock");
+        let (wait, holder) = if shared {
+            (15, "an update")
+        } else {
+            (60, "a launch or another update")
+        };
+        Self::within(Duration::from_secs(wait), || {
+            Self::acquire_mode(&path, shared)
+        })
+        .map_err(|e| {
+            let why = match e.kind() {
+                ErrorKind::WouldBlock => {
+                    format!("{holder} holds it. Run the same command again")
+                }
+                _ => e.to_string(),
+            };
+            io::Error::new(e.kind(), format!("cannot lock {path:?}: {why}"))
+        })
+    }
+
     fn verify_identity(file: &File, path: &Path) -> io::Result<()> {
         let actual = file.metadata()?;
         let target = path.symlink_metadata()?;

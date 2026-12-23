@@ -159,7 +159,7 @@ pub(crate) fn leftovers(repo: &Path, held: &[Row]) -> Result<Vec<(Row, String)>,
             || held
                 .iter()
                 .any(|r| r["SLOT_TARGET"] == *plot && r["SLOT"] == *n && r["SLOT_NAME"] == *name)
-            || absent(&ws) && pin::saved(&ws)?.is_none()
+            || absent(&ws) && !pin::launched(&ws, None)?
             || down::foreign(&row, &ws)?
         {
             continue;

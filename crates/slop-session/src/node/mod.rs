@@ -179,10 +179,7 @@ impl Node {
                 let awaiting = roster.awaiting_return(&t, &self.local);
                 roster.hold(&t, &self.primary, &self.local)?;
                 write(&self.root, &roster)?;
-                {
-                    let _index = crate::launch::pin::lock_index(&self.root)?;
-                    transfer::reconciled(&self.root, &t)?;
-                }
+                transfer::reconciled(&self.root, &t)?;
                 if awaiting && !roster.plots.values().any(|p| p.to == self.local) {
                     // A repeated hold alone cannot prove that the primary committed.
                     let primary = self.call(&self.primary, "status", None)?;

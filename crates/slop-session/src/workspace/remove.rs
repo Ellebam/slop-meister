@@ -330,7 +330,7 @@ fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Va
     vacant(ws)?;
     if id.is_none() && record.is_none() && !slots::holds(plot, n)? {
         slots::settled(repo, ws)?;
-        pin::retire_absent(ws)?;
+        pin::retire(ws)?;
         return Ok(json!({"workspace":ws,"removed":false,"branches_kept":true}));
     }
     if let Some(dir) = &record {
@@ -359,10 +359,8 @@ fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Va
     };
     clear()?;
     // Without Git's record only the launch reference shows that this folder was a launched workspace.
-    match pin::saved(ws)? {
-        Some(saved) if id.is_none_or(|id| id == saved) => (),
-        None if record.is_some() => (),
-        _ => return Err("no launch record confirms this slot".into()),
+    if !pin::launched(ws, id)? && (record.is_none() || pin::launched(ws, None)?) {
+        return Err("no launch record confirms this slot".into());
     }
     let slot = slots::owned(repo, ws, plot, Some(n), true)?;
     if id.is_some() && !force {
@@ -392,7 +390,7 @@ fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Va
         git(repo, &["worktree", "remove", "--force", path])?;
     }
     slot.release()?;
-    pin::retire_absent(ws)?;
+    pin::retire(ws)?;
     gates(ws, name);
     Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
 }
@@ -499,14 +497,8 @@ pub(super) fn execute(
         }
         None
     };
-    if !stop {
-        let index = pin::lock_index(&state_dir)?;
-        for &(path, (dev, ino), _) in &checked_rows {
-            pin::check_removable(&index, path, dev, ino)?;
-        }
-    }
     for companion in &absent_companions {
-        pin::retire_absent(companion)?;
+        pin::retire(companion)?;
     }
     if let Some((worker, handle, _)) = retiring {
         super::retire::disconnect(ws, handle, worker)?;
@@ -585,30 +577,7 @@ pub(super) fn execute(
                 format!("{e}, finish with: {command}")
             })?;
         }
-        {
-            let retire = || -> Result<(), String> {
-                let index = pin::lock_index(&state_dir)?;
-                pin::removed(&index, path, dev, ino)
-            };
-            if let Err(e) = retire() {
-                let q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
-                let hint = if path == ws {
-                    format!("slop workspace forget {q}")
-                } else if allocation.is_some() {
-                    let rq =
-                        clients::quote(&repository::sanitize(&repo.unwrap().to_string_lossy()));
-                    let pq =
-                        clients::quote(&repository::sanitize(s["plot"].as_str().unwrap_or("")));
-                    let nq = clients::quote(&repository::sanitize(name));
-                    format!("slop slot down {rq} {pq} {nq}")
-                } else {
-                    format!("slop workspace remove {q}")
-                };
-                return Err(format!(
-                    "{e}; directory was removed, retire the remaining launch reference with: {hint}"
-                ));
-            }
-        }
+        pin::retire(path).map_err(|e| format!("{e}. The folder is gone. Repeat the command"))?;
     }
     gates(ws, name);
     Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
@@ -662,6 +631,6 @@ pub(crate) fn forget(ws: &Path) -> Result<Value, String> {
             result?;
         }
     }
-    pin::retire_absent(ws)?;
+    pin::retire(ws)?;
     Ok(json!({"forgotten":ws}))
 }

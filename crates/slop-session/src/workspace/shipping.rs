@@ -2,7 +2,7 @@ use super::{location, payload, reload, verify};
 use crate::{clients::policy, launch::timestamp_utc, repository};
 use serde_json::{Value, json};
 use slop_core::api::state;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The files that name the shipping permission.
 pub(super) const KEYS: [&str; 6] = ["AGENTS.md", "CLAUDE.md", CONTINUED, ACCESS, RULES, AGY];
@@ -67,7 +67,6 @@ fn files(
     let mut closed = before.clone();
     closed["shipping"] = json!("deny");
     let open = allowed(before);
-    // An upgrade follows and moves the paths of the older program.
     let release =
         serde_json::from_value(before["release"].clone()).map_err(|_| "missing release")?;
     let binary = super::home()?.release(&release);
@@ -122,19 +121,8 @@ pub(crate) fn allow_shipping(
     delivery: &repository::Delivery<'_>,
 ) -> Result<(), String> {
     let next = allowed(s);
-    let mut paths = vec![ws.to_path_buf()];
-    for row in next["repositories"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .skip(1)
-    {
-        paths.push(PathBuf::from(
-            row["worktree"].as_str().ok_or("missing member")?,
-        ));
-    }
     let mut members = Vec::new();
-    for path in paths {
+    for path in repository::worktrees(ws, &next)? {
         let before = verify(&path)?;
         let files = files(&path, &before, delivery)?;
         members.push((path, before, files));
@@ -149,7 +137,7 @@ pub(crate) fn allow_shipping(
         state::save(&location(path)?.join("state.json"), before)
             .map_err(|_| "cannot save the shipping order, repeat the command")?;
     }
-    reload::swap(members, &json!(s["release"]))?;
+    reload::swap(members)?;
     *s = next;
     s["files"] = verify(ws)?["files"].take();
     Ok(())

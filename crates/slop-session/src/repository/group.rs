@@ -148,12 +148,20 @@ fn record(ws: &Path, s: &Value) -> Result<Value, String> {
 }
 
 pub(crate) fn members(ws: &Path, s: &Value) -> Result<Vec<Value>, String> {
-    verified_members(ws, s, &mut BTreeSet::new(), false)
+    verified_members(ws, s, &mut BTreeSet::new(), false, false)
 }
 
 pub(crate) fn paths(ws: &Path, s: &Value) -> Result<Vec<PathBuf>, String> {
-    members(ws, s)?
-        .into_iter()
+    members(ws, s)?;
+    worktrees(ws, s)
+}
+
+/// The folders that a checked state lists, the primary first.
+pub(crate) fn worktrees(ws: &Path, s: &Value) -> Result<Vec<PathBuf>, String> {
+    let Some(rows) = s["repositories"].as_array() else {
+        return Ok(vec![ws.to_owned()]);
+    };
+    rows.iter()
         .map(|row| {
             row["worktree"]
                 .as_str()
@@ -184,6 +192,7 @@ pub(crate) fn verified_members(
     s: &Value,
     branches: &mut BTreeSet<String>,
     ordering: bool,
+    restart: bool,
 ) -> Result<Vec<Value>, String> {
     if s["directory"] == true || !s["session"].is_null() {
         return Err("expected primary worktree".into());
@@ -207,7 +216,11 @@ pub(crate) fn verified_members(
         {
             return Err("duplicate or foreign repository".into());
         }
-        let state = workspace::verify(path)?;
+        let state = if restart {
+            workspace::restartable(path)?
+        } else {
+            workspace::verify(path)?
+        };
         let mut found = record(path, &state)?;
         if ordering {
             // A stopped order can leave the old value in a companion. The repeat replaces it.
@@ -350,7 +363,12 @@ impl Delivery<'_> {
         let task = s["task"].as_str().ok_or("missing task")?.to_owned();
         let mut child = s.clone();
         let map = child.as_object_mut().ok_or("invalid launch")?;
-        for key in ["repositories", "snapshot_sha256", "helper_sha256"] {
+        for key in [
+            "repositories",
+            "snapshot_sha256",
+            "helper_sha256",
+            "previous",
+        ] {
             map.remove(key);
         }
         let path = &member.path;
@@ -368,6 +386,7 @@ impl Delivery<'_> {
         )?;
         pin::ensure(&ws.join(STORAGE))?;
         super::checkout_worktree(&member.repo, path, &task, &member.roots)?;
+        self.pin.record(path)?;
         let dir = workspace::location(path)?;
         pin::ensure(&dir)?;
         pin::ensure(&path.join(".slopmeister-tmp"))?;
@@ -380,7 +399,6 @@ impl Delivery<'_> {
         )?;
         child["spine_digest"] = slop_spine::lock::pin(&dir, self.settings)?.into();
         state::save(&dir.join("state.json"), &child).map_err(|_| "cannot persist companion")?;
-        self.pin.record(path)?;
         workspace::verify(path)?;
         rows.push(record(path, &child)?);
         s["repositories"] = json!(rows);
