@@ -407,7 +407,17 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
     reminder::clear_ci(dir, &ci_clear)?;
     if !due.is_empty() {
         let notice: Vec<_> = due.iter().map(|(_, v)| v.clone()).collect();
-        reminder::deliver(dir, run, &notice)?;
+        // A wait belongs to the notes, so it outlives a restart of its worker.
+        reminder::deliver(dir, run, &notice, |v| {
+            items.iter().zip(&progress).any(|(w, p)| {
+                w.same_place(v)
+                    && if v["review"] == "wait-over" {
+                        p.waits_on(&v["waitingOn"])
+                    } else {
+                        v["orcaSessionId"] == w.session
+                    }
+            })
+        })?;
         for (i, item) in due {
             progress[i].sent(item["review"].as_str().unwrap(), now())
         }
