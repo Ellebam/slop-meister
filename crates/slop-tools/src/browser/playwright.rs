@@ -335,6 +335,7 @@ impl Browser {
         if self.orca() {
             return Err("BROWSER_PLAYWRIGHT_REQUIRED");
         }
+        self.idle()?;
         if !matches!(args[0], "dialog-accept" | "dialog-dismiss") {
             self.guard()?
         }

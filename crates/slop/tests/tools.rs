@@ -55,13 +55,15 @@ fn browser_options_reach_the_page_guard() {
 
 #[test]
 fn login_on_loopback() {
-    let status = Command::new("node")
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .arg("crates/slop-tools/tests/login.mjs")
-        .arg(env!("CARGO_BIN_EXE_slop"))
-        .status()
-        .unwrap();
-    assert!(status.success());
+    for test in ["login.mjs", "code.mjs"] {
+        let status = Command::new("node")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .arg(format!("crates/slop-tools/tests/{test}"))
+            .arg(env!("CARGO_BIN_EXE_slop"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "{test}");
+    }
 }
 
 #[test]
