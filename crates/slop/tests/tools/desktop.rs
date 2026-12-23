@@ -50,7 +50,7 @@ exec)
         client=1
         if test -f "$HOME/view" && ! test -f "$HOME/client"; then
             client=0
-            test -f "$HOME/Downloads/a.ica" || (/bin/sleep 1; echo ticket > "$HOME/Downloads/a.ica") >/dev/null 2>&1 &
+            if ! test -f "$HOME/Downloads/a.ica"; then (/bin/sleep 1; echo ticket > "$HOME/Downloads/a.ica") >/dev/null 2>&1 & fi
         fi
         if test -f "$HOME/changed"; then changed=99999; fi
         printf 'client=%s\ngeometry=1280 800\nheld=0\ncaps=off\nchanged=%s\n' "$client" "$changed" ;;
