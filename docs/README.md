@@ -14,7 +14,7 @@ Four words come up everywhere. A **bot** talks to you and starts agents. A **wor
 
 ## Set up my computer
 
-The short way is to open this repository in Claude Code or Codex and say "onboard me". That starts the [setup procedure](../assets/skills/workstation/SKILL.md). These guides explain the parts.
+The short way is [Try it](../README.md#try-it). Its last command starts the [setup procedure](../assets/skills/workstation/SKILL.md). It works only after `slop render`. These guides explain the parts.
 
 | I want to… | Guide |
 |---|---|

@@ -278,3 +278,32 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
     let mac = cfg!(target_os = "macos");
     assert_eq!(history(), if mac { "cellar-history: ok" } else { unset });
 }
+
+#[test]
+fn doctor_separates_unused_features_from_broken_ones() {
+    let t = minimal();
+    let report = || {
+        let mut cmd = t.cmd(&t.slop);
+        cmd.arg("doctor").env("PATH", t.root.join("clients"));
+        t.run(cmd, "", "")
+    };
+    let fresh = report();
+    for row in ["tool:op: optional", "cellar: ok, not configured"] {
+        assert!(fresh.contains(row), "{fresh}");
+    }
+    assert!(!fresh.contains("service-actions: problem"), "{fresh}");
+    assert!(
+        fresh.lines().any(|row| {
+            row.starts_with("tool:jq: problem, install this tool: ") && row.contains("install jq")
+        }),
+        "{fresh}"
+    );
+
+    fs::create_dir_all(t.home.join(".config/slopmeister/access")).unwrap();
+    fs::create_dir_all(t.home.join(".slopmeister")).unwrap();
+    symlink("gone", t.home.join(".slopmeister/vault")).unwrap();
+    let broken = report();
+    for row in ["tool:op: problem", "cellar: problem, check paths.cellar"] {
+        assert!(broken.contains(row), "{broken}");
+    }
+}

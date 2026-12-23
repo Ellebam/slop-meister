@@ -62,14 +62,21 @@ A folder is not an exact pointer. Empty cells leave the reader guessing. Reposit
 
 ## Onboard a project
 
-1. Declare it with `slop plots declare <name>`. Supply task source and whether it has a repository, then commit permission when it does. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used.
-2. Add its `target.md` fragment and other required fragments under [plots/](../assets/plots/), following the [plot shape](plot-shape.md).
+1. Your own projects stay in your private overlay, never in the public checkout. Declare one there. The command asks for the task source and whether the project has a repository, then for the commit permission. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used.
+
+   ```sh
+   (umask 077; mkdir -p ~/.config/slop/overlay/plots)
+   cd ~/.config/slop/overlay
+   slop plots declare my-app
+   ```
+
+2. Write `plots/my-app/target.md`. A declared plot needs no other fragment. Name the project and where its knowledge is, for example "The project of this session is `my-app`. Read the README of its repository first." With a vault, name its context note as the [example](../assets/plots/example-app/target.md) does. More options are in the [plot shape](plot-shape.md).
 3. For a repository plot, keep `slots.none = true` when it has no stack, or declare resources in the same TOML file following [slots](slots.md#the-definition).
 4. Where a vault is set up, create `fields/<name>/CONTEXT.md` with the shape above before the first dispatch. Without a vault, skip steps 4 to 7. Keep repository facts in the repository and route to them from the note.
 5. For a customer, add an owning note for accounts, access routes and open questions under the vault's documentation conventions. Credentials stay in the password manager.
 6. Add the field's row to the vault's field index at `fields/_INDEX.md`.
 7. When the field has its own task list, create `To-Do/<name>.md` with a `## Active` and a `## Done` section and add its row to `To-Do/README.md`. The file name is the key the `vault-todos` helper accepts, and no code changes.
-8. Run `task materialize` and `task check`, then commit the Slopmeister configuration through the normal workflow.
+8. Check it from your home folder with `cd ~ && slop plots show my-app`, which prints `inject` for a repository plot. This needs the [installed program](releases.md#install-or-update-from-a-release), as does a launch. `slop plots list` there shows shipped and own projects together.
 
 The [launcher procedure](../assets/skills/plot-session/SKILL.md) covers the first launch. New tickets and projects inside a plot's area use its vault skeleton and current context.
 

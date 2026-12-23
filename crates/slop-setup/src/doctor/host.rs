@@ -140,7 +140,15 @@ fn orca() -> [String; 2] {
             })
         });
     [
-        row("orca:runtime", up, "start Orca"),
+        row(
+            "orca:runtime",
+            up,
+            if cli.contains('/') && !Path::new(&cli).exists() {
+                "install Orca from onorca.dev"
+            } else {
+                "start Orca"
+            },
+        ),
         if hooks["enabled"].is_boolean() {
             row("orca:hooks", ok, "check agent status hooks")
         } else {
@@ -195,7 +203,22 @@ fn codex_memory(dir: &Path) -> bool {
     })
 }
 
-pub(super) fn rows(home: &Path) -> Vec<String> {
+// Any sign of a 1Password setup keeps its checks strict.
+pub(super) fn uses_secrets(home: &Path, config: &slop_core::config::Config) -> bool {
+    ["onepassword", "home_assistant", "service_actions"]
+        .iter()
+        .any(|f| {
+            config
+                .get(&format!("features.{f}"))
+                .and_then(|v| v.as_bool())
+                == Some(true)
+        })
+        || ["op", "access"]
+            .iter()
+            .any(|dir| !super::missing(&home.join(".config/slopmeister").join(dir)))
+}
+
+pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
     let mut rows = orca().to_vec();
     // Only the plot knows which of these tools its scripts need.
     for tool in ["cargo", "rustc", "node", "npm", "flock", "GNU tar"] {
@@ -209,8 +232,10 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
     }
     rows.push(row(
         "checkout",
-        home.join(".local/share/slop/current/slop").is_file(),
-        "check installed release",
+        // Every installed hook calls the second path.
+        home.join(".local/share/slop/current/slop").is_file()
+            && home.join(".local/bin/slop").is_file(),
+        "follow First install in docs/releases.md",
     ));
     rows.push(row(
         "op:tokens",
@@ -282,14 +307,23 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
         .is_file(),
         "restore sleep guard",
     ));
-    rows.push(row(
-        "service-actions",
-        Path::new("/usr/bin/curl").is_file()
-            && ["/usr/bin/op", "/usr/local/bin/op", "/opt/homebrew/bin/op"]
-                .iter()
-                .any(|p| Path::new(p).is_file()),
-        "check fixed service tools",
-    ));
+    let curl = Path::new("/usr/bin/curl").is_file();
+    let op = ["/usr/bin/op", "/usr/local/bin/op", "/opt/homebrew/bin/op"]
+        .iter()
+        .any(|p| Path::new(p).is_file());
+    rows.push(if curl && op || secrets {
+        row(
+            "service-actions",
+            curl && op,
+            if curl {
+                "install the 1Password CLI as a system package"
+            } else {
+                "install curl as a system package"
+            },
+        )
+    } else {
+        "service-actions: optional".into()
+    });
     rows.push(
         match probe("df", &["-Pk", home.to_str().unwrap_or("")]).and_then(|b| {
             String::from_utf8_lossy(&b)

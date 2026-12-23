@@ -1,6 +1,6 @@
 # Save and recover vault notes
 
-The Markdown notes are ordinary local files. Drive sync is optional. Obsidian is the preferred editor, but correctness and history do not depend on it. Their Git repository stays outside the vault, at `~/.vault-git/obsidian.git`.
+The Markdown notes are ordinary local files. Drive sync is optional. Obsidian is the preferred editor, but correctness and history do not depend on it. Their Git repository stays outside the vault, by default at `~/.local/share/slop/cellar.git`.
 
 [Overview](../README.md) · [All documentation](README.md) · [Context and ownership](context-layer.md) · [Scheduled history](vault-history-scheduled.md) · [macOS vault history access](vault-history-macos.md)
 
@@ -9,7 +9,14 @@ The Markdown notes are ordinary local files. Drive sync is optional. Obsidian is
 
 ## Where the vault lives
 
-Choose the paths in [cellar setup](#test-the-rust-cellar). Keep the vault, external history and recovery bundle separate. Use `slop doctor --cellar examples/vault` for the public example.
+For a vault on one computer, name it in `~/.config/slop/config.toml` before `slop cellar init`, or the later commands look in `~/.slop/cellar`. Give that file mode 0600.
+
+```toml
+[paths]
+cellar = "~/.slopmeister/vault"
+```
+
+Choose the other paths in [cellar setup](#test-the-rust-cellar). Keep the vault, external history and recovery bundle separate. Use `slop doctor --cellar examples/vault` for the public example.
 
 ## Enable history before editing
 

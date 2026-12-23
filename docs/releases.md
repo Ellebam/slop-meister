@@ -46,7 +46,7 @@ In an isolated two-host drill with a disposable signing key, the Mac built in 25
 
 ## Install or update from a release
 
-Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, stop there. The commands below then install nothing.
+Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. You need `git`, `curl` and `ssh-keygen` (package `openssh-client`, on Fedora `openssh-clients`), but no compiler. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, first look above it for `command not found` and install that program. Otherwise stop there. The commands below then install nothing.
 
 ```sh
 version=1.1.0
@@ -58,11 +58,10 @@ esac
 repo=Ellebam/slop-meister
 from=https://github.com/$repo/releases/download/v$version
 dir=$(mktemp -d) && cd "$dir" &&
-    curl -fL --fail-early --remote-name-all "$from/$file" "$from/$file.sig" "$from/checksums" \
+    curl -fL --fail-early --remote-name-all "$from/$file" "$from/$file.sig" \
         "https://raw.githubusercontent.com/$repo/main/crates/slop-setup/src/update/release.pub" &&
     commit=$(git ls-remote "https://github.com/$repo.git" "refs/tags/v$version" "refs/tags/v$version^{}" | tail -1 | cut -f1) &&
     printf 'slop %s\n' "$(cat release.pub)" > signers &&
-    shasum -a 256 --ignore-missing -c checksums &&
     ssh-keygen -Y verify -f signers -I slop -n "slop-release-${file#slop-}-$commit" -s "$file.sig" < "$file" ||
     { echo 'A check failed. Stop here.'; file=; false; }
 ```
@@ -75,11 +74,11 @@ chmod 755 "$file" &&
     slop --version
 ```
 
-**First install.** Continue in the same terminal. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
+**First install.** Continue in the same terminal. To install your own build instead, for example on ARM Linux, run `cargo build --locked --release -p slop` in your clone, then `file=$PWD/target/release/slop` and only the commands below. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
-digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
-(umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest") &&
+digest=$({ sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } | cut -d' ' -f1)
+[ -n "$digest" ] && (umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest") &&
     install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop &&
     { [ "$(readlink ~/.local/share/slop/current)" = "releases/$digest" ] ||
         ln -sn "releases/$digest" ~/.local/share/slop/current; } &&
@@ -88,9 +87,16 @@ digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
     ~/.local/bin/slop --version
 ```
 
-Put `~/.local/bin` first on `PATH`.
+Put `~/.local/bin` first on `PATH`. This does it for this terminal and for each new Bash terminal. With Zsh, use `~/.zshrc`.
 
-**Home files.** Do this after an update and after a first install. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices.
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+grep -qs 'HOME/.local/bin:' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+```
+
+For a first look, go back to your `slop-meister` folder now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
+
+**Home files.** Do this after an update, or after a first install without an agent. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices. A clone that is newer than your program can show other changes there, so compare from this folder.
 
 ```sh
 cd ~/.local/share/slop/current

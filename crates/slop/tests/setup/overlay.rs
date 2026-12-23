@@ -162,6 +162,18 @@ fn private_render_install_and_launch_share_overlay_inputs() {
 }
 
 #[test]
+fn installed_settings_bring_their_notes_hook_without_bots() {
+    let mut t = Setup::new();
+    t.cwd = Path::new(&t.slop).parent().unwrap().into();
+    t.ok(&["install"]);
+    let settings = text(t.home.join(".claude/settings.json"));
+    assert!(settings.contains("~/.claude/notes-after-compaction.sh"));
+    assert!(t.home.join(".claude/notes-after-compaction.sh").is_file());
+    assert!(!t.home.join(".claude/bot-housekeeping-hook.sh").exists());
+    assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
+}
+
+#[test]
 fn install_mixed_plots_outside_checkout() {
     let t = Setup::new();
     let paths = Paths::new(&t.home).unwrap();

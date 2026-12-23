@@ -415,3 +415,20 @@ fn adopt_without_drive_names_the_setting_and_changes_nothing() {
         h.expect(&["adopt", "--"], 2);
     }
 }
+
+#[test]
+fn a_vault_in_another_folder_names_the_missing_setting() {
+    let a = Home::new();
+    let notes = a.path().join("notes");
+    let notes = notes.to_str().unwrap();
+    let ready = a.run(&["init", notes]);
+    assert!(ready.contains(&format!("set paths.cellar to {notes}")));
+    let out = a.call(&["status"], 1).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains(&format!("no vault at {}", a.root().display())),
+        "{text}"
+    );
+    a.config(&format!("[paths]\ncellar = \"{notes}\"\n"));
+    a.run(&["status"]);
+}

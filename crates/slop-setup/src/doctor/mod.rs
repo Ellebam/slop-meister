@@ -164,7 +164,7 @@ fn executable(cmd: &str) -> bool {
             .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
     })
 }
-fn tools(home: &Path) -> io::Result<Vec<String>> {
+fn tools(home: &Path, secrets: bool) -> io::Result<Vec<String>> {
     let spec: toml::Table =
         toml::from_str(include_str!("../../../../assets/workstation-tools.toml"))
             .map_err(io::Error::other)?;
@@ -210,6 +210,7 @@ fn tools(home: &Path) -> io::Result<Vec<String>> {
             _ => commands.iter().all(|cmd| executable(cmd)),
         };
         let required = tool.get("required").and_then(|v| v.as_bool()) == Some(true)
+            || id == "op" && secrets
             || id == "rclone"
                 && ["drive-sync-vault.timer", "slop-drive-cellar.timer"]
                     .iter()
@@ -219,16 +220,28 @@ fn tools(home: &Path) -> io::Result<Vec<String>> {
         {
             rows.push(host::login(home, login, required, ok));
         }
-        let status = if ok {
-            "ok"
-        } else if required {
-            "problem, install this tool"
+        let install = if platform == "darwin" {
+            "install_macos"
         } else {
-            "optional"
+            "install_linux"
+        };
+        let status = if ok {
+            "ok".into()
+        } else if required {
+            let hint = tool.get(install).and_then(|v| v.as_str()).unwrap_or(id);
+            format!("problem, install this tool: {hint}")
+        } else {
+            "optional".into()
         };
         rows.push(format!("tool:{id}: {status}"));
     }
     Ok(rows)
+}
+
+// A dangling link is a broken setup, not a missing one.
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
 fn has_context(cellar: &Path) -> bool {
@@ -272,14 +285,15 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
     let home = config::home()?;
     let paths = Paths::new(&home)?;
     let root = std::env::current_dir()?;
-    let mut rows = tools(&home)?;
-    rows.extend(host::rows(&home));
+    let config = config::load(&home)?;
+    let secrets = host::uses_secrets(&home, &config);
+    let mut rows = tools(&home, secrets)?;
+    rows.extend(host::rows(&home, secrets));
     rows.push(match install::clean::run(&home, false) {
         Ok(s) if s == "no legacy entries" => "legacy: ok".into(),
         Ok(s) => format!("legacy: review, {s}"),
         Err(_) => "legacy: unknown, check old install paths".into(),
     });
-    let config = config::load(&home)?;
     let serve = config.get("features.serve").and_then(|v| v.as_bool()) == Some(true);
     rows.extend(services::rows(&home, serve));
     rows.extend(git_rows(&root, &home).unwrap_or_else(|_| {
@@ -296,6 +310,13 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
     rows.push(
         if has_context(Path::new(cellar)) {
             "cellar: ok"
+        } else if args.get_one::<String>("cellar").is_none()
+            && config.source("paths.cellar") == Some(slop_core::config::Source::Default)
+            && missing(Path::new(cellar))
+            && missing(&paths.data().join("cellar.git"))
+            && missing(&home.join(".slopmeister/vault"))
+        {
+            "cellar: ok, not configured"
         } else {
             "cellar: problem, check paths.cellar"
         }
