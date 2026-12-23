@@ -210,11 +210,49 @@ pub(super) fn run(
         .as_ref()
         .and_then(|p| p["manager_run"].as_str())
         .filter(|v| !v.is_empty());
+    let own =
+        slop_core::api::hosts::own(&paths.config().join("host")).unwrap_or_else(|_| "local".into());
+    // A remote sender that keeps its worker names itself in the option and in its route.
     let manager = remote_manager
-        .or(o.get("managed-by"))
+        .filter(|r| r.split_once(':').map(|(_, bot)| bot) == o.get("managed-by"))
+        .or_else(|| o.get("managed-by").map(|r| watch::local_form(r, &own)))
         .or(saved_route)
         .unwrap_or("");
-    if saved_route.is_some_and(|prior| prior != manager)
+    // The sending host checked who calls. That bot must be the saved manager, whatever it names.
+    if let (Some(caller), Some(saved)) = (remote_manager, saved_route)
+        && caller != saved
+    {
+        return Err(format!("manager mismatch: only {saved} can do this"));
+    }
+    // The saved manager hands its worker over by naming another bot in a redispatch.
+    let transfer = saved_route.filter(|saved| *saved != manager && o.has("redispatch"));
+    let prior_tool = prior
+        .as_ref()
+        .and_then(|p| p["tool"].as_str())
+        .map(str::to_owned);
+    let mut old_manager = None;
+    if let Some(saved) = transfer {
+        if remote_manager.is_none() {
+            old_manager = Some(
+                watch::owner(saved)
+                    .map_err(|e| format!("manager mismatch: only {saved} can do this. {e}"))?,
+            );
+            watch::registered(manager)?;
+        }
+        // This host accepts launches only from the hosts in that list.
+        if let Ok((Some(host), ..)) = crate::mail::route(manager)
+            && !slop_core::api::hosts::read(
+                &paths.config().join("hosts.json"),
+                slop_core::api::hosts::Part::Bots,
+            )
+            .is_ok_and(|known| known.iter().any(|h| h == host))
+        {
+            return Err(format!(
+                "{manager} cannot manage workers on this host. {host} is not in the bots group of its hosts.json. Nothing was changed."
+            ));
+        }
+        super::recovery::ended(&ws, prior_tool.as_deref())?;
+    } else if saved_route.is_some_and(|prior| prior != manager)
         || (reuse && o.has("managed-by") && saved_route.is_none())
     {
         return Err("manager mismatch".into());
@@ -225,15 +263,20 @@ pub(super) fn run(
         || (saved_route.is_some() && !o.has("managed-by") && !o.has("confirm") && !o.has("abandon"))
     {
         None
+    } else if old_manager.is_some() {
+        // It watches the worker until the new manager confirms.
+        old_manager
     } else {
-        Some(watch::owner(manager)?)
+        Some(watch::owner(manager).map_err(|e| match saved_route {
+            Some(saved) => format!("manager mismatch: only {saved} can do this. {e}"),
+            None => e,
+        })?)
     };
     if !manager.is_empty() {
-        let host = slop_core::api::hosts::own(&paths.config().join("host"))
-            .unwrap_or_else(|_| "local".into());
-        readiness.context = format!("manager={manager} host={host} worker={} ", o.name);
+        readiness.context = format!("manager={manager} host={own} worker={} ", o.name);
     }
     let unattended = super::input::mode(o, prior.as_ref())?;
+    let transfer = transfer.is_some();
     let mut state = json!({"version":3,"worktree":ws,"task":o.name,"plot":o.plot,"directory":directory,
         "run":if dispatcher.is_some(){"dispatcher"}else if proof.is_some(){"proof"}else{"worker"},"environment":"local","release":pin.release,
         "grants":grants,"commit":if directory{"-"}else{field("commit").ok_or("missing commit permission")?},
@@ -298,7 +341,7 @@ pub(super) fn run(
                     .ok_or("cannot upgrade a legacy workspace")?;
                 continue;
             }
-            if field == "tool" && o.has("repin") {
+            if field == "tool" && o.has("repin") || field == "manager_run" && transfer {
                 saved[field] = state[field].take();
                 continue;
             }
@@ -416,6 +459,10 @@ pub(super) fn run(
         None
     };
     let remote_mode = input.is_some() && probe.is_none();
+    if transfer {
+        // Mail can start a new turn while the launcher reads the kickoff.
+        super::recovery::ended(&ws, prior_tool.as_deref())?;
+    }
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = Some(ws.clone());
@@ -507,6 +554,10 @@ pub(super) fn run(
         state["spine_digest"] = slop_spine::lock::pin(&dir, &settings)?.into();
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
+    if o.has("redispatch") {
+        // Every restart does this, so it also repairs a transfer that stopped halfway.
+        repository::share_manager(&ws, &state)?;
+    }
     if let Some(slot) = &allocation {
         slot.bind(&ws, &plot["slots"]).map_err(|e| {
             readiness.error(format!(
@@ -708,7 +759,12 @@ pub(super) fn run(
                 probe: probe.is_some(),
             },
         ),
-    )?;
+    )
+    .inspect_err(|_| {
+        if let Some(owner) = owner.as_ref().filter(|_| transfer) {
+            watch::keep(owner, "local", &o.name, o.tool());
+        }
+    })?;
     if probe.is_some() {
         clients::first_reply(&login, &evidence)?;
     }

@@ -4,9 +4,9 @@ import {mkdtemp, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {viewer} from '../../fixtures/ikarus/viewer.mjs';
+import {publish, viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
-import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
+import {SNAPSHOT_VERSION} from './snapshot.mjs';
 
 // Fourteen workers in two plots make an Agents panel that scrolls on a phone. Two of them need the operator and three work.
 const NEEDS = {w00: 'approval', w01: 'question'}, WORKING = ['w05', 'w06', 'w07'];
@@ -15,11 +15,11 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-board-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''}, now = Date.now();
   const names = Array.from({length: 14}, (_, i) => 'w' + String(i).padStart(2, '0'));
   const session = (name, i) => ({id: 'mac:term-' + name, host: 'mac', name, tool: 'Claude Code', status: 'connected', plot: i < 8 ? 'alpha' : 'beta',
-    turn: NEEDS[name] ? (NEEDS[name] === 'approval' ? 'approval' : 'asks') : WORKING.includes(name) ? 'open' : 'quiet'});
+    turn: NEEDS[name] ? (NEEDS[name] === 'approval' ? 'approval' : 'asks') : 'ended', state: WORKING.includes(name) ? 'working' : 'done'});
   const server = await viewer(directory, live, config);
   let browser;
   try {
-    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 0, aliases: {}, contexts: [], events: [], sessions: names.map(session),
+    await publish(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 0, aliases: {}, contexts: [], events: [], sessions: names.map(session),
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
     await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
@@ -71,12 +71,12 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
     // A row with repeated rounds hides its progress bar when progress becomes unknown while keeping the round cells visible.
     const timedSessions = extra => names.map((name, i) => name === 'w05' ? {...session(name, i), ...extra} : session(name, i));
     const updated = Date.now(), sec = Math.floor(updated / 1000), hostMeta = {id: 'mac', status: 'live', sampledAt: new Date(updated).toISOString(), sources: {terminals: true, runs: true, inbox: true}};
-    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 1, aliases: {}, contexts: [], events: [], host: hostMeta,
-      sessions: timedSessions({stage: 'implement', startedAt: sec - 600, stepStartedAt: sec - 500, expectedFinishAt: sec + 1000, rounds: 2})});
+    await publish(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 1, aliases: {}, contexts: [], events: [], host: hostMeta,
+      sessions: timedSessions({stage: 'implement', startedAt: sec - 600, stepStartedAt: sec - 500, rounds: 2})});
     await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     await page.waitForFunction(() => { const row = [...document.querySelectorAll('#board-body .row')].find(r => r.textContent.includes('w05'));
       return row && !row.querySelector('.pbar').hidden && parseFloat(row.querySelector('.pbar i').style.width) > 0 && row.querySelector('.ov').childElementCount === 2; }, null, {timeout: 15000});
-    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 2, aliases: {}, contexts: [], events: [], host: {...hostMeta, sampledAt: new Date().toISOString()},
+    await publish(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 2, aliases: {}, contexts: [], events: [], host: {...hostMeta, sampledAt: new Date().toISOString()},
       sessions: timedSessions({rounds: 2})});
     await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     await page.waitForFunction(() => [...document.querySelectorAll('#board-body .row')].find(r => r.textContent.includes('w05'))?.querySelector('.pbar')?.hidden === true, null, {timeout: 15000});
@@ -94,7 +94,7 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
       const dot = state => { const row = document.querySelector(`#board-body .row[data-state=${state}]`); return getComputedStyle(row.querySelector('.dot')).backgroundColor; };
       const scene = name => 'rgb(' + E.agentLook(E.W.agents.find(a => a.name === name)).c.map(x => Math.round(x * 255)).join(', ') + ')';
       const over = document.createElement('button'); over.className = 'row'; over.dataset.state = 'fail'; over.dataset.over = '1'; over.innerHTML = '<span class="dot"></span>'; document.getElementById('board-body').append(over);
-      const result = {think: [scene('w05'), dot('think')], need: [scene('w01'), dot('need')], fail: [scene('w00'), dot('fail')], over: [rgb('var(--s-fail)'), getComputedStyle(over.querySelector('.dot')).backgroundColor]}; over.remove(); return result; });
+      const result = {work: [scene('w05'), dot('work')], need: [scene('w01'), dot('need')], fail: [scene('w00'), dot('fail')], over: [rgb('var(--s-fail)'), getComputedStyle(over.querySelector('.dot')).backgroundColor]}; over.remove(); return result; });
     for (const [state, [scene, board]] of Object.entries(same)) assert.equal(scene, board, `${state} has one colour in the scene and in the Agents panel`);
     // The working count in the bar opens the Agents panel sorted by state.
     await page.locator('#board-close').click(); await page.locator('#g-work').click();

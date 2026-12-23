@@ -1,149 +1,73 @@
 <div align="center">
 
-![Two mechanical gardeners plant code seedlings and inspect their harvest in a small farm workshop](assets/slopmeister-hero.webp)
+![Two small robots in a garden. One plants green code brackets, the other reads a page beside a bed of finished papers.](assets/slopmeister-hero.webp)
 
 # Slopmeister
 
-*Plant a task. Inspect the harvest.*
-
-**A workflow framework where coding agents earn their merge.**
+**Your agent says it's done. Is it?**
 
 [![Checks](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml/badge.svg)](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square&color=35654d)](https://github.com/Ellebam/slop-meister/releases)
+[![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square&color=35654d)](https://github.com/Ellebam/slop-meister/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-9b6639?style=flat-square)](LICENSE)
 
-[What it is](#what-it-is) · [How it works](#how-it-works) · [Get started](#get-started) · [Walkthrough](docs/session-walkthrough.md) · [Documentation](docs/README.md)
+[Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
 
 </div>
 
-## What it is
+Slopmeister is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
 
-Slopmeister gives your coding agents a repeatable way to plan, build, verify, and ship work across **Claude Code**, **Codex**, and **Antigravity (`agy`)**.
+It is a terminal program, `slop`, with instructions for your agents. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
 
-Instead of babysitting a single chat window, you talk to **bots** in [Orca](docs/orca.md). Each bot owns a group of projects, launches isolated worker sessions for your tasks, tracks their progress, and brings back tested pull requests. Every worker runs in its own Git worktree (an isolated checkout with its own branch), follows fixed project rules, and gets checked by a second tool before anything merges.
+## Why not just one agent?
 
-## How it works
+An agent on its own is the only one who checks its work. That is like asking the rabbit to count the carrots. Four things differ here.
 
-### Three layers and one knowledge vault
+- **A plan first.** You see it and answer before anything is built.
+- **Room to grow.** Every task gets its own branch and copy of the project, so several can run side by side.
+- **A second look.** A fresh agent tests the result, then the other tool reviews it. When Claude builds, that is Codex. `slop` does not open the pull request after a failed test run. A review is advice.
+- **Your rules.** Every agent starts with the rules, permissions and test commands of your project.
 
-Suppose you want to add a search box to a shop app. A launched worker receives three inputs:
+## Read this first
 
-- **Global rules:** shared habits for every session, such as keeping changes small, verifying behavior, and asking before risky actions.
-- **A plot:** your project's own rules, permissions, and test commands (for example, whether agents may commit or push).
-- **A kickoff:** the short brief for this one task, such as "Add a search box to the shop."
+- By default, agents run commands with your user rights and **do not ask each time**. Some commands are blocked, like printing a stored password. You can [have risky ones checked first](docs/permissions.md).
+- Anthropic and OpenAI can receive parts of your code. Google can too if you add its agent tool, [Antigravity](docs/agy.md).
+- You use your own accounts and plans. Several agents use them up faster than one.
+- Things still go wrong. The report names what failed and what nobody tested.
 
-If you keep a separate Markdown **vault**, the worker looks up project facts, runbooks, and past decisions there instead of relying on tool-specific chat memory.
+## Try it
 
-[![Global rules, project plot and task kickoff reach one worker. The vault supplies project knowledge.](assets/three-layers.svg)](assets/three-layers.svg)
-
-[Follow the search-box task from your first message to merge.](docs/session-walkthrough.md)
-
-### Who works on a task
-
-Slopmeister puts **bot management first**. You talk to project bots in Orca, and each bot launches and manages its own workers:
-
-- **Manager bots** own one or more plots. Tell a bot which issues to tackle and which tool to use. It prepares each kickoff, launches workers in their own worktrees, relays your answers, checks finished results, and reports back when work is ready for you.
-- **Workers** build one task each inside a dedicated worktree and follow a ten-step workflow (the **spine**): plan, test-first implementation, local QA, fixes, and handoff. Support checks the plan and tests the change independently. Review opinions are advisory. Only the final review is optional.
-- **Hypergrowth** lets a bot settle routine plan decisions and accept verified work on your behalf within the limits you set. Turn it on or off in the bot's chat with `"hypergrowth on"` or `"hypergrowth off"` ([Hypergrowth](assets/skills/plot-session/hypergrowth.md)).
-- **Council mode** asks the default model of Claude Code, Codex, and `agy` to grade one plan, diff, design, or draft from 1 to 10 in a single table, read-only ([council](assets/skills/council/SKILL.md)).
-
-Each bot is defined as a short Markdown job file in `assets/home/orca/bots/` plus the shared rules in `assets/home/orca/bots/bot.md`. `slop render` compiles each bot's `SOUL.md` and settings, and `task home:install` puts them in `~/.orca/bots/`. See [Orca bots](docs/orca.md#bots) for the full setup.
-
-Prefer to work without bots? The standalone `task dispatch` terminal launcher is still available as a fallback, and `task plot-session` can launch any worker directly.
-
-### Three supported tools
-
-Slopmeister treats **Claude Code**, **Codex**, and **Antigravity (`agy`)** as supported tools, each with clear boundaries on this branch:
-
-| Tool | Worker | Reviewer | Council | Notes and limits |
-|---|---|---|---|---|
-| **Claude Code** | All plots | Plan & diff (with test guide) | Yes | Required base tool. Supports ask-first and unattended plots, proof sessions, weekly sessions, and service actions. |
-| **Codex** | All plots | Plan & diff (with test guide) | Yes | Required base tool. Supports ask-first and unattended plots, proof sessions, and service actions. |
-| **Antigravity (`agy`)** | Full permission (default) | Plan & diff (on request) | Yes (all plots) | Optional in preflight. Uses Google's Gemini models on plan quota (never paid credits). Refuses service-action plots, agreements over 24 KB, proof/weekly sessions, and running a step-6 test guide. See [Antigravity CLI](docs/agy.md). |
-
-[OpenCode](docs/opencode.md) is also available as an experimental worker option.
-
-## Get started
-
-### Prerequisites
-
-You need **macOS or Ubuntu** with **Git**, **Orca**, **Claude Code**, **Codex**, **1Password**, and **Tailscale**. Claude Code, Codex, and Orca are required. **Antigravity (`agy`)** is optional and can be added whenever you want Gemini workers, reviews, or council grades.
-
-Your agent installs and checks the remaining prerequisites for you through the [workstation skill](assets/skills/workstation/SKILL.md).
-
-### 1. Clone the repository
-
-Choose any folder. The commands below use an example. If you move the checkout later, [repair the link](docs/home-install.md) from the new folder.
-
-```bash
-git clone https://github.com/Ellebam/slop-meister.git ~/dev/slop-meister
-cd ~/dev/slop-meister
-```
-
-Fork the repository if you plan to store your own plots and bot definitions. Keep private machine names, customer details, and credentials outside the checkout.
-
-### 2. Set up your workstation
-
-Build from the checkout with rustup or use a verified candidate from the [build and verification guide](CONTRIBUTING.md#rust-candidate). To preview from source without installing anything in your home, run the following commands.
+For a first look you need macOS or Ubuntu, Git, [Rust](https://rustup.rs) with a C compiler, and [Claude Code](https://code.claude.com/docs/en/setup), signed in.
 
 ```sh
+git clone https://github.com/Ellebam/slop-meister.git
+cd slop-meister
 cargo build --locked -p slop
 export PATH="$PWD/target/debug:$PATH"
-slop --version
-slop render
-slop render --check
-slop install --diff .claude/CLAUDE.md .codex/AGENTS.md
+slop render               # writes the instructions for your agents into dist/
+claude "onboard me"       # or: codex "onboard me"
 ```
 
-Run `claude` once after signing in to finish its first-time prompts. Open the workstation procedure linked below with your agent. In a prepared workspace you can invoke `/workstation` or `$workstation`.
+Claude first asks if you trust this folder. Choose yes, and it looks at your computer, tells you what is missing and asks before installing anything.
 
-The [workstation skill](assets/skills/workstation/SKILL.md) covers the [tool list](assets/workstation-tools.toml), optional vault, selected [home entries](docs/home-install.md), logins, Orca and optional services. Review each change first. Sign-ins, device pairing and OS permissions stay with you.
+No Rust? [Install the finished program](docs/releases.md#install-or-update-from-a-release) instead of running the `cargo` and `export` lines.
 
-Review [Codex plugin hook approvals](docs/codex-plugin-hooks.md) before enabling plugins. Hook code runs with your user rights.
+For real work you need Claude Code, [Codex](https://developers.openai.com/codex/cli) and Orca. Then [add your own project](docs/context-layer.md#onboard-a-project), let your agent [create a bot](docs/orca.md#bots) for it in Orca and give the bot an issue.
 
-### 3. Set up your Orca bots and launch a task
+> Launch issue 12 with Claude.
 
-1. Follow [Plots and bots](assets/skills/workstation/plots-and-bots.md) to choose plots and write jobs.
-2. Create the bots in Orca on the machine in your [hosts file](docs/agent-hosts.md#the-hosts-file). Link this checkout under **Skills**.
-3. Render and [install](docs/home-install.md) each job. If you installed first, repeat the bot install now.
-4. Open a bot's chat in Orca and ask what is open, then tell it which issue and tool (`claude`, `codex`, or `agy`) to launch. A successful launch reports `plot-session: delivered` with the worker's worktree and evidence.
+## How one task grows
 
-See [Orca bots](docs/orca.md#bots) for bot configuration details, or [walk through a complete task](docs/session-walkthrough.md) from start to merge. If you prefer a standalone dispatcher terminal instead of bots, run `task dispatch -- claude slopmeister-dispatcher` in Orca.
+1. **Plan.** The agent reads the issue and sends you a plan with any open questions. You answer.
+2. **Build.** The smallest part that works comes first, then the rest.
+3. **Test.** The agent uses the result like a user would and tries to break it. A fresh agent does the same.
+4. **Review.** The other tool looks at the change. Real mistakes are fixed and tested again. Then the pull request opens.
+5. **Harvest.** You try the result and say merge. The agent merges and tidies up.
 
-## Where project knowledge lives
+[Follow a search box from the first message to the merge.](docs/session-walkthrough.md)
 
-The vault is optional. Without one, workers use only the repository and its docs. With one, every session reads and updates durable project knowledge in one shared Markdown folder.
+## Where to go next
 
-Start by copying [the example vault](examples/vault/) to a location outside this checkout (default: `~/.slopmeister/vault`), then follow onboarding to enable its external Git history before agents edit notes. A local folder works on its own. **Google Drive** is optional and handy if you share notes across machines ([Drive access](docs/drive-access.md)).
+- [Find the right guide](docs/README.md) for bots, passwords, your phone and more.
+- [Help out](CONTRIBUTING.md) with a bug, an idea or a better sentence.
 
-Each project gets a short index at `fields/<plot>/CONTEXT.md` that points workers straight to the right notes. Keep private facts in your vault or local config, never in this repo. [Context and ownership](docs/context-layer.md) explains the boundary and the built-in private identifier scanner.
-
-## Add your own plot
-
-Three neutral examples show the main project shapes:
-
-- **[example-app](assets/plots/example-app/):** a code project with isolated port/Docker **slots**, a [Compose example](examples/app/docker/docker-compose.slot.yml), and a project-specific skill.
-- **[example-client](assets/plots/example-client/):** injected rules and selected read/write service actions, with agent commits denied by default.
-- **[example-notes](assets/plots/example-notes/):** freeform research and vault work without a code repository.
-
-Follow [Onboard a project](docs/context-layer.md#onboard-a-project) to add your own. Run `slop plots list` to inspect all declared plots and templates.
-
-## Approvals, pages, and your phone
-
-- **Two-tier secrets:** On macOS and Ubuntu, 1Password secrets run through Slopmeister's masked `op` wrapper. Tier one resolves immediately using a local service account. Tier two requires your explicit approval tap in Home Assistant for the exact command. You can also order the 1Password desktop app route for any single command ([Secret requests](docs/1password-access.md)).
-- **Browser login:** Workers can sign into authorized websites inside dedicated, isolated Chrome profiles under the same secret-tier rules ([Browser login](docs/browser-login.md)).
-- **Decision board:** An optional place where you answer each agent question once. Agents post questions there first and pick up answers by number. A local board runs on your computer with its own page. For a remote board, open **Decisions** in Ikarus on your phone or computer to review screenshots and answer. Without a board, agents ask in chat ([Decision board](docs/board.md)).
-- **Ikarus:** An optional live page that shows your agent sessions as a small space scene and holds the board's Decisions view. It runs on Linux, and a Mac can send its own sessions to it ([Ikarus](host/ikarus/README.md)).
-
-[![Ikarus shows agent sessions as lights grouped by plot, with the Decisions panel open on a board question, its recommendation and its options.](assets/decision-board.png)](assets/decision-board.png)
-
-- **Phone access and monitoring:** Talk to your bots and inspect workers from **Orca Mobile** (over Tailscale with Orca Relay fallback) or start a direct Claude session via the Claude app ([Phone access](docs/phone-access.md)). Install [Context Meter](https://github.com/Ellebam/orca-context-meter) (`orca plugin install Ellebam/orca-context-meter`) to see how full each agent's context window is.
-- **Linux host services:** Home Assistant approvals, Grove (private HTTPS hosting for HTML explainers), Ikarus and its remote board backend run on Linux. Grove's pinned binary targets x86-64 ([Host setup](host/README.md)).
-
-## Updates and limits
-
-Follow [release maintenance](docs/releases.md) to verify a candidate before updating. Running workers keep their launch-time instructions until you start a fresh session or order a [rule reload](docs/launcher-recovery.md#reload-rules).
-
-Slopmeister is shared **as is** under the [MIT license](LICENSE). It relies on your own subscriptions, accounts, and decisions. Automated tests do not prove live logins, phone pairing, TLS certificates, or real approval delivery, so verify those during onboarding.
-
-Edit the instructions in `assets/`, run `slop render` and check the result with `task check`. See [Contributing](CONTRIBUTING.md), [Testing](docs/testing.md) and the [Documentation index](docs/README.md).
+Free under the [MIT license](LICENSE), as is.

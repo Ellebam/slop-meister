@@ -31,9 +31,12 @@ export function verifyDrawnBots(snapshotBots, rendered, viewport, label) {
 
 async function readRenderedBots(page) {
   return page.evaluate(async () => {
-    const E = window.__ikarus, {W, R} = E, w = innerWidth, h = innerHeight, pts = [], origSp = R.sp;
+    const E = window.__ikarus, {W, R} = E, w = innerWidth, h = innerHeight, pts = [], origSp = R.sp, origSeg = R.seg;
     R.sp = function (x, y, z, ...rest) { pts.push([x, y, z]); return origSp.call(this, x, y, z, ...rest); };
-    try { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); } finally { R.sp = origSp; }
+    R.seg = function (ax, ay, az, bx, by, bz, ...rest) { pts.push([(ax + bx) / 2, (ay + by) / 2, (az + bz) / 2]); return origSeg.call(this, ax, ay, az, bx, by, bz, ...rest); };
+    // The page rests after a slow frame, so wait for a drawn frame and not for a number of browser frames.
+    const from = E.drawnFrames; E.markDirty();
+    try { while (E.drawnFrames === from) await new Promise(requestAnimationFrame); } finally { R.sp = origSp; R.seg = origSeg; }
     return W.agents.filter(a => a.bot).map(a => {
       const av = Boolean(a.drawn && Number.isFinite(a.drawn.x) && Number.isFinite(a.drawn.y) && a.drawn.r > 0);
       const drew3d = pts.some(([x, y, z]) => Math.hypot(x - a.x, y - a.y, z - a.z) < 0.5);
@@ -92,7 +95,7 @@ test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and 
     assert.equal(await page.locator('#card-body .pbar').count(), 0);
     await page.evaluate(() => window.__ikarus.select(window.__ikarus.W.agents.find(a => a.name === 'ag-free')));
     const agText = await page.locator('#card-body').innerText();
-    assert.match(agText, /Antigravity/); assert.match(agText, /No tracked ticket timing/);
+    assert.match(agText, /Antigravity/); assert.match(agText, /No steps recorded/);
     assert.doesNotMatch(agText, /repository garden|Actions so far|Last actions/);
     await page.locator('#card-close').click();
 
@@ -111,7 +114,7 @@ test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and 
     await page.mouse.move(freeX, 450); await page.mouse.down(); await page.mouse.move(freeX + 50, 450, {steps: 4}); await page.mouse.up();
     await page.mouse.wheel(0, -120);
     assert.equal(await page.locator('#dz').isVisible(), true, 'drag/wheel on scene must not close half-open #dz');
-    // Re-arrange into free right half in Plot, Machine, and Boss modes.
+    // The camera alone fits the map into the free right half in Plot, Machine, and Boss modes.
     await page.locator('#b-home').click();
     for (const mode of ['project', 'machine', 'boss']) {
       await page.locator(`#controls button[data-mode="${mode}"]`).click();
@@ -121,16 +124,16 @@ test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and 
         const pts = W.agents.map(a => cam.project(a.tx, a.ty, a.tz)).filter(Boolean);
         return {portrait: W.portrait, phone: W.phone, minX: Math.min(...pts.map(p => p.x)), maxX: Math.max(...pts.map(p => p.x)), minY: Math.min(...pts.map(p => p.y)), maxY: Math.max(...pts.map(p => p.y))};
       });
-      assert.equal(layout.portrait, true, `${mode} should switch to vertical arrangement in tall free half`);
+      assert.equal(layout.portrait, false, `${mode} must keep the landscape map when half-open #dz is shown`);
       assert.equal(layout.phone, false, `${mode} on desktop keeps desktop spacing`);
       assert.ok(layout.minX >= dzBox.width - 25, `${mode} agents overlapped #dz: minX=${layout.minX}, dzW=${dzBox.width}`);
       assert.ok(Math.max(layout.maxX - layout.minX, layout.maxY - layout.minY) > 180, `${mode} did not fill free area`);
     }
-    // Plain click outside half-open #dz closes it and restores full-width desktop layout.
+    // Plain click outside half-open #dz closes it and keeps the landscape map.
     await page.mouse.click(freeX, 450);
     await page.waitForFunction(() => document.getElementById('dz').hidden);
     await waitSettled(page);
-    assert.equal(await page.evaluate(() => window.__ikarus.W.portrait), false, 'closing #dz restores landscape desktop layout');
+    assert.equal(await page.evaluate(() => window.__ikarus.W.portrait), false, 'closing #dz keeps the landscape map');
     // Fullscreen #dz is unaffected by clicks inside it; Tab-focused Decisions button keeps zero outline/box-shadow.
     await page.locator('#g-dz').click(); await page.locator('#dz-full').click();
     await page.keyboard.press('Tab');

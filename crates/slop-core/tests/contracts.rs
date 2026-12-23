@@ -1,6 +1,7 @@
 use slop_core::{
     config::{Config, Source},
     hosts::{self, Part},
+    ledger,
     lock::Lock,
     paths::{self, Paths},
     process,
@@ -502,4 +503,17 @@ fn a_given_text_file_loses_foreign_write_bits_and_nothing_else_does() {
     }
     refused(&file);
     assert_eq!(mode(&file), 0o666);
+}
+
+#[test]
+fn workers_that_finish_together_keep_every_cost_line() {
+    let dir = tempdir().unwrap();
+    let row = serde_json::json!({"kind":"gate"});
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| ledger::record(dir.path(), std::slice::from_ref(&row)).unwrap());
+        }
+    });
+    let text = fs::read_to_string(dir.path().join("cost.jsonl")).unwrap();
+    assert_eq!(text, format!("{row}\n").repeat(16));
 }

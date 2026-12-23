@@ -1,105 +1,100 @@
 # Documentation
 
-See [worker recovery on a timer](host-meter.md) for the optional service and [board access](board-access.md) for questions with images.
+What would you like to do? Pick a bed. You do not have to read the whole garden.
 
-New to Slopmeister? Start with the [Getting started guide](../README.md#get-started) to set up your machine and Orca bots, then read the [shop search-box walkthrough](session-walkthrough.md) to watch one task travel from your first message to a tested merge.
+[I am new here](#i-am-new-here) · [Set up my computer](#set-up-my-computer) · [Give agents a task](#give-agents-a-task) · [Add my own project](#add-my-own-project) · [Decide what agents may do](#decide-what-agents-may-do) · [Answer and watch from anywhere](#answer-and-watch-from-anywhere) · [Fix something that is stuck](#fix-something-that-is-stuck) · [Change Slopmeister itself](#change-slopmeister-itself)
 
-## Contents
+## I am new here
 
-- [Start here](#start-here)
-- [Get something done](#get-something-done)
-- [Understand the pieces](#understand-the-pieces)
-- [Find a procedure](#find-a-procedure)
+1. [What Slopmeister is and how to try it](../README.md) takes a few minutes.
+2. [One session, start to finish](session-walkthrough.md) follows a search box from the first message to the merge.
+3. [Orca and bots](orca.md) explains the chat in which you hand out the work.
 
-## Start here
+Four words come up everywhere. A **bot** talks to you and starts agents. A **worker** is an agent with one task. A **plot** is the set of rules for one project. The **vault** is an optional folder of notes that every agent can read.
 
-| Guide | What you will learn |
+## Set up my computer
+
+The short way is to open this repository in Claude Code or Codex and say "onboard me". That starts the [setup procedure](../assets/skills/workstation/SKILL.md). These guides explain the parts.
+
+| I want to… | Guide |
 |---|---|
-| [Overview & quick start](../README.md) | What Slopmeister is, how bots and workers fit together, and how to onboard a machine. |
-| [One session, start to finish](session-walkthrough.md) | Watch a search-box task move through planning, independent review, local QA, and harvest. |
-| [Orca & bots](orca.md) | Set up Orca, define manager bots in `assets/home/orca/bots/`, pair your phone, and use Agent Dashboard. |
-| [Antigravity CLI (`agy`)](agy.md) | Add Google Gemini workers, reviewers, and council grades alongside Claude Code and Codex. |
-| [Skills index](skills.md) | Every shared procedure (`sow`, `implement`, `local-qa`, `deliver`, `harvest`, `council`, and more) in one table. |
+| Install Slopmeister or update it | [Install or update from a release](releases.md#install-or-update-from-a-release) |
+| See what goes into my home folder before it does | [Install the chosen home entries](home-install.md) |
+| Know what a computer needs, or add a second one | [Agent machines](agent-hosts.md) |
+| Add Google's Gemini models | [Antigravity](agy.md) |
+| Try another agent tool | [OpenCode, experimental](opencode.md) |
+| Use more than one Claude account | [Claude accounts](claude-accounts.md) |
+| Run the optional services on Linux | [Host services](../host/README.md) |
 
-## Get something done
+## Give agents a task
 
-### Setup, tools, and machines
-
-| I need to… | Go here |
+| I want to… | Guide |
 |---|---|
-| Set up a workstation, diagnose a failed launch, or update tools | Say "onboard me" in the repo to run the [workstation skill](../assets/skills/workstation/SKILL.md) (see [Get started](../README.md#get-started)) |
-| Install selected home files, command rules, and memory switch-off | [Home install](home-install.md) |
-| Set up Orca, bots, phone pairing, and safe agent controls | [Orca & bots](orca.md) |
-| Set up Antigravity (`agy`) with Gemini models | [Antigravity CLI (`agy`)](agy.md) and [agy permission rules](agy-rules.md) |
-| Run OpenCode as an experimental worker | [OpenCode](opencode.md) |
-| Add a second workstation or check machine prerequisites | [Agent machines](agent-hosts.md) |
-| Name your machines and assign optional host services | [The hosts file](agent-hosts.md#the-hosts-file) |
-| Review a changed Codex plugin hook | [Plugin hook warnings](codex-plugin-hooks.md) |
-| Manage multiple Claude accounts or sign in from the phone | [Claude accounts](claude-accounts.md) |
-| Talk to bots or inspect workers from your phone | [Phone access on macOS and Ubuntu](phone-access.md) |
+| Write a task that an agent understands | [Write a useful task brief](contracts.md) |
+| Know what each skill does and who starts it | [Skills](skills.md) |
+| See which agent owns an issue | [Issue ownership](issue-claims.md) |
+| Run several copies of my app side by side | [Slots](slots.md) |
+| Start agents on another computer | [Work on a remote agent host](remote-dispatch.md) |
+| Repeat a job every week | [Weekly sessions](weekly-sessions.md) |
+| Work with GitLab | [GitLab through glab](gitlab.md) |
 
-### Running tasks and workspaces
+## Add my own project
 
-| I need to… | Go here |
+| I want to… | Guide |
 |---|---|
-| Launch or manage workers through a bot (or directly) | [Walkthrough](session-walkthrough.md#start-a-task) and [the launcher skill](../assets/skills/plot-session/SKILL.md) |
-| Launch and inspect workers on a paired remote machine | [Remote dispatch](remote-dispatch.md) |
-| Stop, replace, reload rules in, or recover a worker | [Launcher recovery](launcher-recovery.md) |
-| Run parallel app stacks and isolated ports | [Slots](slots.md) and [Slot release](slot-release.md) |
-| End or hand back a session cleanly | [Harvest](../assets/skills/harvest/SKILL.md) |
-| Remove a retired worktree or recover failed cleanup | [Workspace removal](workspace-removal.md) |
-| Run scheduled weekly recaps or dependency updates | [Weekly sessions](weekly-sessions.md) |
-| Read or update GitLab issues, epics, and merge requests | [GitLab through glab](gitlab.md) |
+| Add a project and its notes | [Onboard a project](context-layer.md#onboard-a-project) |
+| Write the rules for a project | [Compose a plot](plot-shape.md) |
+| Keep the history of my notes | [Save and recover vault notes](vault-version-control.md) |
+| Save that history on a schedule | [Scheduled vault history](vault-history-scheduled.md) and [macOS access](vault-history-macos.md) |
+| Share notes through Google Drive | [Document access](drive-access.md) |
 
-### Secrets, browsers, approvals, and Linux services
+## Decide what agents may do
 
-| I need to… | Go here |
+| I want to… | Guide |
 |---|---|
-| Request 1Password secrets in two tiers from a session | [Secret requests](1password-access.md) and [Secret setup](1password-setup.md) |
-| Prepare a project's 1Password references and Task targets | [Project secrets through 1Password](1password.md) |
-| Pass a secret to a command on another host over SSH | [Remote secret consumers](1password-remote.md) |
-| Sign a worker into a website in an isolated Chrome profile | [Browser login](browser-login.md) and [Browser runtime](browser-runtime.md) |
-| Find a 1Password item title without reading its value | [Item metadata search](1password-access.md#item-metadata) |
-| Deploy Home Assistant approvals, Grove, the decision board or Ikarus on Linux | [Host services](../host/README.md) |
-| Answer agent questions on one private page | [Decision board](board.md) and [Board action buttons](board-actions.md) |
-| Learn what a board answer orders, or build a page that reads the board | [Board answers](board-answers.md) and [Board data routes](board-data.md) |
-| Watch your agent sessions live and answer board questions in Decisions | [Ikarus](../host/ikarus/README.md) |
+| Choose between full permission and ask first | [Permissions](permissions.md) |
+| See how these rules look for Antigravity | [agy rules](agy-rules.md) |
+| Decide which company may receive my code for a review | [Review consent](review-consent.md) |
+| Let agents use a password without seeing it | [Secret requests](1password-access.md) and [their setup](1password-setup.md) |
+| Give a project its own passwords | [Project secrets through 1Password](1password.md) |
+| Use a password on another computer | [Remote secret consumers](1password-remote.md) |
+| Let an agent sign in to a website | [Browser login](browser-login.md) and [browser profiles](browser-runtime.md) |
+| Let agents read or write Jira and Confluence | [Service actions](service-actions.md) and [write actions](service-actions-native.md) |
+| Let agents read App Store Connect | [App Store Connect](service-actions-asc.md) |
 
-### Projects, vault, and contributing
+## Answer and watch from anywhere
 
-| I need to… | Go here |
+| I want to… | Guide |
 |---|---|
-| Add a new project (plot) | [Onboard a project](context-layer.md#onboard-a-project) |
-| Start a local Markdown vault and enable Git history | [Vault version control](vault-version-control.md) |
-| Sync a vault or read Google Drive documents | [Drive access](drive-access.md) |
-| Diagnose scheduled vault commits or macOS access | [Scheduled history](vault-history-scheduled.md) and [macOS vault access](vault-history-macos.md) |
-| Keep repo docs and vault notes tidy | [Groom](../assets/skills/groom/SKILL.md) |
-| Configure review consent for Claude, Codex, and `agy` | [Review consent](review-consent.md) |
-| Contribute changes, run checks, or cut a release | [Contributing](../CONTRIBUTING.md), [Testing](testing.md), and [Releases](releases.md) |
-| Check size limits or CI/workstation test boundaries | [Size budgets](budgets.md), [Testing environments](testing-environments.md), and [Session testing](testing-sessions.md) |
-| List all Task commands | [Taskfile](../Taskfile.yml), or run `task --list-all` |
+| Chat with my bot from my phone | [Phone access](phone-access.md) |
+| Answer all open questions on one page | [Decision board](board.md) |
+| Know what my answer allows | [What a board answer means](board-answers.md) |
+| Approve one exact action with a button | [Board action buttons](board-actions.md) |
+| Control who can use the board, or read its data | [Board access](board-access.md) and [data routes](board-data.md) |
+| Watch my agents live | [Ikarus](../host/ikarus/README.md) |
 
-## Understand the pieces
+## Fix something that is stuck
 
-Additional reference contracts cover [review consent](review-consent.md), [issue ownership](issue-claims.md), [selected service actions](service-actions.md), [native write actions](service-actions-native.md), and [App Store Connect reads](service-actions-asc.md).
+First ask your agent or run `slop doctor`. It lists what is missing or broken.
 
-| Question | Read |
+| What happens | Guide |
 |---|---|
-| Which crate owns each command and what can it use? | [Architecture](architecture.md) |
-| Which daily tools are required or optional, and how are they installed? | [Workstation tool catalog](../assets/workstation-tools.toml) |
-| What does a worker receive, and how do bots and workers share work? | [Session walkthrough](session-walkthrough.md#what-the-worker-receives) and [Who works on a task](../README.md#who-works-on-a-task) |
-| What does each skill do, and who starts it? | [Skills index](skills.md) |
-| What rules does a Slopmeister worker load? | [Render and inspect the agreement](testing-rust.md#stage-the-rust-workspace) |
-| What belongs in a GitHub issue versus a kickoff brief? | [Task briefs](contracts.md) |
-| How does a plot route workers to project knowledge? | [Context and ownership](context-layer.md) |
-| How do plot fragments compile into tool-specific files? | [Plot composition](plot-shape.md) |
-| What does the launcher prepare, and how does each tool start? | [The launcher](launcher.md) and [Native worker startup](launcher-native.md) |
-| Where are command permissions defined and enforced? | [Permission contract](permissions.md) |
-| Where are plots and default, advanced, and light models declared? | [Plot declarations](plot-shape.md#declaration) and [default models](../assets/spine.toml) |
+| An agent did not start, stopped or runs with old rules | [Launcher recovery](launcher-recovery.md) |
+| Agents should continue by themselves after a long chat | [Automatic worker recovery](host-meter.md) |
+| The folder of a finished task is still there | [Remove a retired workspace](workspace-removal.md) |
+| A slot stays taken | [Release a slot](slot-release.md) |
+| Codex warns about a changed plugin hook | [Codex plugin hook warnings](codex-plugin-hooks.md) |
 
-## Find a procedure
+## Change Slopmeister itself
 
-The [skills index](skills.md) lists every shared skill, what it does, when it runs, and who invokes it.
+Start with [Contributing](../CONTRIBUTING.md). It is short at the top.
 
-> [!TIP]
-> Returning to an in-progress task? Open its root `*-NOTES.md` file, find your current step in the [spine](../assets/plots/code/plot.md#the-spine), and jump straight to that procedure in the [skills index](skills.md). Your notes carry the decisions already made.
+| I want to… | Guide |
+|---|---|
+| Know which part does what | [Architecture](architecture.md) |
+| Know what happens when an agent starts | [The launcher](launcher.md) and [native worker startup](launcher-native.md) |
+| Run the tests | [Testing](testing.md) and [Rust tests](testing-rust.md) |
+| Test with real agents, or know what runs where | [Session testing](testing-sessions.md) and [testing environments](testing-environments.md) |
+| Keep instructions short enough | [Size budgets](budgets.md) |
+| Publish a version | [Releases](releases.md) |
+| List all tasks | [Taskfile](../Taskfile.yml), or run `task --list-all` |

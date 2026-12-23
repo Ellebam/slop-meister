@@ -63,10 +63,26 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 fn ended(s: &str) -> &'static str {
-    if s.trim_end_matches([' ', '\n', '\r', '*', '_', '~'])
+    // A code block asks nothing. Its place stays, so a question above it is not the end.
+    let mut fence = "";
+    let mut said = String::new();
+    for line in s.lines() {
+        let mark = ["```", "~~~"].into_iter().find(|m| line.starts_with(m));
+        match (fence, mark) {
+            ("", None) => said.extend([line, "\n"]),
+            ("", Some(mark)) => {
+                fence = mark;
+                said.push('`')
+            }
+            (open, Some(mark)) if open == mark => fence = "",
+            _ => (),
+        }
+    }
+    if said
+        .trim_end_matches([' ', '\n', '\r', '*', '_', '~'])
         .ends_with('?')
-        || s.contains("**Your call**")
-        || s.contains("**Your move**")
+        || said.contains("**Your call**")
+        || said.contains("**Your move**")
     {
         "asks"
     } else {
@@ -81,6 +97,9 @@ fn program(script: &str) -> Option<&'static str> {
 
 impl Facts {
     fn plan(&mut self, items: &Value) {
+        // Antigravity writes its list as JSON text.
+        let parsed = items.as_str().and_then(|t| serde_json::from_str(t).ok());
+        let items: &Value = parsed.as_ref().unwrap_or(items);
         if let Some(rows) = items.as_array().filter(|a| a.len() <= 200) {
             let mut total = 0;
             let mut done = 0;
@@ -329,4 +348,29 @@ fn same_cursor_and_no_text() {
             .events
             .is_empty()
     );
+}
+
+#[test]
+fn a_code_block_asks_nothing() {
+    for mark in ["~~~", "```"] {
+        let block = format!("{mark}\nready? **Your move**\n{mark}");
+        assert_eq!(ended(&format!("Done.\n{block}\n")), "ended");
+        assert_eq!(ended(&format!("{block}\nShall I go on?")), "asks");
+    }
+}
+
+#[test]
+fn a_plan_can_be_json_text() {
+    let step = r#"{"status":"done"}"#;
+    let mut facts = Facts::default();
+    facts.plan(&format!(r#"[{step},{{"status":"pending"}}]"#).into());
+    assert_eq!(facts.todo, Some((1, 2)));
+    for text in [
+        "omit-me".to_owned(),
+        step.to_owned(),
+        format!("[{}]", vec![step; 201].join(",")),
+    ] {
+        facts.plan(&text.into());
+        assert_eq!(facts.todo, Some((1, 2)));
+    }
 }

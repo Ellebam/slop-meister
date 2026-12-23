@@ -33,7 +33,8 @@ test('every flight is one event of the feed, and a quiet feed gives a quiet pict
   W.apply(state([session('one'), session('two')], [call]));
   run(.05); assert.equal(W.stats.flights, 1); assert.equal(W.flights.length, 1);
   assert.equal(W.flights[0].label, 'run · git'); assert.equal(W.flights[0].from.id, 'spruce:one'); assert.equal(W.flights[0].to.name, 'fixture');
-  assert.equal(W.agents.find(agent => agent.id === 'spruce:one').state, 'work'); assert.equal(W.agents.find(agent => agent.id === 'spruce:two').state, 'idle');
+  // an action alone makes nobody working, Orca's state does
+  assert.equal(W.busy(), 0);
   // the same event in a later frame is not a second flight, and no way back starts before the real result
   W.apply(state([session('one'), session('two')], [call]));
   run(30); assert.equal(W.stats.flights, 1); assert.equal(W.stats.returns, 0); assert.equal(W.flights.length, 0);
