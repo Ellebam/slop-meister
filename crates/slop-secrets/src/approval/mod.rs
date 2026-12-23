@@ -3,11 +3,17 @@ pub(crate) mod origin;
 mod tests;
 
 use crate::tier::{self, Result};
+use rustix::{
+    process::{Signal, getpid, kill_process},
+    thread::{Timespec, nanosleep},
+    time::{ClockId, clock_gettime},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    io::Read,
-    time::{Duration, Instant},
+    io::{Read, Write},
+    sync::atomic::{AtomicI32, Ordering},
+    time::Duration,
 };
 use ureq::{
     Agent, Error,
@@ -21,7 +27,12 @@ use ureq::{
 
 const INVALID: &str = "Home Assistant returned an invalid reply";
 const FAILED: &str = "Home Assistant did not take the question";
-const WINDOW: Duration = Duration::from_secs(600);
+const DENIED: &str = "denied";
+// Home Assistant closes the question after WINDOW, which the question names. The command
+// reads a little longer, so a press in the last second still counts.
+const WINDOW: Duration = Duration::from_secs(1800);
+const WAIT: Duration = Duration::from_secs(WINDOW.as_secs() + 10);
+const WITHDRAW: Duration = Duration::from_secs(2);
 const EXCHANGE: Duration = Duration::from_secs(5);
 const INTERVAL: Duration = Duration::from_secs(2);
 const MAX_MESSAGE: usize = 3800;
@@ -111,7 +122,7 @@ fn question(r: &Request<'_>, session: &str, id: &str) -> Result<Vec<u8>> {
         ))
     }
     message.push_str(&format!("Directory: {cwd}"));
-    let body = json!({"id":id,"title":format!("Secret approval: {session}"),"message":message})
+    let body = json!({"id":id,"title":format!("Secret approval: {session}"),"message":message,"seconds":WINDOW.as_secs()})
         .to_string();
     if body.len() > MAX_MESSAGE {
         return Err("request exceeds notification limit");
@@ -142,11 +153,11 @@ fn poll(
     wait: impl Fn(Duration),
 ) -> Result<()> {
     let mut errors = 0;
-    while elapsed() < WINDOW {
+    while elapsed() < WAIT {
         if cancel() {
             return Err("cancelled");
         }
-        let left = WINDOW.saturating_sub(elapsed());
+        let left = WAIT.saturating_sub(elapsed());
         if left.is_zero() {
             break;
         }
@@ -154,7 +165,7 @@ fn poll(
         if cancel() {
             return Err("cancelled");
         }
-        if elapsed() >= WINDOW {
+        if elapsed() >= WAIT {
             break;
         }
         match result {
@@ -166,11 +177,62 @@ fn poll(
             }
             Poll::Pending => errors = 0,
             Poll::Decided(true) => return Ok(()),
-            Poll::Decided(false) => return Err("denied"),
+            Poll::Decided(false) => return Err(DENIED),
         }
-        wait(INTERVAL.min(WINDOW.saturating_sub(elapsed())));
+        wait(INTERVAL.min(WAIT.saturating_sub(elapsed())));
     }
     Err("timed out")
+}
+static STOP: AtomicI32 = AtomicI32::new(0);
+extern "C" fn stop(n: i32) {
+    STOP.store(n, Ordering::Relaxed)
+}
+unsafe extern "C" {
+    fn signal(sig: i32, handler: usize) -> usize;
+}
+/// Holds back a signal that ends the command until the question is withdrawn.
+struct Signals([(Signal, usize); 3]);
+impl Signals {
+    fn hold() -> Self {
+        const IGNORED: usize = 1;
+        Self([Signal::HUP, Signal::INT, Signal::TERM].map(|sig| {
+            // SAFETY: the handler only stores an atomic. Drop puts the earlier disposition back.
+            let old = unsafe { signal(sig.as_raw(), stop as extern "C" fn(i32) as usize) };
+            if old == IGNORED {
+                // SAFETY: as above, a command started with nohup outlives its terminal.
+                unsafe { signal(sig.as_raw(), IGNORED) };
+            }
+            (sig, old)
+        }))
+    }
+}
+impl Drop for Signals {
+    fn drop(&mut self) {
+        for (sig, old) in self.0 {
+            // SAFETY: this is the disposition that `hold` replaced.
+            unsafe { signal(sig.as_raw(), old) };
+        }
+        let held = STOP.swap(0, Ordering::Relaxed);
+        if let Some(sig) = self.0.iter().map(|s| s.0).find(|s| s.as_raw() == held) {
+            let _ = kill_process(getpid(), sig);
+        }
+    }
+}
+/// Counts the time that the computer sleeps, which `Instant` leaves out.
+fn clock() -> Duration {
+    #[cfg(target_os = "linux")]
+    const CLOCK: ClockId = ClockId::Boottime;
+    #[cfg(not(target_os = "linux"))]
+    const CLOCK: ClockId = ClockId::Monotonic;
+    let now = clock_gettime(CLOCK);
+    Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+/// A signal ends this pause, `std::thread::sleep` would go on.
+fn pause(time: Duration) {
+    let _ = nanosleep(&Timespec {
+        tv_sec: time.as_secs() as _,
+        tv_nsec: time.subsec_nanos() as _,
+    });
 }
 // Tag failures at their source. An I/O error after sending the question can
 // look identical to a failed connection, but must never trigger app access.
@@ -253,24 +315,48 @@ impl Route {
         {
             return Err(FAILED);
         }
-        let start = Instant::now();
         // Once the POST might have reached the server, only its decision counts.
-        let response = match agent(EXCHANGE)
+        let result = match self.post(body, EXCHANGE) {
+            Ok(response) => self.wait(id, response, cancel),
+            Err(Error::HostNotFound | Error::ConnectionFailed) => return Ok(Outcome::Unreachable),
+            Err(_) => Err(FAILED),
+        };
+        if result.is_err_and(|e| e != DENIED) {
+            // Nobody reads a later press, so the question leaves the phone.
+            let body = json!({"id":id,"withdraw":true}).to_string();
+            let _ = self.post(body.as_bytes(), WITHDRAW);
+        }
+        result.map(|()| Outcome::Approved)
+    }
+    fn post(
+        &self,
+        body: &[u8],
+        timeout: Duration,
+    ) -> std::result::Result<ureq::http::Response<ureq::Body>, Error> {
+        agent(timeout)
             .post(&self.ask_url)
             .header("Content-Type", "application/json")
             .send(body)
-        {
-            Ok(response) => response,
-            Err(Error::HostNotFound | Error::ConnectionFailed) => return Ok(Outcome::Unreachable),
-            Err(_) => return Err(FAILED),
-        };
+    }
+    fn wait(
+        &self,
+        id: &str,
+        response: ureq::http::Response<ureq::Body>,
+        cancel: impl Fn() -> bool,
+    ) -> Result<()> {
         if reply(response)?["accepted"] != true {
             return Err(INVALID);
         }
-        eprintln!("op: request {id} waits for Home Assistant approval");
+        let start = clock();
+        let minutes = WINDOW.as_secs() / 60;
+        // A panic on a closed stderr would leave the question on the phone.
+        let _ = writeln!(
+            std::io::stderr(),
+            "op: request {id} waits up to {minutes} minutes for Home Assistant approval"
+        );
         poll(
             cancel,
-            || start.elapsed(),
+            || clock().saturating_sub(start),
             |timeout| {
                 let response = match agent(timeout)
                     .get(&self.answer_url)
@@ -291,9 +377,8 @@ impl Route {
                 }
                 Ok(decision(&reply(response)?, id)?.map_or(Poll::Pending, Poll::Decided))
             },
-            std::thread::sleep,
-        )?;
-        Ok(Outcome::Approved)
+            pause,
+        )
     }
 }
 pub(crate) fn approve(
@@ -341,7 +426,9 @@ fn request_with(
     )?;
     let config = tier::private(&tier::directory()?.join("home-assistant.json"))?;
     let route: Route = serde_json::from_slice(&config).map_err(|_| FAILED)?;
-    let outcome = route.exchange(&id, &body, &cancel)?;
+    let _signals = Signals::hold();
+    let cancel = || STOP.load(Ordering::Relaxed) != 0 || cancel();
+    let outcome = route.exchange(&id, &body, cancel)?;
     if origin::session()? != session || cancel() {
         return Err("approval origin changed");
     }

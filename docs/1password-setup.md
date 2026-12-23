@@ -18,7 +18,7 @@ Enable `onepassword` and `home_assistant` under `[features]` in the private conf
 Use one throwaway item per tier, an env file naming each and a command that prints a marker only when its variable is set. With operator authorization, use fresh launched sessions of your configured tools on each workstation to verify these results. Static tests use stand-ins and do not access a real account or service.
 
 1. Check that `command -v op` names the workspace's pinned link. A tier-one `op run` needs no phone prompt. Check the variable is resolved and `OP_SERVICE_ACCOUNT_TOKEN` is absent before printing a fixed success marker. Never print either value.
-2. A plain tier-two `op run` exits 1. Under `op tier-two` the phone shows the references, the command, the reason, the host and the session. Check Approve, Deny, the ten-minute expiry and a second press.
+2. A plain tier-two `op run` exits 1. Under `op tier-two` the phone shows the references, the command, the reason, the host and the session. Check Approve, Deny, the 30-minute expiry and a second press.
 3. In an isolated session with the approval endpoint unreachable before submission, check that the same tier-two command requests desktop access. A denial or a lost receipt must stop the command. Do not stop a live service for this check. Test the separate `op desktop` route only on operator order.
 4. A device service call with the route's credential is refused.
 5. The value-printing forms are refused in both spellings.

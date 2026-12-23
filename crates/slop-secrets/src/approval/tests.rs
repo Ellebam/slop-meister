@@ -34,7 +34,7 @@ fn cancellation_timeout_and_repeated_server_errors_stop_polling() {
         Err("cancelled")
     );
     assert_eq!(
-        poll(|| false, || WINDOW, |_| panic!(), |_| panic!()),
+        poll(|| false, || WAIT, |_| panic!(), |_| panic!()),
         Err("timed out")
     );
     let elapsed = std::cell::Cell::new(Duration::ZERO);
@@ -43,7 +43,7 @@ fn cancellation_timeout_and_repeated_server_errors_stop_polling() {
             || false,
             || elapsed.get(),
             |_| {
-                elapsed.set(WINDOW);
+                elapsed.set(WAIT);
                 Ok(Poll::Decided(true))
             },
             |_| panic!()
@@ -91,7 +91,7 @@ fn pending_approval_resets_the_error_streak_but_not_the_deadline() {
         || false,
         || elapsed.get(),
         |timeout| {
-            assert_eq!(timeout, EXCHANGE.min(WINDOW - elapsed.get()));
+            assert_eq!(timeout, EXCHANGE.min(WAIT - elapsed.get()));
             turn += 1;
             Ok(if turn % 3 == 0 {
                 Poll::Pending
@@ -104,8 +104,41 @@ fn pending_approval_resets_the_error_streak_but_not_the_deadline() {
             elapsed.set(elapsed.get() + interval);
         },
     );
-    assert_eq!(elapsed.get(), WINDOW);
+    assert_eq!(elapsed.get(), WAIT);
     assert_eq!(verdict, Err("timed out"));
+}
+
+#[test]
+fn a_press_counts_for_thirty_minutes_and_never_after_the_wait() {
+    let press = |at: u64, verdict: bool| {
+        let elapsed = std::cell::Cell::new(Duration::ZERO);
+        let result = poll(
+            || false,
+            || elapsed.get(),
+            |_| {
+                Ok(if elapsed.get() < Duration::from_secs(at) {
+                    Poll::Pending
+                } else {
+                    Poll::Decided(verdict)
+                })
+            },
+            |interval| elapsed.set(elapsed.get() + interval),
+        );
+        (result, elapsed.get().as_secs())
+    };
+    assert_eq!(press(660, true), (Ok(()), 660));
+    assert_eq!(press(660, false), (Err("denied"), 660));
+    // Home Assistant closes at 1800 seconds. The last polls still read its final second.
+    assert_eq!(press(1800, true), (Ok(()), 1800));
+    assert_eq!(press(1810, true), (Err("timed out"), 1810));
+}
+
+#[test]
+fn the_clock_runs_during_a_pause() {
+    let start = clock();
+    let time = Duration::from_millis(20);
+    pause(time);
+    assert!(clock() - start >= time);
 }
 
 #[test]
@@ -140,7 +173,7 @@ fn dropped_answer_preserves_the_accepted_question() {
             }
         }
     });
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     route
         .exchange("request", b"", || start.elapsed() > EXCHANGE)
         .unwrap();
@@ -269,7 +302,7 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
 
     // 1. Missing record waits bounded time and reports "no record".
     let wait = Duration::from_millis(120);
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let err = origin::read_wait(
         &home,
         Some(ws.as_os_str()),

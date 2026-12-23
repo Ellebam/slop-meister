@@ -672,6 +672,19 @@ fn agy_launches_with_service_actions_and_opencode_refuses_clearly() {
     let mcp =
         t.ws.join(".agents/plugins/slop-service-actions/mcp_config.json");
     let before = read(&mcp);
+    // The worker comes from a release that set no time limit for the tool.
+    let mut older = before.clone();
+    let server = older["mcpServers"]["jira_write"].as_object_mut().unwrap();
+    assert_eq!(server.remove("timeoutSeconds"), Some(json!(2160)));
+    let older = format!("{older}\n");
+    fs::remove_file(&mcp).unwrap();
+    put(&mcp, &older);
+    fs::set_permissions(&mcp, fs::Permissions::from_mode(0o400)).unwrap();
+    let state = t.config(&t.ws).join("state.json");
+    let mut saved = read(&state);
+    saved["files"][".agents/plugins/slop-service-actions/mcp_config.json"][0] =
+        json!(slop_core::api::hex::sha256(older.as_bytes()));
+    slop_core::api::state::save(&state, &saved).unwrap();
     fs::remove_file(paths.data().join("current")).unwrap();
     let next = release(
         home,
