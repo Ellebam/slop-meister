@@ -157,10 +157,10 @@ fn goal(lines: &[&str], issues: &mut Vec<String>) {
 pub(crate) fn order(text: &str, order: &str) -> String {
     let mut lines = Vec::new();
     for line in text.split('\n') {
-        match line.trim().strip_prefix(order).map(str::trim_start) {
+        match line.trim().strip_prefix(order) {
             Some("") => drop(lines.pop_if(|l: &mut &str| l.trim().is_empty())),
-            Some(rest) => lines.push(rest),
-            None => lines.push(line),
+            Some(rest) if rest.starts_with(' ') => lines.push(rest.trim_start()),
+            _ => lines.push(line),
         }
     }
     let entry =
@@ -294,7 +294,7 @@ fn standing_order_stands_once_below_the_block() {
         (block, block, ""),
         (&format!("{block}\nGo.\nEnd"), block, "\n\nEnd"),
         (&format!("{block}\n\nGo. Stop."), block, "\n\nStop."),
-        ("Mode: spine\n\nSay Go.", "Mode: spine", "\n\nSay Go."),
+        ("Mode: spine\n\nGo.od Go.", "Mode: spine", "\n\nGo.od Go."),
         ("Mode: x\nGoal:\nY\n- z", "Mode: x", "\n\nGoal:\nY\n- z"),
         ("/harvest", "/harvest", ""),
         ("Mode: spine\nX\n\n\nGo.", "Mode: spine", "\n\nX"),
