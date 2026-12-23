@@ -457,3 +457,108 @@ fn a_launch_writes_nothing_while_an_update_holds_the_releases() {
     let again = t.launch(&TOOL);
     assert_eq!(again["ok"], true, "{again}");
 }
+
+fn enter(t: &mut World, repo: &Path) {
+    let name = t.ws.file_name().unwrap().to_owned();
+    t.repo = repo.to_owned();
+    t.ws = repo.join(".worktrees").join(name);
+    t.env.insert("TEST_WS", path(&t.ws).into());
+}
+/// The launcher files, which carry only the task name.
+fn files(t: &World) -> [String; 4] {
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    ["command", "md", "orca", "run"].map(|ext| text(t.state.join(format!("{name}.{ext}"))))
+}
+fn refused(reply: &Value, owner: &Path) {
+    let error = reply["error"].as_str().unwrap_or_default();
+    assert!(
+        reply["ok"] == false && error.contains(path(owner)) && error.contains("another name"),
+        "{reply}"
+    );
+}
+
+#[test]
+fn a_task_name_serves_one_workspace_at_a_time() {
+    let name = "slopmeister-name";
+    let mut t = world(name);
+    let (first, second) = (t.repo.clone(), t.target("second"));
+    let owner = t.ws.clone();
+    let launched = t.launch(&TOOL);
+    assert_eq!(launched["ok"], true, "{launched}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    let saved = files(&t);
+    // A damaged record names no workspace, so it stops no launch and hides no other record.
+    let damaged = format!("{}.1.1.json", "0".repeat(64));
+    put(references(&t).remove(0).with_file_name(damaged), "{");
+
+    enter(&mut t, &second);
+    refused(&t.launch(&TOOL), &owner);
+    refused(&t.launch(&[&TOOL[..], &["--preflight"]].concat()), &owner);
+    assert!(!t.ws.exists());
+    assert!(t.git(&second, &["branch", "--list", name]).is_empty());
+    let directory = ["launch", "slopmeister", name, "--directory"];
+    refused(&t.reply(&t.home, &[&directory[..], &TOOL].concat()), &owner);
+    assert!(!t.root.join("sessions").join(name).exists());
+    assert_eq!(files(&t), saved);
+
+    enter(&mut t, &first);
+    let again = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
+    assert_eq!(again["ok"], true, "{again}");
+    assert!(files(&t)[0].contains(path(&owner)));
+    fs::remove_file(t.state.join("live")).unwrap();
+
+    // The name is free after a removal, and also when somebody deleted the folder by hand.
+    t.ok(&t.home, &["workspace", "remove", path(&owner)]);
+    enter(&mut t, &second);
+    let next = t.launch(&TOOL);
+    assert_eq!(next["ok"], true, "{next}");
+    assert!(files(&t)[0].contains(path(&t.ws)));
+    fs::remove_file(t.state.join("live")).unwrap();
+    fs::remove_dir_all(&t.ws).unwrap();
+    enter(&mut t, &first);
+    t.git(&first, &["branch", "-D", name]);
+    let last = t.launch(&TOOL);
+    assert_eq!(last["ok"], true, "{last}");
+}
+
+#[test]
+fn a_name_that_an_older_program_shared_restarts_only_its_owner() {
+    let mut t = world("slopmeister-twins");
+    let (first, second) = (t.repo.clone(), t.target("second"));
+    let launched = t.launch(&TOOL);
+    assert_eq!(launched["ok"], true, "{launched}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    // The peer gives every terminal the same handle.
+    let pending = t.config(&t.ws).join("pending.json");
+    let mut row = read(&pending);
+    row["terminal"] = json!("term_first");
+    put(&pending, row.to_string());
+
+    enter(&mut t, &second);
+    let owner = t.ws.clone();
+    let launched = unseen(&t.home, || t.launch(&TOOL));
+    assert_eq!(launched["ok"], true, "{launched}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    let saved = files(&t);
+    let restart = [&TOOL[..], &["--redispatch"]].concat();
+    enter(&mut t, &first);
+    refused(&t.launch(&restart), &owner);
+    assert_eq!(files(&t), saved);
+    assert_eq!(read(&pending), row);
+
+    enter(&mut t, &second);
+    let again = t.launch(&restart);
+    assert_eq!(again["ok"], true, "{again}");
+    assert!(files(&t)[0].contains(path(&owner)));
+    fs::remove_file(t.state.join("live")).unwrap();
+    t.ok(&t.home, &["workspace", "remove", path(&owner)]);
+
+    // The inbox of the removed workspace stays with that workspace.
+    put(t.state.join("slopmeister-twins.run"), "run_second\n");
+    enter(&mut t, &first);
+    let last = t.launch(&restart);
+    assert_eq!(last["ok"], true, "{last}");
+    let [command, _, _, run] = files(&t);
+    assert!(command.contains(path(&t.ws)));
+    assert_eq!(run, "run_fixture\n");
+}

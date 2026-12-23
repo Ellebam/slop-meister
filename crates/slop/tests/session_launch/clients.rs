@@ -368,7 +368,8 @@ fn slot_release_refuses_the_record_of_a_namesake() {
     let (data, _) = slotted(&mut t, "slopmeister-twin", 1);
     let foreign = text(t.ws.join(".slot.env"));
     t.repo = t.target("second");
-    let (own, args) = slotted(&mut t, "slopmeister-twin", 2);
+    let home = t.home.clone();
+    let (own, args) = unseen(&home, || slotted(&mut t, "slopmeister-twin", 2));
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let saved = text(t.ws.join(".slot.env"));
     put(t.ws.join(".slot.env"), foreign);
@@ -387,7 +388,8 @@ fn slot_status_leaves_out_a_namesake_in_another_repository() {
     t.repo = t.target("second");
     t.ws = t.repo.join(".worktrees/slopmeister-same");
     t.env.insert("TEST_WS", path(&t.ws).into());
-    let launched = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    let args = ["--tool", "codex", "--model", "fixture-model"];
+    let launched = unseen(&t.home, || t.launch(&args));
     assert_eq!(launched["ok"], true, "{launched}");
     let status = |repo: &Path| t.ok(&t.home, &["slot", "status", path(repo)]);
     assert_eq!(status(&t.repo), json!(""));
