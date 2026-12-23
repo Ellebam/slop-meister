@@ -295,7 +295,7 @@ fn standing_order_stands_once_below_the_block() {
         (&format!("{block}\nGo.\nEnd"), block, "\n\nEnd"),
         (&format!("{block}\n\nGo. Stop."), block, "\n\nStop."),
         ("Mode: spine\n\nSay Go.", "Mode: spine", "\n\nSay Go."),
-        ("Mode: spine\nGoal: x", "Mode: spine", "\n\nGoal: x"),
+        ("Mode: x\nGoal:\nY\n- z", "Mode: x", "\n\nGoal:\nY\n- z"),
         ("/harvest", "/harvest", ""),
         ("Mode: spine\nX\n\n\nGo.", "Mode: spine", "\n\nX"),
         (&format!("{fence}\nEnd"), &fence, "\n\nEnd"),
