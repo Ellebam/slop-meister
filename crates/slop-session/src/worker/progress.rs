@@ -18,8 +18,9 @@ const WAIT: u64 = 120 * MINUTE;
 const DAY: u64 = 24 * 60 * MINUTE;
 
 // Workers also write a date or other words before the time.
-static LOOK_AGAIN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"look again .*?\b([01][0-9]|2[0-3]):([0-5][0-9]) UTC\b").unwrap());
+static LOOK_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[Ll]ook again .*?\b([01][0-9]|2[0-3]):([0-5][0-9]) UTC\b").unwrap()
+});
 
 // The next such time after the line was written, or a fixed wait for a line without a time.
 fn look_again(line: &str, written: u64) -> u64 {
