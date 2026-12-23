@@ -39,9 +39,19 @@ pub(crate) fn files(dir: &Path, all: &mut Vec<PathBuf>) -> Result<()> {
 
 /// A sync that puts the older text of a note aside ends with success. Only the copy shows it.
 pub(crate) fn tell_copies(root: &Path) {
+    let mut dirs = vec![root.to_owned()];
     let mut all = Vec::new();
-    // A folder that cannot be read stops no command here, `cellar lint` reports it.
-    let _ = files(root, &mut all);
+    // A folder that cannot be read must not hide the copies in the others, so `files` is no help.
+    while let Some(dir) = dirs.pop() {
+        for e in dir.read_dir().into_iter().flatten().flatten() {
+            match e.file_type() {
+                _ if e.file_name().as_encoded_bytes().starts_with(b".") => {}
+                Ok(kind) if kind.is_dir() => dirs.push(e.path()),
+                Ok(kind) if kind.is_file() => all.push(e.path()),
+                _ => {}
+            }
+        }
+    }
     for copy in all {
         let name = copy.file_name().unwrap_or_default().to_string_lossy();
         let Some(m) = ASIDE.captures(&name) else {

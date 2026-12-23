@@ -117,6 +117,19 @@ fn every_command_tells_of_a_note_the_sync_put_aside() {
         assert_eq!(stderr(args).1, told, "{args:?}");
     }
 
+    // One of several, because the walk takes folders in any order.
+    let locked = [1, 2, 3, 4, 5, 6, 7, 8].map(|n| h.root().join(format!("locked{n}")));
+    let mode = |bits| {
+        for dir in &locked {
+            fs::create_dir_all(dir).unwrap();
+            fs::set_permissions(dir, fs::Permissions::from_mode(bits)).unwrap();
+        }
+    };
+    mode(0);
+    let blocked = stderr(&status).1;
+    mode(0o700);
+    assert_eq!(blocked, told);
+
     let merge = &told[told.find("git merge-file").unwrap()..];
     checked(
         h.tool("sh")
