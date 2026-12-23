@@ -82,6 +82,12 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
     let stop = |file: &Path| t.launch(&["--tool", "codex", "--abandon", "--handoff", path(file)]);
     assert_eq!(stop(&t.home.join("absent"))["ok"], false);
     assert!(t.state.join("live").exists() && identity.exists());
+    let saved = text(&identity);
+    let mut foreign = read(&identity);
+    foreign["task"] = json!("other");
+    put(&identity, foreign.to_string());
+    assert_eq!(stop(&note)["error"], "foreign identity");
+    put(&identity, saved);
     let stopped = stop(&note);
     assert_eq!(stopped["result"]["abandoned"], true, "{stopped}");
     assert!(!identity.exists() && !t.state.join("live").exists());

@@ -651,6 +651,8 @@ fn a_failed_folder_launch_finishes_with_the_same_command() {
     put(&state, row.to_string());
     t.ok(&t.home, &args);
     assert!(t.ws.join("AGENTS.md").is_file());
+    // The same release is no earlier one.
+    assert!(read(&state)["previous"].is_null());
     assert_eq!(references(&t).len(), 1);
 }
 
