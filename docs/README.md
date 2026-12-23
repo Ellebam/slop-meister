@@ -12,6 +12,11 @@ What would you like to do? Pick a bed. You do not have to read the whole garden.
 
 Four words come up everywhere. A **bot** talks to you and starts agents. A **worker** is an agent with one task. A **plot** is the set of rules for one project. The **vault** is an optional folder of notes that every agent can read.
 
+<picture>
+  <source media="(max-width: 1011px)" srcset="../assets/who-is-who-phone.webp" width="420">
+  <img src="../assets/who-is-who.webp" width="838" alt="The four words as a garden. The bot in the straw hat talks to you and starts agents. The worker waters one bed, it is an agent with one task. The bed with its rule sign is the plot, the rules for one project. The shed is the vault, an optional folder of notes.">
+</picture>
+
 ## Set up my computer
 
 The short way is to open this repository in Claude Code or Codex and say "onboard me". That starts the [setup procedure](../assets/skills/workstation/SKILL.md). These guides explain the parts.

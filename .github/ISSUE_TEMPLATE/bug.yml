@@ -1,0 +1,27 @@
+name: Something is broken
+description: Tell us what went wrong. A few words are enough.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for telling us. This page is public, so please leave out passwords, private names and private paths.
+  - type: textarea
+    id: did
+    attributes:
+      label: What did you do?
+      placeholder: I ran `slop render` in a fresh copy of the project.
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What happened, and what did you expect?
+      description: If there was a message, copy it here.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which version and which computer?
+      description: The command `slop --version` shows the version.
+      placeholder: slop 1.1.0 on Ubuntu 26.04

@@ -1,6 +1,9 @@
 <div align="center">
 
-![Two small robots in a garden. One plants green code brackets, the other reads a page beside a bed of finished papers.](assets/slopmeister-hero.webp)
+<picture>
+  <source media="(max-width: 1011px)" srcset="assets/slopmeister-hero-phone.webp" width="420">
+  <img src="assets/slopmeister-hero.webp" width="838" alt="Three small robots in a garden. An orange one digs: One builds. A blue one finds a bug with a magnifier: Another one checks. A third one in a straw hat holds out a finished box next to a cart with the sign main: You decide.">
+</picture>
 
 # Slopmeister
 
@@ -56,6 +59,11 @@ For real work you need Claude Code, [Codex](https://developers.openai.com/codex/
 > Launch issue 12 with Claude.
 
 ## How one task grows
+
+<picture>
+  <source media="(max-width: 1011px)" srcset="assets/five-steps-phone.webp" width="420">
+  <img src="assets/five-steps.webp" width="838" alt="A task grows in five steps. 1 Plan: you say yes first. 2 Build: the small part first. 3 Test: it tries to break it. 4 Review: the other tool looks. 5 Harvest: you say merge.">
+</picture>
 
 1. **Plan.** The agent reads the issue and sends you a plan with any open questions. You answer.
 2. **Build.** The smallest part that works comes first, then the rest.
