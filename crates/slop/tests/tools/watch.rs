@@ -116,6 +116,25 @@ cat "$1.json"
     state["told"][0] = (state["told"][0].as_u64().unwrap() - 1800).into();
     fs::write(&file, state.to_string()).unwrap();
     assert!(run(&[]).0, "a lost wake comes again");
+    assert!(run(&["--seen"]).0);
+
+    let restarts = |why: &str| {
+        assert!(run(&[]).0, "{why}");
+        quiet("told once");
+        assert!(run(&["--seen"]).1.contains("starts again"), "{why}");
+        quiet("works again");
+    };
+    fs::write(&file, "{").unwrap();
+    restarts("a damaged memory");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    state["known"]["PR 9"] = serde_json::json!([""]);
+    let room = 1024 * 1024 - state.to_string().len();
+    state["known"]["PR 9"] = serde_json::json!(["x".repeat(room)]);
+    fs::write(&file, state.to_string()).unwrap();
+    pr("CLOSED", review, "[]");
+    restarts("a full memory");
+    pr("OPEN", review, "[]");
+    news("news after a restart", "PR 1 OPEN");
     let calls = fs::read_to_string(home.join("calls")).unwrap();
     assert!(
         calls

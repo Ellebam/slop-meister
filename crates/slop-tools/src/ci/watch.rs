@@ -131,6 +131,16 @@ fn read(repo: &str) -> Result<Threads, String> {
 }
 
 impl State {
+    /// A state that cannot be read or saved would keep the watch quiet for ever.
+    fn restart(cause: &io::Error) -> Self {
+        let line = clean(&format!(
+            "The memory of this watch was unusable and starts again, so read your open threads fresh: {cause}"
+        ));
+        Self {
+            news: vec![line],
+            ..Self::default()
+        }
+    }
     fn add(&mut self, result: Result<Threads, String>) {
         match result {
             Err(e) => {
@@ -209,14 +219,29 @@ pub fn run(args: &clap::ArgMatches) -> io::Result<bool> {
         eprintln!("{e}");
     }
     // Load after the slow read, because the bot can run `--seen` meanwhile.
-    let mut state = load(&path)?;
+    let mut state = match load(&path) {
+        Ok(state) => state,
+        Err(e) => {
+            std::fs::remove_file(&path)?;
+            State::restart(&e)
+        }
+    };
+    let told = state.told;
     state.add(result);
     // The run history of Orca keeps this output.
     state.news.iter().for_each(|line| println!("{line}"));
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let wake = state.wake(now.as_secs());
-    slop_core::api::state::save(&path, &state)?;
+    let mut wake = state.wake(now.as_secs());
+    match slop_core::api::state::save(&path, &state) {
+        Err(e) if e.kind() == ErrorKind::FileTooLarge => {
+            state = State::restart(&e);
+            state.told = told;
+            wake = state.wake(now.as_secs());
+            slop_core::api::state::save(&path, &state)?;
+        }
+        saved => saved?,
+    }
     Ok(wake)
 }
