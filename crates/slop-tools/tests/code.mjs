@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
 
-const { operate } = createRequire(import.meta.url)('../../../assets/browser/input.cjs')
+const { operate, pageStep } = createRequire(import.meta.url)('../../../assets/browser/input.cjs')
 const binary = process.argv[2]
 const origin = 'https://login.example.test'
 const names = ['user', 'code', 'password']
@@ -26,14 +26,26 @@ async function hand(state, text) {
   return reason ?? (since ? result + ' since' : result)
 }
 
+// The real page check runs against these controls.
+globalThis.HTMLInputElement = class { set value(_) {} }
+const control = maxLength => ({nodeName: 'INPUT', type: 'text', maxLength, matches: () => false, contains: () => true,
+  checkVisibility: () => true, getBoundingClientRect: () => ({x: 0, y: 0, width: 2, height: 2})})
+
 // Each page answers as a browser would, and the shown page changes only after a click.
-function site(boxes) {
+function site(boxes, max) {
   const s = {shown: 0, typed: {}, closed: undefined}
   const document = index => ({evaluate: async (_, step) => {
     if (step.mode === 'form-action') return ''
     if (step.mode === 'clear') return 'CLEARED'
     if (s.shown !== index || step.path !== '/' + names[index]) return 'WRONG_DESTINATION'
-    if (step.mode === 'check') return 'READY'
+    if (step.mode === 'check') {
+      if (step.path !== '/code') return 'READY'
+      const controls = new Map([...step.fields.map(f => f.selector), step.submit].map(name => [name, control(max)]))
+      globalThis.location = {origin, pathname: step.path}
+      globalThis.document = {elementFromPoint: () => ({}),
+        querySelectorAll: name => controls.has(name) ? [controls.get(name)] : []}
+      return pageStep(null, step)
+    }
     if (step.mode === 'fill') { s.typed[names[index]] = step.fields.map(f => f.value); return 'FIELDS_VERIFIED' }
     s.shown++
     return 'SUBMITTED'
@@ -46,20 +58,20 @@ function site(boxes) {
   const step = (name, fields) => ({origin, path: '/' + name, submit: 'button', fields})
   const steps = [
     step('user', [{selector: '#user', types: ['text', 'email'], value: 'tester'}]),
-    {...step('code', Array.from({length: boxes}, (_, i) => ({selector: '#c' + i, types: ['text'], value: ''}))), mail: true},
+    {...step('code', Array.from({length: boxes}, (_, i) => ({selector: '#c' + i, types: ['text', 'tel', 'number', 'password'], value: ''}))), mail: true},
     step('password', [{selector: '#password', types: ['password'], value: 'fixture'}]),
   ]
   return {s, page, steps}
 }
 
-async function run(boxes, wait, act) {
+async function run(boxes, max, wait, act) {
   const state = fs.mkdtempSync(fs.realpathSync('/tmp') + '/slopmeister-browser-')
   const work = state + '/.tmptest01'
   fs.mkdirSync(work)
   fs.writeFileSync(work + '/mail', '')
   fs.writeFileSync(state + '/owner.json', JSON.stringify({profile: 'test', worktree: process.cwd(),
     own: 'owned', mode: 'playwright', filtered: true}), {mode: 0o600})
-  const {s, page, steps} = site(boxes)
+  const {s, page, steps} = site(boxes, max)
   try {
     assert.equal(await hand(state, digits(6)), 'BROWSER_CODE_NOT_WAITING')
     // A snapshot could hold the code and a second fill could take it, so both stay closed before the wait too.
@@ -78,10 +90,11 @@ async function run(boxes, wait, act) {
   } finally { fs.rmSync(state, {recursive: true}) }
 }
 
-for (const boxes of [1, 6]) {
-  const code = digits(6)
-  const {s, result} = await run(boxes, 60000, async (state, s) => {
-    for (const wrong of ['12345', 'Your code is ' + code, 'op://a/b/c', ...boxes === 6 ? [digits(8)] : []])
+// A code that is longer than its field or does not fit the boxes is refused, and the wait goes on.
+for (const [boxes, max, length] of [[1, 6, 6], [6, 1, 6], [1, -1, 8]]) {
+  const code = digits(length)
+  const {s, result} = await run(boxes, max, 60000, async (state, s) => {
+    for (const wrong of ['12345', 'Your code is ' + code, 'op://a/b/c', ...length === 6 ? [digits(8)] : []])
       assert.equal(await hand(state, wrong), 'BROWSER_OTP_REFUSED')
     assert.equal(s.typed.code, undefined)
     assert.equal(await hand(state, code + '\n'), 'BROWSER_CODE_ACCEPTED')
@@ -96,8 +109,25 @@ for (const [wait, act, reason] of [
     'BROWSER_CODE_TIMEOUT'],
   [60000, async (_, s) => s.closed(), 'PAGE_LOST'],
 ]) {
-  const {s, result} = await run(1, wait, act)
+  const {s, result} = await run(1, -1, wait, act)
   assert.deepEqual([result.result, result.phase, result.step, result.reason], ['BROWSER_BLOCKED', 'code', 1, reason])
   assert.deepEqual(s.typed, {user: ['tester']})
+}
+{
+  // One box of a split page takes no whole code, so nothing waits for one.
+  const {s, page, steps: [, step]} = site(1, 1)
+  s.shown = 1
+  const result = await operate([page], {action: 'fill', steps: [step]})
+  assert.deepEqual([result.reason, s.typed.code], ['CODE_TOO_LONG', undefined])
+}
+// The same rule for a code that is known before the fill.
+for (const [max, reason] of [[6, 'CODE_TOO_LONG'], [8, undefined]]) {
+  const {s, page, steps: [, step]} = site(1, max)
+  s.shown = 1
+  step.fields[0] = {...step.fields[0], types: ['text', 'tel', 'number', 'password'], value: digits(8)}
+  const result = await operate([page], {action: 'fill', steps: [{...step, mail: undefined}]})
+  assert.equal(result.reason, reason)
+  assert.ok(!JSON.stringify(result).includes(step.fields[0].value))
+  assert.equal(Boolean(s.typed.code), !reason)
 }
 process.exit()
