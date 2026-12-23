@@ -75,6 +75,9 @@ pub(super) fn orca(args: &[&str], timeout: Duration) -> Result<Value> {
 /// How long a failed reading keeps the last good one.
 const KEEP: i64 = 300000;
 
+/// The agents of a host that is really gone leave the scene sooner.
+const KEEP_AGENTS: i64 = 90000;
+
 /// How long a pass waits for a reading that Orca answers slowly. A waiting prompt must not wait for it.
 const PATIENCE: Duration = Duration::from_secs(1);
 
@@ -144,7 +147,7 @@ impl Inventory {
         {
             self.history = Some((at, rows))
         }
-        Some(kept(&self.history, at))
+        Some(kept(&self.history, at, KEEP))
     }
 
     pub(super) fn read(&mut self, wait: bool) -> Value {
@@ -172,12 +175,17 @@ impl Inventory {
             if let Some(job) = reading.job.take_if(|job| patient || job.is_finished()) {
                 match job.join().ok().flatten() {
                     Some(result) => reading.last = Some((at, result)),
-                    // Only the bots stay after a failed reading.
-                    None if field != "bots" => reading.last = None,
+                    // Only the agents and the bots stay after a failed reading.
+                    None if field != "bots" && field != "worktrees" => reading.last = None,
                     None => (),
                 }
             }
-            let mut result = kept(&reading.last, at);
+            let keep = if field == "worktrees" {
+                KEEP_AGENTS
+            } else {
+                KEEP
+            };
+            let mut result = kept(&reading.last, at, keep);
             if result["truncated"] == true || !result["nextCursor"].is_null() {
                 inventory["truncated"] = true.into();
                 // Only a cut list of agents hides a session.
@@ -194,9 +202,9 @@ impl Inventory {
     }
 }
 
-fn kept(last: &Option<(i64, Value)>, at: i64) -> Value {
+fn kept(last: &Option<(i64, Value)>, at: i64, keep: i64) -> Value {
     last.as_ref()
-        .filter(|(read, _)| at - read < KEEP)
+        .filter(|(read, _)| at - read < keep)
         .map(|(_, rows)| rows.clone())
         .unwrap_or_default()
 }
@@ -335,5 +343,23 @@ mod tests {
         assert!(start.elapsed() < PATIENCE * 3, "{:?}", start.elapsed());
         assert_eq!(second["worktrees"][0]["new"], true);
         assert_eq!(second["bots"][0]["new"], false, "the last answer stays");
+    }
+
+    #[test]
+    fn a_failed_list_of_agents_keeps_the_last_one_for_90_seconds() {
+        let good: fn(&[&str]) -> Option<Value> = |args| {
+            let field = FIELDS.iter().find(|(_, a)| *a == args)?.0;
+            Some(json!({field: [{"path": "/w"}]}))
+        };
+        let mut source = Inventory::default();
+        source.read_with(true, good);
+        let failed = source.read_with(true, |_| None);
+        assert_eq!(failed["worktrees"][0]["path"], "/w");
+        assert_eq!(failed["runs"], Value::Null, "failed runs stay empty");
+        // A host that is really gone leaves after that time.
+        source.readings[0].last.as_mut().unwrap().0 -= 90000;
+        assert_eq!(source.read_with(true, |_| None)["worktrees"], Value::Null);
+        // A good answer brings it back.
+        assert!(source.read_with(true, good)["worktrees"].is_array());
     }
 }
