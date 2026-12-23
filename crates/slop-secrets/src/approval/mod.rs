@@ -35,7 +35,8 @@ const WAIT: Duration = Duration::from_secs(WINDOW.as_secs() + 10);
 const WITHDRAW: Duration = Duration::from_secs(2);
 const EXCHANGE: Duration = Duration::from_secs(5);
 const INTERVAL: Duration = Duration::from_secs(2);
-const MAX_MESSAGE: usize = 3800;
+// Apple refuses a push above 4096 bytes, and Home Assistant adds the buttons to this body.
+const MAX_MESSAGE: usize = 3500;
 const MAX_REASON: usize = 160;
 
 #[derive(Deserialize)]

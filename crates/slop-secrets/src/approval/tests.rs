@@ -71,8 +71,14 @@ fn message_is_bounded_and_never_treats_an_argument_as_a_label() {
     input.reason = &reason;
     assert!(question(&input, "demo", "id").is_err());
     input.reason = "Check one action";
-    let args = ["a".repeat(3800)];
-    input.args = &args;
+    let short = ["a".to_owned()];
+    input.args = &short;
+    let room = 3500 - question(&input, "demo", "id").unwrap().len();
+    let full = ["a".repeat(1 + room)];
+    input.args = &full;
+    assert_eq!(question(&input, "demo", "id").unwrap().len(), 3500);
+    let over = ["a".repeat(2 + room)];
+    input.args = &over;
     assert!(question(&input, "demo", "id").is_err());
     for url in [
         "http://example.invalid",
