@@ -2266,6 +2266,11 @@ fn a_wait_gets_one_wake_after_its_time() {
             HOUR,
             2 * HOUR + 50 * MINUTE,
         ),
+        (
+            "23 Dec 08:00 UTC (09:00 Berlin), MQTT first. Look again 07:30 UTC.",
+            41 * MINUTE,
+            7 * HOUR + 30 * MINUTE,
+        ),
         ("build, look again 25:00 UTC", 10 * HOUR, 12 * HOUR),
     ] {
         let mut p = Progress::default();
