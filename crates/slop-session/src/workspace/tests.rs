@@ -355,10 +355,9 @@ fn only_the_update_check_of_agy_is_no_occupant() {
     )
     .unwrap();
     let agy = ws.join("agy");
-    let built = Command::new("rustc")
-        .arg("-o")
-        .args([&agy, &source])
-        .status();
+    // Cargo can run with a PATH without the compiler and then names it in RUSTC.
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc).arg("-o").args([&agy, &source]).status();
     assert!(built.unwrap().success());
     let other = ws.join("other");
     fs::hard_link(&agy, &other).unwrap();
