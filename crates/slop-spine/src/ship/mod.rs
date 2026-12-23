@@ -30,7 +30,7 @@ pub fn child(repo: &Path, tool: &str) -> Result<Command> {
 }
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 // Applied per stream (stdout/stderr) to ship::git so large tracked trees pass while memory stays bounded.
-const GIT_OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
+pub const GIT_OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
 
 fn subcommand(cmd: &Command) -> Option<String> {
     let arg = cmd
@@ -61,7 +61,7 @@ fn describe(cmd: &Command) -> String {
     }
 }
 
-fn output_with_limit(cmd: &mut Command, limit: usize) -> Result<String> {
+pub fn output_with_limit(cmd: &mut Command, limit: usize) -> Result<String> {
     let out = slop_core::api::process::run(cmd, Duration::from_secs(90), limit).map_err(|e| {
         let reason = if e.kind() == std::io::ErrorKind::FileTooLarge {
             format!("output exceeded {limit} bytes")

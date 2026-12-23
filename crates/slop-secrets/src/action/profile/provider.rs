@@ -409,7 +409,7 @@ struct Envelope {
     cert: Vec<u8>,
 }
 
-fn private_folder(path: &Path) -> bool {
+pub(crate) fn private_folder(path: &Path) -> bool {
     path.is_absolute()
         && path.symlink_metadata().is_ok_and(|m| {
             m.is_dir()

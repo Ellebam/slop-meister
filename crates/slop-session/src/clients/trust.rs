@@ -170,10 +170,7 @@ pub(crate) fn apply(
     let tool = o.tool();
     let key = root.to_str().ok_or("invalid trust path")?;
     let path = match tool {
-        "claude" => std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.into())
-            .join(".claude.json"),
+        "claude" => home.join(".claude.json"),
         "codex" => std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".codex"))

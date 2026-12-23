@@ -70,6 +70,11 @@ fn op_path(release: &slop_core::api::release::Digest, binary: &Path) -> Result<S
     Ok(quote(path))
 }
 
+/// The first lines of a launch command. They also show which workspace its launch files belong to.
+pub(crate) fn enter(ws: &Path) -> String {
+    format!("#!/bin/sh\ncd {} || exit 1\n", quote(&ws.to_string_lossy()))
+}
+
 pub(crate) fn script(
     o: &Options,
     policy: Policy,
@@ -166,11 +171,7 @@ pub(crate) fn script(
             }
         }
         "claude" => {
-            let dir = match policy {
-                Policy::Claude(dir) => Some(dir.into_os_string()),
-                _ => std::env::var_os("CLAUDE_CONFIG_DIR"),
-            };
-            if let Some(dir) = dir {
+            if let Policy::Claude(dir) = policy {
                 env.push(format!(
                     "CLAUDE_CONFIG_DIR={}",
                     dir.to_str()
@@ -287,7 +288,9 @@ pub(crate) fn script(
         .map(|a| quote(a))
         .collect::<Vec<_>>()
         .join(" ");
+    let enter = enter(ws);
     let ws = quote(&ws.to_string_lossy());
+    // On macOS the Claude client ignores TMPDIR for its own scratch folder.
     let scratch = quote(&path(".slopmeister-tmp"));
     let file = quote(&kickoff.to_string_lossy());
     let vault = std::env::var_os("SLOPMEISTER_VAULT")
@@ -308,6 +311,6 @@ pub(crate) fn script(
     let slop = quote(&slop);
     let notice = quote(super::NOTICE);
     Ok(format!(
-        "#!/bin/sh\ncd {ws} || exit 1\n{vault}\nnotice=''\nPLOT_SESSION_STATE_DIR={records} {slop} __inbox || notice={notice}\ntext=$(cat {file}) || exit 1\nexec env PATH={op}:\"$PATH\" SLOPMEISTER_SESSION_WORKSPACE={ws} TMPDIR={scratch} {command} {prompt} \"$text$notice\"\n"
+        "{enter}{vault}\nnotice=''\nPLOT_SESSION_STATE_DIR={records} {slop} __inbox || notice={notice}\ntext=$(cat {file}) || exit 1\nexec env PATH={op}:\"$PATH\" SLOPMEISTER_SESSION_WORKSPACE={ws} TMPDIR={scratch} CLAUDE_CODE_TMPDIR={scratch} {command} {prompt} \"$text$notice\"\n"
     ))
 }

@@ -100,7 +100,7 @@ Use `--tool codex` or `--tool agy` to match the worker's tool. The launcher veri
 | Proof and recovery logs saved outside the worktree | Task worktree (the local Git branch stays) |
 | Check runs still held by a live process or slot lease | |
 | Claude transcript, Codex rollout, or `agy` conversation and receipt | |
-| Kickoff files under `tmp/plot-session/` until a later launch clears them | |
+| Tier record `<name>.tier` under `tmp/plot-session/` | The other launch files under `tmp/plot-session/` |
 
 ## Follow-up work on a task branch
 

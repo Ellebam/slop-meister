@@ -3,7 +3,7 @@ pub mod api;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -65,7 +65,77 @@ pub fn write_program(path: &Path, bytes: impl AsRef<[u8]>, mode: u32) {
     assert!(out.status.success(), "{out:?}");
 }
 
-pub struct Sandbox(tempfile::TempDir);
+const HOME: &str = "slopt-";
+/// The file in a test home that holds the name of its folder.
+const MARK: &str = ".slopt-home";
+
+/// A private folder directly in `/tmp`, because a launcher TMPDIR can exceed the Unix socket path
+/// limit. A killed test cannot remove its folder, so the next test does. The lock on the folder
+/// ends with the test process and tells whether it still runs.
+pub struct TestHome {
+    // Fields drop in this order, so the folder goes while its lock still holds.
+    dir: tempfile::TempDir,
+    _lock: fs::File,
+}
+
+impl TestHome {
+    pub fn new() -> io::Result<Self> {
+        // Install refuses symlinked parents, and macOS /tmp links to /private/tmp.
+        let root = Path::new("/tmp").canonicalize()?;
+        let dir = tempfile::Builder::new()
+            .prefix(HOME)
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&root)?;
+        let lock = fs::File::open(dir.path())?;
+        // No other test takes a folder without a mark, so the lock comes first.
+        lock.try_lock()?;
+        let name = dir.path().file_name().unwrap_or_default();
+        fs::write(dir.path().join(MARK), name.as_encoded_bytes())?;
+        sweep(&root, lock.metadata()?.uid())?;
+        Ok(Self { dir, _lock: lock })
+    }
+
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+fn same(path: &Path, file: &fs::File) -> bool {
+    let id = |m: fs::Metadata| (m.dev(), m.ino());
+    path.symlink_metadata().map(id).ok() == file.metadata().map(id).ok()
+}
+
+/// Removes the test homes of this user whose test has ended. A folder that no test made has no mark
+/// with its own name, so it stays.
+fn sweep(root: &Path, uid: u32) -> io::Result<()> {
+    for entry in root.read_dir()?.flatten() {
+        let path = entry.path();
+        if !entry.file_name().to_string_lossy().starts_with(HOME)
+            || !path
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir() && m.uid() == uid)
+            // A link or a pipe is no mark.
+            || !path
+                .join(MARK)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+            || !fs::read(path.join(MARK))
+                .is_ok_and(|name| name == entry.file_name().as_encoded_bytes())
+        {
+            continue;
+        }
+        if let Ok(file) = fs::File::open(&path)
+            && file.try_lock().is_ok()
+            && same(&path, &file)
+        {
+            // What cannot go now stays for a later test.
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+    Ok(())
+}
+
+pub struct Sandbox(TestHome);
 
 impl Sandbox {
     pub fn new(mock: &Path) -> io::Result<Self> {
@@ -73,11 +143,7 @@ impl Sandbox {
     }
 
     fn with_mock(create: impl FnOnce(&Path) -> io::Result<std::path::PathBuf>) -> io::Result<Self> {
-        // A launcher TMPDIR can exceed the Unix socket path limit.
-        // Install refuses symlinked parents, and macOS /tmp links to /private/tmp.
-        let root = tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(Path::new("/tmp").canonicalize()?)?;
+        let root = TestHome::new()?;
         for dir in ["bin", "config", "run", "state", "tmp"] {
             fs::DirBuilder::new()
                 .mode(0o700)
@@ -123,6 +189,35 @@ impl Sandbox {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn the_sweep_takes_only_marked_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = |name: &str, mark: Option<&str>| {
+            let dir = root.path().join(name);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("file"), "work").unwrap();
+            if let Some(mark) = mark {
+                fs::write(dir.join(MARK), mark).unwrap();
+            }
+            dir
+        };
+        let ended = folder("slopt-ended", Some("slopt-ended"));
+        let running = folder("slopt-running", Some("slopt-running"));
+        let lock = fs::File::open(&running).unwrap();
+        lock.try_lock().unwrap();
+        let foreign = folder("slopt-foreign", None);
+        // A person saved a test home under a new name, and its mark went along.
+        let copy = folder("slopt-copy", Some("slopt-ended"));
+        let linked = folder("slopt-linked", None);
+        fs::write(root.path().join("name"), "slopt-linked").unwrap();
+        symlink(root.path().join("name"), linked.join(MARK)).unwrap();
+        sweep(root.path(), root.path().metadata().unwrap().uid()).unwrap();
+        assert!(!ended.exists());
+        for kept in [running, foreign, copy, linked] {
+            assert!(kept.join("file").exists(), "{}", kept.display());
+        }
+    }
 
     #[test]
     fn new_program_starts_while_other_threads_start_processes() {

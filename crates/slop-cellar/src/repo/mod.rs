@@ -251,6 +251,7 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
             r.root.display()
         )));
     }
+    crate::lint::tell_copies(&r.root);
     match (cmd, args) {
         ("init", _) => {
             crate::lease::install()?;

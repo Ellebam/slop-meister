@@ -4,7 +4,7 @@ description: "Post operator questions, verify answers and withdraw stale request
 
 # Board
 
-Decisions are open plan choices adding background processes, modules, trust boundaries, secret custody, schemas or material size, changing shared or planned interfaces, persistent state, other repos, plots, hosts, scope or acceptance, or needing migration, other tasks' rework or third parties to undo. Follow assigned rules. Worker or manager settles routine choices minimally. For three or more open group decisions request one decision page with verified private HTTPS publication and isolated verification.
+Ask only what the global rules, your plot or the skill you follow leave to the operator. Decide the rest yourself and name it in the report. For three or more open group decisions request one decision page with verified private HTTPS publication and isolated verification.
 
 After `ripe`, ask only permitted questions. Use the configured board first and give one chat summary. Unsupported decisions go to bot Needs you or otherwise chat. Managers post worker questions except action buttons and exact consent. Those require the acting worker's own post and `slop board pickup --once` in the same Run and environment. All gates stand.
 

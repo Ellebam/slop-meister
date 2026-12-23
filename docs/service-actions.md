@@ -129,6 +129,6 @@ Run `--permissions` through the read entries.
 
 Every read permits at most [100 HTTP requests](../crates/slop-secrets/src/action/transport/mod.rs), 25 seconds per request and 300 seconds total execution including credential setup. Each provider response and the final serialized UTF-8 JSON result, including its newline, is limited to 2097152 bytes. Final emission escapes transport-sensitive control characters and uses compact JSON. Optional certificate and credential input limits remain unchanged. Timeouts and size limits fail the read and never clip it.
 
-The private result file is distinct from the native tool's display limit. Read it with file tools in contiguous chunks. No new batch executor, background crawler or identity fallback is introduced.
+The private result file is distinct from the native tool's display limit. For a launched session it lies in the scratch folder of the workspace and goes with it. For a bot it lies in `/tmp` until the system cleans that folder. Read it with file tools in contiguous chunks. No new batch executor, background crawler or identity fallback is introduced.
 
 Use the [verification suite](#verify) for delivered readers and writers. These checks do not prove a production model's judgment or current customer permissions. Validate real provider access separately only when authorized, and approve each write's complete command.

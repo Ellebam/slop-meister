@@ -162,7 +162,8 @@ pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>
         let path = row["worktreePath"]
             .as_str()
             .ok_or("missing terminal workspace")?;
-        if Some(id) == handle.as_deref() {
+        let left = || Path::new(path) == ws && crate::account::left(ws, row);
+        if Some(id) == handle.as_deref() || matched.is_none() && left() {
             if (!ws.as_os_str().is_empty() && Path::new(path) != ws)
                 || matched.replace(id.to_owned()).is_some()
             {

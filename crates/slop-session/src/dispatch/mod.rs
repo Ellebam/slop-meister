@@ -104,6 +104,7 @@ pub(crate) fn run(args: &[&str], m: &ArgMatches, render: Renderer) -> Result<Val
 
 pub(crate) fn start(
     o: &Options,
+    policy: clients::Policy,
     state: &Value,
     settings: &slop_spine::profile::Resolved,
     name: &str,
@@ -134,15 +135,7 @@ pub(crate) fn start(
     launch::pin::ensure(&dir)?;
     let file = dir.join(format!("{}.md", o.name));
     let script = dir.join(format!("{}.command", o.name));
-    let line = clients::script(
-        o,
-        clients::Policy::Native,
-        &home,
-        state,
-        settings,
-        &file,
-        name,
-    )?;
+    let line = clients::script(o, policy, &home, state, settings, &file, name)?;
     clients::write(&file, &kickoff, 0o600)?;
     clients::write(&script, &line, 0o700)?;
     if env::var("DISPATCH_NO_LAUNCH").as_deref() == Ok("1") {
@@ -169,8 +162,12 @@ pub(crate) fn start(
             .ok_or("uncertain_mutation")?;
         return Ok(json!({"workspace":ws,"terminal":terminal,"release":state["release"]}));
     }
+    let mut run = Process::new(script);
+    if o.tool() == "claude" {
+        run.env_remove("CLAUDE_CONFIG_DIR");
+    }
     Err(format!(
         "dispatcher execution failed: {}",
-        Process::new(script).exec().kind()
+        run.exec().kind()
     ))
 }

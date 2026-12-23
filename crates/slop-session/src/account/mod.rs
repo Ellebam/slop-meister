@@ -92,6 +92,18 @@ fn stopped_for(i: &Identity, v: &Value) -> bool {
         && v["task"] == i.task
 }
 
+/// Whether the hook stopped this very session in that tab and no client runs in the workspace or
+/// the tab now. An account switch gives the tab a new handle, so only the hook knows it.
+pub(crate) fn left(ws: &Path, tab: &Value) -> bool {
+    let stop = || {
+        let file = identity::path(ws)?.with_extension("stopped");
+        let stop: Value = state::load(&file).map_err(|_| "missing stop")?;
+        let known = stopped_for(&Identity::read(ws)?, &stop) && stop["terminal"] == tab["handle"];
+        Ok::<_, String>(known && workspace::occupants(ws)?.is_empty())
+    };
+    tab["agentIdentity"].is_null() && stop() == Ok(true)
+}
+
 pub(crate) fn check_resume(ws: &Path, session: &str) -> Result<(), String> {
     let i = Identity::read(ws)?;
     if i.tool != "claude" || i.session_id != session {
@@ -283,7 +295,7 @@ pub(crate) fn stop() -> Result<(), String> {
     let file = identity::path(&i.workspace)?.with_extension("stopped");
     let saved = state::save(
         &file,
-        &json!({"version":1,"workspace":i.workspace,"task":i.task,"session_id":i.session_id,"stopped":crate::worker::now()/1000}),
+        &json!({"version":1,"workspace":i.workspace,"task":i.task,"session_id":i.session_id,"terminal":env::var("ORCA_TERMINAL_HANDLE").ok(),"stopped":crate::worker::now()/1000}),
     );
     let mailed = notify(&i);
     process::terminate(&i, pid, &sig)?;

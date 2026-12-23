@@ -18,7 +18,7 @@ Routine steps are on only when the project text of the agreement that the launch
 These stops stay, also with the line. The worker mails its manager and waits.
 
 - A change to safety, which is any change to permissions, approvals, secrets, deleting, shared data or a gate of this tool. In doubt it is one. The manager reads the full diff and gives the word for the exact head. A new head needs a new word.
-- Production, an app release, a release signature, secrets, account security, deleting work of others and text to other people. These also need the operator's order.
+- Production, a release, its tag, package or signature, secrets, account security, deleting work of others and text to other people. These also need the operator's order.
 - An open security must-fix. It stops the delivery until it is fixed.
 
 Use GitHub via `gh` and a merge commit unless the plot supplies another forge or policy.

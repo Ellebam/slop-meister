@@ -97,7 +97,11 @@ int main(void) {
         }
     }
     assert_eq!(status(), expected("needs-redispatch"));
-    assert_eq!(load::<Value>(&stopped).unwrap()["session_id"], session);
+    let stop = load::<Value>(&stopped).unwrap();
+    assert_eq!(
+        (&stop["session_id"], &stop["terminal"]),
+        (&json!(session), &json!("term_demo"))
+    );
     assert_eq!(
         fs::metadata(stopped).unwrap().permissions().mode() & 0o077,
         0

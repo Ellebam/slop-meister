@@ -32,3 +32,45 @@ fn mock_isolated_and_denies_unknown_calls() {
     drop(first);
     assert!(!a.exists() && second.home().exists());
 }
+
+#[test]
+fn a_killed_test_leaves_no_home_after_the_next_start() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let mock = Path::new(env!("CARGO_BIN_EXE_slop-mock"));
+    if std::env::var_os("SLOP_TEST_KILLED").is_some() {
+        let sandbox = Sandbox::new(mock).unwrap();
+        println!("\nhome={}", sandbox.home().display());
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
+    let kept = Sandbox::new(mock).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_killed_test_leaves_no_home_after_the_next_start",
+        ])
+        .arg("--nocapture")
+        .env("SLOP_TEST_KILLED", "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let home = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .find_map(|line| line.unwrap().strip_prefix("home=").map(str::to_owned))
+        .unwrap();
+    let home = Path::new(&home);
+    // While its test runs, no other test takes the home.
+    let _next = Sandbox::new(mock).unwrap();
+    assert!(home.join("tmp").is_dir());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let _after = Sandbox::new(mock).unwrap();
+    // Another test process can be the one that removes it.
+    let start = std::time::Instant::now();
+    while home.exists() {
+        assert!(start.elapsed().as_secs() < 10, "{} stayed", home.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(kept.home().join("tmp").is_dir());
+}
