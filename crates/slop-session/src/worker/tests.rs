@@ -1939,6 +1939,7 @@ fn an_order_for_one_session_restarts_no_ci() {
         let out = std::process::Command::new("git")
             .current_dir(&ws)
             .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();
@@ -2022,6 +2023,7 @@ fn a_ci_write_keeps_a_stall_cleared_by_another_command() {
         let out = std::process::Command::new("git")
             .current_dir(&ws)
             .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();
