@@ -1015,6 +1015,45 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
             "{no_choice}"
         );
     }
+    // Your call may only name both options when Details has exactly one clear recommendation.
+    let both = "Local storage is simple. Sync works across devices.";
+    let detail = |text: &str| {
+        let reply = reply.replace(choice, both);
+        reply.replace(
+            "Compare both notes.",
+            &format!("Compare both notes. {text}"),
+        )
+    };
+    for clear in [
+        "I recommend local storage.",
+        "My recommendation is a local file, because sync needs a server.",
+        "Local storage is my pick. Sync can follow later.",
+        "Local is recommended over sync. I suggest local.",
+        "I recommend local, sync can come later.",
+        "I recommend local storage unless you need sync on a second device.",
+        "I'd start with sync instead of one computer.",
+    ] {
+        verify(&detail(clear), notes).unwrap();
+    }
+    for unclear in [
+        "Local stays offline. Cloud sync requires a server.",
+        "I recommend local or sync.",
+        "I recommend either local storage or sync.",
+        "I recommend local on one computer and sync on several.",
+        "I recommend local if you work alone, otherwise sync.",
+        "My recommendation depends on whether you need sync.",
+        "I recommend local. My pick is sync.",
+        "I recommend local. I recommend local or sync.",
+        "I do not recommend sync.",
+        "Do you recommend local?",
+        "I am not sure, my preference is local.",
+    ] {
+        assert_eq!(
+            verify_opening(&detail(unclear)),
+            Err("missing storage recommendation"),
+            "{unclear}"
+        );
+    }
     verify(
         &goal("Notes are there the next time you run the app."),
         notes,

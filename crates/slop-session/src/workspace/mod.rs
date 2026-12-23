@@ -95,6 +95,19 @@ pub(crate) fn signature(pid: u32) -> Result<String, String> {
     signature_if_present(pid)?.ok_or_else(|| "process exited".into())
 }
 
+// `agy` starts itself once more for a moment to look for an update. Only that exact start is no worker.
+// A failed read, another place of the option or a path with a space counts as a worker.
+fn is_agy_updater(pid: u32) -> bool {
+    let args = output(Process::new("ps").args(["-ww", "-p", &pid.to_string(), "-o", "args="]));
+    args.is_ok_and(|line| {
+        let mut words = line.split_whitespace();
+        words
+            .next()
+            .is_some_and(|program| program.rsplit('/').next() == Some("agy"))
+            && words.next() == Some("--bg-updater")
+    })
+}
+
 pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
     let mut pid = 0;
     let mut name = "";
@@ -112,6 +125,7 @@ pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, Str
             && Path::new(cwd.strip_suffix(" (deleted)").unwrap_or(cwd)).starts_with(ws)
             && pid != std::process::id()
             && matches!(name, "codex" | "claude" | "agy" | "opencode")
+            && !(name == "agy" && is_agy_updater(pid))
             && let Some(sig) = signature_if_present(pid)?
         {
             found.push(json!({"pid":pid,"command":name,"cwd":cwd,"signature":sig,"inside":true}));

@@ -342,6 +342,56 @@ fn disappearing_pid_is_skipped_without_failing_occupants() {
 }
 
 #[test]
+fn only_the_update_check_of_agy_is_no_occupant() {
+    use std::process::{Command, Stdio};
+
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    // A real program that accepts every argument and waits on its open stdin.
+    let source = ws.join("agy.rs");
+    fs::write(
+        &source,
+        "fn main() { std::io::stdin().read_line(&mut String::new()).unwrap(); }",
+    )
+    .unwrap();
+    let agy = ws.join("agy");
+    // Cargo can run with a PATH without the compiler and then names it in RUSTC.
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc).arg("-o").args([&agy, &source]).status();
+    assert!(built.unwrap().success());
+    let other = ws.join("other");
+    fs::hard_link(&agy, &other).unwrap();
+    let start = |program: &Path, args: &[&str]| {
+        let mut cmd = Command::new(program);
+        Reap(cmd.args(args).stdin(Stdio::piped()).spawn().unwrap())
+    };
+    let count = |children: &[&Reap]| -> Vec<u64> {
+        let rows: String = children
+            .iter()
+            .map(|c| format!("p{}\ncagy\nn{}\n", c.0.id(), ws.display()))
+            .collect();
+        let found = super::collect_occupants(&ws, &rows).unwrap();
+        found.iter().map(|v| v["pid"].as_u64().unwrap()).collect()
+    };
+    let id = |child: &Reap| u64::from(child.0.id());
+
+    let worker = start(&agy, &["--conversation", "one"]);
+    let updater = start(&agy, &["--bg-updater", "--app_data_dir=antigravity-cli"]);
+    assert_eq!(count(&[&worker, &updater]), [id(&worker)]);
+
+    let second = start(&agy, &[]);
+    assert_eq!(count(&[&worker, &second]), [id(&worker), id(&second)]);
+    // The option hides nothing in another place, in a longer word or on another program.
+    let later = start(&agy, &["--conversation", "--bg-updater"]);
+    let longer = start(&agy, &["--bg-updater-off"]);
+    let foreign = start(&other, &["--bg-updater"]);
+    assert_eq!(
+        count(&[&later, &longer, &foreign]),
+        [id(&later), id(&longer), id(&foreign)]
+    );
+}
+
+#[test]
 fn failing_ps_guest() {
     use std::process::Command;
 
