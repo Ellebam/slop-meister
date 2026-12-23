@@ -209,10 +209,11 @@ export function startDecisions(E, origin) {
     D.keep(null, !!was && D.shown() === was && !!was.closed === shut);
     if (again) { again = false; refresh(); } }
 
-  // The button stays the same element while the card draws again. A press counts only for the question that was there when the pointer went down.
-  const review = $('card-review'); let aimed = 0, asking = false;
-  review.addEventListener('pointerdown', () => { aimed = D.reviewOf(W.sel)?.n; });
-  review.addEventListener('click', async e => { const q = D.reviewOf(W.sel), err = review.nextElementSibling; if (asking || !q || e.detail && q.n !== aimed) return;
+  // The button stays the same element while the card draws again. A press counts only for the question that the card shows, never for the next one that is on its way.
+  const review = $('card-review'), shows = () => $('card-limit').dataset.n; let aimed = '', asking = false;
+  review.addEventListener('pointerdown', () => { aimed = shows(); });
+  review.addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); });
+  review.addEventListener('click', async e => { const q = D.reviewOf(W.sel), err = review.nextElementSibling; if (asking || !q || !D.armed() || String(q.n) !== shows() || e.detail && String(q.n) !== aimed) return;
     asking = true; review.setAttribute('aria-busy', 'true'); err.hidden = true; let reply;
     try { reply = await api.answer(q, [['action', '1']]); } catch { reply = {error: 'Decisions cannot reach the board. Answer in the chat of the agent.'}; }
     asking = false; review.removeAttribute('aria-busy');

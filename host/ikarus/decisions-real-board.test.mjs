@@ -361,5 +361,19 @@ test('the card of an agent at its review limit has one button, and one press all
   assert.deepEqual([answer.matched.kind, answer.matched.target], ['review', action.target]);
   assert.match(take(action).error, /no question|refused/);
   assert.equal(call('read', {environment: 'mac', number: plain}).state, 'open');
+  // Two stages at their limit: a press approves only the question that the card shows, also while the next one is on its way.
+  const [first, second] = ['plan', 'end'].map(stage => ask({title: `One more ${stage} review?`, context: `Limit of ${stage}.`, actions: [{kind: 'review', target: {task: 'fixture', stage, used: 2}}]}));
+  const state = n => call('read', {environment: 'mac', number: n}).state, shows = stage => page.locator('#card-limit p').first().filter({hasText: `Limit of ${stage}.`}).waitFor();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await shows('plan');
+  await page.route('**/api/questions', async route => { await delay(1500); await route.continue(); });
+  const stored = page.waitForResponse(r => r.url().includes('/api/answer/'));
+  await button.focus(); await page.keyboard.down('Enter'); await stored; await delay(100);
+  await shows('plan'); await button.click();
+  await delay(300); assert.equal(state(second), 'open', 'the card has not shown the second question');
+  await shows('end'); await delay(1000); await page.keyboard.down('Enter'); await delay(300);
+  assert.deepEqual([state(first), state(second)], ['answered', 'open']);
+  await page.keyboard.up('Enter'); await button.click(); await button.waitFor({state: 'hidden'});
+  assert.equal(state(second), 'answered');
   assert.deepEqual(ikarus.errors, []);
 });
