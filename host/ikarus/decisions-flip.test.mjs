@@ -73,7 +73,8 @@ const OPEN = {
   'the arrows flip the questions after one that did not load': async ({page, press, at}) => {
     await press('ArrowRight'); assert.match(await shot(page), /^2 of 2 · did not load/); await press('Escape'); await closed(page); await press('ArrowLeft'); await at('Second'); },
   'Enter closes it, also right after a flip to the question': async ({page, press, at}) => {
-    await press('Escape'); await closed(page); await press('ArrowLeft'); await at('Second'); await press('ArrowRight'); await page.locator('.shot').first().click(); await press('Enter'); await closed(page); await at('Third'); },
+    await press('Escape'); await closed(page); await press('ArrowLeft'); await at('Second'); await press('ArrowRight'); await page.locator('.shot').first().click(); await press('Enter'); await closed(page); await at('Third');
+    await press('ArrowLeft'); await at('Second'); await press('j'); await at('Third'); await press('k'); await at('Second'); },
   'Tab stays on it': async ({page, press}) => { await press('Shift+Tab'); await press('Enter'); await closed(page); },
   'Z takes back the answer to the question before': async ({page, press, at, board}) => {
     await press('Escape'); await closed(page); await press('k'); await at('Second'); await press('+'); await page.waitForTimeout(800); await page.locator('#dq-foot [data-send]').click(); await at('Third');
@@ -87,6 +88,15 @@ for (const [name, run] of Object.entries(OPEN)) test('desktop, an open screensho
   const it = await decisions(t, DESKTOP), {page, at, quiet} = it, press = key => page.keyboard.press(key);
   await press('k'); await at('Third'); await page.waitForFunction(() => document.querySelector('.shot img')?.naturalWidth && document.querySelectorAll('.shot').length === 1);
   await page.locator('.shot').click(); assert.equal(await shot(page), '1 of 2'); await run({...it, press}); await quiet();
+});
+
+// The buttons of the question lie below the open screenshot.
+for (const button of ['cryptic', 'send']) test(`phone: a double tap on an enlarged screenshot over the button "${button}" sends nothing, a later tap does`, {timeout: 60000}, async t => {
+  const {page, board, at, quiet} = await decisions(t, PHONE); await page.locator('.opt').nth(1).click();
+  const b = await page.locator(`#dq-foot [data-${button}]`).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2, tap = () => page.touchscreen.tap(x, y);
+  await openShot(page); await page.waitForTimeout(800); await tap(); await tap(); await closed(page); await at('First'); await page.waitForTimeout(5600); await quiet();
+  await page.locator('.shot').first().click(); await tap(); await closed(page); await page.waitForTimeout(800); await tap(); await page.waitForTimeout(5600);
+  assert.equal(board.answers.size, 1); assert.match(board.answers.get(1), button === 'cryptic' ? /Super\+cryptic|Super%20cryptic/ : /token-1/);
 });
 
 test('phone: a sideways swipe flips the questions, keeps the draft, sends nothing, and leaves the other gestures alone', {timeout: 120000}, async t => {

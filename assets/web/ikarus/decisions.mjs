@@ -177,7 +177,7 @@ export function startDecisions(E, origin) {
     o.setAttribute('aria-label', `Close screenshot ${pos}`); img.alt = `Screenshot ${pos}`; img.hidden = true; word.textContent = l.length > 1 ? pos : '';
     Promise.resolve(shots.get(key)).then(src => { if (shown !== key) return; if (src) { img.src = src; img.hidden = false; } else word.textContent = `${pos} · did not load from the board`; }); }
   D.zoom = b => { const img = b.querySelector('img'); if (shown || !img?.src) return; shown = img.dataset.img;
-    const o = Object.assign(document.createElement('button'), {type: 'button', id: 'dz-shot'}); o.append(document.createElement('img'), document.createElement('span')); o.addEventListener('click', D.unzoom);
+    const o = Object.assign(document.createElement('button'), {type: 'button', id: 'dz-shot'}); o.append(document.createElement('img'), document.createElement('span')); o.addEventListener('click', () => { D.guard(); D.unzoom(); }); // the second press of a double press sends nothing
     D.swipe(o, () => [o.firstChild], turn); document.body.append(o); draw(); o.focus(); };
   function turn(dir) { const o = $('dz-shot'), [n, p] = shown.split('/').map(Number), l = D.byN(n)?.shots ?? [], to = l[l.indexOf(p) + dir]; if (!o || !to) return false; shown = `${n}/${to}`; draw(); D.slide([o.firstChild], dir * 80); return true; }
   D.unzoom = () => { const o = $('dz-shot'); if (!o) return false; o.remove(); const b = D.scroll.querySelector(`[data-img="${shown}"]`)?.parentElement || D.scroll.querySelector('.shot') || $('dq-title'); /* one that did not load has no button, so the first one takes the focus and a second Enter sends nothing. A question that the board closed has none. */ b.focus({preventScroll: true}); shown = ''; return true; };
