@@ -305,6 +305,7 @@ fn doctor_separates_unused_features_from_broken_ones() {
     // The hooks call ~/.local/bin/slop, so a stored release alone is not enough.
     put(t.home.join(".local/share/slop/current/slop"), "");
     let _ = fs::remove_file(t.home.join(".local/bin/slop"));
+    symlink(&t.slop, t.root.join("clients/op")).unwrap();
     let broken = report();
     for row in [
         "tool:op: problem",

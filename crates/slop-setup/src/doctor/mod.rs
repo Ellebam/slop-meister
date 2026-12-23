@@ -159,9 +159,13 @@ fn declared(paths: &Paths, modules: &[Module]) -> Vec<String> {
 
 fn executable(cmd: &str) -> bool {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|p| {
-        p.join(cmd)
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+        let file = p.join(cmd);
+        // The home install links its own wrapper as `op`, which is not the 1Password CLI.
+        let ours = cmd == "op" && file.canonicalize().is_ok_and(|f| f.ends_with("slop"));
+        !ours
+            && file
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
     })
 }
 fn tools(home: &Path, secrets: bool) -> io::Result<Vec<String>> {
