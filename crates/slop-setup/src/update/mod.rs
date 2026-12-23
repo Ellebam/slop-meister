@@ -192,11 +192,14 @@ fn stage_binary(root: &Path, input: &Path) -> io::Result<tempfile::TempDir> {
 }
 
 fn activate(root: &Path, stage: tempfile::TempDir, expected: &Digest) -> io::Result<()> {
+    let _guard = Lock::releases(root, false)?;
     let exe = stage.path().join("slop");
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
     let next = Path::new("releases").join(expected.as_str());
     let dir = root.join(&next);
     install::parents(dir.parent().unwrap(), true)?;
+    // A clean-up that stopped halfway can leave the empty folder. Only an empty one goes.
+    let _ = fs::remove_dir(&dir);
     if dir.try_exists()? {
         install::parents(&dir, false)?;
         let existing = dir.join("slop");
@@ -423,6 +426,12 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
         }
     }
     let mut notes = vec![];
+    // This comes first, because the notes below end with a command to copy.
+    match crate::gc::collect(home) {
+        Ok((_, 0)) => (),
+        Ok((_, count)) => notes.push(format!("removed {count} unused releases")),
+        Err(e) => notes.push(format!("kept all releases: {e}")),
+    }
     if !failed.is_empty() {
         let folders = failed
             .iter()
@@ -521,7 +530,6 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let paths = Paths::new(&home)?;
     let root = paths.data();
     install::parents(&root, true)?;
-    let _guard = Lock::acquire(&root.join("update.lock"))?;
     let finish = |message| finish_update(&root, &home, message);
     if checkout.is_some() || signed.is_some() {
         let active = release(&root, "current")?
@@ -548,9 +556,11 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         }
     }
     if args.get_flag("rollback") {
+        let guard = Lock::releases(&root, false)?;
         let previous =
             release(&root, "previous")?.ok_or_else(|| io::Error::other("no previous release"))?;
         switch(&root, &previous)?;
+        drop(guard);
         return finish("restored previous release".into());
     }
     let artifact = format!("candidate-{}", platform()?);

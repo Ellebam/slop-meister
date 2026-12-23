@@ -1,10 +1,11 @@
 use crate::paths;
 use rustix::fs::OFlags;
 use serde::{Serialize, de::DeserializeOwned};
+use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 const LIMIT: u64 = 1024 * 1024;
@@ -41,4 +42,39 @@ pub fn save(path: &Path, state: &impl Serialize) -> io::Result<()> {
     tmp.as_file().sync_all()?;
     tmp.persist(path)?;
     Ok(())
+}
+
+/// Every workspace that a launch record below `root` names. A record can outlive its workspace.
+pub fn workspaces(root: &Path) -> io::Result<BTreeSet<PathBuf>> {
+    let mut found = BTreeSet::new();
+    for dir in ["launch-refs", "launch"] {
+        let rows = match root.join(dir).read_dir() {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            rows => rows?,
+        };
+        for row in rows {
+            let path = row?.path();
+            // A stopped write leaves a temporary file behind. It is no record.
+            if !path
+                .extension()
+                .is_some_and(|e| e == "json" || e == "stopped")
+            {
+                continue;
+            }
+            match load::<serde_json::Value>(&path) {
+                Ok(record) if record["workspace"].is_string() => {
+                    found.insert(record["workspace"].as_str().unwrap().into());
+                }
+                // Another session can retire a record after the listing.
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                _ => {
+                    return Err(io::Error::other(format!(
+                        "unreadable launch record {}. Look at it, then move it away",
+                        path.display()
+                    )));
+                }
+            }
+        }
+    }
+    Ok(found)
 }

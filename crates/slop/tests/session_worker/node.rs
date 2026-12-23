@@ -106,16 +106,13 @@ exec "$TEST_SLOP" remote-stdio
     }
     assert_eq!(node("beta", "drain --host alpha")["drained"], true);
     let state = root.join("beta/.local/state/slop");
-    let index = state.join("launch-index.json");
-    save(
-        &index,
-        &json!({"version":1,"refs":{"missing":"a".repeat(64)}}),
-    )
-    .unwrap();
-    run("beta", take, "incomplete launch index");
+    let refs = state.join("launch-refs");
+    private_dir(&refs);
+    let broken = refs.join("broken.json");
+    save(&broken, &json!({})).unwrap();
+    run("beta", take, "unreadable launch record");
     assert_eq!(active("beta"), json!({}));
-    save(&index, &json!({"version":1,"refs":{}})).unwrap();
-    private_dir(&state.join("launch-refs"));
+    fs::remove_file(broken).unwrap();
     assert_eq!(node("beta", take)["confirmed"], json!(["alpha", "beta"]));
     assert_eq!(node("beta", "drain")["drained"], true);
     let offline = root.join("beta/offline");

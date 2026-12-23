@@ -25,6 +25,12 @@ job = "job.md"
     put(overlay.join("job.md"), "Private job");
 }
 
+/// The whole reply of a rollback on a host that never launched. Without records no release goes.
+fn restored(t: &Setup) -> String {
+    let refs = t.home.join(".local/state/slop/launch-refs");
+    format!("restored previous release; kept all releases: no launch records in {refs:?}")
+}
+
 #[test]
 fn private_render_install_and_launch_share_overlay_inputs() {
     let mut t = Setup::new();
@@ -282,10 +288,7 @@ fn install_mixed_plots_outside_checkout() {
         original.replace(active.as_str(), &other)
     );
     t.run(probe(), "", "unverified");
-    assert_eq!(
-        t.ok(&["update", "--rollback"]).trim(),
-        "restored previous release"
-    );
+    assert_eq!(t.ok(&["update", "--rollback"]).trim(), restored(&t));
     assert_eq!(text(t.home.join(profile)), original);
     t.run(probe(), "", "");
 
@@ -489,7 +492,7 @@ job = "job.md"
 
     // Update from old release to the real binary refreshes delivered skills and keeps local files.
     let report = t.ok(&["update", "--rollback"]);
-    assert_eq!(report.trim(), "restored previous release");
+    assert_eq!(report.trim(), restored(&t));
     let expected_board = text(assets.join("skills/board/SKILL.md"));
     for bot in [&example, &second] {
         let link = fs::read_link(bot.join("skills/board")).unwrap();
@@ -620,10 +623,7 @@ fn update_refreshes_manifestless_bot_skills_and_preserves_own_files() {
     symlink(&old_rel, paths.data().join("current")).unwrap();
     symlink(&new_rel, paths.data().join("previous")).unwrap();
 
-    assert_eq!(
-        t.ok(&["update", "--rollback"]).trim(),
-        "restored previous release"
-    );
+    assert_eq!(t.ok(&["update", "--rollback"]).trim(), restored(&t));
     let expected =
         text(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/skills/board/SKILL.md"));
     assert_eq!(text(bot.join("skills/board/SKILL.md")), expected);

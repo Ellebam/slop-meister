@@ -23,7 +23,7 @@ pub fn release(home: &Path, bytes: &[u8], current: bool) -> String {
     let digest = sha256(bytes);
     let data = home.join(".local/share/slop");
     let dir = format!("releases/{digest}");
-    write_file(&data.join(&dir).join("slop"), bytes, 0o700);
+    write_file(&data.join(&dir).join("slop"), bytes, 0o755);
     if current {
         symlink(dir, data.join("current")).unwrap();
     }

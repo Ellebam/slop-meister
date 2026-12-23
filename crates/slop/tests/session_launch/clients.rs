@@ -69,7 +69,12 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
         );
         assert!(data.join(".slot.env").is_file() && t.ws.is_dir(), "{v}");
     };
-    let refs = |t: &World| read(t.home.join(".local/state/slop/launch-index.json"))["refs"].clone();
+    let refs = |t: &World| {
+        let dir = t.home.join(".local/state/slop/launch-refs");
+        let rows = dir.read_dir().unwrap().map(|e| e.unwrap().path());
+        rows.filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .count()
+    };
 
     // The real case: the slot file, tracked files and launcher files are gone, Git's link is not.
     let (data, args) = slotted(&mut t, "slopmeister-half", 1);
@@ -129,7 +134,7 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
     assert_eq!(status(&t), "");
     let again = down(&t, &args, &["--slot", "1"]);
     assert_eq!(again["result"]["removed"], false, "{again}");
-    assert_eq!(refs(&t), json!({}));
+    assert_eq!(refs(&t), 0);
 
     // Without Git's link, first with Git's own record of the worktree and then without it.
     for (name, pruned) in [("slopmeister-link", false), ("slopmeister-prune", true)] {
@@ -190,7 +195,7 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
         assert_eq!(status(&t), "");
         let again = down(&t, &args, &force);
         assert_eq!(again["result"]["removed"], false, "{again}");
-        assert_eq!(refs(&t), json!({}));
+        assert_eq!(refs(&t), 0);
     }
 
     // Stopped after the worktree was gone and before the slot was free.
@@ -211,7 +216,7 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
     let done = down(&t, &args, &["--slot", "3"]);
     assert_eq!(done["result"]["removed"], true, "{done}");
     assert!(!data.exists());
-    assert_eq!(refs(&t), json!({}));
+    assert_eq!(refs(&t), 0);
 }
 
 #[test]
@@ -1373,16 +1378,6 @@ fn installed_plot_queries() {
     let status = t.ok(&t.home, &["slot", "status"]);
     let inventory = status.as_str().unwrap();
     assert!(inventory.contains("slot 2: APP_PORT=4102") && inventory.contains("example-app:"));
-    let guard =
-        slop_core::api::lock::Lock::acquire(&t.home.join(".local/state/slop/launch-index.lock"))
-            .unwrap();
-    assert!(
-        t.ok(&t.home, &show)
-            .as_str()
-            .unwrap()
-            .contains("port\tAPP_PORT\t4100")
-    );
-    drop(guard);
     fs::rename(overlay.join("plots"), overlay.join("other")).unwrap();
     symlink("other", overlay.join("plots")).unwrap();
     t.error(&t.home, &["slot", "status"], "overlay/plots");

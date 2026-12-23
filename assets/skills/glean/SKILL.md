@@ -42,10 +42,10 @@ Make one finished list of files per host before you open any log for these numbe
 
 A reader never gets a log or a command tool. It works in its own new folder, and Claude Code refuses every path outside.
 
-1. Write into the folder only what its number needs. For operator corrections these are the messages the operator typed in listed logs, without tool results, automatic prompts and added instructions. For the other numbers these are the pull request texts and changes. Put no link into the folder.
+1. Write into the folder only what its number needs. For operator corrections these are the messages the operator typed and all board answers in listed logs, without tool results, automatic prompts and added instructions. For the other numbers these are the pull request texts and changes. Put no link into the folder.
 2. Leave out every text with a client ID or client name of `fields/_INDEX.md` and report how many. Then search the finished folder for them again. One hit stops the run. Never apply this search to whole logs, because the shared instructions name clients in all of them.
 3. Test the lock on each host you use. Put a made-up file into a second folder and let a reader open it and one file of its own folder. Read the tool results, not its answer. Stop unless the first is refused and the second opens.
-4. Start each reader with the command below and save its answer yourself. When it misses a file, add the file by the same rules.
+4. Start as many readers per number as the guideline asks, each with the command below, and save its answer yourself. When it misses a file, add the file by the same rules.
 
 ```
 cd "<reader folder>" && claude -p --restricted --tools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config --output-format stream-json --verbose < "<brief>" > "<answer file>"

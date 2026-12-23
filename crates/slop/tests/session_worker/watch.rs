@@ -181,11 +181,6 @@ fn installed_timer_wakes_without_the_board_and_harvests() {
     assert_ne!(roster(), json!([]));
     let state = home.join(".local/state/slop");
     private_dir(&state.join("launch-refs"));
-    save(
-        &state.join("launch-index.json"),
-        &json!({"version":1,"refs":{}}),
-    )
-    .unwrap();
     assert_eq!(timer.activity(), json!({"retired":true}));
     timer.arm("1");
     wait(|| roster() == json!([]));
@@ -501,11 +496,8 @@ fn running_timer_switches_only_to_verified_updated_release_and_keeps_state() {
     );
 
     // 2. Install a verified release B (exact SHA-256 digest match) and switch `current` to it
-    //    while holding launch-index.lock to confirm timer upgrades never contend with launches.
-    let state_dir = home.join(".local/state/slop");
-    private_dir(&state_dir);
-    let _launch_lock = slop_core::api::lock::Lock::acquire(&state_dir.join("launch-index.lock"))
-        .expect("acquire launch-index.lock");
+    //    while a launch holds the releases, because a timer never waits for a launch.
+    let held = slop_core::api::lock::Lock::releases(&data, true).unwrap();
     let upgraded_marker = home.join("timer-upgraded");
     let wrapper = format!(
         "#!/bin/sh\necho upgraded >> \"{}\"\nexec \"{}\" \"$@\"\n",
@@ -523,7 +515,7 @@ fn running_timer_switches_only_to_verified_updated_release_and_keeps_state() {
         upgraded_marker.exists()
             && fs::File::open(timer.folder.join("timer-chat")).is_ok_and(|f| f.try_lock().is_err())
     });
-    drop(_launch_lock);
+    drop(held);
     assert_eq!(
         timer.worker(&["watch-ensure"]),
         json!({"watch":"alive","active":1})

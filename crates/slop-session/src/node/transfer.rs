@@ -1,92 +1,26 @@
 use super::*;
 use crate::meter::identity::Identity;
-use std::{os::unix::fs::MetadataExt, path::Path};
+use std::path::Path;
 
-fn inventory(root: &Path) -> Result<BTreeMap<PathBuf, Digest>, String> {
-    let bad = "incomplete launch index";
-    let dir = root.join("launch-refs");
-    let file = root.join("launch-index.json");
-    let launches = root.join("launch");
-    let missing = |p: &Path| {
-        p.symlink_metadata()
-            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-    };
-    let mut workers = BTreeMap::new();
-    if missing(&dir) && missing(&file) && missing(&launches) {
-        return Ok(workers);
-    }
-    workspace::private(&dir).map_err(|_| bad)?;
-    let mut index: Value = state::load(&file).map_err(|_| bad)?;
-    if index["version"] != 1 {
-        return Err(bad.into());
-    }
-    let refs = index["refs"].as_object_mut().ok_or(bad)?;
-    let mut keys = std::collections::BTreeSet::new();
-    for item in dir.read_dir().map_err(|_| bad)? {
-        let item = item.map_err(|_| bad)?;
-        let name = item.file_name().into_string().map_err(|_| bad)?;
-        let digest: Digest =
-            serde_json::from_value(refs.remove(&name).ok_or(bad)?).map_err(|_| bad)?;
-        let record: Value = state::load(&item.path()).map_err(|_| bad)?;
-        let ws = Path::new(record["workspace"].as_str().ok_or(bad)?);
-        let meta = ws.symlink_metadata().map_err(|_| bad)?;
-        let key = workspace::hash(ws.as_os_str().as_encoded_bytes());
-        if !meta.is_dir()
-            || ws.canonicalize().ok().as_deref() != Some(ws)
-            || meta.uid() != rustix::process::getuid().as_raw()
-            || name != format!("{key}.{}.{}.json", meta.dev(), meta.ino())
-            || record
-                != json!({"version":1,"workspace":ws,"dev":meta.dev(),"ino":meta.ino(),"release":digest})
-            || !keys.insert(key)
-        {
-            return Err(bad.into());
-        }
-        workers.insert(ws.to_owned(), digest);
-    }
-    if !refs.is_empty() {
-        return Err(bad.into());
-    }
-    if !missing(&launches) {
-        workspace::private(&launches)?;
-        for item in launches.read_dir().map_err(|_| bad)? {
-            let path = item.map_err(|_| bad)?.path();
-            if !path
-                .file_stem()
-                .and_then(|v| v.to_str())
-                .is_some_and(|k| keys.contains(k))
-                || !matches!(
-                    path.extension().and_then(|v| v.to_str()),
-                    Some("json" | "stopped")
-                )
-            {
-                return Err(bad.into());
-            }
-        }
-    }
-    Ok(workers)
-}
-
+/// Whether the records of a launched workspace went away with it. A removal that stopped halfway
+/// leaves them.
 pub(crate) fn retired(ws: &Path) -> bool {
     let Ok(paths) = workspace::home() else {
         return false;
     };
-    let root = paths.state();
-    if workspace::private(&root).is_err() || !root.join("launch-index.json").is_file() {
-        return false;
-    }
-    let Ok(_lock) = Lock::acquire(&root.join("launch-index.lock")) else {
-        return false;
-    };
-    ws.parent()
-        .is_some_and(|p| p.canonicalize().as_deref().ok() == Some(p))
+    workspace::private(&paths.state().join("launch-refs")).is_ok()
         && ws
-            .symlink_metadata()
-            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-        && inventory(&root).is_ok_and(|workers| !workers.contains_key(ws))
+            .parent()
+            .is_some_and(|p| p.canonicalize().as_deref().ok() == Some(p))
+        && workspace::absent(ws)
+        && crate::launch::pin::launched(ws, None) == Ok(false)
 }
 
 pub(super) fn reconciled(root: &Path, t: &Transfer) -> Result<(), String> {
-    for (ws, release) in inventory(root)? {
+    for ws in state::workspaces(root).map_err(|e| e.to_string())? {
+        if workspace::absent(&ws) {
+            continue;
+        }
         let config = workspace::location(&ws)?;
         let mut saved: Value =
             state::load(&config.join("state.json")).map_err(|_| "unresolved launch state")?;
@@ -100,7 +34,6 @@ pub(super) fn reconciled(root: &Path, t: &Transfer) -> Result<(), String> {
         if saved != workspace::verify(&ws)?
             || saved["task"] != i.task
             || saved["tool"] != i.tool
-            || saved["release"] != release.as_str()
             || !saved["proof_owner"].is_null()
         {
             return Err("unconfirmed worker scope".into());
@@ -273,7 +206,6 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
     if !committed {
         let _guard = lock(&node.root)?;
         let mut roster = read(&node.root)?;
-        let _index = crate::launch::pin::lock_index(&node.root)?;
         reconciled(&node.root, &t)?;
         for p in earlier {
             if roster.plots.get(&p.plot) != Some(p) || roster.active.get(&p.plot) != Some(&0) {

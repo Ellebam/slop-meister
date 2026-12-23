@@ -80,11 +80,7 @@ pub(super) struct RepinGuard {
 
 /// Acquire `spine.guard` on primary and all companions before stopping the old worker.
 pub(super) fn lock_repin(ws: &Path, state: &Value) -> Result<RepinGuard, String> {
-    let members: Vec<PathBuf> = if state["directory"] == true {
-        vec![ws.to_path_buf()]
-    } else {
-        repository::paths(ws, state)?
-    };
+    let members = repository::worktrees(ws, state)?;
     let mut guards = Vec::with_capacity(members.len());
     let mut paths = Vec::with_capacity(members.len());
     for path in members {
@@ -93,7 +89,7 @@ pub(super) fn lock_repin(ws: &Path, state: &Value) -> Result<RepinGuard, String>
             Lock::acquire(&dir.join("spine.guard"))
                 .map_err(|_| "workspace busy, retry re-pin after review or delivery")?,
         );
-        workspace::verify(&path)?;
+        workspace::restartable(&path)?;
         paths.push((path, dir));
     }
     Ok(RepinGuard {

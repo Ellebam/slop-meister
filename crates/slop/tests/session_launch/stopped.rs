@@ -1,0 +1,459 @@
+use super::*;
+
+const TOOL: [&str; 4] = ["--tool", "codex", "--model", "gpt-6.2-sol"];
+
+fn world(name: &str) -> World {
+    let mut t = World::new(name);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    t
+}
+fn next(t: &World, mark: &str) -> String {
+    let link = t.home.join(".local/share/slop/current");
+    let previous = link.with_file_name("previous");
+    let _ = fs::remove_file(&previous);
+    symlink(fs::read_link(&link).unwrap(), previous).unwrap();
+    fs::remove_file(link).unwrap();
+    let script = format!("#!/bin/sh\n# {mark}\nexec \"$TEST_SLOP\" \"$@\"\n");
+    release(&t.home, script.as_bytes(), true)
+}
+fn references(t: &World) -> Vec<PathBuf> {
+    let dir = t.home.join(".local/state/slop/launch-refs");
+    let rows = dir.read_dir().into_iter().flatten();
+    rows.map(|e| e.unwrap().path()).collect()
+}
+/// The records of a worker that never started, as a launch leaves them that ended before.
+fn unstart(t: &World) {
+    let _ = fs::remove_file(t.state.join("live"));
+    let config = t.config(&t.ws);
+    fs::remove_file(config.join("pending.json")).unwrap();
+    fs::remove_dir_all(t.home.join(".local/state/slop/launch")).unwrap();
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    for ext in ["orca", "command", "md", "tier", "run"] {
+        let _ = fs::remove_file(t.state.join(format!("{name}.{ext}")));
+    }
+}
+
+#[test]
+fn update_leaves_only_used_releases() {
+    let t = world("slopmeister-cleanup");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let releases = t.home.join(".local/share/slop/releases");
+    let used = read(t.config(&t.ws).join("state.json"))["release"].clone();
+    let old = next(&t, "old");
+    let previous = next(&t, "previous");
+    let current = next(&t, "current");
+    // An older program wrote the release into the reference, and a removed workspace left one behind.
+    let known = references(&t).remove(0);
+    let mut row = read(&known);
+    row["release"] = json!(old);
+    put(&known, row.to_string());
+    let gone = t.root.join("gone");
+    row["workspace"] = json!(gone);
+    put(
+        known.with_file_name(format!("{}.1.1.json", sha256(path(&gone).as_bytes()))),
+        row.to_string(),
+    );
+    let _ = fs::remove_file(t.home.join(".local/state/slop/launch-index.json"));
+    let day = std::time::Duration::from_secs(86400);
+    for entry in releases.read_dir().unwrap() {
+        let dir = fs::File::open(entry.unwrap().path()).unwrap();
+        dir.set_modified(std::time::SystemTime::now() - day)
+            .unwrap();
+    }
+    let young = release(&t.home, b"young", false);
+    let kept = || {
+        let rows = releases.read_dir().unwrap();
+        let mut rows: Vec<_> = rows
+            .map(|e| json!(e.unwrap().file_name().to_str()))
+            .collect();
+        rows.sort_by_key(Value::to_string);
+        rows
+    };
+    let all = kept();
+    assert_eq!(all.len(), 5);
+
+    // Nobody can tell what this workspace uses, so every release stays and the reply names it.
+    let state = t.config(&t.ws).join("state.json");
+    let saved = text(&state);
+    put(&state, "{");
+    let reply = t.reply(&t.home, &["update", "--rollback"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(kept(), all);
+
+    put(&state, saved);
+
+    // Only a folder that is not found is gone. Any other error keeps every release.
+    let file = t.root.join("file");
+    put(&file, "");
+    let hidden = file.join("workspace");
+    row["workspace"] = json!(hidden);
+    let name = format!("{}.1.1.json", sha256(path(&hidden).as_bytes()));
+    put(known.with_file_name(&name), row.to_string());
+    let other = t.reply(&t.home, &["update", "--rollback"]);
+    assert_eq!(other["ok"], true, "{other}");
+    assert_eq!(kept(), all);
+    fs::remove_file(known.with_file_name(name)).unwrap();
+
+    let last = t.reply(&t.home, &["update", "--rollback"]);
+    assert_eq!(last["ok"], true, "{last}");
+    let mut wanted = vec![used, json!(previous), json!(current), json!(young)];
+    wanted.sort_by_key(Value::to_string);
+    assert_eq!(kept(), wanted);
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains(path(&t.ws)), "{reply}");
+}
+
+#[test]
+fn a_reference_cannot_contradict_the_state() {
+    let t = world("slopmeister-once");
+    let index = t.home.join(".local/state/slop/launch-index.json");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    assert!(!index.exists());
+    let state = t.config(&t.ws).join("state.json");
+    let known = references(&t).remove(0);
+    let used = read(&known);
+    // A rollback needs the copy, because the older program compares it with the state.
+    assert_eq!(used["release"], read(&state)["release"]);
+    let release = next(&t, "next");
+    let mut wrong = used.clone();
+    wrong["release"] = json!(release);
+    put(&known, wrong.to_string());
+    let _ = fs::remove_file(t.state.join("live"));
+    let again = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(read(&state)["release"], used["release"]);
+    assert_eq!(read(&known), used);
+    // An index of an older program would let that program remove the release of the upgrade.
+    put(&index, r#"{"version":1,"refs":{}}"#);
+    let again = t.launch(&[&TOOL[..], &["--redispatch", "--upgrade"]].concat());
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(read(&state)["release"], release);
+    assert_eq!(read(&known)["release"], release);
+    assert!(!index.exists());
+}
+
+#[test]
+fn a_restart_without_its_release_names_the_upgrade() {
+    let t = world("slopmeister-gone");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let state = t.config(&t.ws).join("state.json");
+    let saved = read(&state)["release"].clone();
+    let release = next(&t, "next");
+    let releases = t.home.join(".local/share/slop/releases");
+    fs::remove_dir_all(releases.join(saved.as_str().unwrap())).unwrap();
+    let refused = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("--redispatch --upgrade"), "{refused}");
+    assert_eq!(read(&state)["release"], saved);
+    let again = t.launch(&[&TOOL[..], &["--redispatch", "--upgrade"]].concat());
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(read(&state)["release"], release);
+}
+
+#[test]
+fn a_stopped_upgrade_finishes_with_the_same_command() {
+    let t = world("slopmeister-upgrade");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    finish_upgrade(&t);
+}
+
+#[test]
+fn an_upgrade_after_a_stopped_one_goes_on_to_the_newer_release() {
+    let t = world("slopmeister-newer");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let store = t.root.join("codex/config.toml");
+    let trusted = text(&store);
+    let upgrade = [&TOOL[..], &["--redispatch", "--upgrade"]].concat();
+    // Each upgrade stopped before the trust, so Codex still trusts the hook of the first release.
+    for mark in ["second", "third", "fourth"] {
+        next(&t, mark);
+        let done = t.launch(&upgrade);
+        assert_eq!(done["ok"], true, "{mark} {done}");
+        assert_ne!(text(&store), trusted);
+        put(&store, &trusted);
+    }
+    // A hook that no release of this workspace delivered is never replaced.
+    let hash = trusted.split("trusted_hash = '").nth(1).unwrap();
+    let foreign = trusted.replace(hash.split('\'').next().unwrap(), "sha256:foreign");
+    put(&store, &foreign);
+    let refused = t.launch(&upgrade);
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(text(&store), foreign);
+}
+
+/// An older release wrote the hook file without the turn end check, and nobody trusts that hook.
+#[test]
+fn a_stopped_upgrade_finishes_with_an_older_hook_file() {
+    let t = world("slopmeister-older");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let file = t.ws.join(".codex/hooks.json");
+    let mut hooks = read(&file);
+    hooks["hooks"].as_object_mut().unwrap().remove("Stop");
+    let hooks = format!("{hooks}\n");
+    fs::write(&file, &hooks).unwrap();
+    let state = t.config(&t.ws).join("state.json");
+    let mut saved = read(&state);
+    saved["files"][".codex/hooks.json"][0] = json!(sha256(hooks.as_bytes()));
+    put(&state, saved.to_string());
+    let store = t.root.join("codex/config.toml");
+    let trusted = text(&store);
+    let start = trusted.find(&format!("\n[hooks.state.\"{}:stop:", path(&file)));
+    let (head, tail) = trusted.split_at(start.unwrap());
+    let rest = tail[1..].find("\n[").map_or("", |end| &tail[end + 1..]);
+    put(&store, format!("{head}{rest}"));
+    finish_upgrade(&t);
+    assert!(!text(&store).contains(":stop:"));
+}
+
+fn finish_upgrade(t: &World) {
+    let store = t.root.join("codex/config.toml");
+    let state = t.config(&t.ws).join("state.json");
+    let files = [".codex/hooks.json", ".codex/config.toml"].map(|f| t.ws.join(f));
+    let trusted = text(&store);
+    let before = files.each_ref().map(text);
+    next(t, "next");
+    let upgrade = [&TOOL[..], &["--redispatch", "--upgrade"]].concat();
+    let done = t.launch(&upgrade);
+    assert_eq!(done["ok"], true, "{done}");
+    let (after, rotated) = (text(&state), text(&store));
+    assert_ne!(trusted, rotated);
+    // The upgrade stopped after its state, before some or all of its files and before the trust.
+    for written in 0..=files.len() {
+        put(&store, &trusted);
+        put(&state, &after);
+        for (file, old) in files.iter().zip(&before).skip(written) {
+            fs::write(file, old).unwrap();
+        }
+        let again = t.launch(&upgrade);
+        assert_eq!(again["ok"], true, "{written} {again}");
+        assert_eq!(text(&store), rotated, "{written}");
+    }
+    // A hook that somebody else changed is never rewritten or trusted.
+    put(&store, &trusted);
+    fs::write(&files[0], before[0].replace("hook", "hack")).unwrap();
+    let refused = t.launch(&upgrade);
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains(".codex/hooks.json"), "{refused}");
+    assert_eq!(text(&store), trusted);
+}
+
+#[test]
+fn a_failed_companion_leaves_nothing_behind() {
+    let t = world("slopmeister-companion");
+    let second = t.target("companion");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let real = t.cmd(&t.home, "sh").args(["-c", "command -v git"]).output();
+    let real = String::from_utf8(real.unwrap().stdout).unwrap();
+    // The companion exists when Git refuses its exclude file.
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\ncase \"$PWD $*\" in *companion*core.excludesFile*exclude) exit 1;; esac\nexec {} \"$@\"\n",
+            real.trim()
+        ),
+    );
+    let add = ["workspace", "repository", "add", "--workspace"];
+    let add = [&add[..], &[path(&t.ws), "--repo", path(&second)]].concat();
+    let failed = t.reply(&t.home, &add);
+    assert_eq!(failed["ok"], false, "{failed}");
+    fs::remove_file(t.tools.join("git")).unwrap();
+    assert!(!t.ws.join(".slopmeister-repos/companion").exists());
+    let branches = t.git(&second, &["branch", "--format=%(refname:short)"]);
+    assert_eq!(branches, "main");
+    assert_eq!(references(&t).len(), 1);
+    let added = t.ok(&t.home, &add);
+    assert_eq!(added["repositories"].as_array().unwrap().len(), 2);
+
+    // A repeated launch looks for work in every member before it removes one.
+    unstart(&t);
+    let companion = t.ws.join(".slopmeister-repos/companion");
+    put(companion.join("untracked.txt"), "work");
+    let launch = [&TOOL[..], &["--repository", path(&second)]].concat();
+    let kept = t.launch(&launch);
+    let error = kept["error"].as_str().unwrap_or_default();
+    assert!(error.contains("untracked.txt"), "{kept}");
+    assert!(companion.join("untracked.txt").exists() && t.ws.join("AGENTS.md").exists());
+    fs::remove_file(companion.join("untracked.txt")).unwrap();
+    // Work that appears in the primary while Git removes the companion stays too.
+    let late = t.ws.join("late.txt");
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*companion) echo work > '{}';; esac\nexec {} \"$@\"\n",
+            path(&late),
+            real.trim()
+        ),
+    );
+    let kept = t.launch(&launch);
+    let error = kept["error"].as_str().unwrap_or_default();
+    assert!(error.contains("late.txt") && late.exists(), "{kept}");
+    fs::remove_file(t.tools.join("git")).unwrap();
+    fs::remove_file(late).unwrap();
+    let again = t.launch(&launch);
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(references(&t).len(), 2);
+}
+
+#[test]
+fn a_stopped_launch_finishes_with_the_same_command() {
+    let t = world("slopmeister-again");
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    put(t.repo.join("tracked.txt"), "content");
+    t.git(&t.repo, &["add", "."]);
+    t.git(&t.repo, &["commit", "-m", "Add a file"]);
+    // Git made the worktree, and nothing else was written.
+    let add = ["worktree", "add", "--no-checkout", "-b", name, path(&t.ws)];
+    t.git(&t.repo, &add);
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    // Everything was written, but no worker started.
+    unstart(&t);
+    let second = t.launch(&TOOL);
+    assert_eq!(second["ok"], true, "{second}");
+    // Every kind of work keeps the folder, and the refusal names it.
+    unstart(&t);
+    let keep = |file: &str| {
+        let kept = t.launch(&TOOL);
+        let error = kept["error"].as_str().unwrap_or_default();
+        assert!(error.contains(file), "{file} {kept}");
+        assert!(t.ws.is_dir());
+    };
+    // A terminal can exist from the first of these files on, and a claim holds an issue.
+    let config = t.config(&t.ws);
+    for file in ["pending.json", "issue.json"] {
+        slop_core::api::state::save(&config.join(file), &json!({})).unwrap();
+        keep("workspace exists");
+        fs::remove_file(config.join(file)).unwrap();
+    }
+    put(t.ws.join("untracked.txt"), "work");
+    keep("untracked.txt");
+    fs::remove_file(t.ws.join("untracked.txt")).unwrap();
+    put(t.repo.join(".git/info/exclude"), "ignored.txt\n");
+    put(t.ws.join("ignored.txt"), "work");
+    keep("ignored.txt");
+    fs::remove_file(t.ws.join("ignored.txt")).unwrap();
+    put(t.ws.join("saved.txt"), "one");
+    t.git(&t.ws, &["add", "saved.txt"]);
+    t.git(&t.ws, &["commit", "-m", "Save work"]);
+    keep(name);
+    t.git(&t.repo, &["merge", "-q", "--ff-only", name]);
+    t.git(&t.ws, &["update-index", "--assume-unchanged", "saved.txt"]);
+    put(t.ws.join("saved.txt"), "two");
+    keep("saved.txt");
+}
+
+#[test]
+fn a_repeated_launch_keeps_work_that_status_does_not_show() {
+    let t = world("slopmeister-kept");
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    put(t.repo.join("tracked.txt"), "content");
+    put(t.repo.join("other.txt"), "content");
+    t.git(&t.repo, &["add", "."]);
+    t.git(&t.repo, &["commit", "-m", "Add files"]);
+    let add = ["worktree", "add", "--no-checkout", "-b", name, path(&t.ws)];
+    t.git(&t.repo, &add);
+    t.git(&t.ws, &["read-tree", "HEAD"]);
+    t.git(&t.ws, &["checkout-index", "--all"]);
+    let keep = |word: &str| {
+        let kept = t.launch(&TOOL);
+        let error = kept["error"].as_str().unwrap_or_default();
+        assert!(error.contains(word), "{word} {kept}");
+        assert!(t.ws.is_dir());
+    };
+    t.git(&t.ws, &["rm", "-q", "tracked.txt"]);
+    keep("tracked.txt");
+    t.git(&t.ws, &["reset", "-q", "--hard"]);
+    // Only the history of the worktree names this commit.
+    t.git(&t.ws, &["commit", "-q", "--allow-empty", "-m", "Save work"]);
+    t.git(&t.ws, &["reset", "-q", "--hard", "HEAD~1"]);
+    keep("reflog");
+}
+
+/// Somebody saves a file after the last look, just before Git removes the worktree.
+#[test]
+fn a_file_that_appears_before_the_removal_stays() {
+    let t = world("slopmeister-moment");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    unstart(&t);
+    let real = t.cmd(&t.home, "sh").args(["-c", "command -v git"]).output();
+    let real = String::from_utf8(real.unwrap().stdout).unwrap();
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) echo work > \"$TEST_WS/late.txt\";; esac\nexec {} \"$@\"\n",
+            real.trim()
+        ),
+    );
+    let kept = t.launch(&TOOL);
+    assert_eq!(kept["ok"], false, "{kept}");
+    assert_eq!(text(t.ws.join("late.txt")), "work\n");
+}
+
+#[test]
+fn a_stopped_removal_finishes_with_the_same_command() {
+    let t = world("slopmeister-removal");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    // Git removed the worktree, and the launch reference is still there.
+    t.git(&t.repo, &["worktree", "remove", "--force", path(&t.ws)]);
+    let removed = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert_eq!(removed["removed"], true, "{removed}");
+    assert!(references(&t).is_empty());
+
+    // Only the folder is gone. Git still lists the worktree.
+    t.git(&t.repo, &["branch", "-D", "slopmeister-removal"]);
+    let again = t.launch(&TOOL);
+    assert_eq!(again["ok"], true, "{again}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    fs::remove_dir_all(&t.ws).unwrap();
+    let removed = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert_eq!(removed["removed"], true, "{removed}");
+    assert!(references(&t).is_empty());
+    let listed = t.git(&t.repo, &["worktree", "list", "--porcelain"]);
+    assert!(!listed.contains(path(&t.ws)), "{listed}");
+}
+
+#[test]
+fn an_update_waits_for_a_launch_that_takes_a_release() {
+    let t = world("slopmeister-hold");
+    next(&t, "next");
+    // A launch shares this lock from the check of its release until its state names it.
+    let file = t.home.join(".local/share/slop/update.lock");
+    let held = slop_core::api::lock::Lock::acquire_shared(&file).unwrap();
+    let releases = t.home.join(".local/share/slop/releases");
+    let count = || releases.read_dir().unwrap().count();
+    let before = count();
+    std::thread::scope(|s| {
+        let update = s.spawn(|| t.reply(&t.home, &["update", "--rollback"]));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(!update.is_finished(), "{:?}", update.join());
+        assert_eq!(count(), before);
+        drop(held);
+        let update = update.join().unwrap();
+        assert_eq!(update["ok"], true, "{update}");
+    });
+}
+
+#[test]
+fn a_launch_writes_nothing_while_an_update_holds_the_releases() {
+    let t = world("slopmeister-busy");
+    let file = t.home.join(".local/share/slop/update.lock");
+    let held = slop_core::api::lock::Lock::acquire(&file).unwrap();
+    let refused = t.launch(&TOOL);
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("update.lock"), "{refused}");
+    assert!(!t.ws.exists() && references(&t).is_empty());
+    drop(held);
+    let again = t.launch(&TOOL);
+    assert_eq!(again["ok"], true, "{again}");
+}
