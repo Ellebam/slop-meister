@@ -2014,6 +2014,72 @@ fn workspace_remove_keeps_edited_tracked_local_settings() {
 }
 
 #[test]
+fn replaced_client_settings_start_no_client_and_no_op_command() {
+    let (t, trees) = tracked_pair("slopmeister-replaced-settings");
+    let config = t.home.join(".config/slop");
+    private_dir(&config);
+    put(config.join("config.toml"), "[features]\nonepassword=true\n");
+    fs::set_permissions(
+        config.join("config.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    // The only `op` on this path is a stub, so no test reaches a real one.
+    let bin = t.root.join("op-stub");
+    fs::create_dir(&bin).unwrap();
+    executable(
+        bin.join("op"),
+        "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+    );
+    let op = |tree: &Path| {
+        let mut op = Command::new(SLOP);
+        op.env_clear()
+            .env("HOME", &t.home)
+            .env("PATH", &bin)
+            .env("SLOPMEISTER_SECRET_BROKER", "1")
+            .env("SLOPMEISTER_SESSION_WORKSPACE", tree);
+        op.args(["op", "run", "--", "/bin/echo", "ran"]);
+        op.output().unwrap()
+    };
+    let starts = || {
+        text(t.state.join("calls"))
+            .matches("terminal create")
+            .count()
+    };
+    for (tree, repo) in trees.iter().zip([t.repo.clone(), t.root.join("companion")]) {
+        assert_eq!(op(tree).stdout, b"ran\n");
+        // Git writes this relative form with `worktree.useRelativePaths`.
+        let pointer = text(tree.join(".git"));
+        let up = "../".repeat(tree.components().count() - 1);
+        let relative = pointer.replace("gitdir: /", &format!("gitdir: {up}"));
+        assert_ne!(pointer, relative);
+        fs::write(tree.join(".git"), relative).unwrap();
+        assert_eq!(op(tree).stdout, b"ran\n");
+        for file in [".claude/settings.json", ".claude/access-settings.json"] {
+            let delivered = text(tree.join(file));
+            put(repo.join(file), "{\"permissions\":{\"deny\":[]}}\n");
+            t.git(&repo, &["add", "-f", file]);
+            t.git(&repo, &["commit", "-qm", "settings"]);
+            let main = t.git(&repo, &["rev-parse", "HEAD"]);
+            t.git(tree, &["merge", "-q", "--ff-only", &main]);
+            assert_ne!(text(tree.join(file)), delivered);
+            // Git writes this mode with umask 022.
+            fs::set_permissions(tree.join(file), fs::Permissions::from_mode(0o644)).unwrap();
+            for restart in ["--redispatch", "--reload"] {
+                let refused = t.launch(&["--tool", "codex", restart]);
+                let error = refused["error"].as_str().unwrap();
+                assert!(error.contains(file), "{restart}: {error}");
+            }
+            assert_eq!(op(tree).status.success(), !file.contains("access"));
+            fs::write(tree.join(file), delivered).unwrap();
+            fs::set_permissions(tree.join(file), fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert_eq!(op(tree).stdout, b"ran\n");
+    }
+    assert_eq!(starts(), 1);
+}
+
+#[test]
 fn lost_release_folder_still_allows_upgrade_and_removal() {
     let mut t = World::new("slopmeister-lost-release");
     t.env.insert("TEST_TOOL", "codex".into());

@@ -38,7 +38,7 @@ fn setup_accepts_the_declarations_without_owning_the_services() {
     let units: Vec<_> = MODULES.iter().map(|m| m.2).collect();
     assert!(setup::doctor(&paths, &checks).is_err());
     assert!(setup::units(&paths, &units).is_err());
-    assert_eq!(policy::wrapped_command(&[]), policy::Decision::Deny);
+    assert_eq!(policy::wrapped_command(&[], None), policy::Decision::Deny);
     assert!(tools::run_action("disabled", &[]).is_err());
     // Check the shared interface without contacting a configured board.
     type Board = fn(&AgentRequest) -> Result<AgentReply, slop_core::api::Unavailable>;

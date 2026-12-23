@@ -1,5 +1,5 @@
 use slop_core::api::{Unavailable, doctor::Check, units::Unit};
-use std::ffi::OsString;
+use std::{ffi::OsString, path::Path};
 
 pub use crate::COMMANDS;
 pub const CHECKS: &[Check] = &[];
@@ -12,7 +12,8 @@ pub enum Decision {
     Deny,
 }
 
-pub fn wrapped_command(argv: &[OsString]) -> Decision {
+/// `workspace` is the session workspace and the SHA-256 of the deny list that the launcher wrote.
+pub fn wrapped_command(argv: &[OsString], workspace: Option<(&Path, &str)>) -> Decision {
     let Some(words) = argv
         .iter()
         .map(|arg| arg.to_str())
@@ -20,8 +21,7 @@ pub fn wrapped_command(argv: &[OsString]) -> Decision {
     else {
         return Decision::Deny;
     };
-    let workspace = std::env::var_os("SLOPMEISTER_SESSION_WORKSPACE").map(std::path::PathBuf::from);
-    crate::rules::wrapped(&words, workspace.as_deref()).unwrap_or(Decision::Deny)
+    crate::rules::wrapped(&words, workspace).unwrap_or(Decision::Deny)
 }
 
 pub enum Client {

@@ -250,6 +250,11 @@ pub fn build(
         .as_array_mut()
         .ok_or("missing Claude stop hooks")?
         .push(turn_end(&command));
+    // A merge can replace the project settings. A change of any settings file reads them again.
+    // Skills stay out, so a reload of ours still reaches the client while it saves its state.
+    let ws_arg = quote(ws.to_str().ok_or("invalid workspace path")?);
+    let check = format!("{command} workspace check --verify-only {ws_arg} >/dev/null || exit 2");
+    hooks["ConfigChange"] = json!([{"matcher":"user_settings|project_settings|local_settings","hooks":[{"type":"command","command":check,"timeout":30}]}]);
     let native = codex_hooks(&command);
     add(&mut files, ".codex/hooks.json", format!("{native}\n"));
     let mut perms = settings
