@@ -6,7 +6,7 @@
 use super::Interval;
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use slop_transcripts::reader::Details;
+use slop_transcripts::reader::{self, Details};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{fs, path::Path, sync::LazyLock};
 
@@ -324,14 +324,8 @@ impl Vault {
         if !main && (role != "subagent" || client_plot.is_none()) {
             return;
         }
-        // A Claude helper log sits in <session>/subagents/ and counts under that session.
-        let owner = if client == "claude" && role == "subagent" {
-            path.parent()
-                .and_then(Path::parent)
-                .and_then(Path::file_name)
-        } else {
-            path.file_stem()
-        };
+        // A Claude helper log counts under the session that started it.
+        let owner = reader::helper_of(path).map_or(path.file_stem(), Path::file_name);
         let owner = owner.unwrap_or_default().to_string_lossy().into_owned();
         let mut weeks: BTreeMap<String, Vec<Call>> = BTreeMap::new();
         for call in calls.list {

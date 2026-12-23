@@ -46,7 +46,7 @@ pub fn activity(
     let mut remaining = limit;
     let (state, truncated) = scan(
         file,
-        store.parent().is_some_and(|p| p.ends_with("subagents")),
+        super::helper_of(store).is_some(),
         cursor,
         &mut remaining,
         Some(&mut facts),

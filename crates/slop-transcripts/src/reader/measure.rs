@@ -322,7 +322,7 @@ pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
 /// `measure`, and hand each row to the caller once after `Details` has read it.
 pub fn measure_rows(store: &Path, each: Each) -> Result<(Report, Details), Unavailable> {
     let file = regular(store).map_err(|_| Unavailable)?;
-    let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
+    let subagent = super::helper_of(store).is_some();
     let mut details = Details::default();
     let mut cursor = vec![];
     for _ in 0..4 {

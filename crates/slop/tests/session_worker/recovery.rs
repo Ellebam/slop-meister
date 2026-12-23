@@ -365,6 +365,58 @@ fn claude_count_uses_the_start_folder() {
 }
 
 #[test]
+fn a_large_log_folder_keeps_the_restart_and_the_search_stays_strict() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "claude", SESSION);
+    let root = w.home.join(".claude/projects");
+    let log = root.join(format!("demo/{SESSION}.jsonl"));
+    let rows = [
+        json!({"type":"system","subtype":"compact_boundary"}),
+        json!({"type":"assistant","cwd":ws,"sessionId":SESSION,"message":{"model":"sample","id":"sample","usage":{"input_tokens":42,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}),
+    ]
+    .map(|r| format!("{r}\n"))
+    .concat();
+    write_file(&log, &rows, 0o600);
+    let count = |reason: Value| {
+        let mut inspect = w.slop(&["redispatch", "inspect", "--questions-clear"]);
+        inspect.args(["--windows-clear", "--workspace"]).arg(&ws);
+        let out = result(&mut inspect, i32::from(!reason.is_null()));
+        let count = if reason.is_null() {
+            json!(1)
+        } else {
+            json!(null)
+        };
+        assert_eq!((&out["compactions"], &out["reason"]), (&count, &reason));
+    };
+    let results = root.join("demo/other/tool-results");
+    fs::create_dir_all(&results).unwrap();
+    for n in 0..10_001 {
+        fs::write(results.join(format!("{n}.txt")), "").unwrap();
+        fs::write(root.join(format!("demo/{n}.jsonl")), "").unwrap();
+    }
+    count(Value::Null);
+
+    // A second log with this number in any project folder refuses.
+    let second = root.join(format!("second/{SESSION}.jsonl"));
+    write_file(&second, &rows, 0o600);
+    count("unknown-session".into());
+    fs::remove_file(second).unwrap();
+    count(Value::Null);
+
+    // A folder that hides its logs and a folder with too many projects refuse too.
+    let closed = root.join("second");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    count("unavailable-meter".into());
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    for n in 0..20_000 {
+        fs::create_dir(root.join(n.to_string())).unwrap();
+    }
+    count("unavailable-meter".into());
+}
+
+#[test]
 fn agy_recovery_reads_committed_bindings_in_a_readable_store() {
     let w = World::new();
     let ws = w.home.join("demo");

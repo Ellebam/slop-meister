@@ -61,6 +61,16 @@ fn regular(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// The session folder of a Claude helper log in `subagents/` or `subagents/workflows/<run>/`.
+pub fn helper_of(store: &Path) -> Option<&Path> {
+    let folder = store.parent()?;
+    let folder = folder
+        .parent()
+        .filter(|p| p.ends_with("subagents/workflows"))
+        .map_or(Some(folder), Path::parent)?;
+    folder.parent().filter(|_| folder.ends_with("subagents"))
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Cursor {
     device: u64,
@@ -129,7 +139,7 @@ pub(crate) fn read(store: &Path, cursor: &[u8], budget: usize) -> Result<Batch, 
 pub fn report(store: &Path, cursor: &[u8], budget: usize) -> Result<Report, Unavailable> {
     let mut budget = budget.min(PASS);
     let file = regular(store).map_err(|_| Unavailable)?;
-    let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
+    let subagent = helper_of(store).is_some();
     let (state, truncated) = scan(file, subagent, cursor, &mut budget, None, None)?;
     state.report(truncated)
 }

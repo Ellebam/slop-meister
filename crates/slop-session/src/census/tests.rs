@@ -307,6 +307,82 @@ fn old_logs_do_not_use_up_the_file_limit_and_left_out_logs_are_counted() {
     let result = census(home.path());
     assert_eq!(result["coverage"]["left_out_files"], 2);
     assert_eq!(result["files"], MAX_FILES);
+
+    // Helper logs make room for the main log that was written last.
+    for n in 0..MAX_FILES + 1 {
+        let old = logs.join(format!("old-{n}.jsonl"));
+        let helper = logs.join(format!("new/subagents/agent-{n}.jsonl"));
+        fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        fs::rename(old, helper).unwrap();
+    }
+    let result = census(home.path());
+    assert_eq!(result["coverage"]["left_out_files"], 2);
+    assert!(
+        result["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cell| cell["role"] == "direct")
+    );
+}
+
+#[test]
+fn helpers_of_a_workflow_count_like_direct_ones() {
+    let home = tempfile::tempdir().unwrap();
+    let session = home.path().join(".claude/projects/demo/main");
+    let read = |id: &str, field: &str| {
+        let path = format!("{VAULT}/fields/{field}/note.md");
+        let mut ask = answer(
+            id,
+            "/work/north",
+            call(id, "Read", json!({"file_path":path})),
+        );
+        ask["isSidechain"] = true.into();
+        [ask, output(id, "text")]
+    };
+    write(
+        &session.with_extension("jsonl"),
+        &[answer("m1", "/work/north", json!([]))],
+    );
+    write(
+        &session.join("subagents/agent-1.jsonl"),
+        &read("s1", "south"),
+    );
+    let run = session.join("subagents/workflows/wf_1");
+    write(&run.join("agent-2.jsonl"), &read("s2", "far-east"));
+    // Neither is a session log.
+    write(&run.join("journal.jsonl"), &read("s3", "south"));
+    write(
+        &session.join("tool-results/agent-3.jsonl"),
+        &read("s4", "south"),
+    );
+    let result = census(home.path());
+    assert_eq!(result["files"], 3);
+    let cells: Vec<_> = result["cells"].as_array().unwrap().iter().collect();
+    let counts = |cell: &&Value| (cell["role"].clone(), cell["requests"].clone());
+    assert_eq!(
+        cells.iter().map(counts).collect::<Vec<_>>(),
+        [(json!("direct"), json!(1)), (json!("subagent"), json!(2))]
+    );
+    // Both helpers count under the session that started them.
+    let exposure = &result["vault"]["weeks"]["W1"]["claude"]["exposure"]["plots"];
+    assert_eq!(exposure["north"]["named"], json!({"sessions":1,"pairs":2}));
+}
+
+#[test]
+fn a_census_reads_a_log_folder_with_more_entries_than_a_lookup_does() {
+    let home = tempfile::tempdir().unwrap();
+    let logs = home.path().join(".claude/projects/demo");
+    write(
+        &logs.join("main.jsonl"),
+        &[answer("a1", "/work/tools", json!([]))],
+    );
+    for n in 0..=MAX_FILES * 4 {
+        fs::write(logs.join(format!("{n}.txt")), "").unwrap();
+    }
+    let result = census(home.path());
+    assert_eq!(result["coverage"]["source_roots"]["claude"], "present");
+    assert_eq!(result["cells"][0]["requests"], 1);
 }
 
 #[test]

@@ -198,11 +198,8 @@ pub(crate) fn count_with(
 fn log(home: &Path, tool: &str, session: &str) -> Result<PathBuf, &'static str> {
     let suffix = format!("-{session}");
     let matches_session = |path: &Path| {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        stem == session || (tool == "codex" && stem.ends_with(&suffix))
+        let stem = path.file_stem().and_then(|s| s.to_str());
+        stem.is_some_and(|s| s.ends_with(&suffix))
     };
     let mut matched = None;
     for (client, folder) in usage::ROOTS {
@@ -210,7 +207,12 @@ fn log(home: &Path, tool: &str, session: &str) -> Result<PathBuf, &'static str> 
         if client != tool || !root.try_exists().map_err(|_| "unavailable-meter")? {
             continue;
         }
-        for path in usage::paths(&root, client, matches_session).map_err(|_| "unavailable-meter")? {
+        let logs = if client == "claude" {
+            usage::session_logs(&root, session)
+        } else {
+            usage::paths(&root, client, matches_session)
+        };
+        for path in logs.map_err(|_| "unavailable-meter")? {
             if matched.replace(path).is_some() {
                 return Err("unknown-session");
             }

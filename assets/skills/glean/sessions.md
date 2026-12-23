@@ -10,11 +10,11 @@ Request the same command on the paired host by peer mail, as [Read both machines
 
 From each output take:
 
-- `messages`, the prompts per kind and the requests each kind triggered. The kinds are `operator` (own messages), `relay` (a manager or dispatcher relay), `notice` (an inbox notice), `kickoff` (the first prompt of a session) and `autoreview` (automatic approval reviewer prompts). `none` counts requests before any prompt. Only `operator` is operator load.
-- `cells`, the requests, input and output tokens per plot, role and `model`. Sum the tokens per model and week over both hosts, and report each model's input share.
-- `coverage`. Name any unreadable files or roots, and the number of `left_out_files` beyond 5,000 changed logs per source.
-- `stops`, the refused actions per week, plot and cause, for Claude only.
-- `limit_only_runs`, per week the runs whose only answer in both weeks was a usage limit. Add `unnamed`, the runs that get no name.
+- `messages`, the prompts per kind and the requests they triggered. `operator` is an own message and the only operator load, `relay` from a manager or dispatcher, `notice` an inbox notice, `kickoff` the first prompt and `autoreview` an automatic approval review. `none` counts requests before any prompt or of Claude helpers. Compare only weeks counted by one version.
+- `cells`, requests, input and output tokens per plot, role and `model`. Sum tokens per model and week over both hosts and report each model's input share.
+- `coverage`. Name unreadable files or roots and `left_out_files`, changed logs over 5,000 per source, helpers first. Helper figures are then too low.
+- `stops`, refused Claude actions per week, plot and cause.
+- `limit_only_runs`, per week the runs whose only answer in both weeks was a usage limit. Add `unnamed`, the runs without a name.
 
 ## Session speed and cost
 
