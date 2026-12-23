@@ -496,6 +496,12 @@ fn steps(
             false,
         )?;
     let issue = super::recovery::issue(o, &ws, reuse)?;
+    // The release probe answers one exact prompt in one turn.
+    let order = if launching && probe.is_none() && dispatcher.is_none() {
+        slop_spine::profile::order(&settings.roles["worker"].model)?
+    } else {
+        None
+    };
     if o.has("preflight") {
         o.refuse_text(input)?;
         let mut reply = json!({
@@ -516,7 +522,11 @@ fn steps(
     {
         String::new()
     } else {
-        source(o, repo.as_deref(), vault.as_deref(), input)?
+        let text = source(o, repo.as_deref(), vault.as_deref(), input)?;
+        match order {
+            Some(order) => crate::kickoff::order(&text, &order),
+            None => text,
+        }
     };
     if !reuse
         && !o.slot

@@ -37,6 +37,8 @@ struct Config {
     cheapest: Map<String, String>,
     profile: Map<String, Table>,
     levers: Map<String, Map<String, Vec<String>>>,
+    #[serde(rename = "orders")]
+    _orders: Map<String, String>,
     #[serde(default)]
     plot: Map<String, Plot>,
 }
@@ -98,11 +100,29 @@ impl<'a> Request<'a> {
         }
     }
 }
-pub fn load(request: Request) -> Result<Resolved> {
+fn files() -> Result<[Option<String>; 2]> {
     let paths = crate::home()?;
-    let overlay = optional(&paths.overlay().join("spine.toml"))?;
-    let host = optional(&paths.config().join("spine.toml"))?;
-    resolve(request, [overlay.as_deref(), host.as_deref()], installed)
+    Ok([
+        optional(&paths.overlay().join("spine.toml"))?,
+        optional(&paths.config().join("spine.toml"))?,
+    ])
+}
+pub fn load(request: Request) -> Result<Resolved> {
+    let files = files()?;
+    resolve(request, files.each_ref().map(Option::as_deref), installed)
+}
+/// Reads no other table, so a pinned worker restarts beside tables of a later release.
+pub fn order(model: &str) -> Result<Option<String>> {
+    let mut all: Table = toml::from_str(BUILTIN).map_err(|_| "invalid built-in profile")?;
+    for text in files()?.iter().flatten() {
+        let table = toml::from_str(text).map_err(|_| "invalid spine.toml")?;
+        merge(&mut all, table);
+    }
+    let order = all["orders"].get(model).map_or(Some(""), Value::as_str);
+    match order.map(str::trim) {
+        Some(o) if !o.contains(char::is_control) => Ok((!o.is_empty()).then(|| o.into())),
+        _ => Err(format!("[orders] {model} in spine.toml must be one line")),
+    }
 }
 
 fn allowed(proposal: &Table, limits: &Limits, base: &Table) -> bool {

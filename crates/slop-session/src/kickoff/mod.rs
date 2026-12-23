@@ -153,6 +153,40 @@ fn goal(lines: &[&str], issues: &mut Vec<String>) {
     }
 }
 
+/// Puts a standing order exactly once below the goal block, or below the mode line without one.
+pub(crate) fn order(text: &str, order: &str) -> String {
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        match line.trim().strip_prefix(order) {
+            Some("") => drop(lines.pop_if(|l: &mut &str| l.trim().is_empty())),
+            Some(rest) if rest.starts_with(' ') => lines.push(rest.trim_start()),
+            _ => lines.push(line),
+        }
+    }
+    let entry =
+        |l: &&&str| l.starts_with("- ") || l.starts_with([' ', '\t']) && !l.trim().is_empty();
+    let block = |l: &[&str]| {
+        l[0].starts_with("Goal:") && l[1].trim() == "Done when:" && l[2].starts_with("- ")
+    };
+    let mut fenced = false;
+    let goal = lines.windows(3).position(|l| {
+        fenced ^= l[0].trim_start().starts_with("```");
+        !fenced && block(l)
+    });
+    let at = goal
+        .map(|i| i + 2 + lines[i + 2..].iter().take_while(entry).count())
+        .or_else(|| Some(lines.iter().position(|l| l.trim().starts_with("Mode: "))? + 1))
+        .unwrap_or(lines.len());
+    let rest = lines.split_off(at);
+    lines.extend(["", order]);
+    if rest.first().is_some_and(|l| !l.trim().is_empty()) {
+        lines.push("");
+    }
+    // The start check compares the saved kickoff without its last newlines.
+    let text = [lines, rest].concat().join("\n");
+    text.trim_end_matches('\n').into()
+}
+
 pub(crate) fn check(name: &str, raw: &str) -> ResultData {
     let normalized = raw.replace('\r', "");
     let text = normalized.trim_end_matches('\n');
@@ -250,4 +284,24 @@ fn empty_entry_points_to_the_item_after_continuations() {
             .unwrap()
             .ends_with("line 6: Goal block: an empty '- ' entry")
     );
+}
+
+#[test]
+fn standing_order_stands_once_below_the_block() {
+    let block = "Mode: spine\nGoal: x\nDone when:\n- a\n  b\n- c";
+    let fence = format!("```\nGoal: e\nDone when:\n- e\n```\n{block}");
+    for (text, before, after) in [
+        (block, block, ""),
+        (&format!("{block}\nGo.\nEnd"), block, "\n\nEnd"),
+        (&format!("{block}\n\nGo. Stop."), block, "\n\nStop."),
+        ("Mode: spine\n\nGo.od Go.", "Mode: spine", "\n\nGo.od Go."),
+        ("Mode: x\nGoal:\nY\n- z", "Mode: x", "\n\nGoal:\nY\n- z"),
+        ("/harvest", "/harvest", ""),
+        ("Mode: spine\nX\n\n\nGo.", "Mode: spine", "\n\nX"),
+        (&format!("{fence}\nEnd"), &fence, "\n\nEnd"),
+    ] {
+        let once = order(text, "Go.");
+        assert_eq!(once, format!("{before}\n\nGo.{after}"));
+        assert_eq!(order(&once, "Go."), once);
+    }
 }
