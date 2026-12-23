@@ -421,6 +421,17 @@ pub(crate) fn preflight_start(
 }
 
 pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> Result<(), String> {
+    let closed = close(ws, home, name, caller)?;
+    settle(ws, home, name, closed)
+}
+
+/// Whether a worker ran and its terminal is confirmed closed. A later step can still fail.
+pub(crate) fn close(
+    ws: &Path,
+    home: &Path,
+    name: &str,
+    caller: Option<&str>,
+) -> Result<bool, String> {
     let id = identity(ws)?;
     if id.exists() {
         let saved: Value = state::load(&id).map_err(|_| "invalid launch identity")?;
@@ -432,15 +443,22 @@ pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> 
     if caller.is_some() && caller != saved.as_deref() {
         return Err("calling terminal changed".into());
     }
-    if let Some(handle) = saved {
-        if caller.is_none() && std::env::var("ORCA_TERMINAL_HANDLE").ok().as_ref() == Some(&handle)
-        {
-            return Err("live or current terminal".into());
-        }
-        let closed = orca(&["terminal", "close", "--terminal", &handle])?;
-        if closed["close"]["handle"] != handle || closed["close"]["ptyKilled"] != true {
-            return Err("unconfirmed terminal stop".into());
-        }
+    let Some(handle) = saved else {
+        return Ok(false);
+    };
+    if caller.is_none() && std::env::var("ORCA_TERMINAL_HANDLE").ok().as_ref() == Some(&handle) {
+        return Err("live or current terminal".into());
+    }
+    let closed = orca(&["terminal", "close", "--terminal", &handle])?;
+    if closed["close"]["handle"] != handle || closed["close"]["ptyKilled"] != true {
+        return Err("unconfirmed terminal stop".into());
+    }
+    Ok(true)
+}
+
+/// Waits until a closed terminal and its processes are gone, then ends the session record.
+pub(crate) fn settle(ws: &Path, home: &Path, name: &str, closed: bool) -> Result<(), String> {
+    if closed {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while known(ws, home, name)?.is_some() || !workspace::occupants(ws)?.is_empty() {
             if std::time::Instant::now() >= deadline {
@@ -452,6 +470,7 @@ pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> 
     if !workspace::occupants(ws)?.is_empty() {
         return Err("workspace still occupied".into());
     }
+    let id = identity(ws)?;
     if id.exists() {
         fs::remove_file(id).map_err(|_| "cannot invalidate session")?;
     }

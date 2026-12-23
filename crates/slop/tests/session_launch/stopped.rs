@@ -495,6 +495,29 @@ fn a_failed_upgrade_names_the_stop_and_the_command() {
     failed_restart("slopmeister-raise", &["--upgrade"]);
 }
 
+#[test]
+fn a_restart_that_cannot_confirm_the_closed_terminal_names_the_stop() {
+    let mut t = world("slopmeister-closed");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    // Orca closes the terminal and then answers no more.
+    t.env.insert("TEST_ORCA_CLOSED_FAIL", "1".into());
+    let args = [&TOOL[..], &["--redispatch"]].concat();
+    let failed = t.launch(&args);
+    let error = failed["error"].as_str().unwrap_or_default();
+    for part in [
+        "previous worker stopped, no terminal started",
+        "retry: slop launch",
+        "--redispatch",
+    ] {
+        assert!(error.contains(part), "{part} {failed}");
+    }
+    assert!(!t.state.join("live").exists());
+    t.env.remove("TEST_ORCA_CLOSED_FAIL");
+    let again = t.launch(&args);
+    assert_eq!(again["ok"], true, "{again}");
+}
+
 fn folder(name: &str) -> (World, Vec<String>) {
     let mut t = world(name);
     t.ws = t.root.join("sessions").join(name);

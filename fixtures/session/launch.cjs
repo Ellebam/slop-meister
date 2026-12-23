@@ -28,6 +28,10 @@ switch (key) {
     }
     break
   case 'terminal list':
+    if (process.env.TEST_ORCA_CLOSED_FAIL && !fs.existsSync(live)) {
+      console.log(JSON.stringify({ok: false, error: {code: 'execution_failed'}}))
+      process.exit(1)
+    }
     result = {truncated:false,terminals:[]}
     if (fs.existsSync(live)) result.terminals.push({handle,title:'worker',worktreePath:ws})
     if (owner) result.terminals.push({handle:'term_fixture',worktreePath:owner})

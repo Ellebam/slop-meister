@@ -241,16 +241,22 @@ pub(super) fn stop(
     home: &Path,
     stopped: &mut Option<Options>,
 ) -> Result<(), String> {
-    let Some(session) = o.get("resume") else {
-        clients::stop(ws, home, &o.name, None)?;
-        *stopped = Some(o.clone());
+    let previous = match o.get("resume") {
+        Some(session) => {
+            let path = crate::meter::identity::path(ws)?;
+            let previous: Value = state::load(&path).map_err(|_| "missing launch identity")?;
+            crate::account::check_resume(ws, session)?;
+            Some((path, previous))
+        }
+        None => None,
+    };
+    let closed = clients::close(ws, home, &o.name, None)?;
+    *stopped = closed.then(|| o.clone());
+    clients::settle(ws, home, &o.name, closed)?;
+    *stopped = Some(o.clone());
+    let Some((path, previous)) = previous else {
         return Ok(());
     };
-    let path = crate::meter::identity::path(ws)?;
-    let previous: Value = state::load(&path).map_err(|_| "missing launch identity")?;
-    crate::account::check_resume(ws, session)?;
-    clients::stop(ws, home, &o.name, None)?;
-    *stopped = Some(o.clone());
     // A failed start must leave the same stopped session available for recovery.
     state::save(&path, &previous).map_err(|_| "cannot retain stopped session".into())
 }
