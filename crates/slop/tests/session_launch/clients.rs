@@ -660,6 +660,27 @@ fn agy_launches_with_service_actions_and_opencode_refuses_clearly() {
         "{cmd}"
     );
     t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
+
+    // A native write starts only when its plugin names the running release. An upgrade must move it.
+    let mcp =
+        t.ws.join(".agents/plugins/slop-service-actions/mcp_config.json");
+    let before = read(&mcp);
+    fs::remove_file(paths.data().join("current")).unwrap();
+    let next = release(
+        home,
+        b"#!/bin/sh\n# next\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    fs::remove_file(home.join(".gemini/antigravity-cli/conversation_summaries.db")).unwrap();
+    let upgraded = t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(upgraded["result"]["confirmed"], true, "{upgraded}");
+    let mut wanted = before.clone();
+    wanted["mcpServers"]["jira_write"]["command"] =
+        json!(paths.data().join("releases").join(&next).join("slop"));
+    assert_ne!(before, wanted);
+    assert_eq!(read(&mcp), wanted);
+    assert_eq!(mcp.metadata().unwrap().permissions().mode() & 0o777, 0o400);
+    t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
 }
 
 #[test]
