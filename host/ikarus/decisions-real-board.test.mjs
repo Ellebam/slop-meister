@@ -350,6 +350,9 @@ test('the card of an agent at its review limit has one button, and one press all
   await button.waitFor();
   assert.match(await page.locator('#card').innerText(), /review limit\s+Two end reviews ran\./i);
   assert.equal(await button.count(), 1);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.deepEqual(await page.locator('#card-limit').evaluate(n => [...n.querySelectorAll('h3,p,button')].filter(e => parseFloat(getComputedStyle(e).fontSize) < 14).map(e => e.tagName)), [], 'phone text under 14 px');
+  await page.setViewportSize({width: 1440, height: 900});
   await button.click();
   await button.waitFor({state: 'hidden'});
   assert.equal(await page.locator('#g-dz b').innerText(), '1');

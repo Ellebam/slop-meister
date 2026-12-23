@@ -202,7 +202,7 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     let store = w.home.join(".local/state/slopmeister/board/board.sqlite3");
     private_dir(store.parent().unwrap());
     let db = rusqlite::Connection::open(store).unwrap();
-    db.execute_batch("CREATE TABLE question (run TEXT, environment TEXT); INSERT INTO question VALUES ('run_abcdef','');").unwrap();
+    db.execute_batch("CREATE TABLE question (run TEXT, environment TEXT, details TEXT NOT NULL DEFAULT '{}'); INSERT INTO question (run, environment) VALUES ('run_abcdef','');").unwrap();
     assert_eq!(run(false)["action"], "question-not-clear");
     db.execute_batch("DELETE FROM question").unwrap();
     drop(db);
