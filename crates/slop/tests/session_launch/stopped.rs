@@ -480,6 +480,10 @@ fn failed_restart(name: &str, extra: &[&str]) {
         assert!(error.contains(part), "{part} {failed}");
     }
     assert!(!t.state.join("live").exists());
+    // The next failure has no worker to stop, and it still names the way on.
+    let failed = t.launch(&args);
+    let error = failed["error"].as_str().unwrap_or_default();
+    assert!(error.contains("previous worker stopped"), "{failed}");
     mode(0o700);
     let again = t.launch(&args);
     assert_eq!(again["ok"], true, "{again}");
@@ -502,19 +506,102 @@ fn a_restart_that_cannot_confirm_the_closed_terminal_names_the_stop() {
     assert_eq!(first["ok"], true, "{first}");
     // Orca closes the terminal and then answers no more.
     t.env.insert("TEST_ORCA_CLOSED_FAIL", "1".into());
-    let args = [&TOOL[..], &["--redispatch"]].concat();
+    let repo = path(&t.repo).to_owned();
+    let push = ["--redispatch", "--push-branch", &repo, "feature"];
+    let args = [&TOOL[..], &push].concat();
     let failed = t.launch(&args);
     let error = failed["error"].as_str().unwrap_or_default();
     for part in [
         "previous worker stopped, no terminal started",
         "retry: slop launch",
+        &push.join(" ")[13..],
         "--redispatch",
     ] {
         assert!(error.contains(part), "{part} {failed}");
     }
+    assert!(text(t.state.join("calls")).ends_with("terminal close\nterminal list\n"));
     assert!(!t.state.join("live").exists());
     t.env.remove("TEST_ORCA_CLOSED_FAIL");
     let again = t.launch(&args);
+    assert_eq!(again["ok"], true, "{again}");
+    let saved = read(t.config(&t.ws).join("state.json"));
+    assert_eq!(saved["ship_target"]["push"], "feature");
+}
+
+#[test]
+fn a_failed_change_of_the_client_names_a_command_that_works() {
+    let mut t = world("slopmeister-client");
+    private_dir(&t.root.join("claude/projects"));
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    t.env.insert("TEST_ORCA_CLOSED_FAIL", "1".into());
+    let change = ["--redispatch", "--repin", "--tool", "claude"];
+    let roles = [
+        "--model",
+        "claude-opus-5-6",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+    ];
+    let failed = t.launch(&[&change[..], &roles].concat());
+    let error = failed["error"].as_str().unwrap_or_default();
+    assert!(error.contains("previous worker stopped"), "{failed}");
+    // The worker is still pinned to Codex.
+    assert!(!error.contains("--tool"), "{failed}");
+    t.env.remove("TEST_ORCA_CLOSED_FAIL");
+    let again = t.launch(&["--redispatch"]);
+    assert_eq!(again["ok"], true, "{again}");
+}
+
+#[test]
+fn a_restart_names_the_agent_that_still_runs() {
+    let mut t = world("slopmeister-occupied");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let args = [&TOOL[..], &["--redispatch"]].concat();
+    // Nobody knows whether the worker stopped, so no text says so.
+    t.env.insert("TEST_ORCA_KEPT", "1".into());
+    let kept = t.launch(&args);
+    let error = kept["error"].as_str().unwrap_or_default();
+    assert_eq!(error, "unconfirmed terminal stop");
+    t.env.remove("TEST_ORCA_KEPT");
+    t.env.insert("TEST_AGENT_LEFT", "1".into());
+    let begin = std::time::Instant::now();
+    let failed = t.launch(&args);
+    let error = failed["error"].as_str().unwrap_or_default();
+    for part in ["closure not confirmed", "previous worker stopped", "retry:"] {
+        assert!(error.contains(part), "{part} {failed}");
+    }
+    assert!(begin.elapsed().as_secs() >= 9);
+    let failed = t.launch(&args);
+    let error = failed["error"].as_str().unwrap_or_default();
+    let step = format!("slop workspace occupants {}", path(&t.ws));
+    assert!(error.contains(&step), "{failed}");
+    assert!(!error.contains("worker stopped"), "{failed}");
+    t.env.remove("TEST_AGENT_LEFT");
+    let again = t.launch(&args);
+    assert_eq!(again["ok"], true, "{again}");
+}
+
+#[test]
+fn a_launch_repeated_after_an_update_keeps_the_hook_trust() {
+    let fail = "TEST_ORCA_ADD_FAIL";
+    let (mut t, args) = folder("slopmeister-trust");
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    t.env.insert(fail, "1".into());
+    t.error(&t.home, &args, "no terminal started");
+    t.env.remove(fail);
+    next(&t, "next");
+    t.ok(&t.home, &args);
+
+    let mut t = world("slopmeister-trusted");
+    t.env.insert(fail, "1".into());
+    let failed = t.launch(&TOOL);
+    assert_eq!(failed["ok"], false, "{failed}");
+    t.env.remove(fail);
+    next(&t, "next");
+    let again = t.launch(&TOOL);
     assert_eq!(again["ok"], true, "{again}");
 }
 
@@ -550,9 +637,13 @@ fn a_failed_folder_launch_finishes_with_the_same_command() {
         }
     };
     unstart();
+    put(t.ws.join("AGENTS.md"), "work");
+    t.error(&t.home, &args, "AGENTS.md");
+    assert_eq!(text(t.ws.join("AGENTS.md")), "work");
     // The launch stopped while it wrote its files.
     fs::remove_file(t.ws.join("AGENTS.md")).unwrap();
     put(t.ws.join(".slopmeister-tmp/.tmpAbC123"), "half");
+    put(t.ws.join(".slopmeister-config/.tmpAbC123"), "half");
     t.ok(&t.home, &args);
     assert!(t.ws.join("AGENTS.md").is_file());
     assert_eq!(references(&t).len(), 1);

@@ -1305,6 +1305,13 @@ fn post_write_start_failure_names_state_and_retry() {
         assert!(msg.contains("no terminal observed in Orca"), "{msg}");
         assert!(msg.contains("--note task.md"), "{msg}");
 
+        // There is nothing to confirm, so the reply names the restart at once.
+        let confirm = ["launch", path(&t.repo), "slopmeister", name, "--confirm"];
+        let refused = t.error(&t.home, &confirm, "stopped before its terminal");
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("--redispatch"), "{error}");
+        assert!(!error.contains("--confirm"), "{error}");
+
         let retry_str = msg.split_once("retry: ").unwrap().1;
         let retry_args: Vec<&str> = retry_str
             .strip_prefix("slop ")

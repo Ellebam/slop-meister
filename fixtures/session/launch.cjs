@@ -37,8 +37,8 @@ switch (key) {
     if (owner) result.terminals.push({handle:'term_fixture',worktreePath:owner})
     break
   case 'terminal close':
-    result = {close:{handle:'term_fixture',ptyKilled:true}}
-    fs.unlinkSync(live)
+    result = {close:{handle:'term_fixture',ptyKilled:!process.env.TEST_ORCA_KEPT}}
+    if (!process.env.TEST_ORCA_KEPT) fs.unlinkSync(live)
     break
   case 'terminal create': {
     const misses = Number(process.env.TEST_ORCA_SELECTOR_MISSES || 0)

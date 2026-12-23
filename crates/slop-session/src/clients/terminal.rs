@@ -275,7 +275,8 @@ pub(crate) fn retry_command(
         RetryPhase::Redispatch => {
             parts.push("--redispatch".into());
             // Without a tool the remote worker keeps its saved one, which this side does not know.
-            if host.is_none() || o.has("tool") {
+            // A failed re-pin can have saved the old or the new one, so the saved one counts there too.
+            if !o.has("repin") && (host.is_none() || o.has("tool")) {
                 parts.push("--tool".into());
                 parts.push(safe_arg(o.tool()));
             }
@@ -301,6 +302,16 @@ pub(crate) fn retry_command(
         }
         if o.has("upgrade") {
             parts.push("--upgrade".into());
+        }
+        // A restart that failed early saved no new target. Without it the repeat keeps the old one.
+        for pair in o.all("push-branch").as_chunks::<2>().0 {
+            if o.has("redispatch") {
+                parts.push(format!(
+                    "--push-branch {} {}",
+                    safe_arg(&pair[0]),
+                    safe_arg(&pair[1])
+                ));
+            }
         }
         if let Some(resume) = o.get("resume") {
             parts.push("--resume".into());
@@ -468,7 +479,10 @@ pub(crate) fn settle(ws: &Path, home: &Path, name: &str, closed: bool) -> Result
         }
     }
     if !workspace::occupants(ws)?.is_empty() {
-        return Err("workspace still occupied".into());
+        return Err(format!(
+            "workspace still occupied by an agent. Find it with slop workspace occupants {}, end it, then repeat this command",
+            safe_arg(&ws.to_string_lossy())
+        ));
     }
     let id = identity(ws)?;
     if id.exists() {
@@ -694,6 +708,13 @@ pub(crate) fn start(
             || start["terminal"] != json!(known(ws, &home, &o.name)?)
         {
             return Err("pending launch mismatch".into());
+        }
+        if start["terminal"].is_null() {
+            return Err(wrap(
+                "the launch stopped before its terminal".into(),
+                "no terminal started",
+                RetryPhase::Redispatch,
+            ));
         }
     } else {
         register(ws, s["directory"] == true)
@@ -984,5 +1005,13 @@ mod tests {
         saved.flags.insert("allow-shipping".into(), vec![]);
         let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
         assert!(cmd.contains(" --allow-shipping "), "{cmd}");
+        // The new client is not saved before the re-pin, so the command must not name it.
+        saved.flags.insert("tool".into(), vec!["codex".into()]);
+        saved.flags.insert("repin".into(), vec![]);
+        let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
+        assert!(!cmd.contains("--tool"), "{cmd}");
+        saved.flags.insert("proof-for".into(), vec!["owner".into()]);
+        let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
+        assert!(cmd.contains("fresh proof launch"), "{cmd}");
     }
 }

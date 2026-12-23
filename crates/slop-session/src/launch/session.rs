@@ -584,6 +584,19 @@ fn steps(
         }
     }
     if !reuse {
+        // Codex can trust the hook of the stopped launch already. That trust moves only from a release
+        // that the state names, and the next step deletes the state of that launch.
+        if let Ok(dir) = workspace::location(&ws)
+            && let Ok(earlier) = state::load::<Value>(&dir.join("state.json"))
+        {
+            let mut hooks = earlier["previous"]["hooks"].as_array().cloned();
+            let hooks = hooks.get_or_insert_default();
+            hooks.push(earlier["release"].clone());
+            hooks.retain(|id| id.is_string() && *id != state["release"]);
+            if !hooks.is_empty() {
+                state["previous"] = json!({"hooks":hooks});
+            }
+        }
         match &repo {
             Some(repo) => workspace::take_back(repo, &ws, &o.name)?,
             None => workspace::clear(&ws, &o.name)?,
