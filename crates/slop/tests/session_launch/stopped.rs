@@ -286,6 +286,13 @@ fn a_stopped_launch_finishes_with_the_same_command() {
         assert!(error.contains(file), "{file} {kept}");
         assert!(t.ws.is_dir());
     };
+    // A terminal can exist from the first of these files on, and a claim holds an issue.
+    let config = t.config(&t.ws);
+    for file in ["pending.json", "issue.json"] {
+        slop_core::api::state::save(&config.join(file), &json!({})).unwrap();
+        keep("workspace exists");
+        fs::remove_file(config.join(file)).unwrap();
+    }
     put(t.ws.join("untracked.txt"), "work");
     keep("untracked.txt");
     fs::remove_file(t.ws.join("untracked.txt")).unwrap();
