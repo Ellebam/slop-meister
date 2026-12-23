@@ -25,6 +25,8 @@ mod live;
 mod recovery;
 #[path = "session_launch/signing.rs"]
 mod signing;
+#[path = "session_launch/stopped.rs"]
+mod stopped;
 #[path = "session_launch/tiers.rs"]
 mod tiers;
 #[path = "session_launch/transfer.rs"]
