@@ -690,7 +690,9 @@ pub(crate) fn start(
             .unwrap_or_else(super::confirm::uuid);
         let line = super::command::script(o, policy, &home, s, settings, &file("md"), &session)
             .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
+        // Without a pending record no terminal of this workspace ever used the saved inbox.
         let retire = !o.has("redispatch")
+            || workspace::absent(&pending)
             || taken(ws, &home, &o.name)
                 .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
         if retire && file("run").symlink_metadata().is_ok() {
