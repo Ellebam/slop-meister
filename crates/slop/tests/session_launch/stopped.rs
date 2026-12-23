@@ -457,3 +457,150 @@ fn a_launch_writes_nothing_while_an_update_holds_the_releases() {
     let again = t.launch(&TOOL);
     assert_eq!(again["ok"], true, "{again}");
 }
+
+/// The folder of the launch references cannot be used, so the restart fails after the stop.
+fn failed_restart(name: &str, extra: &[&str]) {
+    let t = world(name);
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    next(&t, "next");
+    let refs = t.home.join(".local/state/slop/launch-refs");
+    let mode = |mode| fs::set_permissions(&refs, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o755);
+    let args = [&TOOL[..], &["--redispatch"], extra].concat();
+    let failed = t.launch(&args);
+    let error = failed["error"].as_str().unwrap_or_default();
+    let parts = [
+        "unsafe state directory",
+        "previous worker stopped, no terminal started",
+        "retry: slop launch",
+        "--redispatch",
+    ];
+    for part in parts.iter().chain(extra) {
+        assert!(error.contains(part), "{part} {failed}");
+    }
+    assert!(!t.state.join("live").exists());
+    mode(0o700);
+    let again = t.launch(&args);
+    assert_eq!(again["ok"], true, "{again}");
+}
+
+#[test]
+fn a_failed_restart_names_the_stop_and_the_command() {
+    failed_restart("slopmeister-restart", &[]);
+}
+
+#[test]
+fn a_failed_upgrade_names_the_stop_and_the_command() {
+    failed_restart("slopmeister-raise", &["--upgrade"]);
+}
+
+fn folder(name: &str) -> (World, Vec<String>) {
+    let mut t = world(name);
+    t.ws = t.root.join("sessions").join(name);
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    let args = ["launch", "slopmeister", name, "--directory"];
+    let args = [&args[..], &["--confirm-timeout", "3"], &TOOL[..]].concat();
+    (t, args.into_iter().map(String::from).collect())
+}
+
+#[test]
+fn a_failed_folder_launch_finishes_with_the_same_command() {
+    let (t, args) = folder("slopmeister-folder");
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let refs = t.home.join(".local/state/slop/launch-refs");
+    private_dir(&refs);
+    fs::set_permissions(&refs, fs::Permissions::from_mode(0o755)).unwrap();
+    t.error(&t.home, &args, "unsafe state directory");
+    assert!(t.ws.is_dir());
+    fs::set_permissions(&refs, fs::Permissions::from_mode(0o700)).unwrap();
+    t.ok(&t.home, &args);
+    // A terminal exists now, so only a restart may touch the folder.
+    t.error(&t.home, &args, "--redispatch");
+    // Everything was written, but no worker started.
+    let unstart = || {
+        let _ = fs::remove_file(t.state.join("live"));
+        fs::remove_file(t.ws.join(".slopmeister-config/pending.json")).unwrap();
+        fs::remove_dir_all(t.home.join(".local/state/slop/launch")).unwrap();
+        for ext in ["orca", "command", "md", "tier", "run"] {
+            let _ = fs::remove_file(t.state.join(format!("slopmeister-folder.{ext}")));
+        }
+    };
+    unstart();
+    // The launch stopped while it wrote its files.
+    fs::remove_file(t.ws.join("AGENTS.md")).unwrap();
+    put(t.ws.join(".slopmeister-tmp/.tmpAbC123"), "half");
+    t.ok(&t.home, &args);
+    assert!(t.ws.join("AGENTS.md").is_file());
+    assert_eq!(references(&t).len(), 1);
+}
+
+#[test]
+fn a_failed_folder_launch_keeps_every_other_file() {
+    let (t, args) = folder("slopmeister-mine");
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let refs = t.home.join(".local/state/slop/launch-refs");
+    private_dir(&refs);
+    fs::set_permissions(&refs, fs::Permissions::from_mode(0o755)).unwrap();
+    t.error(&t.home, &args, "unsafe state directory");
+    fs::set_permissions(&refs, fs::Permissions::from_mode(0o700)).unwrap();
+    // Work is a file, a filled notes file, a file beside the launcher's own, a folder or a link.
+    let notes = "slopmeister-mine-NOTES.md";
+    for file in [
+        "mine.txt",
+        notes,
+        ".slopmeister-config/mine",
+        ".slopmeister-tmp/mine",
+    ] {
+        let file = t.ws.join(file);
+        put(&file, "work");
+        let name = file.file_name().unwrap().to_str().unwrap();
+        t.error(&t.home, &args, name);
+        assert_eq!(text(&file), "work");
+        assert!(t.ws.join(notes).is_file());
+        fs::remove_file(&file).unwrap();
+        put(t.ws.join(notes), "");
+    }
+    fs::create_dir(t.ws.join("empty")).unwrap();
+    t.error(&t.home, &args, "empty");
+    fs::remove_dir(t.ws.join("empty")).unwrap();
+    symlink(&t.repo, t.ws.join("link")).unwrap();
+    t.error(&t.home, &args, "link");
+    assert!(t.ws.join("link").is_symlink());
+    fs::remove_file(t.ws.join("link")).unwrap();
+    // Without the notes file nothing shows that a launch made the folder.
+    fs::remove_file(t.ws.join(notes)).unwrap();
+    t.error(&t.home, &args, "workspace exists");
+    put(t.ws.join(notes), "");
+    t.ok(&t.home, &args);
+}
+
+#[test]
+fn an_unowned_terminal_is_named_with_the_way_out() {
+    let t = world("slopmeister-unowned");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    // The launch stopped between the new terminal and its saved handle.
+    let record = t.state.join("slopmeister-unowned.orca");
+    let handle = text(&record).trim().to_owned();
+    fs::remove_file(record).unwrap();
+    let pending = t.config(&t.ws).join("pending.json");
+    let mut row = read(&pending);
+    row["terminal"] = Value::Null;
+    put(&pending, row.to_string());
+    let args = [&TOOL[..], &["--redispatch"]].concat();
+    let failed = t.launch(&args);
+    let named = format!(
+        "unowned terminal {handle} \"worker\" in workspace. Look at it, close it in Orca, then repeat this command"
+    );
+    assert!(
+        failed["error"].as_str().unwrap().contains(&named),
+        "{failed}"
+    );
+    // The launcher closes no terminal that it does not own.
+    let live = t.state.join("live");
+    assert!(live.exists());
+    fs::remove_file(live).unwrap();
+    let again = t.launch(&args);
+    assert_eq!(again["ok"], true, "{again}");
+}

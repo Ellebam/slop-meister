@@ -29,7 +29,7 @@ switch (key) {
     break
   case 'terminal list':
     result = {truncated:false,terminals:[]}
-    if (fs.existsSync(live)) result.terminals.push({handle,worktreePath:ws})
+    if (fs.existsSync(live)) result.terminals.push({handle,title:'worker',worktreePath:ws})
     if (owner) result.terminals.push({handle:'term_fixture',worktreePath:owner})
     break
   case 'terminal close':

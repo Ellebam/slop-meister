@@ -2,7 +2,7 @@ use super::{orca, quote};
 use crate::{
     claims::Claim,
     launch::{Options, pin::ensure},
-    workspace,
+    repository, workspace,
 };
 use serde_json::{Value, json};
 use slop_core::api::state;
@@ -159,7 +159,17 @@ pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>
                 return Err("ambiguous or foreign terminal".into());
             }
         } else if !ws.as_os_str().is_empty() && Path::new(path) == ws {
-            return Err("unowned terminal in workspace".into());
+            // Orca shows a person the title, not the handle.
+            let title: String = row["title"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(80)
+                .collect();
+            let shown = repository::sanitize(&format!("{id} \"{title}\""));
+            return Err(format!(
+                "unowned terminal {shown} in workspace. Look at it, close it in Orca, then repeat this command"
+            ));
         }
     }
     Ok(matched)
@@ -279,6 +289,9 @@ pub(crate) fn retry_command(
         if o.has("allow-shipping") {
             parts.push("--allow-shipping".into());
         }
+        if o.has("upgrade") {
+            parts.push("--upgrade".into());
+        }
         if let Some(resume) = o.get("resume") {
             parts.push("--resume".into());
             parts.push(safe_arg(resume));
@@ -338,7 +351,13 @@ pub(crate) fn format_post_write(
     phase: RetryPhase,
     remote: bool,
 ) -> String {
-    let exists = describe_existing(ws, terminal_note);
+    // Only a restart gets here with this option, and it stops the worker before its first write.
+    let note = if o.has("redispatch") {
+        format!("previous worker stopped, {terminal_note}")
+    } else {
+        terminal_note.into()
+    };
+    let exists = describe_existing(ws, &note);
     if remote {
         let marker = match phase {
             RetryPhase::Redispatch => MARK_REDISPATCH,

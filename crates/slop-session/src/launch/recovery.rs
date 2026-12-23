@@ -235,14 +235,22 @@ pub(super) fn apply_repin(
     Ok(entry)
 }
 
-pub(super) fn stop(o: &Options, ws: &Path, home: &Path) -> Result<(), String> {
+pub(super) fn stop(
+    o: &Options,
+    ws: &Path,
+    home: &Path,
+    stopped: &mut Option<Options>,
+) -> Result<(), String> {
     let Some(session) = o.get("resume") else {
-        return clients::stop(ws, home, &o.name, None);
+        clients::stop(ws, home, &o.name, None)?;
+        *stopped = Some(o.clone());
+        return Ok(());
     };
     let path = crate::meter::identity::path(ws)?;
     let previous: Value = state::load(&path).map_err(|_| "missing launch identity")?;
     crate::account::check_resume(ws, session)?;
     clients::stop(ws, home, &o.name, None)?;
+    *stopped = Some(o.clone());
     // A failed start must leave the same stopped session available for recovery.
     state::save(&path, &previous).map_err(|_| "cannot retain stopped session".into())
 }
