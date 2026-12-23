@@ -10,7 +10,7 @@ export const nameQueue = (agents, budget) => agents.slice().sort((a, b) => atten
 const short = name => name.length > 20 ? name.slice(0, 19) + '…' : name;
 
 export function addLabels(E, g2, {cs, ui, icons}) {
-  const {W, cam, THEME} = E;
+  const {W, cam} = E;
   let fam = '', discs = [], dprO = 1; const slots = new WeakMap(), placed = [], textWidths = new Map(); E.placed = placed;
   const textWidth = (font, txt) => { const key = font + '\0' + txt; let w = textWidths.get(key);
     if (w === undefined) { g2.font = font; w = g2.measureText(txt).width; if (textWidths.size >= 500) textWidths.delete(textWidths.keys().next().value); textWidths.set(key, w); }
@@ -26,24 +26,24 @@ export function addLabels(E, g2, {cs, ui, icons}) {
   const rr = (x, y, w, h, r) => { g2.beginPath(); if (g2.roundRect) g2.roundRect(x, y, w, h, r); else g2.rect(x, y, w, h); };
   function chip(txt, x, y, off, col, strong, alpha, mem, own) { const font = (strong ? '700 ' : '500 ') + (E.phone ? 11 : 12) + 'px ' + fam, w = textWidth(font, txt) + 26, h = 22, first = mem && mem.ci || 0;
     for (let j = 0; j < 4; j++) { const i = (first + j) % 4, cx = i === 0 ? x + off : i === 1 ? x - off - w : x - w / 2, cy = i === 2 ? y - off - h : i === 3 ? y + off : y - h / 2; if (!free(cx, cy, w, h, own)) continue;
-      if (mem) mem.ci = i; placed.push([cx - 3, cy - 3, w + 6, h + 6, txt]); g2.font = font; g2.globalAlpha = alpha; g2.fillStyle = 'rgba(5,8,16,.78)'; rr(cx, cy, w, h, THEME.chipR === undefined ? 11 : THEME.chipR); g2.fill(); g2.strokeStyle = col; g2.lineWidth = strong ? 1.5 : 1; g2.globalAlpha = alpha * (strong ? .95 : .5); g2.stroke();
-      g2.globalAlpha = alpha; g2.fillStyle = col; g2.beginPath(); g2.arc(cx + 11, cy + h / 2, 3, 0, TAU); g2.fill(); g2.fillStyle = '#eef3ff'; g2.textBaseline = 'middle'; g2.textAlign = 'left'; g2.fillText(txt, cx + 19, cy + h / 2 + .5); g2.globalAlpha = 1; return true; }
+      if (mem) mem.ci = i; placed.push([cx - 3, cy - 3, w + 6, h + 6, txt]); g2.font = font; g2.globalAlpha = alpha; g2.fillStyle = E.THEME.label.chip; rr(cx, cy, w, h, E.THEME.chipR === undefined ? 11 : E.THEME.chipR); g2.fill(); g2.strokeStyle = col; g2.lineWidth = strong ? 1.5 : 1; g2.globalAlpha = alpha * (strong ? .95 : .5); g2.stroke();
+      g2.globalAlpha = alpha; g2.fillStyle = col; g2.beginPath(); g2.arc(cx + 11, cy + h / 2, 3, 0, TAU); g2.fill(); g2.fillStyle = E.THEME.label.chipInk; g2.textBaseline = 'middle'; g2.textAlign = 'left'; g2.fillText(txt, cx + 19, cy + h / 2 + .5); g2.globalAlpha = 1; return true; }
     return false; }
   function nameTag(txt, x, y, size, alpha, weight, dot, own, leader, width) {
     const font = weight + ' ' + size + 'px ' + fam, w = width || textWidth(font, txt) + 10 + (dot ? 10 : 0), h = size + 4, cx = clamp(x - w / 2, 3, iw - 3 - w);
     if (!free(cx, y, w, h, own)) return null;
     placed.push([cx, y, w, h, txt]);
     // Subtle dark scrim behind labels keeps text legible over bright geometry and blooms.
-    g2.save(); g2.globalAlpha = min(1, alpha + .15); g2.fillStyle = 'rgba(4,7,16,.62)'; rr(cx, y - 1, w, h + 2, 5); g2.fill();
+    g2.save(); g2.globalAlpha = min(1, alpha + .15); g2.fillStyle = E.THEME.label.tag; rr(cx, y - 1, w, h + 2, 5); g2.fill();
     if (leader) {
       const lx = leader[0] < cx ? cx : leader[0] > cx + w ? cx + w : clamp(leader[0], cx + 4, cx + w - 4);
       const ly = leader[1] < y ? y : leader[1] > y + h ? y + h : clamp(leader[1], y + 3, y + h - 3);
-      g2.strokeStyle = 'rgba(190,210,255,.32)'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(leader[0], leader[1]); g2.lineTo(lx, ly); g2.stroke();
+      g2.strokeStyle = E.THEME.label.leader; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(leader[0], leader[1]); g2.lineTo(lx, ly); g2.stroke();
     }
     g2.restore();
     const tx = cx + w / 2 + (dot ? 5 : 0); g2.font = font; g2.textAlign = 'center'; g2.textBaseline = 'top';
-    g2.fillStyle = 'rgba(0,0,0,.7)'; g2.fillText(txt, tx + 1, y + 2);
-    g2.fillStyle = 'rgba(228,236,255,' + alpha + ')'; g2.fillText(txt, tx, y + 1);
+    g2.fillStyle = E.THEME.label.shadow; g2.fillText(txt, tx + 1, y + 2);
+    g2.fillStyle = 'rgba(' + E.THEME.label.ink + ',' + alpha + ')'; g2.fillText(txt, tx, y + 1);
     if (dot) { g2.fillStyle = dot; g2.beginPath(); g2.arc(cx + 6, y + 1 + size / 2, 3, 0, TAU); g2.fill(); }
     return {x: cx + w / 2, y};
   }
@@ -118,7 +118,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     for (let k = names.length; k > 0; k--) { const txt = names.slice(0, k).join(', ') + (k < names.length ? ' +' + (names.length - k) + ' more' : '');
       if (textWidth(font, txt) <= room && nameTag(txt, x, y, 10, .66, 500, undefined, own)) return; }
     if (names.length) nameTag(names.length === 1 ? '1 repository' : names.length + ' repositories', x, y, 10, .66, 500, undefined, own); }
-  const color = a => THEME.colors[THEME.state[stateKey(a)]];
+  const color = a => E.THEME.colors[E.THEME.state[stateKey(a)]];
   // In Boss mode, managers stay strictly below their node (with small lateral offset + leader tick if needed) so subordinates never climb onto a parent node; workers try below then right/left.
   function agentTag(a, p, alpha, weight) {
     const t = short(a.name), col = color(a), rad = a.drawn ? a.drawn.r : a.r * p.s * (W.mode === 'boss' ? 1.05 : 1.8);
@@ -174,9 +174,9 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     if (W.sel) { const o = W.sel, p = P(o); if (p) { if (o.type === 'agent') nameTag(o.name, p.x, p.y + (o.drawn ? o.drawn.r : o.r * p.s * 2) + 5, 13, 1, 700, undefined, o); else objTag(o, p, o.name, 13, 1, 700, cp); } }
     if (ui.labels) for (const a of queue) { if (a.state === 'wait' || attention(a) > 2) continue; const al = visAlpha(a, .9); if (al < .08) continue; const p = P(a); agentTag(a, p, al, 600); }
     if (!ui.labels) return; let budget = W.maxHero;
-    if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && x.top) { const o = x.o, p = P(o, -1); if (p) chip(x.label, p.x, p.y, o.r * p.s * 2.3 + 8, THEME.colors[x.kc], true, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, o); }
-    for (const f of (E.historyView || W).flights) if ((E.follow ? E.follow.flight === f && !f.back : f.hero) && budget > 0) { const k = easeIO(((E.historyView || W).t - f.t0) / f.dur); if (k < .05) continue; const q = E.pos(f, k), p = cam.project(q[0], q[1], q[2]); if (p && chip(f.label, p.x, p.y, 13, THEME.colors[f.kc], false, 1, f)) budget--; }
-    if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && !x.top && budget > 0) { const p = P(x.o); if (p && chip(x.label, p.x, p.y, x.o.r * p.s + 10, THEME.colors[x.kc], false, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, x.o)) budget--; }
+    if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && x.top) { const o = x.o, p = P(o, -1); if (p) chip(x.label, p.x, p.y, o.r * p.s * 2.3 + 8, E.THEME.colors[x.kc], true, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, o); }
+    for (const f of (E.historyView || W).flights) if ((E.follow ? E.follow.flight === f && !f.back : f.hero) && budget > 0) { const k = easeIO(((E.historyView || W).t - f.t0) / f.dur); if (k < .05) continue; const q = E.pos(f, k), p = cam.project(q[0], q[1], q[2]); if (p && chip(f.label, p.x, p.y, 13, E.THEME.colors[f.kc], false, 1, f)) budget--; }
+    if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && !x.top && budget > 0) { const p = P(x.o); if (p && chip(x.label, p.x, p.y, x.o.r * p.s + 10, E.THEME.colors[x.kc], false, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, x.o)) budget--; }
     for (const kind of ['project', 'machine', 'hub', 'core']) {
       for (const o of W.objs) { if (o === W.sel || o.type !== kind || (E.follow && !E.inFocus(o))) continue; const al = visAlpha(o, kind === 'hub' ? .66 : .9); if (al < .08) continue; const p = P(o), big = kind === 'project' || kind === 'machine'; if (!p) continue;
         const hit = objTag(o, p, big ? o.name.toUpperCase() : o.name, big ? 12 : 11, al, big ? 700 : 500, cp);

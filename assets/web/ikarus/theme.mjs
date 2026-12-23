@@ -55,6 +55,8 @@ export function makeMix() {
     // one palette for an agent's state, in the scene, the labels and the Board: a state names a colour above
     state: {fail: 'fail', need: 'need', work: 'files', think: 'model', done: 'ok', harvest: 'ok', idle: 'gone', gone: 'gone'},
     css: {accent: '#8fd8ff', panel: 'rgba(12,9,26,.66)', rad: '10px'}, chipR: 6,
+    // the name labels and chips above the scene, `ink` as red, green, blue because each label sets its own alpha
+    label: {chip: 'rgba(5,8,16,.78)', chipInk: '#eef3ff', tag: 'rgba(4,7,16,.62)', leader: 'rgba(190,210,255,.32)', shadow: 'rgba(0,0,0,.7)', ink: '228,236,255'},
     cam: {pitch: .5, pitchP: 1.0, yaw: -.25}, cloudN: [130, 80], coreN: [806, 520],
     init(E) { const r = mulberry(8), g = 1.618;
       // a small screen gets less glow, so the forms stay firm

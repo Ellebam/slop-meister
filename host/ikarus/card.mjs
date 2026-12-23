@@ -46,10 +46,10 @@ export function orcaTerminalTarget(o) {
 }
 
 export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
-  const {W, THEME} = E, round = Math.round, cardBody = $('card-body');
+  const {W} = E, round = Math.round, cardBody = $('card-body');
   const kv = (k, v) => { const d = el('div', 'kv'); d.append(el('span', 'k', k), el('span', 'v', v)); return d; };
   const pbar = p => { const b = el('div', 'pbar'); b.append(el('i')); fill(b, p); return b; };
-  const kdot = k => { const i = el('i', 'kd'); i.style.setProperty('--k', THEME.colors[k]); return i; };
+  const kdot = k => { const i = el('i', 'kd'); i.style.setProperty('--k', `var(--c-${k})`); return i; };
   // The Orca controls stand outside the body, which is rebuilt several times a second, so a slow press still clicks them.
   const actions = $('card-actions'), orca = $('card-orca'), sessionBtn = $('card-orca-session'), orcaErr = $('card-orca-err');
   const canOpenSession = o => Boolean(W.link && W.canShow && orcaTerminalTarget(o));

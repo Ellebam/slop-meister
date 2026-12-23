@@ -4,7 +4,7 @@ import {planRoutes, stepRoute, stepSwap, smoother} from './routes.mjs';
 
 const PANEL_RATE = 10, CAM_GLIDE = .9;
 
-export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, board, OK}) {
+export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board}) {
   const TV = Math.tan(cam.fov / 2), G = {yaw: 0, pitch: 0, dist: 0, tx: 0, ty: 0, tz: 0};
   cs.goal = G;
   let zmax = 340, zmaxAt = -9, glideUntil = 0, panelEaseUntil = 0, lastTree = '';
@@ -14,8 +14,8 @@ export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, b
   const shiftOf = () => [(cs.m.l - cs.m.r) / max(1, cam.w), (cs.m.b - cs.m.t) / max(1, cam.h)];
   const sideOpen = () => (!dz.hidden && dz.dataset.full !== '1') || (!board.hidden && board.dataset.full !== '1');
   const snapCam = () => ({yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, tx: cam.tx, ty: cam.ty, tz: cam.tz});
-  const basePitch = () => W.portrait ? THEME.cam.pitchP : THEME.cam.pitch;
-  const baseYaw = () => W.mode === 'boss' ? 0 : THEME.cam.yaw || 0;
+  const basePitch = () => W.portrait ? E.THEME.cam.pitchP : E.THEME.cam.pitch;
+  const baseYaw = () => W.mode === 'boss' ? 0 : E.THEME.cam.yaw || 0;
   const treeKey = () => W.mode === 'boss' ? 'boss;' + W.agents.map(a => [a.id, a.boss?.id, a.tx, a.ty, a.tz].join(',')).join(';') : '';
 
   function fit(yaw, pitch) {
@@ -67,7 +67,7 @@ export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, b
     }
     W.layout(mode);
     for (const o of W.objs) if ((instant || snapNow.has(o)) && o.type !== 'agent') { o.x = o.tx; o.y = o.ty; o.z = o.tz; if (instant) { o.vis = o.tvis; o.route = null; o.swap = null; } }
-    W.place(OK, E.reduce);
+    W.place(E.THEME.orbit ?? 1, E.reduce);
     for (const o of W.objs) if (instant || snapNow.has(o)) { o.x = o.tx; o.y = o.ty; o.z = o.tz; o.fresh = false; if (instant) { o.vis = o.tvis; o.route = null; o.swap = null; } }
     if (instant) { zmaxAt = -9; return; }
     let travel = plot ? 1 : 0;

@@ -13,27 +13,32 @@ import {createUiState} from './ui-state.mjs';
 
 const KINDS = [['files', 'files'], ['run', 'commands'], ['model', 'model'], ['talk', 'messages'], ['world', 'web · GitHub'], ['you', 'you']];
 // `makeWorld` gets the world options and returns the world. `tag` gives the line under the title.
-export function boot(THEME, makeWorld, tag) {
+// `firstLook` is the look the page starts with. E.THEME holds the present look, and E.setLook changes it while the page runs.
+export function boot(firstLook, makeWorld, tag) {
   const $ = id => document.getElementById(id), round = Math.round;
   const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
   let glc = $('gl'); const ov = $('ov'), g2 = ov.getContext('2d'), card = $('card'), board = $('board'), dz = $('dz');
   // Set the backing size before context creation to avoid reallocating it during shader compilation.
   const initialDpr = min(devicePixelRatio || 1, 2); glc.width = round(innerWidth * initialDpr); glc.height = round(innerHeight * initialDpr);
-  let R = null; try { R = createRenderer(glc); } catch (err) { console.error(String(err)); }
+  const rendererOf = look => look.renderer || createRenderer;
+  let R = null; try { R = rendererOf(firstLook)(glc); } catch (err) { console.error(String(err)); }
   $('nogl').hidden = Boolean(R); if (!R) { glc.replaceWith(glc.cloneNode(false)); return null; } // a canvas keeps its lost context, so the next start needs a new one
   let baseSp = R.sp;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches, HQ = /hq/.test(location.hash), isPhone = () => innerWidth < 720, isPhoneScene = () => min(innerWidth, innerHeight) < 720;
   document.body.classList.toggle('touch', matchMedia('(pointer:coarse)').matches);
-  const cam = createCamera(), W = makeWorld({seed: THEME.seed, maxHero: isPhone() ? 2 : 3});
-  if (THEME.path) W.path = THEME.path;
-  // a low camera squeezes the depth axis, so the layout stretches it to fill the screen
-  W.vs = clamp(.7 / sin(THEME.cam.pitch), 1, 1.45);
+  const cam = createCamera(), W = makeWorld({seed: firstLook.seed, maxHero: isPhone() ? 2 : 3}), ownPath = W.path;
   const C = {}, rs = document.documentElement.style;
-  for (const k in THEME.colors) { C[k] = hex(THEME.colors[k]); rs.setProperty('--c-' + k, THEME.colors[k]); }
-  for (const s in THEME.state) rs.setProperty('--s-' + s, THEME.colors[THEME.state[s]]);
-  for (const k in THEME.css || {}) rs.setProperty('--' + k, THEME.css[k]);
+  // Every value of a look that the page keeps. Each look sets the same names, so nothing of the look before it stays.
+  function wear(look) {
+    W.path = look.path || ownPath;
+    // a low camera squeezes the depth axis, so the layout stretches it to fill the screen
+    W.vs = clamp(.7 / sin(look.cam.pitch), 1, 1.45);
+    for (const k in look.colors) { C[k] = hex(look.colors[k]); rs.setProperty('--c-' + k, look.colors[k]); }
+    for (const s in look.state) rs.setProperty('--s-' + s, look.colors[look.state[s]]);
+    for (const k in look.css || {}) rs.setProperty('--' + k, look.css[k]); }
+  wear(firstLook);
   const uiState = createUiState(), saved = uiState.get();
-  const E = {W, R, cam, C, THEME, reduce, t: 0, ta: 0, dt: 0, now: 0, phone: isPhone(), dens: 1, bossK: 0, tmp: [0, 0, 0], frames: 0, drawnFrames: 0, uiState};
+  const E = {W, R, cam, C, THEME: firstLook, reduce, t: 0, ta: 0, dt: 0, now: 0, phone: isPhone(), dens: 1, bossK: 0, tmp: [0, 0, 0], frames: 0, drawnFrames: 0, uiState};
   const firstPaintDeadline = performance.now() + 100;
   let sceneDirty = true, woke = false, rafPending = 0, restTimer = 0, rested = 0, stopped = false;
   const schedule = () => { if (!stopped && !rafPending && !restTimer) rafPending = requestAnimationFrame(tick); };
@@ -52,8 +57,8 @@ export function boot(THEME, makeWorld, tag) {
   let pendingCard = saved.card.id;
 
   addDrawing(E); const icons = addIcons(E, g2);
-  const OK = THEME.orbit === undefined ? 1 : THEME.orbit, ptrs = new Map();
-  const rig = createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, board, OK});
+  const ptrs = new Map();
+  const rig = createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board});
   const {TV, G, shiftOf, fit, basePitch, baseYaw, zoomMax, camStep, takeover, goHome, pan, syncLayout} = rig;
   const playback = addPlayback(E, $, o => select(o, {openCard: false}));
   const fitAll = () => { select(null); goHome(); };
@@ -95,7 +100,7 @@ export function boot(THEME, makeWorld, tag) {
   const shimmer = btn => { if (reduce) return; btn.classList.remove('shimmer'); requestAnimationFrame(() => btn.classList.add('shimmer')); };
   const gNeed = $('g-need'), gDone = $('g-done'), gWork = $('g-work'), glance = $('glance'), worldBadge = $('world');
   const bAuto = $('b-auto'), bBoard = $('b-board'), bLabels = $('b-labels');
-  for (const [k, word] of KINDS.concat(THEME.colors.over ? [['ok', 'task done'], ['over', 'overage']] : [])) { const s = el('span'), i = el('i'); i.style.setProperty('--k', THEME.colors[k]); s.append(i, document.createTextNode(word)); $('legend').append(s); }
+  for (const [k, word] of KINDS.concat(firstLook.colors.over ? [['ok', 'task done'], ['over', 'overage']] : [])) { const s = el('span'), i = el('i'); i.style.setProperty('--k', `var(--c-${k})`); s.append(i, document.createTextNode(word)); $('legend').append(s); }
   let lastTh = '', lastBh = '';
   function margins() {
     const m = cs.m, tb = $('top').getBoundingClientRect().bottom, bt = $('bottom').getBoundingClientRect().top, sheetOpen = E.phone && (!board.hidden || !card.hidden || !dz.hidden);
@@ -154,32 +159,44 @@ export function boot(THEME, makeWorld, tag) {
   function resize() { E.phone = isPhone(); W.maxHero = E.phone ? 2 : 3; sceneDirty = true;
     const dpr = min(devicePixelRatio || 1, 2), ow = round(innerWidth * dpr), oh = round(innerHeight * dpr); lb.scale(dpr);
     R.resize(max(2, round(ow * scale)), max(2, round(oh * scale))); if (ov.width !== ow || ov.height !== oh) { ov.width = ow; ov.height = oh; } cam.update(innerWidth, innerHeight); margins(); }
-  const N = THEME.cloudN[E.phone ? 1 : 0], crnd = mulberry(THEME.seed + 99);
-  const dress = o => { if (E.phone) o.r *= 1.2; if (o.type === 'agent') o.cloud = new Cloud(N, crnd, false); o.fresh = true; };
+  const crnd = mulberry(firstLook.seed + 99), size = E.phone ? 1 : 0, sparks = key => E.THEME[key][size];
+  const cloudOf = o => { const core = o === W.core; o.cloud = new Cloud(sparks(core ? 'coreN' : 'cloudN'), crnd, core); };
+  const dress = o => { if (E.phone) o.r *= 1.2; if (o.type === 'agent') cloudOf(o); o.fresh = true; };
   let dirty = false; W.objs.forEach(dress); W.onAdd = o => { if (o) { dress(o); o.vis = 0; } dirty = true; };
-  W.core.cloud = new Cloud(THEME.coreN[E.phone ? 1 : 0], crnd, true); const prewarm = () => R.prewarmClouds?.([N, THEME.coreN[E.phone ? 1 : 0]]); prewarm();
+  cloudOf(W.core); const prewarm = () => R.prewarmClouds?.([sparks('cloudN'), sparks('coreN')]); prewarm();
+  // A look prepares itself once, and after that only its backdrop goes into a new renderer.
+  const prepared = new WeakSet(), dressScene = () => { const look = E.THEME; if (prepared.has(look)) look.backdrop?.(E); else { prepared.add(look); look.init?.(E); } };
   W.portrait = innerHeight > innerWidth * 1.05; W.phone = isPhoneScene(); W.layout(saved.view.mode);
   bAuto.setAttribute('aria-pressed', String(cs.auto)); bLabels.setAttribute('aria-pressed', String(ui.labels));
   for (const b of document.querySelectorAll('.seg button[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === saved.view.mode));
   const restoreCard = () => { if (!pendingCard) return; const o = W.objs.find(x => x.id === pendingCard && x.phase !== 'gone');
     if (o) { pendingCard = null; select(o, {quiet: true}); } else if (W.hasState === true) { pendingCard = null; uiState.update(s => { if (s.card.id) s.card.id = null; }); } };
   const settle = () => { rig.relayout(W.mode); dirty = false; restoreCard(); if (!board.hidden) bd.build(); rig.checkTree(); hud(); };
-  settle(); for (const o of W.objs) o.vis = o.tvis; if (THEME.init) THEME.init(E);
+  settle(); for (const o of W.objs) o.vis = o.tvis; dressScene();
   resize(); if (saved.panel === 'board' && !(E.phone && !card.hidden)) bd.toggle(true); fit(baseYaw(), basePitch()); Object.assign(cam, G); [cam.ox, cam.oy] = shiftOf(); cam.update(innerWidth, innerHeight); addEventListener('resize', resize);
   if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(margins); ro.observe($('top')); ro.observe($('bottom')); }
   hud();
   // A browser can take the graphics context, often from a page in the background. The renderer is built again when it gives the context back, or on a new canvas, tried every two seconds while the page is visible.
   let returnTimer = 0, tries = 0;
-  const watchContext = () => { const own = glc; own.addEventListener('webglcontextlost', e => { e.preventDefault(); lose(); }); own.addEventListener('webglcontextrestored', () => { if (own === glc) rebuild(); }); };
+  const watchContext = () => { const own = glc; own.addEventListener('webglcontextlost', e => { e.preventDefault(); if (own === glc) lose(); }); own.addEventListener('webglcontextrestored', () => { if (own === glc) rebuild(); }); };
+  function newCanvas() { const next = glc.cloneNode(false); glc.replaceWith(next); glc = next; watchContext(); }
   function lose() { if (returnTimer) return; stopped = true; returnTimer = setTimeout(() => { returnTimer = 0;
     if (document.hidden) { stopped = false; return; }
-    const next = glc.cloneNode(false); glc.replaceWith(next); glc = next; watchContext();
+    newCanvas();
     if (!rebuild()) { if (++tries === 3) $('nogl').hidden = false; lose(); } }, 2000); }
-  function rebuild() { let next = null; try { next = createRenderer(glc); } catch (err) { console.error(String(err)); }
+  function rebuild() { let next = null; try { next = rendererOf(E.THEME)(glc); } catch (err) { console.error(String(err)); }
     if (!next || next.gl.isContextLost()) return false;
     clearTimeout(returnTimer); returnTimer = tries = 0; stopped = false; $('nogl').hidden = true;
-    Object.assign(R, next); baseSp = R.sp; prewarm(); THEME.backdrop?.(E); resize(); schedule(); return true; }
+    for (const k in R) delete R[k]; // a method that only the old renderer had would draw into a dead context
+    Object.assign(R, next); baseSp = R.sp; prewarm(); dressScene(); resize(); schedule(); return true; }
   watchContext();
+  // Puts another look on the same scene. The world, the selection, the open panels and the stream stay as they are.
+  E.setLook = look => { const old = E.THEME; if (look === old) return;
+    E.THEME = look; wear(look); W.agents.forEach(cloudOf); cloudOf(W.core);
+    // A canvas keeps the kind of its first context, so a look with its own renderer gets a new canvas and the old one gives its memory back.
+    if (rendererOf(look) !== rendererOf(old)) { const gone = R.gl; newCanvas(); if (!rebuild()) lose(); gone.getExtension('WEBGL_lose_context')?.loseContext(); } else { prewarm(); dressScene(); }
+    const travel = rig.relayout(W.mode); if (cs.auto && !cs.manual && !W.sel) goHome(travel);
+    E.markDirty(); };
   function tick(nowMs) { rafPending = 0;
     if (document.hidden || stopped) return; // the return to the page starts the loop again
     if (R.gl.isContextLost() || R.gl.canvas !== glc) { lose(); return; } // a context can come back to a canvas that has left the page
@@ -194,7 +211,7 @@ export function boot(THEME, makeWorld, tag) {
     woke = false;
     const gap = last ? (nowMs - last) / 1000 : 1 / 60, real = clamp(gap, .001, 1), dt = min(real, .1); last = nowMs; if (gap > 1) W.epoch += gap - 1; E.now = nowMs / 1000; E.dt = dt; E.frames++;
     for (let rest = real; rest > 1e-6; rest -= .1) { W.step(min(rest, .1)); playback.record(); }
-    E.t = W.t; E.ta = reduce ? 40 : W.t; if (dirty) settle(); W.place(OK, reduce);
+    E.t = W.t; E.ta = reduce ? 40 : W.t; if (dirty) settle(); W.place(E.THEME.orbit ?? 1, reduce);
     const vdt = !wasActive ? min(dt, 1 / 30) : dt, moving = rig.stepObjects(vdt);
     playback.update();
     camStep(vdt); cam.update(innerWidth, innerHeight);
@@ -212,19 +229,19 @@ export function boot(THEME, makeWorld, tag) {
     if (drawNow) {
       const cdt = active ? vdt : calmDt; calmDt = 0; lastDrawMs = nowMs;
       if (!reduce || E.frames < 90) { for (const a of W.agents) a.cloud.step(E.t, cdt, a.state === 'work' ? 2 : a.state === 'think' || a.state === 'done' || a.state === 'harvest' || (a.state === 'gone' && a.end === 'harvest') ? 1 : 0); const b = W.busy(); W.core.cloud.step(E.t, cdt, b >= 8 ? 2 : b >= 4 ? 1 : 0); }
-      R.begin(); THEME.background(E);
+      R.begin(); E.THEME.background(E);
       if (W.mode === 'project') E.orbits();
       if (E.bossK > .02) for (const a of W.agents) { const b = a.boss || W.hubs.you; R.seg(a.x, a.y, a.z, b.x, b.y, b.z, -1.2, .62, .72, 1, .1 * E.bossK, .42 * E.bossK); }
-      for (const o of W.objs) if (o.vis > .02) THEME.draw[o.type](E, o);
+      for (const o of W.objs) if (o.vis > .02) E.THEME.draw[o.type](E, o);
       const view = E.historyView || W;
       for (const f of view.flights) { const k = easeIO(clamp((view.t - f.t0) / f.dur, 0, 1));
-        if (reduce) { const c = C[f.kc], a = (1 - k) * (E.follow && E.follow.flight !== f ? .1 : .7); R.seg(f.from.x, f.from.y, f.from.z, f.to.x, f.to.y, f.to.z, f.hero ? -1.6 : -.9, c[0], c[1], c[2], a * .3, a); } else THEME.flight(E, f, k); }
-      if (!E.historyView && THEME.wake && !reduce) for (const x of W.wakes) THEME.wake(E, x.f, clamp((W.t - x.t0) / .7, 0, 1));
-      if (!E.historyView) for (const x of W.fx) { if (x.type === 'note' || !E.inFocus(x.o)) continue; const k = clamp((W.t - x.t0) / x.life, 0, 1); if (!(THEME.fx && THEME.fx(E, x, k))) E.fxDefault(x, k); }
+        if (reduce) { const c = C[f.kc], a = (1 - k) * (E.follow && E.follow.flight !== f ? .1 : .7); R.seg(f.from.x, f.from.y, f.from.z, f.to.x, f.to.y, f.to.z, f.hero ? -1.6 : -.9, c[0], c[1], c[2], a * .3, a); } else E.THEME.flight(E, f, k); }
+      if (!E.historyView && E.THEME.wake && !reduce) for (const x of W.wakes) E.THEME.wake(E, x.f, clamp((W.t - x.t0) / .7, 0, 1));
+      if (!E.historyView) for (const x of W.fx) { if (x.type === 'note' || !E.inFocus(x.o)) continue; const k = clamp((W.t - x.t0) / x.life, 0, 1); if (!(E.THEME.fx && E.THEME.fx(E, x, k))) E.fxDefault(x, k); }
       if (W.sel && W.sel.state === 'gone' && W.t - W.sel.phaseT > 3.4) select(null);
       if (W.sel && W.sel.vis > .3 && !W.sel.drawn) { const o = W.sel, s = max(o.r * 2.3, 16 * E.px(o)); E.bbArc(o.x, o.y, o.z, s, E.now * .6, E.now * .6 + TAU * .22, -1.4, [1, 1, 1], .8, 40); E.bbArc(o.x, o.y, o.z, s, E.now * .6 + PI, E.now * .6 + PI + TAU * .22, -1.4, [1, 1, 1], .8, 40); }
       if (cs.drag) { const u = cam.dist * TV * 2 / innerHeight; R.sp(cam.tx, cam.ty, cam.tz, 9 * u, 1, 1, 1, .7, 3); R.sp(cam.tx, cam.ty, cam.tz, 2.5 * u, 1, 1, 1, .9, 1); }
-      R.end(cam, THEME.look, E.ta); E.drawnFrames++; E.onDraw?.(nowMs, active);
+      R.end(cam, E.THEME.look, E.ta); E.drawnFrames++; E.onDraw?.(nowMs, active);
       lb.draw(nowMs, force2d, fastUi); setTimeout(restAfter, 0, started);
     }
     if (nowMs - lastHud > 250) { lastHud = nowMs; hud(); }
