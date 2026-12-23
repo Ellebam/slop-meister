@@ -6,7 +6,7 @@ body:
     id: problem
     attributes:
       label: What is hard or missing today?
-      description: Tell us about the problem first. This page is public, so please leave out private names.
+      description: Tell us about the problem first. This page is public, so please leave out passwords, private names and private paths.
       placeholder: When three agents ask me something at the same time, I lose track.
     validations:
       required: true
