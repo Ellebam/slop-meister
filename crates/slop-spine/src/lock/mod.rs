@@ -25,6 +25,8 @@ pub struct Launch {
     pub commit: String,
     pub shipping: String,
     #[serde(default)]
+    pub shipping_order: Option<serde_json::Value>,
+    #[serde(default)]
     pub ship_target: Option<Target>,
     pub roots: Vec<String>,
     #[serde(default)]

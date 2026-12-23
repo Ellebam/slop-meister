@@ -42,28 +42,49 @@ fn copy(root: &Path, from: &Path, prefix: &str, files: &mut Files) -> Result<(),
     Ok(())
 }
 
-fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
-    let (commit, ship) = if s["directory"] == true {
-        (DIRECTORY_COMMIT, DIRECTORY_SHIPPING)
+fn shipping(s: &Value) -> &'static str {
+    if s["directory"] == true {
+        DIRECTORY_SHIPPING
+    } else if s["shipping"] != "allow" {
+        DENY_SHIPPING
     } else if s["commit"] == "allow" {
-        (
-            ALLOW_COMMIT,
-            if s["shipping"] == "allow" {
-                ALLOW_SHIPPING
-            } else {
-                DENY_SHIPPING
-            },
-        )
+        ALLOW_SHIPPING
     } else {
-        (
-            DENY_COMMIT,
-            if s["shipping"] == "allow" {
-                ORDERED_SHIPPING
-            } else {
-                DENY_SHIPPING
-            },
-        )
+        ORDERED_SHIPPING
+    }
+}
+
+/// The frozen agreement with only its shipping line changed.
+pub(super) fn replace_shipping(text: &str, s: &Value) -> Result<String, String> {
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("Agent shipping permission for this session is "))
+        .ok_or("no shipping line in the saved agreement")?;
+    Ok(text.replacen(line, shipping(s), 1))
+}
+
+/// Codex reads the start of a long agreement only. The rest goes into a file of its own.
+pub(super) fn continuation(body: &str) -> Option<String> {
+    if body.len() <= 24_000 {
+        return None;
+    }
+    let end = body.floor_char_boundary(23_500);
+    let start = body[..end]
+        .rfind('\n')
+        .filter(|p| *p >= 21_500)
+        .map_or(end, |p| p + 1);
+    Some(format!("# Agreement (continued)\n{}", &body[start..]))
+}
+
+fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
+    let commit = if s["directory"] == true {
+        DIRECTORY_COMMIT
+    } else if s["commit"] == "allow" {
+        ALLOW_COMMIT
+    } else {
+        DENY_COMMIT
     };
+    let ship = shipping(s);
     let acceptance = plot
         .get("hypergrowth")
         .and_then(|v| v.get("acceptance"))
@@ -158,14 +179,8 @@ pub(super) fn agreements(
     if s["tool"] == "agy" && body.len() > 36_000 {
         return Err("agreement exceeds agy instruction limit".into());
     }
-    if body.len() > 24_000 {
-        let end = body.floor_char_boundary(23_500);
-        let start = body[..end]
-            .rfind('\n')
-            .filter(|p| *p >= 21_500)
-            .map_or(end, |p| p + 1);
-        let continuation = format!("# Agreement (continued)\n{}", &body[start..]);
-        add(&mut files, ".agents/AGENTS.md", continuation);
+    if let Some(rest) = continuation(body) {
+        add(&mut files, ".agents/AGENTS.md", rest);
     }
     Ok(files)
 }

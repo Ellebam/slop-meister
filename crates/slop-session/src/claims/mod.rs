@@ -299,7 +299,7 @@ pub(crate) fn lifecycle(
         || r["plot"] != saved["plot"]
         || saved["worktree"] != r["workspace"]
         || saved["commit"] != "allow"
-        || saved["shipping"] != "allow"
+        || crate::workspace::plot_shipping(&saved) != "allow"
         || saved["ship_target"]["remote"] != repo.remote
         || plot.is_some_and(|p| r["plot"] != p)
         || expected.is_some_and(|n| n != id)

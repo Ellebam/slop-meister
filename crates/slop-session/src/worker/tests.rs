@@ -1871,6 +1871,47 @@ fn old_board_record_gets_a_second_wake_and_no_question() {
     );
 }
 
+/// An order for one session opens its delivery. The watcher follows the plot and writes nothing.
+#[test]
+fn an_order_for_one_session_restarts_no_ci() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&ws)
+            .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let remote = "git@github.com:example/demo.git";
+    git(&["init", "-q", "-b", "task-1"]);
+    git(&["remote", "add", "origin", remote]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    let config = ws.join(".git/slopmeister-config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let decide = |order: Value| {
+        let mut state = json!({"version":3,"worktree":ws,"directory":false,"proof_owner":null,
+            "shipping":"allow","ship_target":{"branch":"task-1","remote":remote}});
+        if order.is_object() {
+            state["shipping_order"] = order;
+        }
+        watch::save(&config.join("state.json"), &state).unwrap();
+        let row = activity::read(&ws, 200 * MINUTE).unwrap();
+        let target = CiTarget::from_value(&row["ci"]).unwrap();
+        let queued = ci_run(7, 1, RunState::QueuedUnstarted, 100 * MINUTE);
+        Progress::default().ci(&member(), &target, &[queued], 110 * MINUTE)
+    };
+    // The control is a session of a plot that allows shipping.
+    assert_eq!(decide(Value::Null).actions, [CiAction::Cancel(7)]);
+    let ordered = decide(json!({"at":"2026-01-01T00:00:00Z","old":"deny","new":"allow"}));
+    assert!(ordered.actions.is_empty(), "{:?}", ordered.actions);
+    assert!(ordered.alert.is_some());
+}
+
 #[test]
 fn a_ci_write_keeps_a_stall_cleared_by_another_command() {
     use std::os::unix::fs::PermissionsExt;

@@ -15,6 +15,7 @@ pub use crate::{
 };
 #[path = "launch/session/proof.rs"]
 pub(crate) mod proof;
+pub use crate::board::review::replace as replace_review_question;
 pub use proof::submit as submit_proof;
 pub const LAUNCH_FLAGS: &[(&str, usize)] = crate::launch::COMMANDS[0].flags;
 pub const CHECKS: &[Check] = &[];

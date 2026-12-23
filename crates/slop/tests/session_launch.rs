@@ -23,6 +23,8 @@ mod gates;
 mod live;
 #[path = "session_launch/recovery.rs"]
 mod recovery;
+#[path = "session_launch/shipping.rs"]
+mod shipping;
 #[path = "session_launch/signing.rs"]
 mod signing;
 #[path = "session_launch/stopped.rs"]

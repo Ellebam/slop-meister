@@ -42,7 +42,7 @@ Both commands refuse a different worker. Release requires the caller to own the 
 
 ## Permission and authorization
 
-GitHub repository plots use their existing commit and shipping `allow` declarations for project eligibility. There is no new permission knob. Task retrieval, repository access or commit permission alone never authorizes issue mutation. Saved workspace permissions remain fixed on redispatch.
+GitHub repository plots use their existing commit and shipping `allow` declarations for project eligibility. There is no new permission knob. Task retrieval, repository access or commit permission alone never authorizes issue mutation. Redispatch keeps the saved workspace permissions. `--allow-shipping` opens only `slop deliver` for one session, so issue actions still follow the plot.
 
 The explicit operator request or invoked workflow authorizes its prescribed action. Dispatch authorizes claiming its delivered issue. Harvest authorizes its prescribed closure or hand-back and comment. Where [routine steps](../assets/skills/merge/SKILL.md#routine-steps) are on, the manager's acceptance starts that harvest. No second consent question is needed for those actions. Permission alone authorizes none of them. Denied plots perform no GitHub issue writes. Other task sources receive only the ticket updates the operator approved at the handoff, which harvest sends.
 

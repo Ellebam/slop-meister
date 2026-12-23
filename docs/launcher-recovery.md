@@ -66,6 +66,20 @@ Preparation binds shipping to the plot's repository, the address its origin push
 
 The helper refuses changed destinations, main, the default branch and force-push. It pushes a tag only through `--push-only --tag <name>`, and only a new pre-release version tag such as `0.2.1-dev1` at HEAD. It never moves or deletes a tag. It writes only differing branch or PR state and reads writes back, so reruns never repeat confirmed writes. Mergeability is reported. Merge, release, deployment and ticket changes retain their operator gates. [Issue ownership](issue-claims.md) owns issue actions.
 
+### Allow one session to ship
+
+A plot can deny shipping. On the operator's order, one of its sessions can ship after a restart with `--allow-shipping`.
+
+```sh
+slop launch <repo> <plot> <name> --redispatch --allow-shipping --managed-by <manager> < kickoff.md
+```
+
+Leave out `--managed-by` for a session without a saved manager. With one, only that manager can give the option. A session cannot restart itself from its own terminal. Without a manager that check trusts the terminal name in the environment.
+
+The option opens `slop deliver` for this session and its companions, that is the push and the pull request of its branch. Reviews, the gate, merges and issue actions keep their rules, so the session needs a gate. The watcher still never cancels or reruns CI for it. It changes the shipping line of the agreement and the push and deliver rules of the clients. The saved state keeps the old and the new value with the time, and `slop spine explain` shows them. A later plain redispatch keeps the permission. The plot and its other sessions stay as they are. A workspace on an older release also needs `--upgrade`.
+
+If the command stops halfway, repeat it. If it also had `--repin`, repeat it without `--repin` and pin again afterwards. If it then says `workspace configuration changed`, the program was killed while it replaced files. The old files are in a folder `.tmp*` in the checkout or in a companion. It is the folder whose `AGENTS.md` still says that shipping is deny. Copy them back with `cp -af <folder>/. <checkout>/`. If that old `AGENTS.md` has 24,000 bytes or less, also remove `.agents/AGENTS.md` from the checkout if it is there. Then repeat the command. After a kill, remove the folders `.tmp*` when the command has worked. `slop deliver` refuses with `commit does not match frozen candidate` while they are there.
+
 ## Another branch checked out
 
 Keep the session branch checked out and record the remote branch a forge requires with `--push-branch`. `repository add`, redispatch and resume refuse a worktree on another branch. [Another branch checked out](../assets/skills/plot-session/recovery.md#another-branch-checked-out) moves it back.

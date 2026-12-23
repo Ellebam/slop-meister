@@ -279,7 +279,8 @@ fn ci_target(ws: &Path, saved: &Value) -> Option<Value> {
         .filter(|s| !s.is_empty())
         .unwrap_or(local_branch);
     let (provider, host, project) = super::ci::parse_remote(remote)?;
-    let shipping = saved["shipping"] == "allow";
+    // An order for one session opens its delivery only. CI writes follow the plot.
+    let shipping = crate::workspace::plot_shipping(saved) == "allow";
     Some(json!({
         "provider": provider,
         "host": host,

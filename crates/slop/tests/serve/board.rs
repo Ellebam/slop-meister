@@ -409,3 +409,85 @@ pub(super) fn local(home: &Path, port: u16, actions: bool) {
     actions::check(&b, actions);
     assert_eq!(b.call("stop", json!({}))["stopped"], true);
 }
+
+#[test]
+fn a_review_press_counts_once_for_its_exact_target() {
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let home = &sandbox.home().canonicalize().unwrap();
+    setup(home, home.metadata().unwrap().uid());
+    let _server = remote(&sandbox, home);
+    let b = Board { home, port: None };
+    let review = |task: &str, stage: &str, used: u64| json!({"kind":"review","target":{"task":task,"stage":stage,"used":used}});
+    let question = |a: &Value| json!({"title":"One more review?","actions":[a]});
+    let shown = review("demo", "end", 2);
+    for bad in [
+        review("", "end", 2),
+        review("demo\n", "end", 2),
+        review("demo", "security", 2),
+        review("demo", "end", 0),
+        json!({"kind":"review","target":{"task":"demo","stage":"end"}}),
+        json!({"kind":"review","text":"More","target":shown["target"]}),
+    ] {
+        b.deny("post", json!({"question":question(&bad)}));
+    }
+    let merge = json!({"kind":"merge","target":{"forge":"github","repository":"github.com/example/demo","pull_request":7,"branch":"main","head":"a".repeat(40),"base":"b".repeat(40)}});
+    for mixed in [[&shown, &merge], [&merge, &shown]] {
+        b.deny(
+            "post",
+            json!({"question":{"title":"Both?","actions":mixed}}),
+        );
+    }
+    let listener = std::os::unix::net::UnixListener::bind(home.join("run/whois.sock")).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            while !line.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            }
+            let last = if line.contains("192.0.2.1 ") { 1 } else { 3 };
+            let device = if last == 1 { "test-mac" } else { "other" };
+            let node =
+                json!({"Node":{"StableID":device,"Addresses":[format!("192.0.2.{last}/32")]}});
+            write!(stream, "HTTP/1.0 200 OK\r\n\r\n{node}").unwrap();
+        }
+    });
+    let mac = "X-Forwarded-For: 192.0.2.1";
+    for (fresh, counts) in [
+        (shown.clone(), true),
+        (review("other", "end", 2), false),
+        (review("demo", "plan", 2), false),
+        (review("demo", "end", 3), false),
+    ] {
+        let n = b.post(question(&shown));
+        let path = format!("/api/answer/{n}");
+        let form = format!("action=1&token={}", b.token());
+        // Nobody but the operator, from a device the board knows, on the page it knows.
+        let stranger = "X-Forwarded-For: 192.0.2.3";
+        for (origin, extra, why) in [
+            (VIEWER, "", "no login"),
+            (VIEWER, stranger, "another device"),
+            ("https://other.invalid", mac, "another page"),
+        ] {
+            assert_eq!(b.remote(&path, &form, HOST, origin, extra).0, 403, "{why}");
+        }
+        let unknown = format!("{stranger}\r\n{LOGIN}");
+        assert_eq!(b.remote(&path, &form, HOST, VIEWER, &unknown).0, 400);
+        for outcome in ["stored", "taken"] {
+            let (code, body) = b.remote(&path, &form, HOST, VIEWER, mac);
+            assert_eq!(code, 200, "{body}");
+            assert!(body.contains(outcome), "{body}");
+        }
+        let answer = &b.call("take", json!({"number":n,"expect":fresh}))["answer"];
+        assert_eq!(answer["matched"].is_object(), counts, "{fresh}: {answer}");
+        b.deny("take", json!({"number":n,"expect":fresh}));
+        assert!(b.remote(&path, &form, HOST, VIEWER, mac).1.contains("gone"));
+    }
+    // The board gives the operator's answer to nobody after the worker took the question back.
+    let n = b.post(question(&shown));
+    let form = format!("action=1&token={}", b.token());
+    b.call("withdraw", json!({"number":n}));
+    let late = b.remote(&format!("/api/answer/{n}"), &form, HOST, VIEWER, mac);
+    assert!(late.1.contains("gone"), "{late:?}");
+}

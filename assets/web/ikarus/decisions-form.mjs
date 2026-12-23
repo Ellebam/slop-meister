@@ -12,7 +12,7 @@ const key = i => i < 9 ? `<kbd>${i + 1}</kbd>` : '';
 export const count = (len, cut, always) => `<p class="cnt${len >= LIMIT * .9 ? ' warn' : ''}" data-cnt${always || cut || len >= LIMIT * .75 ? '' : ' hidden'}>${len.toLocaleString('en')} of ${LIMIT.toLocaleString('en')} characters${len >= LIMIT ? ' · the limit' : ''}${cut && len >= LIMIT ? ' · the pasted text was cut' : ''}</p>`;
 // the exact target of an action in one line, for the place beside its button
 const targetLine = a => { const t = Object.fromEntries(a.target), head = t.head ? ` · head ${t.head.slice(0, 12)}` : '', pr = `${t.repository ?? ''} #${t.pull_request ?? ''}`;
-  return a.kind === 'merge' ? `${pr} into ${t.branch}${head}` : a.kind === 'push' ? `${t.branch} to ${t.remote}${head}` : a.kind === 'commit' ? `${t.branch} in ${t.directory}${head}` : pr; };
+  return a.kind === 'merge' ? `${pr} into ${t.branch}${head}` : a.kind === 'push' ? `${t.branch} to ${t.remote}${head}` : a.kind === 'commit' ? `${t.branch} in ${t.directory}${head}` : a.kind === 'review' ? `${t.task} · ${t.stage} review after ${t.used}` : pr; };
 
 export function form(q, d, cut, raw) {
   if (q.document) return '<output data-answer>' + esc((q.kind === 'text' ? d.text : ansOf(q,d)) || 'Complete your answer above.') + '</output>';
