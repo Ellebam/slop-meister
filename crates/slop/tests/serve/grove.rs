@@ -18,10 +18,7 @@ fn url(cmd: &mut Command) -> String {
     assert!(url.starts_with(&format!("https://{HOST}/")));
     url
 }
-#[test]
-fn publish_cleanup_and_view() {
-    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
-    let home = &sandbox.home().canonicalize().unwrap();
+fn settings(home: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let pages = home.join("pages");
     fs::create_dir(&pages).unwrap();
     fs::set_permissions(&pages, fs::Permissions::from_mode(0o2750)).unwrap();
@@ -31,6 +28,31 @@ fn publish_cleanup_and_view() {
         &json!({"directory":pages,"base_url":format!("https://{HOST}")}),
     )
     .unwrap();
+    (pages, config)
+}
+fn serve(sandbox: &Sandbox, config: &Path) -> (Server, u16) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let server = Server(
+        sandbox
+            .command(SLOP)
+            .args(["serve", "grove", "--config"])
+            .arg(config)
+            .arg("--port")
+            .arg(port.to_string())
+            .spawn()
+            .unwrap(),
+    );
+    (server, port)
+}
+#[test]
+fn publish_cleanup_and_view() {
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let home = &sandbox.home().canonicalize().unwrap();
+    let (pages, config) = settings(home);
     let alias = home.join("bin/grove");
     symlink(SLOP, &alias).unwrap();
     let input = home.join("input");
@@ -158,21 +180,7 @@ cat receipt
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), expected);
         assert_eq!(fs::read_to_string(home.join("sent")).unwrap(), PAGE);
     }
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let mut server = Server(
-        sandbox
-            .command(SLOP)
-            .args(["serve", "grove", "--config"])
-            .arg(&config)
-            .arg("--port")
-            .arg(port.to_string())
-            .spawn()
-            .unwrap(),
-    );
+    let (mut server, port) = serve(&sandbox, &config);
     let request = |method: &str, route: &str, host: &str| {
         let (code, headers, body) =
             http(connect(port), method, route, &format!("Host: {host}"), "");
@@ -201,4 +209,90 @@ cat receipt
     }
     assert_eq!(request("GET", path, HOST), (200, PAGE.to_owned()));
     assert!(server.0.try_wait().unwrap().is_none());
+}
+
+/// Asks for a page and stops at its first byte.
+fn ask(port: u16, name: &str) -> BufReader<TcpStream> {
+    let mut stream = connect(port);
+    write!(stream, "GET /{name} HTTP/1.1\r\nHost: {HOST}\r\n\r\n").unwrap();
+    let mut stream = BufReader::new(stream);
+    let mut line = String::new();
+    while line != "\r\n" {
+        line.clear();
+        assert!(stream.read_line(&mut line).unwrap() > 0, "no answer");
+    }
+    stream
+}
+#[test]
+fn slow_readers() {
+    const SIZE: u32 = 60_000_000;
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let home = &sandbox.home().canonicalize().unwrap();
+    let (pages, config) = settings(home);
+    // Each number is new, so a lost, doubled or foreign piece shows.
+    let old: Vec<u8> = (0..SIZE / 4).flat_map(u32::to_le_bytes).collect();
+    let names = ["0", "1"].map(|digit| format!("{}.html", digit.repeat(32)));
+    let publish = |name: &str, bytes: &[u8]| {
+        let part = pages.join(".part");
+        fs::write(&part, bytes).unwrap();
+        fs::set_permissions(&part, fs::Permissions::from_mode(0o640)).unwrap();
+        fs::rename(part, pages.join(name)).unwrap();
+    };
+    names.iter().for_each(|name| publish(name, &old));
+    let (server, port) = serve(&sandbox, &config);
+    let rest = |mut stream| std::io::copy(&mut stream, &mut std::io::sink()).unwrap();
+    std::thread::scope(|scope| {
+        let (open, opened) = std::sync::mpsc::channel();
+        let readers = [(); 8].map(|()| {
+            let (open, name, old) = (open.clone(), &names[0], &old);
+            scope.spawn(move || {
+                let mut stream = ask(port, name);
+                open.send(()).unwrap();
+                let mut got = vec![0; 1_000_000];
+                for (n, part) in old.chunks(got.len()).enumerate() {
+                    stream.read_exact(&mut got).unwrap();
+                    assert!(got == part, "wrong bytes in piece {n}");
+                    // Slow for longer than two waits of the server.
+                    if n < 22 {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+                assert_eq!(stream.read(&mut got).unwrap(), 0);
+            })
+        });
+        drop(open);
+        for _ in 0..8 {
+            opened.recv().expect("a reader failed");
+        }
+        let silent = ["", "GET / HTTP/1.1\r\nHost: "].map(|part| {
+            let mut stream = connect(port);
+            stream.write_all(part.as_bytes()).unwrap();
+            stream
+        });
+        let stuck = ask(port, &names[0]);
+        let stood = Instant::now();
+
+        publish(&names[0], PAGE.as_bytes());
+        assert_eq!(rest(ask(port, &names[0])), PAGE.len() as u64);
+        assert!(readers.iter().all(|r| !r.is_finished()), "readers too fast");
+        let pid = server.0.id().to_string();
+        let out = invoke(Command::new("ps").args(["-o", "rss=", "-p", &pid]), 0);
+        let kib: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        assert!(kib < 256 * 1024, "{kib} KiB for 8 slow readers");
+
+        let changed = ask(port, &names[1]);
+        let mut file = fs::File::options()
+            .write(true)
+            .open(pages.join(&names[1]))
+            .unwrap();
+        file.write_all(b"new").unwrap();
+        assert!(rest(changed) < SIZE.into(), "a mix looks like a whole page");
+
+        for mut stream in silent {
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        }
+        // Reading would count as movement, so look only after the server must have closed.
+        std::thread::sleep(Duration::from_secs(25).saturating_sub(stood.elapsed()));
+        assert!(rest(stuck) < SIZE.into(), "a stuck reader keeps its place");
+    });
 }

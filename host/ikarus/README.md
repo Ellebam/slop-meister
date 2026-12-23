@@ -84,7 +84,9 @@ The **Decisions** chip counts the open questions on the remote decision board an
 
 Tap **Super cryptic** to send “Super cryptic, did not understand anything.” immediately. This sends only that note, even if you selected an option or wrote a draft. It approves no action. You cannot undo this reply. If it fails, reopen the question to see your draft and try again. For an ordinary answer, tap **Undo** or press **Z** during the five-second wait.
 
-Tap a screenshot above the question details to see it full size. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
+Swipe sideways on the question text to see the next or the previous question. On a computer, press the left or right arrow key while you work in Decisions. Both stop at the first and the last question. J, K and the two buttons go round. Your draft stays, and a flip never sends anything. Text fields, the number control and wide tables keep their own swipes and arrow keys.
+
+Tap a screenshot above the question details to see it full size, with its position such as `2 of 4`. Swipe sideways or press the left or right arrow key to see the others. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
 
 When the live feed reconnects to an updated server, Ikarus checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
 
@@ -112,7 +114,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
-**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
+**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
