@@ -16,7 +16,7 @@ For a vault on one computer, name it in `~/.config/slop/config.toml` before `slo
 cellar = "~/.slopmeister/vault"
 ```
 
-Choose the other paths in [cellar setup](#test-the-rust-cellar). Keep the vault, external history and recovery bundle separate. Use `slop doctor --cellar examples/vault` for the public example.
+The doctor then asks for `paths.bundle`, a folder for a copy on another disk. Without a second disk that one line stays. Choose the other paths in [cellar setup](#test-the-rust-cellar). Keep the vault, external history and recovery bundle separate. Use `slop doctor --cellar examples/vault` for the public example.
 
 ## Enable history before editing
 
