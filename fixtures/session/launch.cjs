@@ -12,14 +12,32 @@ const tab = () => ({handle,...JSON.parse(fs.readFileSync(live,'utf8') || '{}')})
 const bot = process.env.TEST_BOT || 'sample'
 const name = path.basename(ws)
 fs.appendFileSync(base+'/calls',key+'\n')
+// The launcher dies in the middle of this call.
+if (process.env.TEST_KILL === key) process.kill(process.ppid,'SIGKILL')
 let result = {}
 switch (key) {
   case 'orchestration send':
     fs.appendFileSync(base+'/sent',process.argv[process.argv.indexOf('--to')+1]+'\n')
     result = {messageId:'msg_test',requestId:'req_test'}; break
-  case 'bot list': 
+  case 'status --environment': {
+    // The codes of the first and the later calls. An empty one is a computer that answers.
+    const codes = (process.env.TEST_AWAY || '').split(',')
+    const asked = base+'/asked-status'
+    const code = fs.existsSync(asked) ? codes.at(-1) : codes[0]
+    if (codes.length > 1) fs.writeFileSync(asked,'')
+    if (code) {
+      console.log(JSON.stringify({ok:false,error:{code,message:code}}))
+      process.exit(1)
+    }
+    break
+  }
+  case 'bot list':
     result = {bots:['sample','other','third'].map(name=>({name,id:name+'-id'}))}
-    for (const [name,on] of [['away','control'],['near','worker'],['lost','elsewhere']]) result.bots.push({name,id:name+'-id',server:{name:on,on}})
+    for (const [name,on] of [['away','control'],['sample','control'],['near','worker'],['lost','elsewhere']]) result.bots.push({name,id:name+'-id',server:{name:on,on}})
+    // Orca asks each computer, so the bots of one that does not answer are missing.
+    if ((process.env.TEST_AWAY || '').split(',').at(-1)) result.bots = result.bots.filter(b => b.server?.on !== 'control')
+    // The paired computers that are connected right now.
+    if (!process.env.TEST_NO_CLIENTS) result.clients = process.env.TEST_CLIENT ? [{name:'Control',onClient:'c1',bots:[{name:process.env.TEST_CLIENT,id:'x'}],moreBots:process.env.TEST_CLIENT === 'more'}] : []
     break
   case 'bot chats': result = {bot,chats:[{self:true,id:process.env.ORCA_AGENT_SESSION_ID || 'chat',home:true}]}; break
   case 'account list':

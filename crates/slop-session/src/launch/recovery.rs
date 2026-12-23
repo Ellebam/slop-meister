@@ -35,8 +35,7 @@ pub(super) fn snapshot(resolved: &Resolved, spine_digest: &str) -> Value {
     })
 }
 
-pub(crate) fn timestamp_utc() -> String {
-    let now = time::OffsetDateTime::now_utc();
+pub(crate) fn timestamp_utc(now: time::OffsetDateTime) -> String {
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
         now.year(),
@@ -202,7 +201,7 @@ pub(super) fn apply_repin(
         backups.push((path.clone(), dir.clone(), prior_state, kept));
     }
     let entry = json!({
-        "at": timestamp_utc(),
+        "at": timestamp_utc(time::OffsetDateTime::now_utc()),
         "old": repin.old,
         "new": repin.new,
     });

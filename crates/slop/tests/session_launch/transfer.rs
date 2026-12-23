@@ -1,6 +1,9 @@
 use super::*;
 use slop_core::api::lock::Lock;
 
+#[path = "takeover.rs"]
+mod takeover;
+
 /// Two bots on one host. Each holds the lease of its own watch timer.
 struct Bots {
     old: PathBuf,

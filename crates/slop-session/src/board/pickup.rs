@@ -1,4 +1,4 @@
-use super::{Client, Result, TEXT, arg, print, transport};
+use super::{Client, Result, TEXT, arg, print, takeover, transport};
 use clap::ArgMatches;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -79,6 +79,13 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
         req["expect"] = expected(file)?;
     }
     let expect = req.get("expect").is_some();
+    if client.run.starts_with("bot:")
+        && client.ask(json!({"op":"list"}))?["questions"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|q| q["number"] == n && takeover::held(q)))
+    {
+        return Err("this answer belongs to a take-over, repeat slop launch with --take-over");
+    }
     let q = client.ask(req.clone())?;
     if q["answer"].is_null() {
         return Err("no answer yet");
