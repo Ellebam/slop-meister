@@ -25,7 +25,7 @@ function run(argv) {
 pub(super) fn browser() -> Result<String> {
     let user = rustix::process::getuid().as_raw().to_string();
     let mut command = Command::new("ps");
-    command.args(["-x", "-U", &user, "-o", "pid=,command="]);
+    command.args(["-ww", "-x", "-U", &user, "-o", "pid=,command="]);
     let listed = process::run(&mut command, TIMEOUT, 16 * 1024 * 1024)
         .map(|result| String::from_utf8_lossy(&result.stdout).into_owned())
         .unwrap_or_default();
