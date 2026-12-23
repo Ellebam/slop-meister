@@ -353,11 +353,12 @@ mod tests {
         };
         let mut source = Inventory::default();
         source.read_with(true, good);
+        source.readings[0].last.as_mut().unwrap().0 -= 80000;
         let failed = source.read_with(true, |_| None);
         assert_eq!(failed["worktrees"][0]["path"], "/w");
         assert_eq!(failed["runs"], Value::Null, "failed runs stay empty");
         // A host that is really gone leaves after that time.
-        source.readings[0].last.as_mut().unwrap().0 -= 90000;
+        source.readings[0].last.as_mut().unwrap().0 -= 10000;
         assert_eq!(source.read_with(true, |_| None)["worktrees"], Value::Null);
         // A good answer brings it back.
         assert!(source.read_with(true, good)["worktrees"].is_array());
