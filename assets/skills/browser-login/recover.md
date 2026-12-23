@@ -18,11 +18,14 @@ Linux starts headless when no display is set. If stderr says `retrying headless`
 | `BROWSER_CONNECTION_LOST` | The session ended. No credential field is involved | Close the state. The start limit applies. If `close` itself returns this, a browser of the profile still runs, so report it |
 | `BROWSER_PAGE_REFUSED: the page does not answer` | The guard could not read the page, so it refused the page tool | Repeat once. If the page can have opened an alert by itself, run `dialog-dismiss` as that one repeat. Never repeat an answer that the result says the page already got. If it persists, close the state and report it |
 | `BROWSER_PAGE_REFUSED: an alert is open` | The last command opened an alert or confirm box, so its output is withheld and the alert's text is never shown | Keep the state. Run `dialog-dismiss`, or `dialog-accept` only when you know what the control you used asks and the task covers it. Then read the page. When the result adds that the page already got your answer, this is a new alert |
+| `BROWSER_CODE_WAITING: a fill is open` | A `fill` with a [mailed code](login.md#mailed-codes) is open | Hand it over or wait for the result. If you stopped that `fill`, close the state |
+| `BROWSER_CODE_NOT_WAITING` | The code page is not reached yet, or the wait is over | Ask again while the `fill` runs, then read its result. Never enter the code another way |
+| `BROWSER_CODE_TIMEOUT` | No fitting code came in ten minutes | Close the state and report it. A new attempt needs a new approval and code |
 | `BROWSER_PAGE_REFUSED: a credential field holds a value` | A field really holds a value | Use `fill`, or close the state and report it |
 
 ## Lost tabs
 
-Chrome detaches a tab when the page holds a frame from another extension. The real page stays open, but Chrome refuses to reconnect while that frame exists. The route blocks 1Password's frames. A 1Password update or another extension is therefore a possible cause, not a proven diagnosis.
+Chrome detaches a tab when the page holds a frame from another extension. The real page stays open, but Chrome refuses to reconnect while that frame exists.
 
 Every tab starts blank. Using `go-back` past the first page also returns `BROWSER_TAB_LOST`. In that case, `tabs_left` is a false alarm.
 

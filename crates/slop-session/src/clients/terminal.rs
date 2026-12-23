@@ -2,7 +2,7 @@ use super::{orca, quote};
 use crate::{
     claims::Claim,
     launch::{Options, pin::ensure},
-    workspace,
+    repository, workspace,
 };
 use serde_json::{Value, json};
 use slop_core::api::state;
@@ -169,7 +169,17 @@ pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>
                 return Err("ambiguous or foreign terminal".into());
             }
         } else if !ws.as_os_str().is_empty() && Path::new(path) == ws {
-            return Err("unowned terminal in workspace".into());
+            // Orca shows a person the title, not the handle.
+            let title: String = row["title"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(80)
+                .collect();
+            let shown = repository::sanitize(&format!("{id} \"{title}\""));
+            return Err(format!(
+                "unowned terminal {shown} in workspace. Look at it, close it in Orca, then repeat this command"
+            ));
         }
     }
     Ok(matched)
@@ -265,7 +275,8 @@ pub(crate) fn retry_command(
         RetryPhase::Redispatch => {
             parts.push("--redispatch".into());
             // Without a tool the remote worker keeps its saved one, which this side does not know.
-            if host.is_none() || o.has("tool") {
+            // A failed re-pin can have saved the old or the new one, so the saved one counts there too.
+            if !o.has("repin") && (host.is_none() || o.has("tool")) {
                 parts.push("--tool".into());
                 parts.push(safe_arg(o.tool()));
             }
@@ -288,6 +299,19 @@ pub(crate) fn retry_command(
         // Without it the repeat of a stopped order would refuse a half-changed group.
         if o.has("allow-shipping") {
             parts.push("--allow-shipping".into());
+        }
+        if o.has("upgrade") {
+            parts.push("--upgrade".into());
+        }
+        // A restart that failed early saved no new target. Without it the repeat keeps the old one.
+        for pair in o.all("push-branch").as_chunks::<2>().0 {
+            if o.has("redispatch") {
+                parts.push(format!(
+                    "--push-branch {} {}",
+                    safe_arg(&pair[0]),
+                    safe_arg(&pair[1])
+                ));
+            }
         }
         if let Some(resume) = o.get("resume") {
             parts.push("--resume".into());
@@ -348,7 +372,13 @@ pub(crate) fn format_post_write(
     phase: RetryPhase,
     remote: bool,
 ) -> String {
-    let exists = describe_existing(ws, terminal_note);
+    // Only a restart gets here with this option, and it stops the worker before its first write.
+    let note = if o.has("redispatch") {
+        format!("previous worker stopped, {terminal_note}")
+    } else {
+        terminal_note.into()
+    };
+    let exists = describe_existing(ws, &note);
     if remote {
         let marker = match phase {
             RetryPhase::Redispatch => MARK_REDISPATCH,
@@ -402,6 +432,17 @@ pub(crate) fn preflight_start(
 }
 
 pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> Result<(), String> {
+    let closed = close(ws, home, name, caller)?;
+    settle(ws, home, name, closed)
+}
+
+/// Whether a worker ran and its terminal is confirmed closed. A later step can still fail.
+pub(crate) fn close(
+    ws: &Path,
+    home: &Path,
+    name: &str,
+    caller: Option<&str>,
+) -> Result<bool, String> {
     let id = identity(ws)?;
     if id.exists() {
         let saved: Value = state::load(&id).map_err(|_| "invalid launch identity")?;
@@ -413,15 +454,22 @@ pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> 
     if caller.is_some() && caller != saved.as_deref() {
         return Err("calling terminal changed".into());
     }
-    if let Some(handle) = saved {
-        if caller.is_none() && std::env::var("ORCA_TERMINAL_HANDLE").ok().as_ref() == Some(&handle)
-        {
-            return Err("live or current terminal".into());
-        }
-        let closed = orca(&["terminal", "close", "--terminal", &handle])?;
-        if closed["close"]["handle"] != handle || closed["close"]["ptyKilled"] != true {
-            return Err("unconfirmed terminal stop".into());
-        }
+    let Some(handle) = saved else {
+        return Ok(false);
+    };
+    if caller.is_none() && std::env::var("ORCA_TERMINAL_HANDLE").ok().as_ref() == Some(&handle) {
+        return Err("live or current terminal".into());
+    }
+    let closed = orca(&["terminal", "close", "--terminal", &handle])?;
+    if closed["close"]["handle"] != handle || closed["close"]["ptyKilled"] != true {
+        return Err("unconfirmed terminal stop".into());
+    }
+    Ok(true)
+}
+
+/// Waits until a closed terminal and its processes are gone, then ends the session record.
+pub(crate) fn settle(ws: &Path, home: &Path, name: &str, closed: bool) -> Result<(), String> {
+    if closed {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while known(ws, home, name)?.is_some() || !workspace::occupants(ws)?.is_empty() {
             if std::time::Instant::now() >= deadline {
@@ -431,8 +479,12 @@ pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> 
         }
     }
     if !workspace::occupants(ws)?.is_empty() {
-        return Err("workspace still occupied".into());
+        return Err(format!(
+            "workspace still occupied by an agent. Find it with slop workspace occupants {}, end it, then repeat this command",
+            safe_arg(&ws.to_string_lossy())
+        ));
     }
+    let id = identity(ws)?;
     if id.exists() {
         fs::remove_file(id).map_err(|_| "cannot invalidate session")?;
     }
@@ -650,12 +702,16 @@ pub(crate) fn start(
     let mut start: Value;
     let mut create_retries = 0u32;
     if o.has("confirm") {
-        start = state::load(&pending).map_err(|_| "no pending launch")?;
+        let refuse = |cause: &str| wrap(cause.into(), "nothing to confirm", RetryPhase::Redispatch);
+        start = state::load(&pending).map_err(|_| refuse("no pending launch"))?;
+        let Some(open) = known(ws, &home, &o.name)? else {
+            return Err(refuse("the launch has no open terminal"));
+        };
         if start["workspace"] != json!(ws)
             || start["tool"] != o.tool()
-            || start["terminal"] != json!(known(ws, &home, &o.name)?)
+            || start["terminal"] != json!(open)
         {
-            return Err("pending launch mismatch".into());
+            return Err(refuse("pending launch mismatch"));
         }
     } else {
         register(ws, s["directory"] == true)
@@ -690,9 +746,10 @@ pub(crate) fn start(
             .unwrap_or_else(super::confirm::uuid);
         let line = super::command::script(o, policy, &home, s, settings, &file("md"), &session)
             .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
-        // Without a pending record no terminal of this workspace ever used the saved inbox.
+        // Without a pending record no terminal of this workspace ever used the saved inbox. Only the
+        // Python launcher wrote none, and its workspace keeps the inbox.
         let retire = !o.has("redispatch")
-            || workspace::absent(&pending)
+            || workspace::absent(&pending) && s["helper_sha256"].is_null()
             || taken(ws, &home, &o.name)
                 .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
         if retire && file("run").symlink_metadata().is_ok() {
@@ -945,6 +1002,14 @@ mod tests {
         assert!(!cmd.contains("--allow-shipping"), "{cmd}");
         saved.flags.insert("allow-shipping".into(), vec![]);
         let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
-        assert!(cmd.contains(" --allow-shipping "), "{cmd}");
+        assert!(cmd.contains(" --tool claude --allow-shipping "), "{cmd}");
+        // The new client is not saved before the re-pin, so the command must not name it.
+        saved.flags.insert("tool".into(), vec!["codex".into()]);
+        saved.flags.insert("repin".into(), vec![]);
+        let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
+        assert!(!cmd.contains("--tool"), "{cmd}");
+        saved.flags.insert("proof-for".into(), vec!["owner".into()]);
+        let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
+        assert!(cmd.contains("fresh proof launch"), "{cmd}");
     }
 }

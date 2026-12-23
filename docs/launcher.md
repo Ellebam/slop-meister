@@ -10,6 +10,7 @@ For fresh workers, follow [Choose the worker command](../assets/skills/plot-sess
 
 ## Contents
 
+- [Standing order for a model](#standing-order-for-a-model)
 - [Transfer a worker](#transfer-a-worker)
 - [Rust test candidate](#rust-test-candidate)
 - [Fixed delivery](#fixed-delivery)
@@ -34,6 +35,12 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 `--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager, unless that manager [moves the worker to another bot](#transfer-a-worker). The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
 
 `--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. Without an order an owner may launch one, only for the free test and only when support cannot reach the product. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
+
+## Standing order for a model
+
+`[orders]` in `assets/spine.toml` holds one line per model, such as `claude-opus-5-6 = "Use ultracode."`. Each launch and restart puts the line of the worker's model once into the kickoff, below the Goal block, else below the mode line. A line that the author already wrote moves there. Proof and weekly sessions get it too. Reviews, council runs and the release probe never do.
+
+To change the line, add a model (quote a name with a dot) or switch a line off with `""`, set it in `~/.config/slop/spine.toml`. It counts from the next start on that host. Releases without this setting refuse a file with this table, so upgrade the host and its running workspaces first.
 
 ## Transfer a worker
 

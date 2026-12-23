@@ -57,6 +57,6 @@ Run `ripe` against the task and its acceptance. Write `## Validation` in the not
 
 ## Rules
 
-- Read-only sweeps use the cheapest subagent model ([swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session)).
+- Subagents follow [swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session).
 - No remote mutation here. Shipping belongs to `execute-plan`.
 - Edits here fix only concrete findings from this step. Apply `prune` to extras and stop if the plan's approach must change.

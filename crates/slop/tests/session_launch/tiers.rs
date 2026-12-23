@@ -204,3 +204,38 @@ fn paused_launch_and_delivered_tiers() {
         model
     );
 }
+
+#[test]
+fn standing_order_reaches_only_its_model() {
+    let name = "slopmeister-order";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let order = "Use ultracode. Swarm out: split the work, run as many subagents and workflows as help, on every step, from finding the cause to breaking your own result. No limit on number or effort. Helpers think, read, write and check in parallel. You own the result.";
+    let plain = "Mode: spine\n\nGoal: it works.\nDone when:\n- The check passes.\n\nMore.";
+    let ordered = plain.replace("\n\nMore.", &format!("\n\n{order}\n\nMore."));
+    let sent = |t: &World, args: &str| {
+        let reply = t.launch(&args.split(' ').collect::<Vec<_>>());
+        assert_eq!(reply["ok"], true, "{reply}");
+        let saved = text(t.state.join(format!("{name}.md")));
+        saved.trim_end().to_owned()
+    };
+    t.kickoff = plain;
+    let codex = "--tool codex --model fixture-model";
+    assert_eq!(sent(&t, codex), format!("{name}\n\n{plain}"));
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-6".into());
+    let restart = "--redispatch --tool claude";
+    let opus = sent(&t, &format!("{restart} --repin --model claude-opus-5-6"));
+    assert_eq!(opus, ordered);
+    // A restart, now with the line that the author wrote.
+    t.kickoff = Box::leak(format!("{plain}\n\n{order}").into_boxed_str());
+    assert_eq!(sent(&t, restart), ordered);
+    // The host switches it off without a new release.
+    t.kickoff = plain;
+    let host = t.home.join(".config/slop/spine.toml");
+    put(&host, "[orders]\nclaude-opus-5-6 = ''");
+    assert_eq!(sent(&t, restart), plain);
+    put(&host, "[orders]\nclaude-opus-5-6 = \"two\\nlines\"");
+    let refused = t.launch(&["--redispatch", "--tool", "claude", "--preflight"]);
+    assert!(refused.to_string().contains("one line"), "{refused}");
+}

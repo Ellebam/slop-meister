@@ -48,6 +48,9 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
         "--preflight",
     ]);
     assert_eq!(pre["result"]["worker"]["tier"], "light", "{pre}");
+    // Mail still goes to the inbox that the Python launcher saved.
+    let inbox = t.state.join(format!("{name}.run"));
+    put(&inbox, "run_first\n");
     let reply = t.launch(&[
         "--redispatch",
         "--tool",
@@ -56,6 +59,7 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
         "fixture-model",
     ]);
     assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert_eq!(text(inbox), "run_first\n");
     assert!(!t.state.join(format!("{name}.tier")).exists());
     let check = ["workspace", "check", "--verify-only", path(ws)];
     assert_eq!(
@@ -78,6 +82,12 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
     let stop = |file: &Path| t.launch(&["--tool", "codex", "--abandon", "--handoff", path(file)]);
     assert_eq!(stop(&t.home.join("absent"))["ok"], false);
     assert!(t.state.join("live").exists() && identity.exists());
+    let saved = text(&identity);
+    let mut foreign = read(&identity);
+    foreign["task"] = json!("other");
+    put(&identity, foreign.to_string());
+    assert_eq!(stop(&note)["error"], "foreign identity");
+    put(&identity, saved);
     let stopped = stop(&note);
     assert_eq!(stopped["result"]["abandoned"], true, "{stopped}");
     assert!(!identity.exists() && !t.state.join("live").exists());
@@ -1304,6 +1314,13 @@ fn post_write_start_failure_names_state_and_retry() {
         );
         assert!(msg.contains("no terminal observed in Orca"), "{msg}");
         assert!(msg.contains("--note task.md"), "{msg}");
+
+        // There is nothing to confirm, so the reply names the restart at once.
+        let confirm = ["launch", path(&t.repo), "slopmeister", name, "--confirm"];
+        let refused = t.error(&t.home, &confirm, "has no open terminal");
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("--redispatch"), "{error}");
+        assert!(!error.contains("--confirm"), "{error}");
 
         let retry_str = msg.split_once("retry: ").unwrap().1;
         let retry_args: Vec<&str> = retry_str

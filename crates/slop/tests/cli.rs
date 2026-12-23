@@ -48,6 +48,8 @@ fn build_version_tracks_commit_dirty_override_and_isolation() {
                 "user.name=Tester",
                 "-c",
                 "user.email=test@example.test",
+                "-c",
+                "commit.gpgsign=false",
             ])
             .args(args)
             .output()

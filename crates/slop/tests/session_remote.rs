@@ -127,6 +127,8 @@ exec "$EXE" remote-stdio
     assert_eq!(calls(), 5);
     fs::write(host, "sample").unwrap();
     fs::write(local.join("config.toml"), "[features]\norca=true\n").unwrap();
+    // macOS keeps lsof in /usr/sbin, outside the PATH of this test.
+    write_file(&home.join("lsof"), "#!/bin/sh\nexit 0\n", 0o700);
     let digest = release(&home, b"pinned", true);
     let sender = home.join("sender");
     write_file(&sender.join(".ssh/slopmeister-remote.conf"), route, 0o600);
@@ -312,7 +314,6 @@ esac
     assert!(!home.join(".slop/sessions/slopmeister-no-orca").exists());
     assert!(home.join("orca-calls").exists(), "{refused}");
 
-    write_file(&home.join("lsof"), "#!/bin/sh\nexit 0\n", 0o700);
     // A failure after workspace creation keeps uncertain_mutation, names what exists, and builds the remote retry locally.
     write_file(
         &home.join("orca"),
