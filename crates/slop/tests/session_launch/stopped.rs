@@ -686,6 +686,16 @@ fn a_failed_folder_launch_keeps_every_other_file() {
     fs::remove_file(t.ws.join(notes)).unwrap();
     t.error(&t.home, &args, "workspace exists");
     put(t.ws.join(notes), "");
+    // The state of another workspace says nothing about the files here.
+    let mine = t.ws.join("mine.txt");
+    put(&mine, "work");
+    let state = t.ws.join(".slopmeister-config/state.json");
+    let row = json!({"worktree":t.repo,"files":{"mine.txt":[sha256("work"), 0o644]}});
+    put(&state, row.to_string());
+    t.error(&t.home, &args, "workspace exists");
+    assert_eq!(text(&mine), "work");
+    fs::remove_file(mine).unwrap();
+    fs::remove_file(state).unwrap();
     t.ok(&t.home, &args);
 }
 

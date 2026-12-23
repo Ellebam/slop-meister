@@ -538,6 +538,9 @@ pub(crate) fn remains(ws: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
         return Err(WORKSPACE_EXISTS.into());
     }
     let state = saved(ws)?;
+    if !state.is_null() && state["worktree"] != json!(ws) {
+        return Err(WORKSPACE_EXISTS.into());
+    }
     let mut found = vec![];
     let mut stack = vec![ws.to_owned()];
     while let Some(dir) = stack.pop() {
