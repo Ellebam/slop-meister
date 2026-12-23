@@ -47,8 +47,8 @@ if (args[0] === 'session') {
     }
     const store = HOME+'/.gemini/antigravity-cli'
     const db = new (require('node:sqlite').DatabaseSync)(store+'/conversation_summaries.db')
-    db.exec('create table if not exists conversation_summaries(conversation_id,workspace_uris,last_modified_time)')
-    db.prepare('insert into conversation_summaries values(?,?,CURRENT_TIMESTAMP)').run(id,JSON.stringify([pathToFileURL(ws).href]))
+    db.exec('create table if not exists conversation_summaries(conversation_id primary key,workspace_uris,last_modified_time)')
+    db.prepare('insert or replace into conversation_summaries values(?,?,CURRENT_TIMESTAMP)').run(id,JSON.stringify([pathToFileURL(ws).href]))
     db.close()
     const logs = store+'/brain/'+id+'/.system_generated/logs/'
     fs.mkdirSync(logs,{recursive:true})
