@@ -302,8 +302,15 @@ fn doctor_separates_unused_features_from_broken_ones() {
     fs::create_dir_all(t.home.join(".config/slopmeister/access")).unwrap();
     fs::create_dir_all(t.home.join(".slopmeister")).unwrap();
     symlink("gone", t.home.join(".slopmeister/vault")).unwrap();
+    // The hooks call ~/.local/bin/slop, so a stored release alone is not enough.
+    put(t.home.join(".local/share/slop/current/slop"), "");
+    let _ = fs::remove_file(t.home.join(".local/bin/slop"));
     let broken = report();
-    for row in ["tool:op: problem", "cellar: problem, check paths.cellar"] {
+    for row in [
+        "tool:op: problem",
+        "cellar: problem, check paths.cellar",
+        "checkout: problem",
+    ] {
         assert!(broken.contains(row), "{broken}");
     }
 }
