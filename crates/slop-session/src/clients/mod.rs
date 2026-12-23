@@ -260,8 +260,8 @@ pub use reply::verify_opening;
 pub(crate) use reply::{WRONG, first_reply};
 mod terminal;
 pub(crate) use terminal::{
-    RetryPhase, StartMode, describe_existing, format_post_write, known, preflight_start,
-    proof_owner, register, retry_command, start, stop, strip_retry_marker, taken, write,
+    RetryPhase, StartMode, close, describe_existing, format_post_write, known, preflight_start,
+    proof_owner, register, retry_command, settle, start, stop, strip_retry_marker, taken, write,
 };
 pub(crate) mod provider;
 

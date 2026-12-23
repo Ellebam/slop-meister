@@ -7,7 +7,11 @@ use super::{
 use crate::{api::Renderer, claims::Claim, clients, plots, repository, slots, workspace};
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state};
-use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 pub(crate) fn execute(
     o: &Options,
     render: Renderer,
@@ -37,6 +41,37 @@ pub(super) fn run(
     dispatcher: Option<(&str, bool)>,
     written: &mut Option<PathBuf>,
     probe: Option<&slop_core::api::release::Digest>,
+) -> Result<Value, String> {
+    let mut stopped = None;
+    let route = (remote_manager, dispatcher, probe);
+    let result = steps(o, render, input, route, written, &mut stopped);
+    result.map_err(|e| match (stopped, written) {
+        (Some(o), Some(ws)) => clients::format_post_write(
+            &o,
+            ws,
+            &e,
+            "no terminal started",
+            clients::RetryPhase::Redispatch,
+            input.is_some(),
+        ),
+        _ => e,
+    })
+}
+
+type Route<'a> = (
+    Option<&'a str>,
+    Option<(&'a str, bool)>,
+    Option<&'a slop_core::api::release::Digest>,
+);
+
+/// `stopped` holds the options while the previous worker is stopped and no step after it names that.
+fn steps(
+    o: &Options,
+    render: Renderer,
+    input: Option<&str>,
+    (remote_manager, dispatcher, probe): Route<'_>,
+    written: &mut Option<PathBuf>,
+    stopped: &mut Option<Options>,
 ) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let paths = workspace::home()?;
@@ -136,8 +171,7 @@ pub(super) fn run(
     } else {
         match &repo {
             Some(repo) => workspace::unused(repo, &ws, &o.name)?,
-            None if workspace::absent(&ws) => (),
-            None => return Err(super::WORKSPACE_EXISTS.into()),
+            None => drop(workspace::remains(&ws, &o.name)?),
         }
         None
     };
@@ -462,6 +496,12 @@ pub(super) fn run(
             false,
         )?;
     let issue = super::recovery::issue(o, &ws, reuse)?;
+    // The release probe answers one exact prompt in one turn.
+    let order = if launching && probe.is_none() && dispatcher.is_none() {
+        slop_spine::profile::order(&settings.roles["worker"].model)?
+    } else {
+        None
+    };
     if o.has("preflight") {
         o.refuse_text(input)?;
         let mut reply = json!({
@@ -482,7 +522,11 @@ pub(super) fn run(
     {
         String::new()
     } else {
-        source(o, repo.as_deref(), vault.as_deref(), input)?
+        let text = source(o, repo.as_deref(), vault.as_deref(), input)?;
+        match order {
+            Some(order) => crate::kickoff::order(&text, &order),
+            None => text,
+        }
     };
     if !reuse
         && !o.slot
@@ -535,7 +579,7 @@ pub(super) fn run(
     };
     let mut repin_record = None;
     if o.has("redispatch") {
-        super::recovery::stop(o, &ws, &home)?;
+        super::recovery::stop(o, &ws, &home, stopped)?;
         workspace::upgrade(&ws, &mut state, &delivery)?;
         if next.is_some() {
             workspace::allow_shipping(&ws, &mut state, &delivery)?;
@@ -553,8 +597,25 @@ pub(super) fn run(
             )?);
         }
     }
-    if let Some(repo) = repo.as_deref().filter(|_| !reuse) {
-        workspace::take_back(repo, &ws, &o.name)?;
+    if !reuse {
+        // Codex can trust the hook of the stopped launch already. That trust moves only from a release
+        // that the state names, and the next step deletes the state of that launch.
+        if let Ok(dir) = workspace::location(&ws)
+            && let Ok(earlier) = state::load::<Value>(&dir.join("state.json"))
+            && earlier["worktree"].as_str().map(Path::new) == Some(&*ws)
+        {
+            let mut hooks = earlier["previous"]["hooks"].as_array().cloned();
+            let hooks = hooks.get_or_insert_default();
+            hooks.push(earlier["release"].clone());
+            hooks.retain(|id| id.is_string() && *id != state["release"]);
+            if !hooks.is_empty() {
+                state["previous"] = json!({"hooks":hooks});
+            }
+        }
+        match &repo {
+            Some(repo) => workspace::take_back(repo, &ws, &o.name)?,
+            None => workspace::clear(&ws, &o.name)?,
+        }
     }
     let allocation = if o.slot && !reuse {
         let slot = slots::reserve(
@@ -576,14 +637,17 @@ pub(super) fn run(
             if allocation.is_some() {
                 roots.push(".slot.env".into());
             }
-        } else {
-            pin::ensure(ws.parent().unwrap())?;
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&ws)
+        } else if workspace::absent(&ws) {
+            let sessions = ws.parent().unwrap();
+            pin::ensure(sessions)?;
+            // A repeat knows the folder of a launch by its notes, so both appear in one step.
+            let new = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir_in(sessions)
                 .map_err(|e| e.to_string())?;
-            fs::File::create_new(ws.join(format!("{}-NOTES.md", o.name)))
+            fs::File::create_new(new.path().join(format!("{}-NOTES.md", o.name)))
                 .map_err(|_| "cannot create session notes")?;
+            fs::rename(new.path(), &ws).map_err(|e| e.to_string())?;
         }
     }
     // The reference comes before the state, so the clean-up never misses a workspace.
@@ -677,6 +741,8 @@ pub(super) fn run(
         let id = id.as_str().ok_or("invalid previous release")?.to_owned();
         previous.push(paths.release(&slop_core::api::release::Digest::try_from(id)?));
     }
+    // From here on each step names the stop itself.
+    *stopped = None;
     let flags = clients::trust(
         profile.as_deref().unwrap_or(&login),
         o,

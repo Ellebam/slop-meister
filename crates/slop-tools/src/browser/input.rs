@@ -12,6 +12,8 @@ static TABS: LazyLock<Regex> =
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[^\s<>"']+"#).unwrap());
 const FIELD: &str = "BROWSER_FIELD_REFUSED";
 const STEP: &str = "BROWSER_STEP_REFUSED";
+const MAIL: &str = "BROWSER_LOGIN_MAIL_CODE";
+const MAIL_WAIT: Duration = Duration::from_secs(600);
 const UNRESOLVED: &str = "BROWSER_CREDENTIAL_UNRESOLVED";
 
 pub(super) fn address(raw: &str) -> Result<(&str, &str)> {
@@ -82,15 +84,23 @@ fn step(raw: &str, fill: bool, code: Option<&str>, sensitive: &mut Vec<Value>) -
         let types = match var {
             "BROWSER_LOGIN_USERNAME" => json!(["text", "email"]),
             "BROWSER_LOGIN_PASSWORD" => json!(["password"]),
-            "BROWSER_LOGIN_OTP" => json!(["text", "tel", "number", "password"]),
+            "BROWSER_LOGIN_OTP" | MAIL => json!(["text", "tel", "number", "password"]),
             _ => return Err(FIELD),
         };
-        let otp = var == "BROWSER_LOGIN_OTP";
+        let mail = var == MAIL;
+        if mail {
+            if pairs.len() != 1 {
+                return Err(FIELD);
+            }
+            result["mail"] = json!(true);
+        }
+        let otp = mail || var == "BROWSER_LOGIN_OTP";
         let names = match &pair[0] {
             Value::String(_) => std::slice::from_ref(&pair[0]),
             Value::Array(a) if otp && matches!(a.len(), 2 | 3 | 4 | 6 | 8) => a.as_slice(),
             _ => return Err(FIELD),
         };
+        let fill = fill && !mail;
         let value = if !fill {
             String::new()
         } else if otp && let Some(s) = code {
@@ -135,6 +145,7 @@ impl Browser {
         if self.orca() {
             return Err("BROWSER_PLAYWRIGHT_REQUIRED");
         }
+        self.idle()?;
         if !(1..=4).contains(&raw.len()) {
             return Err(STEP);
         }
@@ -143,6 +154,9 @@ impl Browser {
             .iter()
             .map(|s| step(s, fill, code, &mut selectors))
             .collect::<Result<Vec<_>>>()?;
+        if steps.iter().filter(|s| s["mail"] == true).count() > 1 {
+            return Err(STEP);
+        }
         if fill {
             self.owner["credential_fields"] = Value::Array(selectors);
             self.save()?;
@@ -175,6 +189,15 @@ impl Browser {
         payload["own"] = self.owner["own"].clone();
         payload["library"] = json!(playwright::library()?);
         let work = tempfile::tempdir_in(&self.root).map_err(|e| refuse(&self.root, e))?;
+        let mut limit = Duration::from_secs(60);
+        let mail = payload["action"] == "fill"
+            && (payload["steps"].as_array()).is_some_and(|a| a.iter().any(|s| s["mail"] == true));
+        if mail {
+            // The mark keeps other page commands out from here until the folder goes.
+            fs::write(work.path().join("mail"), "").map_err(|e| refuse(work.path(), e))?;
+            payload["code"] = json!({"folder":work.path(),"wait":MAIL_WAIT.as_millis() as u64,"parent":std::process::id()});
+            limit = limit * 2 + MAIL_WAIT;
+        }
         for (name, src) in [
             (
                 "input.cjs",
@@ -199,8 +222,47 @@ impl Browser {
         if raw.len() > 262144 {
             return Err(STEP);
         }
-        let bytes = exchange(&mut cmd, &raw, Duration::from_secs(60)).map_err(|_| BLOCKED)?;
+        let bytes = exchange(&mut cmd, &raw, limit).map_err(|_| BLOCKED)?;
         serde_json::from_slice(&bytes).map_err(|_| BLOCKED)
+    }
+
+    /// The folder of an open fill that takes a mailed code, also of one that was killed.
+    pub(super) fn mailing(&self) -> Result<Vec<PathBuf>> {
+        let entries = fs::read_dir(&self.root).map_err(|e| refuse(&self.root, e))?;
+        let paths = entries.filter_map(|e| Some(e.ok()?.path()));
+        Ok(paths.filter(|p| p.join("mail").exists()).collect())
+    }
+
+    /// Another page command could save the code in a snapshot, and another fill could take it.
+    pub(super) fn idle(&self) -> Result<()> {
+        if self.mailing()?.is_empty() {
+            return Ok(());
+        }
+        Err("BROWSER_CODE_WAITING: a fill is open")
+    }
+
+    /// Hands a mailed code from standard input to this state's waiting fill. Empty input only asks.
+    pub(super) fn code(&self) -> Result<Value> {
+        let late = "BROWSER_CODE_NOT_WAITING";
+        for folder in self.mailing()? {
+            // Connected before the input is read, so the input can reach only this wait.
+            let Ok(mut stream) = UnixStream::connect(folder.join("code.sock")) else {
+                continue;
+            };
+            let mut text = vec![];
+            let stdin = std::io::stdin().lock();
+            stdin.take(1024).read_to_end(&mut text).map_err(|_| late)?;
+            let mut reply = String::new();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            return stream
+                .write_all(&text)
+                .and_then(|()| stream.shutdown(std::net::Shutdown::Write))
+                .and_then(|()| stream.read_to_string(&mut reply))
+                .ok()
+                .and_then(|_| serde_json::from_str(&reply).ok())
+                .ok_or(BLOCKED);
+        }
+        Err(late)
     }
 }
 

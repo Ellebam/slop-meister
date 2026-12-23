@@ -52,7 +52,7 @@ Done when:
   for each helper.
 ```
 
-Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../assets/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../assets/skills/plot-session/manage.md#review-a-done-result) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code and `agy` have no native goal tool and keep the block in the task notes.
+Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../assets/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../assets/skills/plot-session/manage.md#review-a-done-result) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code and `agy` have no native goal tool and keep the block in the task notes. Do not write the [standing order](launcher.md#standing-order-for-a-model) of a model into the kickoff. The launcher adds it below this block.
 
 ## Authorize bounded selection
 
