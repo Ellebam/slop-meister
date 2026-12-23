@@ -368,7 +368,8 @@ fn slot_release_refuses_the_record_of_a_namesake() {
     let (data, _) = slotted(&mut t, "slopmeister-twin", 1);
     let foreign = text(t.ws.join(".slot.env"));
     t.repo = t.target("second");
-    let (own, args) = slotted(&mut t, "slopmeister-twin", 2);
+    let home = t.home.clone();
+    let (own, args) = unseen(&home, || slotted(&mut t, "slopmeister-twin", 2));
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let saved = text(t.ws.join(".slot.env"));
     put(t.ws.join(".slot.env"), foreign);
@@ -387,7 +388,8 @@ fn slot_status_leaves_out_a_namesake_in_another_repository() {
     t.repo = t.target("second");
     t.ws = t.repo.join(".worktrees/slopmeister-same");
     t.env.insert("TEST_WS", path(&t.ws).into());
-    let launched = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    let args = ["--tool", "codex", "--model", "fixture-model"];
+    let launched = unseen(&t.home, || t.launch(&args));
     assert_eq!(launched["ok"], true, "{launched}");
     let status = |repo: &Path| t.ok(&t.home, &["slot", "status", path(repo)]);
     assert_eq!(status(&t.repo), json!(""));
@@ -664,6 +666,27 @@ fn agy_launches_with_service_actions_and_opencode_refuses_clearly() {
         )),
         "{cmd}"
     );
+    t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
+
+    // A native write starts only when its plugin names the running release. An upgrade must move it.
+    let mcp =
+        t.ws.join(".agents/plugins/slop-service-actions/mcp_config.json");
+    let before = read(&mcp);
+    fs::remove_file(paths.data().join("current")).unwrap();
+    let next = release(
+        home,
+        b"#!/bin/sh\n# next\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    fs::remove_file(home.join(".gemini/antigravity-cli/conversation_summaries.db")).unwrap();
+    let upgraded = t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(upgraded["result"]["confirmed"], true, "{upgraded}");
+    let mut wanted = before.clone();
+    wanted["mcpServers"]["jira_write"]["command"] =
+        json!(paths.data().join("releases").join(&next).join("slop"));
+    assert_ne!(before, wanted);
+    assert_eq!(read(&mcp), wanted);
+    assert_eq!(mcp.metadata().unwrap().permissions().mode() & 0o777, 0o400);
     t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
 }
 

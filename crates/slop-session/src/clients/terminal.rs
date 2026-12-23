@@ -119,9 +119,10 @@ pub(super) fn resolved_records(home: &Path) -> Result<PathBuf, String> {
     resolved_records_in(home, records(home))
 }
 
-pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>, String> {
+/// The terminal that the launcher files of this name belong to.
+fn bound(home: &Path, name: &str) -> Result<Option<String>, String> {
     let file = records(home).join(format!("{name}.orca"));
-    let handle = if !file
+    if !file
         .symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
@@ -133,15 +134,24 @@ pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>
         }) {
             return Err("unsafe terminal record".into());
         }
-        Some(
-            fs::read_to_string(file)
-                .map_err(|_| "invalid terminal record")?
-                .trim()
-                .to_owned(),
-        )
+        let text = fs::read_to_string(file).map_err(|_| "invalid terminal record")?;
+        Ok(Some(text.trim().to_owned()))
     } else {
-        None
-    };
+        Ok(None)
+    }
+}
+
+/// Whether the launcher files of this name belong to another workspace, which only an older program
+/// allowed. Without both terminals nobody can tell, so the files count as those of this workspace.
+pub(crate) fn taken(ws: &Path, home: &Path, name: &str) -> Result<bool, String> {
+    let pending = workspace::location(ws)?.join("pending.json");
+    let own = state::load::<Value>(&pending).ok();
+    let own = own.as_ref().and_then(|start| start["terminal"].as_str());
+    Ok(own.is_some() && bound(home, name)?.is_some_and(|handle| Some(handle.as_str()) != own))
+}
+
+pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>, String> {
+    let handle = bound(home, name)?;
     let list = orca(&["terminal", "list", "--limit", "1000"])?;
     if list["truncated"] != false {
         return Err("incomplete terminal list".into());
@@ -680,7 +690,12 @@ pub(crate) fn start(
             .unwrap_or_else(super::confirm::uuid);
         let line = super::command::script(o, policy, &home, s, settings, &file("md"), &session)
             .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
-        if !o.has("redispatch") && file("run").symlink_metadata().is_ok() {
+        // Without a pending record no terminal of this workspace ever used the saved inbox.
+        let retire = !o.has("redispatch")
+            || workspace::absent(&pending)
+            || taken(ws, &home, &o.name)
+                .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
+        if retire && file("run").symlink_metadata().is_ok() {
             super::inbox::saved(&file("run"))
                 .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
             fs::remove_file(file("run")).map_err(|_| {
