@@ -10,6 +10,7 @@ use crate::{
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state, validate::is_git_sha};
 use slop_spine::{
+    lock::digest_of,
     receipt::{self, make_writable},
     ship::{child, git},
 };
@@ -560,12 +561,19 @@ pub(crate) fn remains(ws: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
                 json!(super::hash(&read(&path)?)) == row[0]
             } else if path == notes {
                 entry.metadata().is_ok_and(|m| m.len() == 0)
+            } else if shown == ".slopmeister-config/spine.lock.toml" {
+                let text = read(&path)?;
+                let digest = super::hash(&text);
+                match state["spine_digest"].as_str() {
+                    Some(saved) => digest == saved,
+                    // The launch stopped before the state. Its settings come out as they went in.
+                    None => toml::from_slice(&text)
+                        .is_ok_and(|settings| digest_of(&settings).is_ok_and(|d| d == digest)),
+                }
             } else {
                 // A stopped write leaves a temporary file.
-                matches!(
-                    &*shown,
-                    ".slopmeister-config/state.json" | ".slopmeister-config/spine.lock.toml"
-                ) || shown.starts_with(".slopmeister-config/.tmp")
+                shown == ".slopmeister-config/state.json"
+                    || shown.starts_with(".slopmeister-config/.tmp")
                     || shown.starts_with(".slopmeister-tmp/.tmp")
             };
             if !known {

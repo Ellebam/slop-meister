@@ -654,6 +654,16 @@ fn a_failed_folder_launch_finishes_with_the_same_command() {
     // The same release is no earlier one.
     assert!(read(&state)["previous"].is_null());
     assert_eq!(references(&t).len(), 1);
+    // The launch stopped between its settings and its state.
+    unstart();
+    let lock = t.ws.join(".slopmeister-config/spine.lock.toml");
+    let settings = text(&lock);
+    fs::remove_dir_all(&t.ws).unwrap();
+    private_dir(&t.ws);
+    private_dir(&t.ws.join(".slopmeister-config"));
+    put(t.ws.join("slopmeister-folder-NOTES.md"), "");
+    put(lock, settings);
+    t.ok(&t.home, &args);
 }
 
 #[test]
@@ -671,6 +681,7 @@ fn a_failed_folder_launch_keeps_every_other_file() {
         "mine.txt",
         notes,
         ".slopmeister-config/mine",
+        ".slopmeister-config/spine.lock.toml",
         ".slopmeister-tmp/mine",
     ] {
         let file = t.ws.join(file);
@@ -702,6 +713,16 @@ fn a_failed_folder_launch_keeps_every_other_file() {
     t.error(&t.home, &args, "state.json");
     assert_eq!(text(&mine), "work");
     fs::remove_file(mine).unwrap();
+    // The state names the settings of the launch, so edited ones are work.
+    put(
+        &state,
+        json!({"worktree":t.ws,"spine_digest":sha256("saved")}).to_string(),
+    );
+    let lock = t.ws.join(".slopmeister-config/spine.lock.toml");
+    put(&lock, "work");
+    t.error(&t.home, &args, "spine.lock.toml");
+    assert_eq!(text(&lock), "work");
+    fs::remove_file(lock).unwrap();
     fs::remove_file(state).unwrap();
     t.ok(&t.home, &args);
 }
