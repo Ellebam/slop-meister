@@ -45,7 +45,7 @@ pub(crate) fn tell_copies(root: &Path) {
     while let Some(dir) = dirs.pop() {
         for e in dir.read_dir().into_iter().flatten().flatten() {
             match e.file_type() {
-                _ if e.file_name().as_encoded_bytes().starts_with(b".") => {}
+                _ if e.file_name() == ".git" || e.file_name() == ".obsidian" => {}
                 Ok(kind) if kind.is_dir() => dirs.push(e.path()),
                 Ok(kind) if kind.is_file() => all.push(e.path()),
                 _ => {}
@@ -58,17 +58,25 @@ pub(crate) fn tell_copies(root: &Path) {
             continue;
         };
         let note = copy.with_file_name(format!("{}{}", &m[1], &m[2]));
-        let text = |p: &Path| p.to_string_lossy().replace(char::is_control, "?");
-        let quote = |p: &Path| format!("'{}'", text(p).replace('\'', r"'\''"));
-        let short = |p: &Path| text(p.strip_prefix(root).unwrap_or(p));
-        // An empty base keeps every line of both. A base with one side's edit would revert it.
+        let short = |p: &Path| {
+            let p = p.strip_prefix(root).unwrap_or(p).to_string_lossy();
+            p.replace(char::is_control, "?")
+        };
+        let quote = |p: &Path| p.to_string_lossy().replace('\'', r"'\''");
+        let command = match copy.to_str() {
+            // An empty base keeps every line of both. A base with one side's edit would revert it.
+            Some(path) if !path.contains(char::is_control) => format!(
+                "git merge-file --union '{}' /dev/null '{}'",
+                quote(&note),
+                quote(&copy)
+            ),
+            _ => "none, the path has special characters, so merge by hand".into(),
+        };
         let _ = writeln!(
             std::io::stderr(),
-            "{} can lack lines, the sync put another version aside in {}. Merge with the command at the end, look at the result (a changed line stands twice, a deleted line is back), commit the note, then remove the copy. If the command fails, keep the copy. This message ends when the copy is gone. Command: git merge-file --union {} /dev/null {}",
+            "{} can lack lines, the sync put another version aside in {}. Merge with the command at the end, look at the result (a changed line stands twice, a deleted line is back), commit the note, then remove the copy. If the command fails, keep the copy. This message ends when the copy is gone. Command: {command}",
             short(&note),
-            short(&copy),
-            quote(&note),
-            quote(&copy)
+            short(&copy)
         );
     }
 }

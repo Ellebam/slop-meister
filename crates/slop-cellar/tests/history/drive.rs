@@ -130,6 +130,15 @@ fn every_command_tells_of_a_note_the_sync_put_aside() {
     mode(0o700);
     assert_eq!(blocked, told);
 
+    // A changed path in the command could name another file.
+    let special = ".kept/a\tb.sync-conflict-drive2.md";
+    fs::create_dir(h.root().join(".kept")).unwrap();
+    h.note(special, "text");
+    let both = stderr(&status).1;
+    assert!(both.contains(".kept/a?b.md can lack lines"), "{both}");
+    assert_eq!(both.matches("git merge-file").count(), 1, "{both}");
+    fs::remove_file(h.root().join(special)).unwrap();
+
     let merge = &told[told.find("git merge-file").unwrap()..];
     checked(
         h.tool("sh")
