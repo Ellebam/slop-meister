@@ -1,15 +1,20 @@
-use crate::board::{
-    Result, field, settings,
-    web::{self, Reply},
-};
-use http_body_util::Full;
+use crate::board::{Result, field, settings, web};
+use http_body_util::{Either, Empty};
 use hyper::{
     Request, Response,
-    body::{Bytes, Incoming},
+    body::{Body, Bytes, Frame, Incoming},
+    server::conn::http1,
+    service::service_fn,
 };
+use hyper_util::rt::TokioIo;
 use rustix::fs::{Mode, OFlags, openat};
 use slop_core::Command;
-use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path, sync::Arc};
+use std::os::unix::fs::MetadataExt;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::task::{Context, Poll};
+use std::{convert::Infallible, path::Path, pin::Pin, sync::Arc, time::Duration};
+use std::{fs::File, fs::Metadata, io, io::Read};
+use tokio::time::timeout;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["serve", "grove"],
@@ -17,6 +22,46 @@ pub const COMMANDS: &[Command] = &[Command {
 }];
 const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts";
 const MAX: u64 = 64 * 1024 * 1024;
+const PIECE: u64 = 64 * 1024;
+const IDLE: Duration = Duration::from_secs(10);
+
+/// Sends one open file in pieces. A file that changes meanwhile ends the connection early, so no browser takes a mix for a page.
+struct Page {
+    file: File,
+    checked: Metadata,
+    left: u64,
+    moved: Arc<AtomicBool>,
+}
+
+impl Page {
+    // The read is short and local, so it stays on the server thread.
+    fn piece(&mut self) -> io::Result<Bytes> {
+        let mut bytes = vec![0; self.left.min(PIECE) as usize];
+        self.file.read_exact(&mut bytes)?;
+        let now = self.file.metadata()?;
+        // Cleanup and a new version change the link count and ctime of a page that is still whole.
+        if now.len() != self.checked.len() || now.modified()? != self.checked.modified()? {
+            return Err(io::Error::other("page changed"));
+        }
+        self.left -= bytes.len() as u64;
+        self.moved.store(true, Relaxed);
+        Ok(bytes.into())
+    }
+}
+
+impl Body for Page {
+    type Data = Bytes;
+    type Error = io::Error;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
+        Poll::Ready((self.left > 0).then(|| self.piece().map(Frame::data)))
+    }
+    fn is_end_stream(&self) -> bool {
+        self.left == 0
+    }
+}
 
 struct Viewer {
     dir: File,
@@ -25,7 +70,7 @@ struct Viewer {
 }
 
 impl Viewer {
-    fn read(&self, req: &Request<Incoming>) -> Result<(usize, Bytes)> {
+    fn open(&self, req: &Request<Incoming>, moved: &Arc<AtomicBool>) -> Result<Page> {
         let name = req.uri().path().strip_prefix('/').ok_or("path")?;
         if !matches!(req.method().as_str(), "GET" | "HEAD")
             || req.uri().query().is_some()
@@ -55,20 +100,22 @@ impl Viewer {
         {
             return Err("private".into());
         }
-        let mut bytes = Vec::new();
-        if req.method() == "GET" {
-            file.take(MAX + 1).read_to_end(&mut bytes)?;
-            if bytes.len() as u64 != m.len() {
-                return Err("page changed".into());
-            }
-        }
-        Ok((m.len() as usize, bytes.into()))
+        Ok(Page {
+            file,
+            left: if req.method() == "GET" { m.len() } else { 0 },
+            checked: m,
+            moved: moved.clone(),
+        })
     }
 
-    fn respond(&self, req: Request<Incoming>) -> Reply {
-        let (code, len, data) = match self.read(&req) {
-            Ok((n, b)) => (200, n, b),
-            Err(_) => (404, 0, Bytes::new()),
+    fn respond(
+        &self,
+        req: Request<Incoming>,
+        moved: &Arc<AtomicBool>,
+    ) -> Response<Either<Page, Empty<Bytes>>> {
+        let (code, len, data) = match self.open(&req, moved) {
+            Ok(page) => (200, page.checked.len(), Either::Left(page)),
+            Err(_) => (404, 0, Either::Right(Empty::new())),
         };
         Response::builder()
             .status(code)
@@ -78,8 +125,22 @@ impl Viewer {
             .header("referrer-policy", "no-referrer")
             .header("content-type", "text/html; charset=utf-8")
             .header("content-length", len)
-            .body(Full::new(data))
+            .body(data)
             .unwrap()
+    }
+
+    /// Ends when no piece moved for a whole wait. A slow browser keeps its connection.
+    async fn connection(&self, stream: tokio::net::TcpStream) {
+        let moved = Arc::new(AtomicBool::new(false));
+        let service =
+            service_fn(|req| std::future::ready(Ok::<_, Infallible>(self.respond(req, &moved))));
+        let mut connection = std::pin::pin!(
+            http1::Builder::new()
+                .keep_alive(false)
+                .max_buf_size(16384)
+                .serve_connection(TokioIo::new(stream), service)
+        );
+        while timeout(IDLE, connection.as_mut()).await.is_err() && moved.swap(false, Relaxed) {}
     }
 }
 
@@ -101,24 +162,20 @@ pub(crate) fn start(path: Option<&String>, port: Option<&String>) -> Result<()> 
         .enable_all()
         .build()?
         .block_on(async move {
-            let listener =
-                tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-            let limit = Arc::new(tokio::sync::Semaphore::new(4));
+            let socket = tokio::net::TcpSocket::new_v4()?;
+            socket.set_reuseaddr(true)?;
+            // Linux reports room only after a third has drained. In megabytes a slow browser looks stuck.
+            socket.set_send_buffer_size(256 * 1024)?;
+            socket.bind((std::net::Ipv4Addr::LOCALHOST, port).into())?;
+            let listener = socket.listen(128)?;
+            let limit = Arc::new(tokio::sync::Semaphore::new(64));
             loop {
                 let permit = limit.clone().acquire_owned().await?;
                 let (stream, _) = listener.accept().await?;
                 let viewer = viewer.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
-                    web::connection(stream, |req| {
-                        let viewer = viewer.clone();
-                        async move {
-                            tokio::task::spawn_blocking(move || viewer.respond(req))
-                                .await
-                                .expect("viewer thread")
-                        }
-                    })
-                    .await;
+                    viewer.connection(stream).await;
                 });
             }
         })
