@@ -115,7 +115,7 @@ fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String, Vec<Val
     let (branch, base) = selected.ok_or("missing delivery member")?;
     Ok((branch, base, tests))
 }
-pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
+pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> Result<Value> {
     let s = group
         .primary
         .members()
@@ -224,5 +224,12 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
         pr.write(s, &sha, &mut result)?;
     }
     crate::stage::mark(s, "deliver", 0, "operator")?;
+    if review::used_up(&group.primary)
+        && let Err(e) = ask(group.primary.repo(), None, None)
+    {
+        result["one_more_review"] = json!(format!(
+            "the board did not take the open review question back: {e}"
+        ));
+    }
     Ok(result)
 }

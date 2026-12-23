@@ -10,7 +10,7 @@ import {viewer} from './viewer.mjs';
 import {LiveState} from '../../host/ikarus/live-state.mjs';
 
 const [binary, directory] = process.argv.slice(2);
-test('viewer sends one narrow request through the receiver and checks both boundaries', {timeout: 20000}, async t => {
+test('viewer sends one narrow request through the receiver and checks both boundaries', {timeout: 60000}, async t => {
   const config = {};
   const view = await viewer(directory, new LiveState({host: 'spruce', senders: ['pine']}), config);
   t.after(view.stop);
@@ -80,6 +80,17 @@ test('viewer sends one narrow request through the receiver and checks both bound
   const late = await press();
   child.stdin.write('ShowResult ' + late.request + ' fail gone\n');
   assert.deepEqual(await late.answer, {ok: false, reason: 'gone'});
+  // Eight presses get no answer. The next one is refused, and presses work again after the wait without a new connection of the sender.
+  const silent = [];
+  for (let n = 0; n < 8; n++) silent.push(await press());
+  assert.deepEqual(await (await show(id)).json(), {ok: false, reason: 'busy'});
+  for (const {answer} of silent) assert.deepEqual(await answer, {ok: false, reason: 'timeout'});
+  await delay(2500);
+  const again = show(id).then(reply => reply.json());
+  const line = await Promise.race([lines.next().then(next => next.value), again]);
+  assert.match(String(line.reason ?? line), /^Show [a-f0-9]{32} pine term_1$/);
+  child.stdin.write('ShowResult ' + line.split(' ')[1] + ' ok\n');
+  assert.deepEqual(await again, {ok: true});
   // Ten pages hold a stream. The next page gets one too, and the oldest page hears why its stream closes.
   const pages = [];
   for (let n = 0; n < 11; n++) pages.push(await fetch(origin + '/api/events'));

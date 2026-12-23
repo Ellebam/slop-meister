@@ -121,6 +121,10 @@ fn details(q: &mut Question, plot: &str) -> Result<Value> {
         for item in list {
             checked.push(actions::normalize(Value::Object(item))?)
         }
+        // A review question goes away by itself, so it never carries another decision.
+        if checked.len() > 1 && checked.iter().any(|a| a["kind"] == "review") {
+            return Err("invalid actions".into());
+        }
         d["actions"] = Value::Array(checked);
     }
     if let Some(flag) = q.approve_all {

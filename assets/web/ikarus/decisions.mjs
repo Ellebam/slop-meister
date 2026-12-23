@@ -50,8 +50,11 @@ export function startDecisions(E, origin) {
   D.nameOf = q => { const a = D.agent(q), base = baseName(q, a); return multiHost(base) ? `${base} ${hostLabel(q, a)}` : base; }; // a bot shows with its name, and with its host only when the same name spans hosts
   D.draft = q => S.draft[q.n] ??= {...EMPTY, many: [], rank: []};
   D.armed = () => !E.leaving && performance.now() >= S.arm;
+  // A question for one more review stands on the card of its agent and not in the queue. Without a card in the scene it waits in the queue.
+  const isReview = q => q.acts?.length === 1 && q.acts[0].kind === 'review';
+  D.reviewOf = a => a && D.Q.find(q => isReview(q) && !S.sent[q.n] && !q.closed && D.agent(q) === a) || null;
   // the open questions in the order of the queue
-  D.order = () => { const o = D.Q.filter(q => !S.sent[q.n] && !q.closed); return S.sort === 'agent' ? [...new Set(o.map(D.whoKey))].flatMap(k => o.filter(q => D.whoKey(q) === k)) : o; };
+  D.order = () => { const o = D.Q.filter(q => !S.sent[q.n] && !q.closed && !(isReview(q) && D.agent(q))); return S.sort === 'agent' ? [...new Set(o.map(D.whoKey))].flatMap(k => o.filter(q => D.whoKey(q) === k)) : o; };
   D.heldOf = n => S.sent[n]?.pending || S.held.find(h => h.n === n);
   D.shown = () => dz.hidden ? null : D.byN(S.sel) || null;
   D.oneColumn = () => S.list && getComputedStyle(D.dq).display === 'none'; // the queue stands in place of the question
@@ -205,6 +208,18 @@ export function startDecisions(E, origin) {
     // the question in the pane does not move while the operator works on it: only the parts around it change
     D.keep(null, !!was && D.shown() === was && !!was.closed === shut);
     if (again) { again = false; refresh(); } }
+
+  // The button stays the same element while the card draws again. A press counts only for the question that the card shows, never for the next one that is on its way.
+  const review = $('card-review'), shows = () => $('card-limit').dataset.n; let aimed = '', asking = false;
+  review.addEventListener('pointerdown', () => { aimed = shows(); });
+  review.addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); });
+  review.addEventListener('click', async e => { const q = D.reviewOf(W.sel), err = review.nextElementSibling; if (asking || !q || !D.armed() || String(q.n) !== shows() || e.detail && String(q.n) !== aimed) return;
+    asking = true; review.setAttribute('aria-busy', 'true'); err.hidden = true; let reply;
+    try { reply = await api.answer(q, [['action', '1']]); } catch { reply = {error: 'Decisions cannot reach the board. Answer in the chat of the agent.'}; }
+    asking = false; review.removeAttribute('aria-busy');
+    if (reply.outcome) D.Q = D.Q.filter(o => o !== q);
+    if (reply.outcome !== 'stored') { err.textContent = `Not stored: ${reply.outcome ? CLOSED[reply.outcome] ?? 'the board says ' + reply.outcome : reply.error}`; err.hidden = false; }
+    refresh(); });
 
   view(D); input(D);
   new MutationObserver(watch).observe(card, {attributes: true, attributeFilter: ['hidden'], childList: true, characterData: true, subtree: true});

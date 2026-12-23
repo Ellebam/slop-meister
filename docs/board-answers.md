@@ -8,7 +8,7 @@ For a question about an exact action, show the action, its target, what it loses
 
 An answer is verified when it comes from a device the board's settings name. The setting `operator_device_id` names the operator's computer, and pickup then includes `source: "mac"`, whatever system that computer runs. The setting `operator_phone_device_id` names the phone, and pickup includes `source: "phone"` when both the operator login and that device match. Each value is the device's stable Tailscale node ID, and the two must differ. With equal values no answer is verified. A local board records `source: "local"` for every answer. Other answers omit the field.
 
-A `local` source approves an [action button](board-actions.md) press only on a local board whose `actions` setting is on, and never a merge button press. Every other local answer stays a routine choice, because every process of the user reaches the local page.
+A `local` source approves an [action button](board-actions.md) press only on a local board whose `actions` setting is on, and never a merge or review button press. Every other local answer stays a routine choice, because every process of the user reaches the local page.
 
 ## Single-use pickup
 

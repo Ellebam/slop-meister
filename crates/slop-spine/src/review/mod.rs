@@ -22,6 +22,7 @@ pub(crate) mod models;
 pub(crate) mod runner;
 use crate::{Result, arg, candidate, digest, lock::Session, read_text, stage::Stage};
 use members::Group;
+use regex::Regex;
 pub use runner::redact;
 use rustix::process::Pid;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,11 @@ use std::collections::BTreeSet;
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+/// Replaces the open review questions of a stage, or of every stage, on the decision board.
+pub(crate) type Ask =
+    fn(&Path, Option<&str>, Option<serde_json::Value>) -> Result<serde_json::Value>;
 
 const FREE_TEST: &str = "First do a free test. Until it is done, do not open the guide, the diff or the source. From the goal and the access below, use the running product as its user would and try to break it. Choose your own inputs and order of steps. Report everything that is wrong, confusing or annoying as a finding with the exact input and what you saw. Report the free test as scenario free_test, as could_not_run when you did not use the running product.";
 const GUIDE: &str = "support-guide.md";
@@ -261,9 +267,9 @@ fn stage_name(mode: &str, failed: bool) -> &'static str {
         (_, true) => "end_review_failed",
     }
 }
-/// The trees each counted review of this kind saw since the last merge, or the next step when no
+/// The counted reviews of this kind since the last merge, or the next step when no
 /// more are allowed.
-fn earlier(s: &Session, mode: &str, allowed: bool) -> Result<Result<Vec<Vec<String>>>> {
+fn earlier(s: &Session, mode: &str, allowed: bool) -> Result<Result<Vec<Stage>>> {
     let mut rows = crate::stage::all(s)?;
     rows.retain(|r| r.name == stage_name(mode, false) && !r.no_verdict && mode != "security");
     let mut hint = String::new();
@@ -276,7 +282,54 @@ fn earlier(s: &Session, mode: &str, allowed: bool) -> Result<Result<Vec<Vec<Stri
     if !allowed && rows.iter().filter(|r| r.allowed_by.is_none()).count() >= LIMIT {
         return Ok(Err(format!("{NEXT}{hint}")));
     }
-    Ok(Ok(rows.into_iter().map(|r| r.trees).collect()))
+    Ok(Ok(rows))
+}
+/// Whether a stage of this session has no review left, so that a question can be open.
+pub(crate) fn used_up(s: &Session) -> bool {
+    crate::stage::all(s).is_ok_and(|rows| {
+        ["plan", "diff", "end"].iter().any(|mode| {
+            let name = stage_name(mode, false);
+            rows.iter().filter(|r| r.name == name).count() >= LIMIT
+        })
+    })
+}
+/// The number in "Board question 7, pressed on the phone". One press allows one review.
+fn pressed(words: &str) -> Option<u64> {
+    static NUMBER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bboard question\s+#?([0-9]{1,18})\b").unwrap());
+    NUMBER.captures(words)?[1].parse().ok()
+}
+/// Asks the operator for one more review, or takes the question of a stage that passed back.
+fn ask_for_one_more(
+    s: &Session,
+    mode: &str,
+    used: usize,
+    passed: bool,
+    ask: Ask,
+) -> Option<String> {
+    if passed {
+        // A question that stays open on a stopped board allows nothing by itself.
+        let _ = ask(s.repo(), Some(mode), None);
+        return None;
+    }
+    let task = &s.launch.task;
+    let action = json!({"kind":"review","target":{"task":task,"stage":mode,"used":used}});
+    let name = if mode == "diff" { "support" } else { mode };
+    let question = json!({
+        "title": format!("Allow one more {name} review for {task}?"),
+        "context": format!("The review limit is used up. {used} {name} reviews ran and the last one did not pass. One press allows exactly one more."),
+        "actions": [action],
+    });
+    Some(match ask(s.repo(), Some(mode), Some(question)) {
+        Ok(posted) => format!(
+            "Board question {0} on the {1} board asks the operator for one more review. After the press take it with this expect file: {action}. Then add --allowed-by \"Board question {0}, ...\".",
+            posted["number"],
+            posted["board"].as_str().unwrap_or("configured")
+        ),
+        Err(e) => format!(
+            "The board did not take the question for one more review: {e}. Ask the operator another way."
+        ),
+    })
 }
 // Never replaces a file that the clone brought.
 fn private_file(checkout: &Path, name: &str, text: &str) -> Result<()> {
@@ -380,7 +433,7 @@ fn record_failure(
         ),
     }
 }
-pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::Value> {
+pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: Ask) -> Result<serde_json::Value> {
     if group.current != 0 {
         return Err("run the combined review in the primary workspace".into());
     }
@@ -423,6 +476,17 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     let words = arg(args, "allowed-by");
     if words.is_some_and(|w| w.trim().is_empty()) {
         return Err("--allowed-by needs the words of the operator".into());
+    }
+    if let Some(number) = words.and_then(pressed)
+        && crate::stage::all(s)?
+            .iter()
+            .filter(|r| !r.no_verdict)
+            .filter_map(|r| pressed(r.allowed_by.as_ref()?))
+            .any(|used| used == number)
+    {
+        return Err(format!(
+            "the press on board question {number} is already used, it allowed one review"
+        ));
     }
     let reviewed = match earlier(s, mode, words.is_some())? {
         Ok(reviewed) => reviewed,
@@ -475,6 +539,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         let mut focus = String::new();
         if let Some(old) = reviewed
             .last()
+            .map(|r| &r.trees)
             .filter(|old| !old.is_empty() && old.iter().all(|t| candidate::oid(t)))
         {
             let mut repair = String::new();
@@ -602,13 +667,14 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         ));
     }
     let observed = outcome.observation;
+    let no_verdict = required.contains("free_test") && !observed.evidence.ran("free_test");
     let stage = Stage {
         name: stage_name(mode, false).into(),
         waiting_on: "worker".into(),
         duration_s: Some(outcome.duration.as_secs()),
         allowed_by: words.map(Into::into),
         trees,
-        no_verdict: required.contains("free_test") && !observed.evidence.ran("free_test"),
+        no_verdict,
         ..Stage::default()
     };
     crate::stage::add(s, stage).map_err(|e| post_failure("stage_record_error", e))?;
@@ -630,5 +696,12 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     }
     result["mode"] = json!(mode);
     result["tool"] = json!(tool);
+    let spent = reviewed.iter().filter(|r| r.allowed_by.is_none()).count();
+    if mode != "security" && !no_verdict && spent + usize::from(words.is_none()) >= LIMIT {
+        let passed = result["reviewer_passed"] == true;
+        if let Some(line) = ask_for_one_more(s, mode, reviewed.len() + 1, passed, ask) {
+            result["one_more_review"] = json!(line);
+        }
+    }
     Ok(result)
 }

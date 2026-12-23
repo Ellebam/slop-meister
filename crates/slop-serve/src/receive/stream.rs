@@ -128,11 +128,12 @@ pub(super) fn run(dir: &Path, name: &str, stream: bool) -> Result<()> {
     let mut frame = Vec::new();
     let mut deadline = Instant::now() + if stream { IDLE } else { FRAME };
     loop {
-        pending.retain(|_, until| *until > Instant::now());
         let Some(left) = deadline.checked_duration_since(Instant::now()) else {
             return Err("deadline".into());
         };
-        match rx.recv_timeout(left)? {
+        let message = rx.recv_timeout(left)?;
+        pending.retain(|_, until| *until > Instant::now());
+        match message {
             Message::End => {
                 if !stream {
                     let snapshot = project(&serde_json::from_slice(&frame)?, name, &Value::Null)?;

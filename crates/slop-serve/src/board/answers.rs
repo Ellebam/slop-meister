@@ -1,4 +1,4 @@
-use super::{Result, post::text};
+use super::{Result, actions::operator_only, post::text};
 use serde_json::{Value, json};
 
 pub(super) type Fields = Vec<(String, String)>;
@@ -52,14 +52,14 @@ pub(super) fn parse(q: &Value, fields: &Fields, source: Option<&str>) -> Result<
                 return Err("unverified".into());
             }
             if s == "all" && q["approve_all"] == true {
-                if source == Some("local") && list.iter().any(|a| a["kind"] == "merge") {
-                    return Err("local merge".into());
+                if source == Some("local") && list.iter().any(operator_only) {
+                    return Err("local press".into());
                 }
                 answer["all"] = json!(true)
             } else {
                 let i = integer(s, 1, list.len() as i64)?;
-                if source == Some("local") && list[i as usize - 1]["kind"] == "merge" {
-                    return Err("local merge".into());
+                if source == Some("local") && operator_only(&list[i as usize - 1]) {
+                    return Err("local press".into());
                 }
                 value = json!(i);
             }
