@@ -67,7 +67,7 @@ test('desktop: the arrow keys flip the enlarged screenshots, a held key flips on
 // Each case opens the first screenshot of the third question. Its second one did not load.
 const OPEN = {
   'a letter does not change the question behind it, and the arrows still flip it': async ({page, press, at}) => {
-    await press('j'); await at('Third'); await press('f'); assert.equal(await page.locator('#dz.full').count(), 0);
+    for (const key of ['j', 'k', 'f', 'z']) { await press(key); await at('Third', key); assert.equal(await page.locator('#dz').getAttribute('data-full'), '0', key); assert.equal(await shot(page), '1 of 2', key); }
     await press('ArrowRight'); assert.match(await shot(page), /^2 of 2/); await press('ArrowLeft'); assert.equal(await shot(page), '1 of 2');
     await press('Escape'); await closed(page); await press('k'); await at('Second'); },
   'the arrows flip the questions after one that did not load': async ({page, press, at}) => {
@@ -108,6 +108,8 @@ test('phone: a sideways swipe flips the questions, keeps the draft, sends nothin
   await over('#dq-title', 1); await at('Second');
   assert.equal(await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && a.effect.target?.closest?.('#dz')).length), 0, 'no sliding with reduced motion');
   // the number control, a field and a wide table keep their own gestures
+  const [, line] = await middle('[data-num]'), slider = await page.locator('[data-num]').boundingBox(); await swipe([slider.x + 12, line], [slider.x + slider.width * .6, line]);
+  await page.waitForFunction(() => +document.querySelector('.num .read b').textContent > 3); await at('Second', 'the slider moves under the finger');
   await over('.num .read', 1); await at('Second', 'number control'); await over('#dq-scroll [data-note]', 1); await at('Second', 'text field');
   await over('#dq-title', 1); await at('Third'); await over('#dq-title', 1); await at('Third', 'it stops at the last question');
   await over('.tw td', 1); await page.waitForFunction(() => document.querySelector('#dq-scroll .tw').scrollLeft > 0); await over('.tw td', -1); await at('Third', 'a wide table scrolls');
