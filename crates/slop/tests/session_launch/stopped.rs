@@ -489,7 +489,17 @@ fn a_task_name_serves_one_workspace_at_a_time() {
     let saved = files(&t);
     // A damaged record names no workspace, so it stops no launch and hides no other record.
     let damaged = format!("{}.1.1.json", "0".repeat(64));
-    put(references(&t).remove(0).with_file_name(damaged), "{");
+    let known = references(&t).remove(0);
+    put(known.with_file_name(damaged), "{");
+    // The folder of a companion has the name of its repository, so it holds no task name.
+    let companion = t.root.join("other/.slopmeister-repos").join(name);
+    private_dir(&companion);
+    let mut row = read(&known);
+    row["workspace"] = json!(companion);
+    put(
+        known.with_file_name(format!("{}.1.1.json", "1".repeat(64))),
+        row.to_string(),
+    );
 
     enter(&mut t, &second);
     refused(&t.launch(&TOOL), &owner);
