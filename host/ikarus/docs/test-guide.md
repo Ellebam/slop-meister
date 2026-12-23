@@ -70,13 +70,15 @@ Expect every case to pass. Agents that need you get their names first, working a
 ### Decisions: you answer the board inside Ikarus
 
 ```sh
-node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-release.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs
+node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-release.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs host/ikarus/decisions-flip.test.mjs
 CI=true node --test host/ikarus/decisions-real-board.test.mjs
 ```
 
 Expect every case to pass. The first command uses invented questions and a stand-in board on a second loopback address. The viewer names the board only in `/api/config` and in its content security policy, and refuses every POST with 405. Each answer type sends the board's form fields on a desktop and a phone viewport, and a `<script>` tag in a question shows as text. A second press after a send answers nothing. A simulated phone keyboard leaves the answer visible. Screenshots appear above the details, and a release change restores the draft without submitting it.
 
 At 390 by 844 with touch and at 1440 by 900, try both light and dark browser settings. Select an option, type a note and press **Super cryptic** twice. Only the fixed reply may leave. Interrupt the first request and reopen the question. Check that the draft and selection remain, then retry. An approval question must receive no action. While a quick reply is pending, Z can still undo a separate held answer and an update must wait.
+
+With three questions, two of them with a draft and one with four screenshots, swipe sideways at phone size and press the left and right arrow keys at desktop size. Expect the questions and the enlarged screenshots to stop at both ends, the drafts to stay and the board to receive no answer. Scroll, move the slider, scroll a wide table and move the cursor in the note. None of them may change the question. Turn on reduced motion and expect no sliding.
 
 The second command starts the real decision board from this checkout with disposable state. Check that pickup after **Super cryptic** returns the fixed note with both `choice` and `option` null. The local board serves both screenshots and clears them after the answer. Expect the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
 

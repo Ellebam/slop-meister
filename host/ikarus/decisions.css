@@ -342,8 +342,12 @@ body.touch #dz-grip::after{left:12px}
 .blk.b-img{grid-auto-flow:column;grid-auto-columns:minmax(0,120px);grid-template-columns:none;justify-content:start;gap:8px}
 .b-img .shot{display:block;min-width:0;padding:0;border:0;background:none;cursor:zoom-in}
 .b-img img{display:block;width:100%;height:88px;object-fit:cover;object-position:0 0;border-radius:6px;box-shadow:0 0 0 1px var(--line)}
-#dz-shot{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:calc(var(--sat,0px) + 12px) calc(var(--sar,0px) + 12px) calc(var(--sab,0px) + 12px) calc(var(--sal,0px) + 12px);border:0;background:rgba(2,3,10,.92);cursor:zoom-out}
+#dz-shot{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:calc(var(--sat,0px) + 12px) calc(var(--sar,0px) + 12px) calc(var(--sab,0px) + 44px) calc(var(--sal,0px) + 12px);border:0;overflow:hidden;background:rgba(2,3,10,.92);cursor:zoom-out}
 #dz-shot img{max-width:100%;max-height:100%;object-fit:contain}
+#dz-shot span{position:absolute;left:0;right:0;bottom:calc(var(--sab,0px) + 12px);text-align:center;font-size:14px}
+/* A sideways finger flips. Scrolling up and down and a zoom with two fingers stay with the browser, and a zoomed page moves in each direction. */
+#dq-scroll,#dz-shot{touch-action:pan-y pinch-zoom}
+body.zoomed :is(#dq-scroll,#dz-shot){touch-action:auto}
 /* an answer that the board did not store */
 #dq .st.fail,.rcpt.fail b{color:var(--c-need)}
 .rcpt.fail{background:linear-gradient(90deg,color-mix(in srgb,var(--c-need) 12%,transparent),transparent 70%)}

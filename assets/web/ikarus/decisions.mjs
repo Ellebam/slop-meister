@@ -122,7 +122,9 @@ export function startDecisions(E, origin) {
   // a question that came by itself stays locked until the operator acts on it, also after a move away and back
   D.show = (q, locks) => { if (!q) return; if (S.last && q.n !== S.last.at) S.last = null; if (S.fail === q.n) S.fail = 0; S.sel = q.n; S.confirm = 0; locks ||= unread.has(q.n); S.lock = locks ? q.n : 0; if (locks) { lock(q.n); D.guard(); }
     S.list = false; S.back = false; if (dz.hidden) { if (!board.hidden) $('board-close').click(); dz.hidden = false; uiState.update(s => { s.panel = 'dz'; }); } E.select(null, {quiet: card.hidden, fly: false}); focus(q); D.keep(); D.scroll.scrollTop = 0; D.into(); };
-  D.nav = dir => { const l = D.order(), at = l.indexOf(D.shown()); if (l.length) D.show(l[at < 0 ? 0 : (at + dir + l.length) % l.length]); };
+  // With `ends` it stops at the first and the last question, and the next question takes no send for a moment. Without, it goes round.
+  // A closed question is not in the queue, so its place in time says which open question comes before and after it.
+  D.nav = (dir, ends) => { const l = D.order(), q = D.shown(), at = l.indexOf(q), before = () => l.filter(o => D.Q.indexOf(o) < D.Q.indexOf(q)).length, to = at >= 0 ? at + dir : ends ? before() - (dir < 0) : 0; if (!l.length || ends && !l[to]) return false; if (ends) D.guard(); D.show(l[(to + l.length) % l.length]); return true; };
   // Ikarus opens and closes its card by itself, also from the scene. Decisions follows it without stealing the camera back.
   function watch() { if (W.sel === seen[0] && card.hidden === seen[1]) return; const opened = !card.hidden && seen[1], closed = card.hidden && !seen[1]; seen = [W.sel, card.hidden];
     if (opened) focused = null;
@@ -165,18 +167,25 @@ export function startDecisions(E, origin) {
     } catch {error();}
   };
   D.fill = root => { for (const key of shots.keys()) if (!listed(key)) shots.delete(key);
-    if (shown && !listed(shown.querySelector('img').dataset.img)) D.unzoom();
+    if (shown && !listed(shown)) D.unzoom();
     for (const img of root.querySelectorAll('img[data-img]')) { const key = img.dataset.img, [n, p] = key.split('/').map(Number);
       if (!shots.has(key)) shots.set(key, api.image(n, p).catch(() => { shots.delete(key); return ''; }));
       shots.get(key).then(src => { if (src) img.src = src; else img.parentElement.replaceWith(Object.assign(document.createElement('p'), {className: 'sub', textContent: `${img.alt} did not load from the board.`})); }); } };
-  // a tap on a screenshot shows it whole over the page. A tap on it or Escape closes it, and the focus goes back to the screenshot.
-  let shown = null;
-  D.zoom = b => { const img = b.querySelector('img'); if (!img?.src) return; shown = b;
-    const o = Object.assign(document.createElement('button'), {type: 'button', id: 'dz-shot'}); o.setAttribute('aria-label', 'Close the screenshot');
-    o.append(Object.assign(document.createElement('img'), {src: img.src, alt: img.alt})); o.addEventListener('click', D.unzoom); document.body.append(o); o.focus(); };
-  D.unzoom = () => { const o = $('dz-shot'); if (!o) return false; o.remove(); if (shown?.isConnected) shown.focus({preventScroll: true}); shown = null; return true; };
+  // a tap on a screenshot shows it whole over the page, with its place in the row. A tap on it or Escape closes it, and the focus goes back to the screenshot.
+  let shown = '';
+  function draw() { const o = $('dz-shot'), key = shown, [n, p] = key.split('/').map(Number), l = D.byN(n).shots, pos = `${l.indexOf(p) + 1} of ${l.length}`, [img, word] = o.children;
+    o.setAttribute('aria-label', `Close screenshot ${pos}`); img.alt = `Screenshot ${pos}`; img.hidden = true; word.textContent = l.length > 1 ? pos : '';
+    Promise.resolve(shots.get(key)).then(src => { if (shown !== key) return; if (src) { img.src = src; img.hidden = false; } else word.textContent = `${pos} · did not load from the board`; }); }
+  D.zoom = b => { const img = b.querySelector('img'); if (shown || !img?.src) return; shown = img.dataset.img;
+    const o = Object.assign(document.createElement('button'), {type: 'button', id: 'dz-shot'}); o.append(document.createElement('img'), document.createElement('span')); o.addEventListener('click', () => { D.guard(); D.unzoom(); }); // the second press of a double press sends nothing
+    D.swipe(o, () => [o.firstChild], turn); document.body.append(o); draw(); o.focus(); };
+  function turn(dir) { const o = $('dz-shot'), [n, p] = shown.split('/').map(Number), l = D.byN(n)?.shots ?? [], to = l[l.indexOf(p) + dir]; if (!o || !to) return false; shown = `${n}/${to}`; draw(); D.slide([o.firstChild], dir * 80); return true; }
+  D.unzoom = () => { const o = $('dz-shot'); if (!o) return false; o.remove(); const b = D.scroll.querySelector(`[data-img="${shown}"]`)?.parentElement || D.scroll.querySelector('.shot') || $('dq-title'); /* one that did not load has no button, so the first one takes the focus and a second Enter sends nothing. A question that the board closed has none. */ b.focus({preventScroll: true}); shown = ''; return true; };
   D.scroll.addEventListener('click', e => { const b = e.target.closest('.shot'); if (b) D.zoom(b); });
-  addEventListener('keydown', e => { if (e.key === 'Escape' && D.unzoom()) e.stopImmediatePropagation(); }, true); // before the keys of Decisions, so Escape closes only the screenshot
+  addEventListener('keydown', e => { if (!shown) return; const dir = !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) && {ArrowLeft: -1, ArrowRight: 1}[e.key]; // before the keys of Decisions, so a key does one thing
+    if (e.key === 'Escape') D.unzoom(); else if (dir) { e.preventDefault(); if (!e.repeat) turn(dir); } else if (e.key === 'Tab') e.preventDefault(); // the focus stays on the screenshot
+    else if (e.key.length > 1 || e.ctrlKey || e.metaKey) return; else if (e.key.toLowerCase() === 'z' && S.held.length) { D.unzoom(); return; } // Z still takes back an answer, any other letter does not change the question behind it
+    e.stopImmediatePropagation(); }, true);
 
   // ---- a reload for a new release (app.mjs). It waits while an answer is held or on its way, while a "not stored" notice stands, and while the operator types.
   // The drafts of the open questions and the question in the pane wait in the tab, and the next page takes them at its first read of the board.
