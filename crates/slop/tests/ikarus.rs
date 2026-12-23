@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 use slop_testkit::api::Sandbox;
-use std::{fs, io::Write, os::unix::fs::MetadataExt, path::Path, process::Stdio};
+use std::{
+    fs, io::Write, os::unix::fs::MetadataExt, path::Path, process::Stdio, thread, time::Duration,
+};
 const SLOP: &str = env!("CARGO_BIN_EXE_slop");
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -33,6 +35,7 @@ fn publish_projected_snapshot() {
     assert_eq!(info.gid(), dir.metadata().unwrap().gid());
     let saved = fs::read_to_string(&file).unwrap();
     assert!(saved.contains("garden") && !saved.contains("omit-me"));
+    assert!(saved.contains(r#""state":"waiting""#));
     assert_eq!(receive("other").stderr, b"Snapshot refused\n");
     assert!(!dir.join("other.json").exists());
     assert_eq!(fs::read_to_string(file).unwrap(), saved);
@@ -228,4 +231,53 @@ fn history_is_complete_or_an_error() {
     );
     let (ok, stderr, _) = finished(&sandbox);
     assert!(!ok && stderr.contains(error), "{ok} {stderr}");
+}
+
+#[test]
+fn more_than_two_hundred_tasks_are_all_listed() {
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let home = &sandbox.home().canonicalize().unwrap();
+    let logs = home.join(".local/state/slop/retirement");
+    fs::create_dir_all(&logs).unwrap();
+    for id in 1..=201 {
+        let ws = home.join(format!("demo/.worktrees/task-{id}"));
+        let row = json!({"type":"user","cwd":ws,"message":{"content":"Mode: spine"}});
+        history(home, id, &[row]);
+        let line = format!("workspace removed, branches kept: {}\n", ws.display());
+        fs::write(logs.join(format!("{id}.log")), line).unwrap();
+    }
+    assert_eq!(finished(&sandbox), (true, String::new(), 201));
+}
+
+/// A busy machine can hold the command back. The test stops it for longer than the four seconds of the live call.
+#[test]
+fn history_has_more_time_than_the_live_call() {
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let home = &sandbox.home().canonicalize().unwrap();
+    let ws = home.join("demo/.worktrees/task-1");
+    let mut rows = vec![json!({"type":"user","cwd":ws,"message":{"content":"Mode: spine"}})];
+    let filler = json!({"type":"user","isMeta":true,"message":{"content":"x".repeat(7 << 20)}});
+    rows.extend(std::iter::repeat_n(filler, 7));
+    history(home, 1, &rows);
+    let child = sandbox
+        .command(SLOP)
+        .args(["spine-timing", "--since", "2025-01-01T00:00:00Z"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let signal = |name: &str| {
+        let id = child.id().to_string();
+        let status = std::process::Command::new("kill")
+            .args([name, &id])
+            .status();
+        assert!(status.unwrap().success());
+    };
+    thread::sleep(Duration::from_millis(30));
+    signal("-STOP");
+    thread::sleep(Duration::from_millis(4500));
+    signal("-CONT");
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().lines().count(), 1);
 }

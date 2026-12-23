@@ -64,7 +64,7 @@ impl Running {
                     && self.dir.file_name().is_some()
                     && self.dir.parent() == Some(&std::env::temp_dir()) =>
             {
-                std::fs::remove_dir_all(&self.dir).map_err(|e| left(&e.to_string()))
+                crate::receipt::remove_tree(&self.dir).map_err(|e| left(&e))
             }
             _ => Err(left("not a review folder of this workspace")),
         }
@@ -127,11 +127,9 @@ impl<'a> Scratch<'a> {
 }
 impl Drop for Scratch<'_> {
     fn drop(&mut self) {
-        match std::fs::remove_dir_all(&self.dir) {
-            Err(e) if e.kind() != ErrorKind::NotFound => {
-                eprintln!("left {}: {e}", self.dir.display())
-            }
-            _ => {
+        match crate::receipt::remove_tree(&self.dir) {
+            Err(e) => eprintln!("left {}: {e}", self.dir.display()),
+            Ok(()) => {
                 let _ = std::fs::remove_file(self.s.dir.join(RUN));
             }
         }
@@ -302,6 +300,19 @@ fn first_stop(s: &Session, mode: &str, id: &str) -> Option<serde_json::Value> {
     (last["cause"] == runner::SAFETY_STOP)
         .then(|| json!({"cause": last["cause"], "model": last["model"], "at": last["at"]}))
 }
+fn cost(
+    s: &Session,
+    mode: &str,
+    selected: &crate::profile::Choice,
+    took: std::time::Duration,
+    mut row: serde_json::Value,
+) {
+    row["kind"] = json!("review");
+    row["mode"] = json!(mode);
+    row["tool"] = json!(selected.tool);
+    row["model"] = json!(selected.model);
+    crate::cost(s, took, row);
+}
 fn record_failure(
     s: &Session,
     mode: &str,
@@ -312,6 +323,13 @@ fn record_failure(
     if !failure.spawned {
         return failure.message;
     }
+    cost(
+        s,
+        mode,
+        selected,
+        failure.duration,
+        json!({"verdict": null, "failure": failure.cause, "tokens": failure.tokens}),
+    );
     let duration_s = failure.duration.as_secs();
     let stage = Stage {
         name: stage_name(mode, true).into(),
@@ -559,6 +577,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
                 cause,
                 spawned: true,
                 duration: outcome.duration,
+                tokens: outcome.tokens.clone(),
                 exit_code: Some(0),
                 response: None,
                 stdout_tail: None,
@@ -593,6 +612,9 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         ..Stage::default()
     };
     crate::stage::add(s, stage).map_err(|e| post_failure("stage_record_error", e))?;
+    let verdict = if observed.passed { "passed" } else { "failed" };
+    let row = json!({"verdict": verdict, "failure": null, "tokens": outcome.tokens});
+    cost(s, mode, &selected, outcome.duration, row);
     let tests = observed.evidence.tests(&required);
     let mut result = json!(observed);
     result["reviewer_passed"] = result["passed"].take();

@@ -1,3 +1,4 @@
+mod cost;
 mod reviews;
 mod rules;
 use super::*;

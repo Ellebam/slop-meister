@@ -1,16 +1,21 @@
 use super::{Result, text};
-use crate::receive::snapshot::{millis, now};
+use crate::receive::snapshot::{millis, now, rank};
 use base64::prelude::*;
+use regex::Regex;
 use rustix::fs::OFlags;
 use serde_json::{Value, json};
 use slop_core::api::hex;
 use slop_transcripts::api::{Usage, activity};
 use std::{
     fs,
-    io::Read,
+    io::{BufRead, BufReader, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
+
+static MODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?im)^Mode:\s*(spine|freeform)\s*$").unwrap());
 
 pub(super) fn small(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>> {
     if !path.is_absolute() || path.canonicalize()? != path {
@@ -64,10 +69,12 @@ pub(super) fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<(
     if crate::receive::handle(plot) {
         s["plot"] = plot.into()
     }
-    if matches!(text(&state["mode"]), "freeform" | "spine") {
-        s["mode"] = state["mode"].clone()
-    }
-    if let Some((host, manager)) = text(&state["manager_run"]).split_once(":bot:") {
+    let route = text(&state["manager_run"]);
+    // A route without a host names a manager on this one.
+    if let Some(manager) = route.strip_prefix("bot:") {
+        s["manager"] = manager.into();
+        s["managerHost"] = s["host"].clone()
+    } else if let Some((host, manager)) = route.split_once(":bot:") {
         s["manager"] = manager.into();
         s["managerHost"] = host.into()
     }
@@ -80,18 +87,27 @@ pub(super) fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<(
             .into();
     }
     if let Ok(bytes) = small(&dir.join("stages.json"), 65536, true) {
-        let stages: Value = serde_json::from_slice(&bytes)?;
-        if let Some(last) = stages.as_array().and_then(|a| a.last()) {
-            s["stage"] = match text(&last["name"]) {
+        let gates: Value = serde_json::from_slice(&bytes)?;
+        // The furthest gate says the step, so a repeated one does not move it back.
+        for gate in gates.as_array().into_iter().flatten() {
+            let stage = json!(match text(&gate["name"]) {
+                "plan_review_failed" => "plan-review",
+                // slop writes a review when it ends, so the worker builds after the plan review.
+                "plan_review" => "implement",
+                "proof" => "proof",
                 "deliver" => "ship",
-                "review" | "support_review" => "diff-review",
-                "plan_review" => "plan-review",
-                "harvest" => "finalize",
-                stage => stage,
+                "support_review" | "support_review_failed" | "end_review" | "end_review_failed" =>
+                    "diff-review",
+                _ => continue,
+            });
+            let at = &gate["last_transition_at"];
+            if at.as_u64().is_some_and(|n| n > 0) && rank(&stage) > rank(&s["stage"]) {
+                s["stage"] = stage;
+                s["stepStartedAt"] = at.clone();
             }
-            .into();
-            s["rounds"] = last["round"].clone();
-            s["stepStartedAt"] = last["last_transition_at"].clone()
+        }
+        if s["stage"].is_string() {
+            s["rounds"] = gates[gates.as_array().map_or(0, Vec::len) - 1]["round"].clone()
         }
     }
     Ok(())
@@ -116,6 +132,60 @@ pub(super) fn binding(home: &Path, workspace: &Path) -> Result<Value> {
         return Err("identity".into());
     }
     Ok(binding)
+}
+
+fn prompt(v: &Value) -> String {
+    match v {
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|b| text(&b["text"]))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        v => text(v).to_owned(),
+    }
+}
+
+/// The mode that the first prompt of a session declares, or nothing while the file holds no answer yet.
+fn mode(file: &Path) -> Option<String> {
+    const HEAD: u64 = 384 * 1024;
+    let mut input = BufReader::new(fs::File::open(file).ok()?.take(HEAD));
+    let mut line = Vec::new();
+    while input.read_until(b'\n', &mut line).ok()? > 0 {
+        let row: Value = serde_json::from_slice(&line).unwrap_or_default();
+        line.clear();
+        let payload = &row["payload"];
+        let (body, last) = match text(&row["type"]) {
+            "assistant" | "PLANNER_RESPONSE" => return Some(String::new()),
+            "USER_INPUT" => (&row["content"], true),
+            "user" if row["isMeta"] != true => (&row["message"]["content"], true),
+            "event_msg" if payload["type"] == "user_message" => (&payload["message"], false),
+            "response_item" if payload["role"] == "assistant" => return Some(String::new()),
+            // Codex writes its own user messages before the first prompt.
+            "response_item" if payload["role"] == "user" => (&payload["content"], false),
+            _ => continue,
+        };
+        let body = prompt(body);
+        if let Some(found) = MODE.captures(&body) {
+            return Some(found[1].to_lowercase());
+        }
+        if last && !body.trim().is_empty() {
+            return Some(String::new());
+        }
+    }
+    (input.get_ref().limit() == 0).then(String::new)
+}
+
+pub(super) const SIGNALS: &str = ".local/state/slopmeister/prompt-signals";
+
+/// The permission hook writes one small private file for each Claude session.
+fn waiting(home: &Path, session: &str) -> bool {
+    let file = home.join(SIGNALS).join(format!("claude-{session}.json"));
+    small(&file, 1024, true)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|v| {
+            v["session_id"] == session && v["tool"] == "claude" && v["state"] == "waiting"
+        })
 }
 
 pub(super) fn total(u: &Usage) -> u64 {
@@ -184,7 +254,11 @@ impl Pass {
         }
         let tool = text(&binding["tool"]);
         if super::tool(tool) != s["tool"] {
-            return Err("agent".into());
+            // The launcher recorded one session for this workspace. An agent of another tool has no record.
+            for key in ["stage", "stepStartedAt", "rounds"] {
+                s[key] = Value::Null
+            }
+            return Ok(());
         }
         let root = match tool {
             "codex" => ".codex/sessions",
@@ -232,16 +306,26 @@ impl Pass {
             saved["todoTotal"] = total.into()
         }
         if saved["startedAt"].is_null() {
-            saved["startedAt"] = json!(millis(&f.started.into()).map(|n| n / 1000))
+            saved["startedAt"] = json!(millis(&f.started.into()).map(|n| (n + 500) / 1000))
         }
         if !f.last.is_empty() {
             saved["at"] = json!(millis(&f.last.into()))
         }
+        if saved["mode"].is_null() {
+            saved["mode"] = json!(mode(&file))
+        }
+        if !text(&saved["mode"]).is_empty() {
+            s["mode"] = saved["mode"].clone()
+        }
+        s["nativeId"] = key.into();
         for k in ["turn", "model", "todoDone", "todoTotal", "startedAt"] {
             s[k] = saved[k].clone()
         }
         if s["turn"] == "open" && saved["at"].as_i64().is_some_and(|t| now() - t > 300000) {
             s["turn"] = "quiet".into()
+        }
+        if tool == "claude" && waiting(home, key) {
+            s["turn"] = "approval".into()
         }
         let tokens = total(&a.batch.usage);
         if tokens > 0 {

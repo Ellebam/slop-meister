@@ -19,7 +19,8 @@ use std::{
     env, fs,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
-    time::Duration,
+    thread::sleep,
+    time::{Duration, Instant, SystemTime},
 };
 
 pub const COMMANDS: &[Command] = &[
@@ -95,51 +96,52 @@ fn sample(
     let mut aliases = json!({});
     let mut sources = json!({});
     for (field, key) in [
-        ("terminals", "terminals"),
+        ("terminals", "worktrees"),
         ("runs", "runs"),
         ("inbox", "messages"),
     ] {
         sources[field] = inventory[key].is_array().into()
     }
     let mut truncated = inventory["truncated"] == true;
-    for terminal in rows(&inventory["terminals"]) {
-        let handle = text(&terminal["handle"]);
-        let agent = text(&terminal["agentIdentity"]);
-        if agent.is_empty() || !receive::handle(handle) {
-            continue;
-        }
-        if sessions.len() == 200 {
-            truncated = true;
-            break;
-        }
-        let workspace = text(&terminal["worktreePath"]);
+    let (agents, working) = source::agents(rows(&inventory["worktrees"]));
+    truncated |= agents.len() > 200;
+    for agent in agents.iter().take(200) {
+        let handle = text(&agent["handle"]);
+        let workspace = text(&agent["worktreePath"]);
         let name = Path::new(workspace)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("unidentified terminal");
-        let status = if terminal["orphaned"] == true {
-            "orphaned"
-        } else if terminal["connected"] == true {
-            "connected"
-        } else {
-            "disconnected"
-        };
-        let mut session = json!({"id":format!("{node}:{handle}"),"host":node,"tool":tool(agent),"status":status,"name":name,"role":"worker","mode":"unknown","plot":"unknown"});
+        let mut session = json!({"id":format!("{node}:{handle}"),"host":node,"tool":tool(text(&agent["agent"])),"status":"connected","state":agent["state"],"name":name,"role":"worker","mode":"unknown","plot":"unknown"});
         if pass
             .native(home, workspace, &mut session, &previous["sessions"])
             .is_err()
         {
             pass.unavailable += 1
         }
-        sessions.push(session);
+        // A done session has left the scene, unless it waits for an answer. Its next turn brings it back.
+        if session["state"] != "done" || matches!(text(&session["turn"]), "asks" | "approval") {
+            sessions.push(session);
+        }
     }
-    source::progress(&mut sessions, rows(&inventory["progress"]));
+    source::join(&mut sessions, rows(&inventory["history"]));
+    let complete =
+        sources["terminals"] == true && inventory["partial"] != true && agents.len() <= 200;
+    let finished = source::finished(inventory, &sessions, complete);
     let dispatcher = env::var("IKARUS_DISPATCHER").unwrap_or_default();
-    for bot in rows(&inventory["bots"])
+    let bots = rows(&inventory["bots"]);
+    // Orca also lists the bots of a paired machine and names that machine. That machine shows them itself.
+    let paired = |bot: &Value| !matches!(bot["server"], Value::Null | Value::Bool(false));
+    let lead = bots
         .iter()
-        .filter(|b| b["server"] != true)
-        .take(50)
-    {
+        .find(|b| !dispatcher.is_empty() && b["name"] == dispatcher.as_str())
+        .map(|b| match text(&b["server"]["on"]) {
+            _ if !paired(b) => node,
+            "" => text(&b["server"]["name"]),
+            on => on,
+        })
+        .filter(|host| !host.is_empty());
+    for bot in bots.iter().filter(|b| !paired(b)).take(50) {
         let name = text(&bot["name"]);
         if !receive::handle(name) || name.len() > 64 {
             continue;
@@ -150,11 +152,19 @@ fn sample(
         }
         let mut s = json!({"id":format!("{node}:bot:{name}"),"host":node,"name":name,"botId":bot["id"],"tool":tool(text(&bot["agent"])),
             "role":if dispatcher==name{"dispatcher"}else{"bot"},"plot":"bots","status":if bot["paused"]==true{"disconnected"}else{"connected"}});
-        if !dispatcher.is_empty() && name != dispatcher {
-            s["manager"] = dispatcher.clone().into();
-            s["managerHost"] = node.into()
+        if inventory["worktrees"].is_array() {
+            s["state"] = if working.contains(&name) {
+                "working"
+            } else {
+                "done"
+            }
+            .into()
         }
-        if let Some(icon) = icons::load(home, name) {
+        if let Some(host) = lead.filter(|_| name != dispatcher) {
+            s["manager"] = dispatcher.clone().into();
+            s["managerHost"] = host.into()
+        }
+        if let Some(icon) = icons::load(home, name, text(&bot["id"])) {
             s["icon"] = icon.into()
         }
         sessions.push(s)
@@ -187,12 +197,11 @@ fn sample(
         .as_str()
         .map(String::from)
         .unwrap_or_else(|| at.to_string());
-    let finished = source::finished(inventory, &sessions, &pass.cursors);
     let contexts = context(&mut sessions, node);
     let mut snapshot = project(
         &json!({"version":2,"epoch":epoch,"sequence":sequence,"sessions":sessions,"events":events,"contexts":contexts,"aliases":aliases,
         "host":{"id":node,"sampledAt":iso(at),"inventoryAt":iso(at),"sources":sources,"truncated":truncated,
-        "status":if pass.unavailable==0{"live"}else{"partial"},"progress":{"status":if inventory["progress"].is_array(){"read"}else{"off"},"sessions":rows(&inventory["progress"]).len()},
+        "status":if pass.unavailable==0{"live"}else{"partial"},"progress":{"status":match inventory.get("history"){Some(Value::Array(_))=>"read",Some(_)=>"unavailable",None=>"off"},"sessions":rows(&inventory["history"]).len().min(200)},
         "finished":finished,"activity":{"gaps":pass.gaps,"unavailable":pass.unavailable,"bytesRead":pass.bytes,"dropped":0}}}),
         node,
         &Value::Null,
@@ -215,7 +224,7 @@ fn sample(
             row.remove("iconRevision");
         }
     }
-    if !inventory["terminals"].is_array() {
+    if !inventory["worktrees"].is_array() {
         pass.cursors = previous["sessions"].clone();
     }
     Ok((
@@ -271,14 +280,19 @@ pub(crate) fn run(
     let mut previous: Value = state::load(&cursor_path).unwrap_or_default();
     let mut sender = send::Sender::new(&home)?;
     let mut source = source::Inventory::default();
+    let signals = home.join(native::SIGNALS);
+    // A receiver gets no two snapshots within this time.
+    let gap = Duration::from_millis(if sender.is_some() { 1250 } else { 400 });
     loop {
-        let inventory = input.clone().unwrap_or_else(|| source.read());
+        let inventory = input.clone().unwrap_or_else(|| source.read(!continuous));
+        // A signal that comes during the pass counts for the next one.
+        let seen = changed(&signals);
         let (value, cursor) = sample(&home, node, &inventory, &previous, batch)?;
         if continuous
             && let Some(s) = &mut sender
             && s.send(&value).is_err()
         {
-            std::thread::sleep(Duration::from_secs(2));
+            sleep(PASS);
             continue;
         }
         receive::publish(&dir, node, &value)?;
@@ -290,6 +304,55 @@ pub(crate) fn run(
             }
             return Ok(());
         }
-        std::thread::sleep(Duration::from_secs(2))
+        pause(&signals, seen, gap)
+    }
+}
+
+/// The time between two passes, also after a failed send.
+const PASS: Duration = Duration::from_secs(2);
+
+/// When a permission signal last appeared, changed or left.
+fn changed(signals: &Path) -> Option<SystemTime> {
+    signals.metadata().and_then(|m| m.modified()).ok()
+}
+
+/// Waits for the next pass. A permission signal newer than `seen` ends the wait, but never before `gap`.
+fn pause(signals: &Path, seen: Option<SystemTime>, gap: Duration) {
+    let start = Instant::now();
+    while start.elapsed() < PASS && (start.elapsed() < gap || changed(signals) == seen) {
+        sleep(Duration::from_millis(100))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_signal_ends_the_pause() {
+        let wait = |gap, touch: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let seen = changed(dir.path());
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    sleep(Duration::from_millis(300));
+                    if touch {
+                        fs::write(dir.path().join("signal"), "").unwrap()
+                    }
+                });
+                let start = Instant::now();
+                pause(dir.path(), seen, gap);
+                start.elapsed()
+            })
+        };
+        let sending = Duration::from_millis(1250);
+        std::thread::scope(|scope| {
+            let quick = scope.spawn(|| wait(Duration::ZERO, true));
+            let spaced = scope.spawn(|| wait(sending, true));
+            let quiet = scope.spawn(|| wait(Duration::ZERO, false));
+            assert!(quick.join().unwrap() < Duration::from_secs(1));
+            assert!((sending..PASS).contains(&spaced.join().unwrap()));
+            assert!(quiet.join().unwrap() >= PASS);
+        });
     }
 }

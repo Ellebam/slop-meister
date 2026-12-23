@@ -11,7 +11,7 @@ import {liveWorld} from './world.mjs';
 // Every install names its host. These tests run as the viewer host.
 process.env.IKARUS_HOST = 'spruce';
 
-// The data faults of a loaded host: a failed timing reading, sessions that act after their turn ended, orphaned and duplicate terminals, and bots.
+// The data faults of a loaded host: a failed timing reading, orphaned terminals, equal names, a queue of old events, a stream before its first sample, and bots.
 const row = name => JSON.stringify({name, tool: 'claude', state: 'known', stage: 'implement', step_started_at: 1794000000, expected_finish_at: 1794003600,
   extra_rounds: 0, started_at: 1793990000, estimate_sessions: 6, manager: null, manager_host: null});
 const START = Date.parse('2026-11-11T10:00:00Z');
@@ -107,38 +107,20 @@ test('a kept reading does not give its stage to a terminal that bound a new sess
   } finally { controller.abort(); await rm(directory, {recursive: true}); }
 });
 
-test('a recent action reads working before a turn that ended or waits for its manager, by the time of the event', () => {
+test('an orphaned terminal fades and leaves every count, and agents with one folder name and tool all count', () => {
   const {W, run, agent} = world();
-  const sessions = [session('one', {turn: 'ended', stage: 'proof'}), session('two', {turn: 'asks', stage: 'proof', manager: 'lead', managerHost: 'spruce'}),
-    session('lead', {role: 'manager'}), session('old', {turn: 'ended', stage: 'proof'})];
-  W.apply(state(sessions, [event('act-1', 'command', -10000), event('act-2', 'command', -20000, {sender: 'spruce:two'}), event('act-3', 'command', -50000, {sender: 'spruce:old'})]));
-  run(.05);
-  assert.deepEqual(['one', 'two', 'old'].map(id => agent(id).state), ['work', 'work', 'idle']);
-  assert.equal(W.stateWord(agent('old')), 'turn ended'); assert.equal(W.busy(), 2);
-  // 45 s after its last action a session reads its turn again
-  run(40); assert.deepEqual(['one', 'two'].map(id => W.stateWord(agent(id))), ['turn ended', 'waits for manager']); assert.equal(W.busy(), 0);
-  // an action stamped ahead of the viewer's clock does not count before its time
-  W.apply(state(sessions, [event('act-4', 'command', 41000 + 50000)])); run(.05); assert.equal(agent('one').state, 'idle');
-});
-
-test('an orphaned terminal and a second copy of a session fade and leave every count, and one copy stays', () => {
-  const {W, run, agent} = world();
-  const sessions = [session('twin-a', {name: 'twin', status: 'orphaned', turn: 'open'}), session('twin-b', {name: 'twin', turn: 'open'}), session('twin-c', {name: 'twin', turn: 'open'}),
-    session('lost', {status: 'orphaned'}), session('lost-2', {name: 'lost', status: 'orphaned'}), session('solo', {turn: 'open'}), session('twin-codex', {name: 'twin', tool: 'Codex', turn: 'open'})];
+  const sessions = [session('twin-a', {name: 'twin', status: 'orphaned', state: 'working'}), session('twin-b', {name: 'twin', state: 'working'}), session('twin-c', {name: 'twin', state: 'working'}),
+    session('lost', {status: 'orphaned'}), session('lost-2', {name: 'lost', status: 'orphaned'}), session('solo', {state: 'working'}), session('twin-codex', {name: 'twin', tool: 'Codex', state: 'working'})];
   W.apply(state(sessions, [])); run(.05);
-  assert.deepEqual(W.agents.filter(a => a.faded).map(a => a.id.slice(7)).sort(), ['lost', 'lost-2', 'twin-a', 'twin-c']);
-  near(agent('twin-c').tvis, .55); near(agent('twin-b').tvis, 1);
-  assert.equal(W.busy(), 3); assert.equal(W.projText(W.projects[0]), '3 sessions, 3 unknown'); assert.equal(W.countText(W.agents), '3 unknown');
-  // a connected copy is kept before an earlier one that is not connected
-  W.apply(state([session('twin-a', {name: 'twin', status: 'disconnected'}), session('twin-b', {name: 'twin'})], [])); run(.05);
-  assert.deepEqual([agent('twin-a').faded, agent('twin-b').faded], [true, false]);
-  // a faded copy at a permission prompt needs nobody, and a faded worker leaves its manager's team
-  W.apply(state([session('twin-b', {name: 'twin', manager: 'boss', managerHost: 'spruce', stage: 'proof', stepStartedAt: START / 1000 - 60, expectedFinishAt: START / 1000 + 600, startedAt: START / 1000 - 900, estimateSessions: 3}), session('twin-a', {name: 'twin', turn: 'approval', manager: 'boss', managerHost: 'spruce'}),
+  assert.deepEqual(W.agents.filter(a => a.faded).map(a => a.id.slice(7)).sort(), ['lost', 'lost-2', 'twin-a']);
+  near(agent('twin-a').tvis, .55); near(agent('twin-c').tvis, 1);
+  assert.equal(W.busy(), 4); assert.equal(W.projText(W.projects[0]), '4 sessions, 4 unknown'); assert.equal(W.countText(W.agents), '4 unknown');
+  // a faded agent at a permission prompt needs nobody, and a faded worker leaves its manager's team
+  W.apply(state([session('twin-b', {name: 'twin', manager: 'boss', managerHost: 'spruce', stage: 'proof', stepStartedAt: START / 1000 - 60, startedAt: START / 1000 - 900}), session('twin-a', {name: 'twin', status: 'orphaned', turn: 'approval', manager: 'boss', managerHost: 'spruce'}),
     session('boss', {role: 'manager'}), session('gone', {status: 'orphaned', manager: 'boss', managerHost: 'spruce'})], [])); run(.05);
   assert.deepEqual([W.needs().length, W.waveText(agent('boss'))], [0, '']);
-  assert.match(W.groupFinish(W.agents.filter(a => a.boss === agent('boss'))), /^last finish about /);
   // without the feed, the host line and the rows no longer name the old reading
-  W.apply(state([session('twin-b', {name: 'twin', stage: 'proof', stepStartedAt: START / 1000 - 60, expectedFinishAt: START / 1000 + 600, startedAt: START / 1000 - 900, estimateSessions: 3}), session('gone', {status: 'orphaned'})], []));
+  W.apply(state([session('twin-b', {name: 'twin', stage: 'proof', stepStartedAt: START / 1000 - 60, startedAt: START / 1000 - 900}), session('gone', {status: 'orphaned'})], []));
   run(.05); assert.match(W.metaText(agent('twin-b')), /^proof/); assert.equal(W.hostText(agent('twin-b').machine), 'live · progress read'); W.link = false;
   assert.deepEqual([W.hostText(agent('twin-b').machine), W.metaText(agent('twin-b'))], ['host unknown', 'fixture']); W.link = true;
   // an orphan stays faded while its host's snapshot is stale
@@ -146,15 +128,25 @@ test('an orphaned terminal and a second copy of a session fade and leave every c
   assert.deepEqual([agent('gone').faded, agent('twin-b').faded], [true, false]);
 });
 
-test('a bot reads working for two minutes after its last chat activity, then says when it was last active', () => {
-  const {W, run, agent} = world(), bot = (name, at) => session('bot:' + name, {name, role: 'bot', plot: 'bots', projectId: '', activeAt: at});
-  W.apply(state([bot('Fresh', START / 1000 - 30), bot('Calm', START / 1000 - 600), bot('Blank'), session('worker', {activeAt: START / 1000})], [])); run(.05);
-  assert.deepEqual(['bot:Fresh', 'bot:Calm', 'bot:Blank', 'worker'].map(id => [agent(id).state, W.stateWord(agent(id))]),
-    [['work', 'working'], ['idle', 'last active 10 min'], ['idle', 'idle'], ['idle', 'idle']]);
-  run(91); assert.equal(W.stateWord(agent('bot:Fresh')), 'last active 2 min');
+test('a session that left the snapshot leaves every count at once, while its last actions still fly', () => {
+  const {W, run, agent} = world(), pair = [session('one', {state: 'working'}), session('two', {state: 'working'})];
+  W.apply(state(pair, [])); run(.05); assert.equal(W.busy(), 2);
+  const actions = Array.from({length: 100}, (_, n) => event('act-' + n, 'command', n));
+  W.apply(state(pair.slice(1), [...actions, event('bye', 'session end', 200)])); run(.05);
+  assert.deepEqual([W.busy(), W.projText(W.projects[0]), W.stats.flights < 100], [1, '1 session, 1 unknown', true]);
+  run(5); assert.equal(W.busy(), 1);
+  // the session can come back before its last picture
+  W.apply(state(pair, [])); run(.05); assert.deepEqual([W.busy(), agent('one').faded], [2, false]);
 });
 
-test('a bot reads working from the time of its last chat activity, and no chat text leaves the host', async () => {
+test('a stream that opens before the first sample of a host is no known zero', () => {
+  const {W, run} = world(), empty = {...state([], []), hosts: [{id: 'spruce', status: 'unavailable'}]};
+  W.apply(empty); run(.05); assert.deepEqual([W.hasState, W.tag()], [false, 'no host has sent yet']);
+  W.applyPatch({hosts: [{id: 'spruce', status: 'live'}]}); assert.deepEqual([W.hasState, W.tag()], [true, '1 of 1 hosts · quiet']);
+  const old = world().W; old.apply({...empty, sessions: [session('one', {status: 'stale'})]}); assert.equal(old.hasState, true);
+});
+
+test('the last chat activity of a bot leaves the host as a time, and no chat text does', async () => {
   const start = Date.parse('2026-11-29T10:00:00Z'); let now = start; const asked = [];
   const chats = {Bobbin: [{id: 'c1', title: 'PRIVATE_CANARY', lastActivityAt: start - 30000, lastAsked: 'PRIVATE_CANARY', lastSaid: 'PRIVATE_CANARY'}, {id: 'c2', lastActivityAt: start - 900000}],
     Emery: [{id: 'c3', lastActivityAt: start - 600000, lastAsked: 'PRIVATE_CANARY'}], Future: [{id: 'c4', lastActivityAt: start + 3600000}]};
@@ -174,9 +166,6 @@ test('a bot reads working from the time of its last chat activity, and no chat t
   const snapshot = validateSnapshot({version: 2, epoch: 'fixture', sequence: 0, sessions: [...value.bots, {id: 'spruce:term', host: 'spruce', name: 'w', activeAt: start / 1000}],
     contexts: [], aliases: {}, events: [], host: {id: 'spruce', status: 'live'}}, 'spruce');
   assert.ok(!JSON.stringify(snapshot).includes('PRIVATE_CANARY')); assert.equal(snapshot.sessions.find(s => s.id === 'spruce:term').activeAt, undefined);
-  const W = liveWorld({seed: 1}, () => last); W.link = true;
-  W.apply({sessions: snapshot.sessions, events: [], aliases: {}, contexts: [], hosts: [{id: 'spruce', status: 'live', progress: {status: 'read'}}]}); W.step(.05);
-  assert.deepEqual(['Bobbin', 'Emery'].map(name => W.stateWord(W.agents.find(a => a.name === name))), ['working', 'last active 11 min']);
   // a reading older than ten minutes is gone
   now = last + 600000; assert.equal(reader.inputs().botActivity.size, 0);
 });

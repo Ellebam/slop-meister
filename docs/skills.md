@@ -15,7 +15,7 @@ Every launched session receives the same shared skills, rendered from [`assets/s
 | [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives an approved plan through implementation, local QA, fixes, and `deliver`. | After plan approval | Agent |
 | [implement](../assets/skills/implement/SKILL.md) | Builds the plan test-first (starting with the tracer bullet), or applies surviving review fixes. | Spine steps 4 and 7 | Agent |
 | [local-qa](../assets/skills/local-qa/SKILL.md) | Runs acceptance checks, drives the change as its user, tries to break it, and runs local gates. | Spine step 5 | Agent |
-| [ripe](../assets/skills/ripe/SKILL.md) | Checks whether the work delivers the intended outcome, flags overwork, and runs the context check before ending each worker turn. | Before any question, handoff, or done claim | Agent |
+| [ripe](../assets/skills/ripe/SKILL.md) | Checks whether the work delivers the intended outcome and flags overwork. | Before any question, handoff, or done claim | Agent |
 | [groom](../assets/skills/groom/SKILL.md) | Keeps affected repository docs and vault knowledge accurate, short, and in one place. | Before review when required, at harvest, or on request | Agent or operator |
 | [prune](../assets/skills/prune/SKILL.md) | Reassesses findings, plans, diffs, or drafts to drop false alarms and needless complexity. | After a review, or whenever asked | Agent or operator |
 | [rinse](../assets/skills/rinse/SKILL.md) | Audits outward text (commits, PRs, reviews, Jira, Confluence, published pages, messages) for plain wording, project voice, private-repo links, and workflow traces. Read-only. | Before any outward text leaves, and after every edit | Agent or operator |

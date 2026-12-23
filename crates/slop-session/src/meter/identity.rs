@@ -68,15 +68,17 @@ impl Identity {
     }
     /// What keeps an ended turn open, from the session log. It names a wait and allows nothing.
     pub(crate) fn background(&self) -> String {
-        let kinds = match self.tool.as_str() {
-            "claude" => home()
-                .and_then(|home| log(&home, &self.tool, &self.session_id))
-                .and_then(|path| reader::measure(&path).map_err(|_| "unavailable-meter"))
-                .map(|(_, d)| d.background(crate::worker::now()).join(", ")),
-            _ => Ok(String::new()),
-        };
-        let known = kinds.ok().filter(|k| !k.is_empty());
+        let known = self.open_work().filter(|k| !k.is_empty());
         known.unwrap_or_else(|| "unknown".into())
+    }
+    /// Empty when the log shows no open work, nothing when this client's log does not tell.
+    pub(crate) fn open_work(&self) -> Option<String> {
+        if self.tool != "claude" {
+            return None;
+        }
+        let path = log(&home().ok()?, &self.tool, &self.session_id).ok()?;
+        let (_, d) = reader::measure(&path).ok()?;
+        Some(d.background(crate::worker::now()).join(", "))
     }
     pub(crate) fn count_with(
         &self,

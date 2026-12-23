@@ -28,6 +28,7 @@ pub struct Observation {
 pub struct RunOutcome {
     pub observation: Observation,
     pub duration: Duration,
+    pub tokens: serde_json::Value,
 }
 
 #[derive(Debug)]
@@ -36,6 +37,7 @@ pub struct RunFailure {
     pub cause: &'static str,
     pub spawned: bool,
     pub duration: Duration,
+    pub tokens: serde_json::Value,
     pub exit_code: Option<i32>,
     pub response: Option<String>,
     pub stdout_tail: Option<String>,
@@ -49,6 +51,7 @@ impl RunFailure {
             cause: "pre_spawn",
             spawned: false,
             duration: Duration::ZERO,
+            tokens: serde_json::Value::Null,
             exit_code: None,
             response: None,
             stdout_tail: None,
@@ -374,6 +377,18 @@ pub fn execute(
         .map_err(RunFailure::pre_spawn)?
         .unwrap_or(false);
     let mut cmd = crate::ship::child(cwd, &selection.tool).map_err(RunFailure::pre_spawn)?;
+    if let Some(scratch) = scratch {
+        // Generated files name the checkout, so a build must not reach the target of the worktree.
+        cmd.env("CARGO_TARGET_DIR", scratch.dir.join("target"));
+    }
+    // Only a request. A reviewer that writes elsewhere leaves its files there.
+    let place = match scratch {
+        Some(scratch) if full => format!(
+            " Keep every file and copy you make inside {}.",
+            scratch.dir.display()
+        ),
+        _ => String::new(),
+    };
     let model = &selection.model;
     let effort = &selection.effort;
     let mut input = tempfile::tempfile().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
@@ -383,7 +398,7 @@ pub fn execute(
         "Review read-only."
     };
     let prompt = format!(
-        "{role} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action), scenarios (unique id, status, reason) and guide_findings (scenario, problem). Put scratch guide wording and path notes in guide_findings, separate from product findings. Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
+        "{role}{place} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action), scenarios (unique id, status, reason) and guide_findings (scenario, problem). Put scratch guide wording and path notes in guide_findings, separate from product findings. Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
     );
     let message = json!({"role":"user","content":prompt});
     match selection.tool.as_str() {
@@ -585,6 +600,7 @@ pub fn execute(
             cause,
             spawned: true,
             duration: start.elapsed(),
+            tokens: telemetry::tokens(&selection.tool, output, diagnostics),
             exit_code,
             response: redacted_response,
             stdout_tail,
@@ -729,6 +745,7 @@ pub fn execute(
         Ok(observation) => Ok(RunOutcome {
             observation,
             duration: start.elapsed(),
+            tokens: telemetry::tokens(&selection.tool, &mut output, &mut diagnostics),
         }),
         Err(err) => Err(fail(
             err.message,

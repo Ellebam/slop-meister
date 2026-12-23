@@ -145,8 +145,9 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 
    To go back to the version you had before, run `slop update --rollback`. If `~/.local/share/slop/current` does not exist on your machine, use the first install from the guide instead.
 2. Run `cd ~/.local/share/slop/current` and then `./slop install --diff`. Review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/home-install.md) the ones you want.
-3. Start fresh sessions. Running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/launcher-recovery.md#switch-the-worker-build).
-4. If you build from source, add `--allow-unsigned` to `slop update --local` and confirm the window that opens.
+3. Decide if agents may run commands without asking you. Workers do this by default since 1.0.0. Now proof sessions, dispatchers and reviews do it too. If you want risky commands checked first, put `permissions.mode = "ask-first"` at the top of `~/.config/slop/config.toml`. An automatic reviewer then decides, and some commands wait for you. `agy` workers then refuse to start.
+4. Start fresh sessions. Running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/launcher-recovery.md#switch-the-worker-build).
+5. If you build from source, add `--allow-unsigned` to `slop update --local` and confirm the window that opens.
 
 ### Known problems
 
@@ -163,22 +164,36 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 
 ## Upgrading to 1.0.0
 
-Slopmeister now runs as a single Rust binary, `slop`. This release retires the public Python toolchain, including `bin/slopmeister` and `task tools`. To build from the reviewed `v1.0.0` checkout, run `cargo build --locked --release -p slop`. Check that `target/release/slop --version` prints `slop 1.0.0`.
+Slopmeister is now one program, `slop`, and no longer needs Python.
 
-Installed standing bots can use masked tier-one `op run` lookups and configured `slop action` reads from their registered homes in Claude, Codex, agy and OpenCode. These features default to off. In your private `~/.config/slop/config.toml`, set `onepassword = true` under `[features]` for [1Password](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/1password-access.md) and add `service_actions = true` for [service reads](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/service-actions.md). Writes and tier-two requests also need `home_assistant = true`, a worker and approval.
+### New for you
 
-Sessions load shorter rules. `slop check` enforces [byte limits](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/budgets.md) on instructions. Each worker keeps the delivery checks selected at launch. [Proof receipts](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/testing-rust.md#prove-a-delivery) tie independent test results to the candidate under review. For live progress and time estimates in Ikarus, set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary. The collector runs `slop spine-timing` to read current and past session times.
+- **One program.** `slop` replaces `bin/slopmeister` and `task tools`.
+- **A look before an install.** `slop install --diff` shows what will change in your home folder. `slop install --rollback` takes a change back.
+- **Bots during setup.** Say "onboard me" and your agent asks which bots you want and sets them up.
+- **Bots can look things up.** With your permission, bots in Claude, Codex, `agy` and OpenCode can use [1Password](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/1password-access.md) with hidden output and read from [Jira and Confluence](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/service-actions.md). Both start switched off.
+- **Shorter rules.** Agents read less text before they start.
+- **Faster end of a task.** The last review runs at the same time as the automatic checks.
 
-Follow the [build and verification guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/CONTRIBUTING.md#rust-candidate) to test a candidate. For pull requests from this repository, CI builds a static Linux x86-64 binary. In an isolated Linux environment, verify the reviewed test merge, then use the installer to check the digest and signed build attestation before switching. On an Apple silicon Mac, build the same revision locally. The Mac build has no workflow attestation.
+### Fixed
 
-For a first Rust install on Linux or Mac, select the binary before installing hooks. Use a verified Linux binary or your local release build. If either link path below is already in use, stop and check the existing installation before making changes.
+- On newer macOS versions, starting an agent no longer stops because a check program had already ended.
 
-1. Use the binary’s lowercase SHA-256 digest for `<digest>`. Copy the binary to `~/.local/share/slop/releases/<digest>/slop` in a new private directory and set its mode to `0755`.
-2. In `~/.local/share/slop`, create a symbolic link named `current` pointing to `releases/<digest>`. Create `~/.local/bin` if needed and link `slop` there to `../share/slop/current/slop`. Put `~/.local/bin` first on `PATH` and confirm that `slop --version` prints `slop 1.0.0`.
+### What you must do
 
-On each workstation, run `slop render`, `slop render --check` and `task home:diff`. Follow [home install](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/home-install.md) to install only the entries you reviewed. Run `slop install drift` and `slop doctor`. Preview retired wrappers with `slop install clean`. Start fresh sessions and leave running sessions on their pinned versions.
+This version has no ready files. If you can, install the [newest release](https://github.com/Ellebam/slop-meister/releases/latest) instead. For exactly this version, do this.
 
-If you host the decision board, Grove or Ikarus, back up your data and configuration before switching services to `slop serve`. Follow the [Linux host guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/host/README.md) to test each service privately before restoring traffic. If a check fails, restore the previous verified release and its matching configuration.
+1. Check out `v1.0.0` and run `cargo build --locked --release -p slop`. `target/release/slop --version` must print `slop 1.0.0`.
+2. If `~/.local/share/slop/current` or `~/.local/bin/slop` already exists, stop and look at that installation first. Otherwise copy the program to `~/.local/share/slop/releases/<digest>/slop` with mode `0755`. `<digest>` is its SHA-256 in lowercase.
+3. In `~/.local/share/slop`, link `current` to `releases/<digest>`. Link `~/.local/bin/slop` to `../share/slop/current/slop` and put `~/.local/bin` first on `PATH`.
+4. Run `slop render` and `slop install --diff` in the checkout. [Install](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/home-install.md) what you want, then run `slop doctor`. `slop install clean` shows old files that are no longer needed.
+5. Decide if agents may run commands without asking you. In this version workers do this by default, although its guides still say that they ask first. If you want risky commands checked first, put `permissions.mode = "ask-first"` at the top of `~/.config/slop/config.toml`. An automatic reviewer then decides, and some commands wait for you. `agy` workers then refuse to start.
+6. Start fresh sessions. Running ones keep their old version.
+7. If you run the decision board, Grove or Ikarus, save your data and settings first. Then follow the [host guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/host/README.md) and test each service before you use it again.
+
+### Known problems
+
+- `slop update` of this version cannot read the signed files of later releases. The [notes of 1.1.0](https://github.com/Ellebam/slop-meister/releases/tag/v1.1.0) show the one step by hand.
 
 ## Upgrading to 0.17.0
 

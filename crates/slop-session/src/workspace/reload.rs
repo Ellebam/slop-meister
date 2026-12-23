@@ -126,12 +126,8 @@ pub(crate) fn reload(
                 .filter(|task| task.len() > 20)
                 .map(|task| -> Result<(String, String), String> {
                     let current = slop_spine::receipt::gate_root(delivery.home, task)?;
-                    let suffix = current
-                        .file_name()
-                        .and_then(|v| v.to_str())
-                        .and_then(|v| v.strip_prefix(".slop-gate-."))
+                    let legacy = slop_spine::receipt::legacy_gate_root(delivery.home, task)?
                         .ok_or("unexpected gate root")?;
-                    let legacy = delivery.home.join(format!(".slop-gate-~{suffix}"));
                     Ok((json!(legacy).to_string(), json!(current).to_string()))
                 })
                 .transpose()?;

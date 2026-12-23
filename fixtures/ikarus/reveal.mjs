@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {readFile, utimes} from 'node:fs/promises';
+import {readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -42,22 +42,32 @@ test('the receiver verifies each Show target and only returns the matching resul
   receiver.stdin.write(JSON.stringify(input) + '\n');
   assert.match((await lines.next()).value ?? '', /^Snapshot accepted (unreleased|[a-f0-9]{40}) 1$/);
   const channel = await commands;
-  const show = reqId => channel.write('event: show\ndata: ' +
-    JSON.stringify({reqId, host: 'pine', handle: 'term_1'}) + '\n\n');
+  const show = (reqId, handle = 'term_1') => channel.write('event: show\ndata: ' +
+    JSON.stringify({reqId, host: 'pine', handle}) + '\n\n');
   show('ab12');
   assert.equal((await lines.next()).value, 'Show ab12 pine term_1');
   const matched = once(server, 'result');
-  receiver.stdin.write('ShowResult dead fail\nShowResult ab12 ok\nShowResult ab12 fail\n');
+  receiver.stdin.write('ShowResult dead fail\nShowResult ab12 ok\nShowResult ab12 fail gone\n');
   await matched;
-  assert.deepEqual(results, [{reqId: 'ab12', ok: true}]);
-  const old = new Date(Date.now() - 60000);
-  await utimes(join(directory, 'pine.json'), old, old);
+  // An older sender gives no reason. A word outside the list never reaches the page.
+  for (const [reqId, answer] of [['bc23', 'fail'], ['bc24', 'fail busy'], ['bc25', 'fail omit-me']]) {
+    show(reqId);
+    assert.equal((await lines.next()).value, `Show ${reqId} pine term_1`);
+    const answered = once(server, 'result');
+    receiver.stdin.write(`ShowResult ${reqId} ${answer}\n`);
+    await answered;
+  }
   const refused = once(server, 'result');
-  show('cd34');
+  show('cd34', 'term_9');
   const next = lines.next();
   assert.equal(await Promise.race([refused.then(() => 'refused'), next.then(line => line.value)]),
-    'refused', 'stale target must never reach the sender');
-  assert.deepEqual(results, [{reqId: 'ab12', ok: true}, {reqId: 'cd34', ok: false}]);
+    'refused', 'an absent target must never reach the sender');
+  const broken = once(server, 'result');
+  await writeFile(join(directory, 'pine.json'), '{}');
+  show('de45');
+  await broken;
+  assert.deepEqual(results, [{reqId: 'ab12', ok: true, reason: ''}, {reqId: 'bc23', ok: false, reason: 'failed'}, {reqId: 'bc24', ok: false, reason: 'busy'},
+    {reqId: 'bc25', ok: false, reason: 'failed'}, {reqId: 'cd34', ok: false, reason: 'gone'}, {reqId: 'de45', ok: false, reason: 'offline'}]);
   receiver.stdin.end();
   assert.equal((await next).done, true);
 });
