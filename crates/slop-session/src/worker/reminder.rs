@@ -169,10 +169,17 @@ fn class(v: &Value) -> u8 {
     }
 }
 
-pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String> {
+// `current` tells if an earlier entry is still true, whether the manager has read it or not.
+pub(super) fn deliver(
+    dir: &Path,
+    run: &str,
+    due: &[Value],
+    current: impl Fn(&Value) -> bool,
+) -> Result<(), String> {
     let path = dir.join("due.json");
     let mut previous = load(&path)?.unwrap_or_else(|| json!({"workers":[]}));
     let workers = previous["workers"].as_array_mut().ok_or("invalid notice")?;
+    workers.retain(current);
     for item in due {
         workers.retain(|v| {
             class(item) != class(v)

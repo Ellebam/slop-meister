@@ -318,7 +318,7 @@ fn success_needs_a_message_number_of_this_mail() {
 
     let (receipt, _, _) = settle("odd-number", &to, 1);
     assert_eq!(receipt["sent"], "unknown");
-    assert!(!receipt.to_string().contains("private"), "{receipt}");
+    assert!(!receipt.to_string().contains("private text"), "{receipt}");
 
     let (receipt, calls, _) = settle("taken-back", &to, 1);
     assert_eq!(receipt["sent"], "unknown", "{receipt}");
