@@ -140,12 +140,41 @@ fn a_stopped_upgrade_finishes_with_the_same_command() {
     let t = world("slopmeister-upgrade");
     let first = t.launch(&TOOL);
     assert_eq!(first["ok"], true, "{first}");
+    finish_upgrade(&t);
+}
+
+/// An older release wrote the hook file without the turn end check, and nobody trusts that hook.
+#[test]
+fn a_stopped_upgrade_finishes_with_an_older_hook_file() {
+    let t = world("slopmeister-older");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    let file = t.ws.join(".codex/hooks.json");
+    let mut hooks = read(&file);
+    hooks["hooks"].as_object_mut().unwrap().remove("Stop");
+    let hooks = format!("{hooks}\n");
+    fs::write(&file, &hooks).unwrap();
+    let state = t.config(&t.ws).join("state.json");
+    let mut saved = read(&state);
+    saved["files"][".codex/hooks.json"][0] = json!(sha256(hooks.as_bytes()));
+    put(&state, saved.to_string());
+    let store = t.root.join("codex/config.toml");
+    let trusted = text(&store);
+    let start = trusted.find(&format!("\n[hooks.state.\"{}:stop:", path(&file)));
+    let (head, tail) = trusted.split_at(start.unwrap());
+    let rest = tail[1..].find("\n[").map_or("", |end| &tail[end + 1..]);
+    put(&store, format!("{head}{rest}"));
+    finish_upgrade(&t);
+    assert!(!text(&store).contains(":stop:"));
+}
+
+fn finish_upgrade(t: &World) {
     let store = t.root.join("codex/config.toml");
     let state = t.config(&t.ws).join("state.json");
     let files = [".codex/hooks.json", ".codex/config.toml"].map(|f| t.ws.join(f));
     let trusted = text(&store);
     let before = files.each_ref().map(text);
-    next(&t, "next");
+    next(t, "next");
     let upgrade = [&TOOL[..], &["--redispatch", "--upgrade"]].concat();
     let done = t.launch(&upgrade);
     assert_eq!(done["ok"], true, "{done}");

@@ -521,24 +521,10 @@ pub(super) fn run(
         home: &home,
         plot: &plot,
     };
-    let mut previous = None;
-    let mut upgraded = false;
     let mut repin_record = None;
     if o.has("redispatch") {
-        let upgrade = o.has("upgrade") && state["release"] != pin.release.as_str();
-        if upgrade {
-            let old = slop_core::api::release::Digest::try_from(
-                state["release"]
-                    .as_str()
-                    .ok_or("missing release")?
-                    .to_owned(),
-            )?;
-            // Only the path matters here. The old program does not start again.
-            previous = Some(paths.release(&old));
-        }
         super::recovery::stop(o, &ws, &home)?;
         workspace::upgrade(&ws, &mut state, &delivery)?;
-        upgraded = upgrade;
         if next.is_some() {
             workspace::allow_shipping(&ws, &mut state, &delivery)?;
         }
@@ -667,6 +653,13 @@ pub(super) fn run(
             )
         }
     };
+    // Files and state of every member are checked by now. The trust moves only from the hook of the
+    // release that the state names as the previous one, so a repeat can still finish a stopped upgrade.
+    let previous = state["previous"]["release"]
+        .as_str()
+        .map(|id| slop_core::api::release::Digest::try_from(id.to_owned()))
+        .transpose()?
+        .map(|id| paths.release(&id));
     let flags = clients::trust(
         profile.as_deref().unwrap_or(&login),
         o,
@@ -678,7 +671,7 @@ pub(super) fn run(
     .map_err(&trust_err)?;
     // If an upgrade rotated `.codex/hooks.json` while another client is active, rotate any
     // existing Codex hook trust for this workspace too so a later `--repin --tool codex` works.
-    if upgraded && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
+    if previous.is_some() && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
         let codex_cfg = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| login.join(".codex"))
