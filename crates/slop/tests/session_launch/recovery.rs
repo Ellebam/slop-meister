@@ -1942,6 +1942,7 @@ fn tracked_pair(name: &str) -> (World, [PathBuf; 2]) {
             "same",
             "left/out",
             ".claude/settings.local.json",
+            ".claude/commands/own.md",
         ] {
             put(repo.join(file), "tracked\n");
         }
@@ -2077,6 +2078,139 @@ fn replaced_client_settings_start_no_client_and_no_op_command() {
         assert_eq!(op(tree).stdout, b"ran\n");
     }
     assert_eq!(starts(), 1);
+}
+
+#[test]
+fn workspace_check_accepts_a_tool_folder_that_upstream_emptied() {
+    let (t, trees) = tracked_pair("slopmeister-emptied-folder");
+    for (tree, repo) in trees.iter().zip([t.repo.clone(), t.root.join("companion")]) {
+        let check = ["workspace", "check", path(tree)];
+        t.git(&repo, &["rm", "-q", ".claude/commands/own.md"]);
+        t.git(&repo, &["commit", "-qm", "drop the command"]);
+        let main = t.git(&repo, &["rev-parse", "HEAD"]);
+        t.git(tree, &["merge", "-q", "--ff-only", &main]);
+        assert!(!tree.join(".claude/commands").exists());
+        t.ok(&t.home, &check);
+        for lost in ["AGENTS.md", ".agents/skills"] {
+            let error = format!("workspace configuration changed: {lost}");
+            fs::rename(tree.join(lost), t.root.join("aside")).unwrap();
+            t.error(&t.home, &check, &error);
+            fs::rename(t.root.join("aside"), tree.join(lost)).unwrap();
+        }
+        let delivered = text(tree.join("AGENTS.md"));
+        fs::write(tree.join("AGENTS.md"), "changed").unwrap();
+        t.error(
+            &t.home,
+            &check,
+            "workspace configuration changed: AGENTS.md",
+        );
+        fs::write(tree.join("AGENTS.md"), delivered).unwrap();
+        t.ok(&t.home, &check);
+    }
+    t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert!(!t.ws.exists());
+}
+
+#[test]
+fn workspace_check_and_redispatch_delete_tool_files_that_git_wrote() {
+    let (t, trees) = tracked_pair("slopmeister-git-wrote");
+    let repos = [t.repo.clone(), t.root.join("companion")];
+    let (own, link) = (".claude/commands/own.md", ".claude/extra/link");
+    // Its target is a file that the workspace does not have.
+    let dangling = ".claude/extra/dangling";
+    // The client writes the first file, the launcher the second. Both stay.
+    let (local, delivered) = (".claude/settings.local.json", ".claude/settings.json");
+    let take = |version: &str| {
+        for (repo, tree) in repos.iter().zip(&trees) {
+            put(repo.join(own), version);
+            fs::create_dir_all(repo.join(".claude/extra")).unwrap();
+            let _ = fs::remove_file(repo.join(link));
+            symlink("../commands/own.md", repo.join(link)).unwrap();
+            let _ = fs::remove_file(repo.join(dangling));
+            symlink("../commands/left-out.md", repo.join(dangling)).unwrap();
+            put(repo.join(local), format!("{{\"lab\":{version:?}}}\n"));
+            put(repo.join(delivered), text(tree.join(delivered)));
+            t.git(repo, &["add", "-f", own, link, dangling, local, delivered]);
+            t.git(repo, &["commit", "-qm", version]);
+            let main = t.git(repo, &["rev-parse", "HEAD"]);
+            t.git(tree, &["merge", "-q", "--ff-only", &main]);
+            assert_eq!(text(tree.join(own)), version);
+            assert_eq!(text(tree.join(local)), text(repo.join(local)));
+            let mode = fs::Permissions::from_mode(0o644);
+            fs::set_permissions(tree.join(delivered), mode).unwrap();
+        }
+    };
+    let clean = ["workspace", "check", path(&t.ws)];
+    let refuses = |error: &str| {
+        let before = trees.each_ref().map(|tree| text(tree.join(own)));
+        t.error(&t.home, &clean, error);
+        let refused = t.launch(&["--tool", "codex", "--redispatch"]);
+        assert!(
+            refused["error"].as_str().unwrap().contains(error),
+            "{refused}"
+        );
+        assert_eq!(trees.each_ref().map(|tree| text(tree.join(own))), before);
+    };
+    take("second\n");
+    // The last tree is the companion. Its fault must stop the delete in the primary too.
+    for tree in &trees {
+        fs::write(tree.join(own), "edited\n").unwrap();
+        refuses(own);
+        t.git(tree, &["update-index", "--no-skip-worktree", own]);
+        t.git(tree, &["add", "-f", own]);
+        refuses(own);
+        t.git(tree, &["reset", "-q", "HEAD", "--", own]);
+        fs::write(tree.join(own), "second\n").unwrap();
+        fs::set_permissions(tree.join(own), fs::Permissions::from_mode(0o755)).unwrap();
+        refuses(own);
+        fs::set_permissions(tree.join(own), fs::Permissions::from_mode(0o644)).unwrap();
+        symlink(&t.root, tree.join("outside")).unwrap();
+        for target in [
+            "/etc/hostname",
+            "/missing",
+            "../../../missing",
+            "../../outside/missing",
+            "gone/../../../../missing",
+        ] {
+            fs::remove_file(tree.join(link)).unwrap();
+            symlink(target, tree.join(link)).unwrap();
+            refuses(link);
+            t.git(tree, &["add", "-f", link]);
+            t.git(tree, &["commit", "-qm", "foreign link"]);
+            refuses(link);
+            t.git(tree, &["reset", "-q", "--hard", "HEAD~1"]);
+        }
+        fs::remove_file(tree.join("outside")).unwrap();
+        let delivered = text(tree.join("AGENTS.md"));
+        fs::write(tree.join("AGENTS.md"), "tracked\n").unwrap();
+        refuses("AGENTS.md. It was delivered. If a merge replaced it, launch a new workspace");
+        fs::write(tree.join("AGENTS.md"), delivered).unwrap();
+        let lock = t.config(tree).parent().unwrap().join("index.lock");
+        put(&lock, "");
+        t.error(&t.home, &clean, "git update-index failed");
+        assert!(tree.join(own).exists() && tree.join(link).is_symlink());
+        fs::remove_file(lock).unwrap();
+    }
+    let gone = || {
+        for tree in &trees {
+            assert!(!tree.join(own).exists() && !tree.join(".claude/extra").exists());
+            assert!(tree.join(local).exists() && tree.join(delivered).exists());
+            assert_eq!(t.git(tree, &["status", "--porcelain"]), "");
+            let verify = ["workspace", "check", "--verify-only", path(tree)];
+            t.ok(&t.home, &verify);
+        }
+    };
+    for tree in &trees {
+        let verify = ["workspace", "check", "--verify-only", path(tree)];
+        t.error(&t.home, &verify, ".claude/");
+        assert!(tree.join(own).exists());
+    }
+    t.ok(&t.home, &clean);
+    gone();
+    take("third\n");
+    let started = t.launch(&["--tool", "codex", "--redispatch"]);
+    assert_eq!(started["ok"], true, "{started}");
+    gone();
 }
 
 #[test]

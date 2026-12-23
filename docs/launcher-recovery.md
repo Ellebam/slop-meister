@@ -20,7 +20,7 @@ Orca creation failures print a code, `timeout`, `unavailable`, `unreadable_reply
 
 The saved command, terminal and inbox carry only the task name, so one name serves one existing workspace at a time, also across repositories and directory sessions. A launch refuses before it writes anything and names the workspace that has the name. Of a pair that an older program started, only the workspace that started last restarts. Remove it to restart the other one, which then gets a new inbox.
 
-`--redispatch` keeps the workspace, branch, files, notes, configuration and slot. Leave the saved task branch checked out. Before stopping the worker it checks identity, configuration, native settings, permissions and delivery exclusion, refreshes the service-action install and starts the native write tools. [Delivery hygiene](launcher.md#git-in-a-prepared-worktree) restores delivered copies over tracked configuration that Git wrote back. A mismatch or failed preflight leaves the worker running.
+`--redispatch` keeps the workspace, branch, files, notes, configuration and slot. Leave the saved task branch checked out. Before stopping the worker it checks identity, configuration, native settings, permissions and delivery exclusion, refreshes the service-action install and starts the native write tools. After the stop it deletes tool files that Git wrote back, see [Delivery hygiene](launcher.md#git-in-a-prepared-worktree). A mismatch or failed preflight leaves the worker running.
 
 For a slot, the launcher also checks [setup readiness](slots.md#recover-interrupted-setup) before it stops the worker. After the stop it checks again and retries pending preparation before starting a replacement. A failure at that point leaves the worker stopped.
 

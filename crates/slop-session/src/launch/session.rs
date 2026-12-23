@@ -580,6 +580,7 @@ fn steps(
     let mut repin_record = None;
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home, stopped)?;
+        workspace::clean(&ws)?;
         workspace::upgrade(&ws, &mut state, &delivery)?;
         if next.is_some() {
             workspace::allow_shipping(&ws, &mut state, &delivery)?;
