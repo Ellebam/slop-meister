@@ -245,6 +245,24 @@ exit 0
     }
 }
 
+/// Launches as an older program did, which did not look for workspaces with the same name.
+fn unseen<T>(home: &Path, launch: impl FnOnce() -> T) -> T {
+    let state = home.join(".local/state/slop");
+    let rows = ["launch-refs", "launch"].map(|name| (state.join(name), home.join(name)));
+    for (dir, aside) in &rows {
+        fs::rename(dir, aside).unwrap();
+    }
+    let result = launch();
+    for (dir, aside) in &rows {
+        for entry in aside.read_dir().unwrap() {
+            let entry = entry.unwrap();
+            fs::rename(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+        fs::remove_dir(aside).unwrap();
+    }
+    result
+}
+
 fn manager(t: &mut World) -> (PathBuf, slop_core::api::lock::Lock) {
     let bot = t.home.join(".orca/bots/sample");
     put(bot.join("bot.json"), r#"{"id":"sample-id"}"#);

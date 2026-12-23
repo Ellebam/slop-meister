@@ -66,6 +66,7 @@ pub const COMMANDS: &[Command] = &[
 mod container;
 mod input;
 mod keys;
+mod view;
 use clap::ArgMatches;
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state};

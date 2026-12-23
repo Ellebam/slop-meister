@@ -179,6 +179,9 @@ impl Progress {
         item["waitingOn"] = line.into();
         Some(item)
     }
+    pub fn waits_on(&self, line: &Value) -> bool {
+        self.wait.as_ref().is_some_and(|wait| *line == wait.line)
+    }
     pub fn has_stall_notice(&self) -> bool {
         self.notices > 0
     }

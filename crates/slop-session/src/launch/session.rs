@@ -171,6 +171,16 @@ fn steps(
         }
         None
     };
+    // The launcher files carry only the task name, so one name serves one workspace at a time.
+    if (!reuse || o.has("redispatch") && clients::taken(&ws, &home, &o.name)?)
+        && let Some(other) = pin::holder(&ws)?
+    {
+        return Err(format!(
+            "the task name {} belongs to the workspace {}. Choose another name or remove that workspace first",
+            o.name,
+            repository::sanitize(&other.to_string_lossy())
+        ));
+    }
     let mut restored = super::recovery::restore(o, prior.as_ref())?;
     if o.has("repin") {
         let saved = prior.as_ref().ok_or("cannot re-pin without a workspace")?;

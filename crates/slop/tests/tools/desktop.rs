@@ -15,15 +15,17 @@ set -eu
 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 state="$HOME/running"
 for last do :; done
+echo "$*" >> "$HOME/calls"
 case "$1" in
+images) if test -f "$HOME/image"; then echo "$id"; fi ;;
 context) test "$2" = inspect; echo unix:///fixture ;;
 ps) if test -f "$state"; then /bin/cat "$state"; fi ;;
 run)
-    test "$last" = fixture:local
+    case "$last" in fixture:local) ;; slopmeister-citrix:local) test -f "$HOME/image" ;; *) exit 12 ;; esac
     case " $* " in *" -p "*) test -f "$HOME/view";; esac
     case " $* " in *" --pull=never "*) ;; *) exit 13;; esac
     case " $* " in *" --cap-drop=ALL "*) ;; *) exit 14;; esac
-    /bin/rm -f "$HOME/screen"
+    /bin/rm -f "$HOME/screen" "$HOME/client"
     echo "$id" > "$state"
     echo "$id" ;;
 rm) test "$last" = "$id"; test "$(/bin/cat "$state")" = "$id"; /bin/rm "$state" ;;
@@ -37,7 +39,7 @@ exec)
         exec /bin/bash -c "$(echo "$last" | sed "s,/dev/shm,$HOME/shm,g")"
     fi ;; esac
     case "$last" in
-    *"> /dev/shm/live-view-password"*) echo on > "$HOME/screen" ;;
+    *"> /dev/shm/live-view-password"*) /bin/cat > "$HOME/screen" ;;
     *"do xdotool getdisplaygeometry"*) test -f "$HOME/screen" ;;
     *ICAClient/wfica*) /bin/cat > "$HOME/client" ;;
     *mousemove_relative*) echo on > "$HOME/keeper" ;;
@@ -48,7 +50,7 @@ exec)
         client=1
         if test -f "$HOME/view" && ! test -f "$HOME/client"; then
             client=0
-            (/bin/sleep 1; echo ticket > "$HOME/Downloads/a.ica") >/dev/null 2>&1 &
+            test -f "$HOME/Downloads/a.ica" || (/bin/sleep 1; echo ticket > "$HOME/Downloads/a.ica") >/dev/null 2>&1 &
         fi
         if test -f "$HOME/changed"; then changed=99999; fi
         printf 'client=%s\ngeometry=1280 800\nheld=0\ncaps=off\nchanged=%s\n' "$client" "$changed" ;;
@@ -150,6 +152,10 @@ fn desktop_requires_an_explicit_image_and_verified_control() {
 
 /// Runs without a session, with or without a terminal on standard input.
 fn outside(root: &Path, terminal: bool, args: &[&str], reason: &str) -> serde_json::Value {
+    reply(without_session(root, terminal, args), args, reason)
+}
+
+fn without_session(root: &Path, terminal: bool, args: &[&str]) -> Command {
     let mut command = if terminal {
         let mut command = Command::new("/usr/bin/script");
         if cfg!(target_os = "macos") {
@@ -172,7 +178,56 @@ fn outside(root: &Path, terminal: bool, args: &[&str], reason: &str) -> serde_js
         .env("SHELL", "/bin/sh")
         .env("DESKTOP_VIEW_PASSWORD", "abcdefg1")
         .env_remove("SLOPMEISTER_SESSION_WORKSPACE");
-    reply(command, args, reason)
+    command
+}
+
+#[test]
+fn ready_alone_opens_the_view_and_never_shows_its_password() {
+    let (_sandbox, root) = world();
+    fs::write(root.join("view"), "").unwrap();
+    fs::create_dir(root.join("Downloads")).unwrap();
+    let ready = |args: &[&str], reason: &str| {
+        let mut command = without_session(&root, true, args);
+        command.env_remove("DESKTOP_VIEW_PASSWORD");
+        reply(command, args, reason)
+    };
+    let program = |name: &str, script: &str| {
+        let text = format!("#!/bin/sh\n{script}\n");
+        slop_testkit::api::write_program(&root.join(name), text, 0o700);
+    };
+    ready(&["ready"], "DESKTOP_IMAGE_REQUIRED");
+    fs::write(root.join("image"), "").unwrap();
+    let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    let agent = format!("echo '  41 {chrome} --user-data-dir=/agent'");
+    program("ps", &agent);
+    let browser = "DESKTOP_NO_BROWSER: open Chrome or set DESKTOP_VIEW_PASSWORD";
+    ready(&["ready"], browser);
+    assert!(!root.join("running").exists());
+
+    program("ps", &format!("{agent}\necho '  42 {chrome}'"));
+    program("osascript", "exit 1");
+    ready(&["ready"], "DESKTOP_VIEW_NOT_OPENED");
+    assert!(!root.join("running").exists());
+
+    program(
+        "osascript",
+        "echo \"$*\" >> \"$HOME/calls\"\n/bin/cat > \"$HOME/opened\"",
+    );
+    let result = ready(&["ready"], "");
+    let password = fs::read_to_string(root.join("screen")).unwrap();
+    assert_eq!(password.len(), 8);
+    let link = fs::read_to_string(root.join("opened")).unwrap();
+    assert!(link.starts_with("http://127.0.0.1:6080/vnc.html?autoconnect=1&"));
+    assert!(link.ends_with(&format!("#password={password}")));
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    assert!(calls.trim_end().lines().any(|line| line.ends_with(" 42")));
+    let state = fs::read_to_string(root.join(".local/state/slop/desktop/state.json")).unwrap();
+    for text in [&result.to_string(), &calls, &state] {
+        assert!(!text.contains(&password));
+    }
+    outside(&root, true, &["stop"], "");
+    ready(&["ready"], "");
+    assert_ne!(fs::read_to_string(root.join("screen")).unwrap(), password);
 }
 
 #[test]

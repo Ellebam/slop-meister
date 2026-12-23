@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::Instant;
 
 const NAME: &str = "slop-desktop";
+const DEFAULT: &str = "slopmeister-citrix:local";
 const FAILED: &str = "DESKTOP_DOCKER_FAILED";
 const FILE: &str = "DESKTOP_LAUNCH_FILE_REFUSED";
 const VIEW: &str = "DESKTOP_VIEW_CREDENTIAL_REQUIRED";
@@ -83,12 +84,17 @@ impl Desktop {
     pub(super) fn start(&mut self, task: &str, args: &ArgMatches, ready: bool) -> Result<Value> {
         let image = args
             .get_one::<String>("image")
+            .map(String::as_str)
             .filter(|s| {
                 s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
                     && s.len() <= 255
                     && !s.contains(char::is_whitespace)
             })
+            .or((ready && !args.contains_id("image")).then_some(DEFAULT))
             .ok_or(IMAGE)?;
+        if image == DEFAULT && line(&["images", "-q", DEFAULT])?.is_empty() {
+            return Err(IMAGE);
+        }
         if !current()?.is_empty() {
             return Err("DESKTOP_ALREADY_RUNNING");
         }
@@ -103,11 +109,21 @@ impl Desktop {
             "--security-opt=no-new-privileges",
             "--shm-size=512m",
         ];
+        // Without a password from the operator, ready makes one up and opens the view with it.
+        let browser = if ready && env::var_os("DESKTOP_VIEW_PASSWORD").is_none() {
+            Some(view::browser()?)
+        } else {
+            None
+        };
         let password = if ready || args.get_flag("view") {
-            let value = env::var("DESKTOP_VIEW_PASSWORD")
-                .ok()
-                .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_graphic()))
-                .ok_or(VIEW)?;
+            let value = if browser.is_some() {
+                view::password()?
+            } else {
+                env::var("DESKTOP_VIEW_PASSWORD")
+                    .ok()
+                    .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_graphic()))
+                    .ok_or(VIEW)?
+            };
             flags.extend(["-p", "127.0.0.1::6080"]);
             Some(value)
         } else {
@@ -136,7 +152,7 @@ impl Desktop {
                 ""
             };
             self.inside(&format!("for i in {{1..20}}; do xdotool getdisplaygeometry >/dev/null 2>&1 {view} >/dev/null && exit 0; sleep 1; done; exit 1"),None)?;
-            if password.is_some() {
+            if let Some(password) = &password {
                 let mapping = line(&["port", &id, "6080/tcp"])?;
                 let port = mapping
                     .strip_prefix("127.0.0.1:")
@@ -145,6 +161,9 @@ impl Desktop {
                     .ok_or(FAILED)?;
                 self.data["port"] = json!(port);
                 self.save()?;
+                if let Some(browser) = &browser {
+                    view::open(browser, port, password)?;
+                }
             }
             Ok(
                 json!({"result":if ready{"DESKTOP_READY"}else{"DESKTOP_STARTED"},"port":self.data["port"]}),

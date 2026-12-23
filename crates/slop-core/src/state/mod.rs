@@ -46,7 +46,12 @@ pub fn save(path: &Path, state: &impl Serialize) -> io::Result<()> {
 
 /// Every workspace that a launch record below `root` names. A record can outlive its workspace.
 pub fn workspaces(root: &Path) -> io::Result<BTreeSet<PathBuf>> {
-    let mut found = BTreeSet::new();
+    records(root)?.into_iter().collect()
+}
+
+/// The workspace of each launch record below `root`, or why that record names none.
+pub fn records(root: &Path) -> io::Result<Vec<io::Result<PathBuf>>> {
+    let mut found = Vec::new();
     for dir in ["launch-refs", "launch"] {
         let rows = match root.join(dir).read_dir() {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
@@ -63,16 +68,14 @@ pub fn workspaces(root: &Path) -> io::Result<BTreeSet<PathBuf>> {
             }
             match load::<serde_json::Value>(&path) {
                 Ok(record) if record["workspace"].is_string() => {
-                    found.insert(record["workspace"].as_str().unwrap().into());
+                    found.push(Ok(record["workspace"].as_str().unwrap().into()));
                 }
                 // Another session can retire a record after the listing.
                 Err(e) if e.kind() == ErrorKind::NotFound => (),
-                _ => {
-                    return Err(io::Error::other(format!(
-                        "unreadable launch record {}. Look at it, then move it away",
-                        path.display()
-                    )));
-                }
+                _ => found.push(Err(io::Error::other(format!(
+                    "unreadable launch record {}. Look at it, then move it away",
+                    path.display()
+                )))),
             }
         }
     }
