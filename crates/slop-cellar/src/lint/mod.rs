@@ -10,6 +10,7 @@ use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -17,6 +18,8 @@ static LINKS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]|\[[^\]]*\]\(([^)]+)\)").unwrap());
 static NUMBERED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.+) \([1-9][0-9]*\)(\.[^.]+)$").unwrap());
+static ASIDE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.+)\.sync-conflict-[^.]+(.*)$").unwrap());
 
 pub(crate) fn files(dir: &Path, all: &mut Vec<PathBuf>) -> Result<()> {
     for entry in dir.read_dir()? {
@@ -32,6 +35,50 @@ pub(crate) fn files(dir: &Path, all: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A sync that puts the older text of a note aside ends with success. Only the copy shows it.
+pub(crate) fn tell_copies(root: &Path) {
+    let mut dirs = vec![root.to_owned()];
+    let mut all = Vec::new();
+    // A folder that cannot be read must not hide the copies in the others, so `files` is no help.
+    while let Some(dir) = dirs.pop() {
+        for e in dir.read_dir().into_iter().flatten().flatten() {
+            match e.file_type() {
+                _ if e.file_name() == ".git" || e.file_name() == ".obsidian" => {}
+                Ok(kind) if kind.is_dir() => dirs.push(e.path()),
+                Ok(kind) if kind.is_file() => all.push(e.path()),
+                _ => {}
+            }
+        }
+    }
+    for copy in all {
+        let name = copy.file_name().unwrap_or_default().to_string_lossy();
+        let Some(m) = ASIDE.captures(&name) else {
+            continue;
+        };
+        let note = copy.with_file_name(format!("{}{}", &m[1], &m[2]));
+        let short = |p: &Path| {
+            let p = p.strip_prefix(root).unwrap_or(p).to_string_lossy();
+            p.replace(char::is_control, "?")
+        };
+        let quote = |p: &Path| p.to_string_lossy().replace('\'', r"'\''");
+        let command = match copy.to_str() {
+            // An empty base keeps every line of both. A base with one side's edit would revert it.
+            Some(path) if !path.contains(char::is_control) => format!(
+                "git merge-file --union '{}' /dev/null '{}'",
+                quote(&note),
+                quote(&copy)
+            ),
+            _ => "none, the path has special characters, so merge by hand".into(),
+        };
+        let _ = writeln!(
+            std::io::stderr(),
+            "{} can lack lines, the sync put another version aside in {}. Merge with the command at the end, look at the result (a changed line stands twice, a deleted line is back), commit the note, then remove the copy. If the command fails, keep the copy. This message ends when the copy is gone. Command: {command}",
+            short(&note),
+            short(&copy)
+        );
+    }
 }
 
 fn strip(text: &str) -> Cow<'_, str> {
