@@ -512,17 +512,27 @@ fn a_task_name_serves_one_workspace_at_a_time() {
     assert_eq!(files(&t), saved);
 
     enter(&mut t, &first);
-    let again = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
+    let restart = [&TOOL[..], &["--redispatch"]].concat();
+    let again = t.launch(&restart);
     assert_eq!(again["ok"], true, "{again}");
     assert!(files(&t)[0].contains(path(&owner)));
     fs::remove_file(t.state.join("live")).unwrap();
 
     // The name is free after a removal, and also when somebody deleted the folder by hand.
     t.ok(&t.home, &["workspace", "remove", path(&owner)]);
+    put(t.state.join(format!("{name}.run")), "run_first\n");
     enter(&mut t, &second);
-    let next = t.launch(&TOOL);
+    // The first start fails before its terminal, so only the printed retry follows.
+    t.env.insert("TEST_ORCA_ADD_FAIL", "1".into());
+    let failed = t.launch(&TOOL);
+    let error = failed["error"].as_str().unwrap_or_default();
+    assert!(error.contains("--redispatch"), "{failed}");
+    t.env.remove("TEST_ORCA_ADD_FAIL");
+    let next = t.launch(&restart);
     assert_eq!(next["ok"], true, "{next}");
-    assert!(files(&t)[0].contains(path(&t.ws)));
+    let [command, _, _, run] = files(&t);
+    assert!(command.contains(path(&t.ws)));
+    assert_eq!(run, "run_fixture\n");
     fs::remove_file(t.state.join("live")).unwrap();
     fs::remove_dir_all(&t.ws).unwrap();
     enter(&mut t, &first);
