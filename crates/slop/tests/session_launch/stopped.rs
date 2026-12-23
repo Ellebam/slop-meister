@@ -595,14 +595,28 @@ fn a_launch_repeated_after_an_update_keeps_the_hook_trust() {
     next(&t, "next");
     t.ok(&t.home, &args);
 
-    let mut t = world("slopmeister-trusted");
-    t.env.insert(fail, "1".into());
-    let failed = t.launch(&TOOL);
-    assert_eq!(failed["ok"], false, "{failed}");
-    t.env.remove(fail);
-    next(&t, "next");
-    let again = t.launch(&TOOL);
-    assert_eq!(again["ok"], true, "{again}");
+    // The state of another workspace moves no trust.
+    for foreign in [false, true] {
+        let mut t = world("slopmeister-trusted");
+        t.env.insert(fail, "1".into());
+        let failed = t.launch(&TOOL);
+        assert_eq!(failed["ok"], false, "{failed}");
+        t.env.remove(fail);
+        next(&t, "next");
+        if foreign {
+            let state = t.config(&t.ws).join("state.json");
+            let mut row = read(&state);
+            row["worktree"] = json!(t.repo);
+            put(&state, row.to_string());
+        }
+        let again = t.launch(&TOOL);
+        assert_eq!(again["ok"], !foreign, "{again}");
+        assert_eq!(
+            again.to_string().contains("conflicting Codex hook trust"),
+            foreign,
+            "{again}"
+        );
+    }
 }
 
 fn folder(name: &str) -> (World, Vec<String>) {

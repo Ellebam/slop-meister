@@ -7,7 +7,11 @@ use super::{
 use crate::{api::Renderer, claims::Claim, clients, plots, repository, slots, workspace};
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 pub(crate) fn execute(
     o: &Options,
     render: Renderer,
@@ -588,6 +592,7 @@ fn steps(
         // that the state names, and the next step deletes the state of that launch.
         if let Ok(dir) = workspace::location(&ws)
             && let Ok(earlier) = state::load::<Value>(&dir.join("state.json"))
+            && earlier["worktree"].as_str().map(Path::new) == Some(&*ws)
         {
             let mut hooks = earlier["previous"]["hooks"].as_array().cloned();
             let hooks = hooks.get_or_insert_default();
