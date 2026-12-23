@@ -48,6 +48,9 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
         "--preflight",
     ]);
     assert_eq!(pre["result"]["worker"]["tier"], "light", "{pre}");
+    // Mail still goes to the inbox that the Python launcher saved.
+    let inbox = t.state.join(format!("{name}.run"));
+    put(&inbox, "run_first\n");
     let reply = t.launch(&[
         "--redispatch",
         "--tool",
@@ -56,6 +59,7 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
         "fixture-model",
     ]);
     assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert_eq!(text(inbox), "run_first\n");
     assert!(!t.state.join(format!("{name}.tier")).exists());
     let check = ["workspace", "check", "--verify-only", path(ws)];
     assert_eq!(
