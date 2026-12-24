@@ -106,6 +106,12 @@ files = '^crates/slop/tests/session\.rs$'
 texts = ['"Slopmeister merge-tree"']
 
 [[keep]]
+name = "A word that is not the command"
+reason = "A test proves that the rules for `slop` do not reach a longer word."
+files = '^crates/slop-core/src/names\.rs$'
+texts = ['"slopmeister check"']
+
+[[keep]]
 name = "Rules in a home from before the new name"
 reason = "The installer finds an old rule by its old words and shows it under the new name. Without them the old rule would stay beside the new one."
 files = '^crates/slop-setup/src/install/(settings|tests)\.rs$'
