@@ -241,10 +241,13 @@ fn local_with(
             Err(_) => Value::Null,
         };
         let mut tool = None;
+        let mut stands = false;
         if let Ok(id) = crate::meter::identity::Identity::read(Path::new(ws)) {
             tool = Some(id.tool.clone());
             if out[*ws].is_object() && out[*ws]["retired"] != true {
                 out[*ws]["tool"] = id.tool.clone().into();
+                // A planned stop removes the launch record or leaves its own mark beside it.
+                stands = !crate::account::stopped(&id);
             }
             match measure_id(
                 ws,
@@ -269,21 +272,28 @@ fn local_with(
             }
         }
         if out[*ws].is_object() && out[*ws]["retired"] != true {
-            let running = occupants
+            let found = occupants
                 .get_or_insert_with(&mut *load_occupants)
                 .as_deref()
                 .ok()
-                .and_then(|rows| crate::workspace::occupants_in(Path::new(ws), rows).ok())
-                .and_then(|found| {
-                    let table = procs.get_or_insert_with(&mut *load_procs).as_ref().ok()?;
-                    command::running_in(
-                        Path::new(ws),
-                        tool.as_deref(),
-                        &found,
-                        table,
-                        std::process::id(),
-                    )
-                });
+                .and_then(|rows| crate::workspace::occupants_in(Path::new(ws), rows).ok());
+            // An unread process list proves no end.
+            let gone = |found: &Vec<Value>| {
+                found
+                    .iter()
+                    .all(|p| p["command"].as_str() != tool.as_deref())
+            };
+            out[*ws]["ended"] = (stands && found.as_ref().is_some_and(gone)).into();
+            let running = found.and_then(|found| {
+                let table = procs.get_or_insert_with(&mut *load_procs).as_ref().ok()?;
+                command::running_in(
+                    Path::new(ws),
+                    tool.as_deref(),
+                    &found,
+                    table,
+                    std::process::id(),
+                )
+            });
             out[*ws]["runningCommand"] = running.unwrap_or_else(|| "unknown".into());
         }
     }
@@ -345,6 +355,7 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
         } else if complete(&proof[p]) {
             let mut r = row(p, "", &Value::Null, t);
             r["state"] = ORPHAN.into();
+            r["ended"] = proof[p]["ended"].clone();
             if let Some(saved_tool) = proof[p]["tool"]
                 .as_str()
                 .filter(|s| matches!(*s, "claude" | "codex" | "agy" | "opencode"))

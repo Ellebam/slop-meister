@@ -358,6 +358,9 @@ fn finish_args<'a>(m: &'a ArgMatches, subject: &'a str, args: &mut Vec<&'a str>)
     Ok(())
 }
 
+/// The longest wait for an answer in milliseconds. A longer one is cut, and the reply says so.
+const WAIT: u64 = 30000;
+
 fn send(m: &ArgMatches) -> Result<Value> {
     let handle = env::var("ORCA_TERMINAL_HANDLE").unwrap_or_default();
     if !id(&handle, "term_") {
@@ -366,9 +369,9 @@ fn send(m: &ArgMatches) -> Result<Value> {
     let wait = arg(m, "wait-ms")
         .unwrap_or("25000")
         .parse::<u64>()
-        .ok()
-        .filter(|n| *n <= 30000)
-        .ok_or("--wait-ms must be between 0 and 30000")?;
+        .map_err(|_| "--wait-ms must be a number of milliseconds")?;
+    let asked = (wait > WAIT).then_some(wait);
+    let wait = wait.min(WAIT);
     let subject = arg(m, "subject").ok_or("missing --subject")?;
     let message = body(m)?;
     let ws =
@@ -406,6 +409,9 @@ fn send(m: &ArgMatches) -> Result<Value> {
     result["check_request_id"] = Value::Null;
     result["received"] = json!([]);
     result["timed_out"] = false.into();
+    if let Some(asked) = asked {
+        result["wait_limit"] = json!(format!("the wait is at most {WAIT} ms, not {asked}"));
+    }
     if result["ok"] == true
         && let Some(run) = run
         && let Err(e) = inbox::check(&handle, &run, wait, &mut result)

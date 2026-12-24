@@ -105,7 +105,7 @@ Keep behavior in the owning library crate. Wire it through `crates/slop` and tes
 
 ## Rules the gate enforces
 
-Run `task check` once before the pull request. A launched worker follows the gate in its agreement instead. Inspect diagnostics and correct the cause. The [size limits](docs/budgets.md) apply to the delivered text. Keep private identifiers and credentials out of sources, examples, Git history and review text.
+Run `task check` once before the pull request. On Linux its tests wait until no other full test of yours runs. A launched worker follows the gate in its agreement instead. Inspect diagnostics and correct the cause. The [size limits](docs/budgets.md) apply to the delivered text. Keep private identifiers and credentials out of sources, examples, Git history and review text.
 
 ## Writing tests
 

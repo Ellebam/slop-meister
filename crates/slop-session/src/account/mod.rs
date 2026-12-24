@@ -92,6 +92,13 @@ fn stopped_for(i: &Identity, v: &Value) -> bool {
         && v["task"] == i.task
 }
 
+/// Whether the hook stopped this very session and no new start has taken it over.
+pub(crate) fn stopped(i: &Identity) -> bool {
+    identity::path(&i.workspace)
+        .and_then(|p| state::load(&p.with_extension("stopped")).map_err(|e| e.to_string()))
+        .is_ok_and(|v| stopped_for(i, &v))
+}
+
 /// Whether the hook stopped this very session in that tab and no client runs in the workspace or
 /// the tab now. An account switch gives the tab a new handle, so only the hook knows it.
 pub(crate) fn left(ws: &Path, tab: &Value) -> bool {
@@ -187,9 +194,7 @@ pub(crate) fn sessions() -> Result<Value, String> {
         if identity::path(&i.workspace)? != p || !matches!(i.tool.as_str(), "codex" | "claude") {
             continue;
         }
-        if i.tool == "claude"
-            && state::load::<Value>(&p.with_extension("stopped")).is_ok_and(|v| stopped_for(&i, &v))
-        {
+        if i.tool == "claude" && self::stopped(&i) {
             stopped.insert(ws.to_owned());
         }
         identities.insert(ws.to_owned(), i);

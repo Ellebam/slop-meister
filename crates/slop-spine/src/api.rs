@@ -80,7 +80,13 @@ fn session_command(
 ) -> crate::Result<Value> {
     use crate::{arg, candidate, lock::Session};
     let repo = Path::new(arg(args, "cwd").unwrap_or("."));
-    let s = Session::local(repo).map_err(|error| {
+    let open = match command {
+        ["spine", "explain" | "timing"] | ["candidate", "status" | "verify-commit"] => {
+            Session::reading
+        }
+        _ => Session::local,
+    };
+    let s = open(repo).map_err(|error| {
         if command == ["spine", "explain"] && error == "missing session state" {
             format!("{error}. Run slop spine explain in a session worktree. Before launch, use slop spine resolve --plot <plot> --tool <tool> --json.")
         } else {

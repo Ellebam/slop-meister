@@ -47,8 +47,6 @@ pub(super) fn check(path: &Path, text: &str, budgets: &toml::Table) -> io::Resul
     Ok(())
 }
 
-const SKILL_BYTES: usize = 315_000;
-
 pub(super) fn public_asset_budgets(root: &Path, files: &[PathBuf]) -> io::Result<()> {
     // Compose the inventoried public plots with the real renderer, isolated from
     // both the checkout's legacy dist and the user's private overlay.
@@ -59,7 +57,6 @@ pub(super) fn public_asset_budgets(root: &Path, files: &[PathBuf]) -> io::Result
     fs::create_dir(dir.join("src"))?;
     fs::write(dir.join("src/permissions.toml"), "")?;
     fs::write(dir.join("Cargo.toml"), "")?;
-    let mut skills = 0;
     let budgets = toml::Table::new();
     let assets = root.join("assets");
     for path in files {
@@ -73,16 +70,6 @@ pub(super) fn public_asset_budgets(root: &Path, files: &[PathBuf]) -> io::Result
         let text = String::from_utf8(quality::read(path, false)?).map_err(io::Error::other)?;
         if markdown {
             check(name, &text, &budgets)?;
-            if name.starts_with("skills") {
-                skills += text.len();
-                if skills > SKILL_BYTES {
-                    return Err(invalid(
-                        &assets.join("skills"),
-                        1,
-                        "UTF-8 byte budget exceeded",
-                    ));
-                }
-            }
         }
         let target = if name == Path::new("home/global.md") {
             dir.join("plots/home/global.md")
@@ -155,8 +142,9 @@ fn public_asset_budgets_match_measured_limits() {
         ("plots/base/plot.md", "{{FILL:part}}"),
         ("plots/task/plot.toml", "[plot]\nbase = 'base'"),
         ("plots/task/part.md", &"x".repeat(5699)),
-        ("skills/guide.md", &"é".repeat(SKILL_BYTES / 2 - 1)),
-        ("skills/other.md", "ab"),
+        // No session loads all skill texts together, so their sum has no limit.
+        ("skills/guide.md", &"é".repeat(200_000)),
+        ("skills/guide/SKILL.md", "---\nname: guide\n---\n"),
     ] {
         let path = root.join("assets").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -173,11 +161,12 @@ fn public_asset_budgets_match_measured_limits() {
             .contains("plots/task.md:1: UTF-8 byte budget exceeded")
     );
     fs::write(root.join("assets/plots/task/part.md"), "short").unwrap();
-    fs::write(root.join("assets/skills/other.md"), "abc").unwrap();
+    let long = format!("---\nname: {}\n---\n", "x".repeat(136));
+    fs::write(root.join("assets/skills/guide/SKILL.md"), long).unwrap();
     let error = public_asset_budgets(root, &files).unwrap_err();
     assert!(
         error
             .to_string()
-            .contains("assets/skills:1: UTF-8 byte budget exceeded")
+            .contains("skills/guide/SKILL.md:1: UTF-8 byte budget exceeded")
     );
 }
