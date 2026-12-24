@@ -96,7 +96,7 @@ jobs:
           cp "target/$TARGET/release/slop" "slop-$TARGET"
           headers=$(readelf -l "slop-$TARGET")
           ! grep INTERP <<< "$headers" || exit 1
-          test "$(./slop-"$TARGET" --version)" = "slop 1.1.0 (${GITHUB_SHA:0:7})"
+          test "$(./slop-"$TARGET" --version)" = "slop 1.2.0 (${GITHUB_SHA:0:7})"
       - name: Check setup and three independent safety mutations
         if: steps.hotfix.outcome == 'skipped'
         run: &setup |
@@ -314,7 +314,7 @@ jobs:
             target/debug/xtask install stage "$root" "$1" "$2" "$3"
           }
           verify_install "$hash" "$GITHUB_SHA" "$REF"
-          test "$("$root/current/slop" --version)" = "slop 1.1.0 (${GITHUB_SHA:0:7})"
+          test "$("$root/current/slop" --version)" = "slop 1.2.0 (${GITHUB_SHA:0:7})"
           assert_refused() {
             if verify_install "$1" "$2" "$3" 2>failure.log; then exit 1; fi
             grep -F "$4" failure.log
