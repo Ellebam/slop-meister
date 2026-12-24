@@ -6,7 +6,7 @@ Run the census once per host from the Slopmeister checkout. The end is exclusive
 slop meter census --since <W1 start Sunday>T18:00:00Z --until <W2 end Sunday>T18:00:00Z --host <host label>
 ```
 
-Request the same command on the paired host by peer mail, as [Read both machines](../workstation/SKILL.md#read-both-machines) describes, and ask for the `messages`, `cells`, `stops`, `limit_only_runs`, `vault` and `coverage` fields only, and for the lint line of [Vault](#vault). A missing or failed reply makes that host's figures `not read`. Status 1 with counts means that a source exists but could not be read. Keep the counts and name that source in the report.
+Request the same command on the paired host by peer mail, as [Read both machines](../workstation/SKILL.md#read-both-machines) describes, and ask for the `messages`, `cells`, `stops`, `limit_only_runs`, `vault` and `coverage` fields only, and for the lint line of [Vault](#vault). A missing or failed reply makes that host's figures `not read`. Counts with status 1 stay valid.
 
 From each output take:
 
