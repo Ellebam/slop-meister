@@ -114,18 +114,44 @@ fn a_reference_cannot_contradict_the_state() {
     assert!(!index.exists());
     let state = t.config(&t.ws).join("state.json");
     let known = references(&t).remove(0);
-    let used = read(&known);
-    // A rollback needs the copy, because the older program compares it with the state.
-    assert_eq!(used["release"], read(&state)["release"]);
+    let new = read(&known);
+    assert_eq!(new.get("release"), None, "{new}");
+    let saved = read(&state)["release"].clone();
     let release = next(&t, "next");
-    let mut wrong = used.clone();
+    let _ = fs::remove_file(t.state.join("live"));
+    let again = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(read(&state)["release"], saved);
+    assert_eq!(read(&known), new);
+    // An older program wrote a copy and compares it with the state, so the copy follows the state.
+    let mut used = new.clone();
+    used["release"] = saved.clone();
+    let mut wrong = new.clone();
     wrong["release"] = json!(release);
     put(&known, wrong.to_string());
     let _ = fs::remove_file(t.state.join("live"));
     let again = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
     assert_eq!(again["ok"], true, "{again}");
-    assert_eq!(read(&state)["release"], used["release"]);
+    assert_eq!(read(&state)["release"], saved);
     assert_eq!(read(&known), used);
+    // A restored folder has another inode and gets another reference, but the older program stays.
+    let aside = t.root.join("aside");
+    fs::rename(&t.ws, &aside).unwrap();
+    let copy = t
+        .cmd(&t.root, "cp")
+        .arg("-a")
+        .args([&aside, &t.ws])
+        .status();
+    assert!(copy.unwrap().success());
+    let _ = fs::remove_file(t.state.join("live"));
+    let again = t.launch(&[&TOOL[..], &["--redispatch"]].concat());
+    assert_eq!(again["ok"], true, "{again}");
+    let known = {
+        let mut rows = references(&t);
+        assert!(rows.len() == 1 && rows[0] != known, "{rows:?}");
+        rows.remove(0)
+    };
+    assert_eq!(read(&known)["release"], saved);
     // An index of an older program would let that program remove the release of the upgrade.
     put(&index, r#"{"version":1,"refs":{}}"#);
     let again = t.launch(&[&TOOL[..], &["--redispatch", "--upgrade"]].concat());
@@ -757,6 +783,7 @@ fn a_launch_stopped_twice_after_an_update_keeps_the_hook_trust() {
     // The second launch stops after it deleted the old state, so Codex still trusts the first hook.
     let known = references(&t).remove(0);
     let mut row = read(&known);
+    row["release"] = read(t.ws.join(".slopmeister-config/state.json"))["release"].clone();
     row["hooks"] = json!([row["release"]]);
     put(&known, row.to_string());
     fs::remove_dir_all(&t.ws).unwrap();
@@ -768,10 +795,10 @@ fn a_launch_stopped_twice_after_an_update_keeps_the_hook_trust() {
         "{failed}"
     );
     assert_ne!(text(&store), trusted);
-    // An earlier release refuses a reference with a further key.
+    // The state has the hooks now, and the new reference names no release, also after an older program.
     let row = read(&references(&t)[0]);
     let keys: Vec<_> = row.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["dev", "ino", "release", "version", "workspace"]);
+    assert_eq!(keys, ["dev", "ino", "version", "workspace"]);
     // That launch saved its state and can stop before the trust moves. A new workspace at this path
     // gets no trust from the old one.
     put(&store, trusted);
