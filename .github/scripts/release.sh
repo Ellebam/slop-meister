@@ -159,9 +159,10 @@ else
         [[ -f $scratch/files/$linux && ! -L $scratch/files/$linux ]] || stop "Run $3 left no Linux program."
         cp "$scratch/src/$mac" "$scratch/files/$mac"
         record "$scratch/files" > "$scratch/files/record"
+        # macOS calls a computer without a fixed name "Mac" or "localhost". That tells nothing about anybody.
         printf '%s\n' "$(id -un)" "$(id -F 2>/dev/null)" "$(hostname -s)" \
             "$(scutil --get LocalHostName 2>/dev/null)" "$(scutil --get ComputerName 2>/dev/null)" |
-            grep . | sort -u > "$scratch/names"
+            grep . | grep -vixE 'mac|localhost' | sort -u > "$scratch/names" || stop 'This computer tells no name to search for.'
         # A user can have the name of the GitHub owner. Its public forms in the source, such as owner/tool, are no leak.
         user=$(id -un) version=${tag#v}
         { git grep -hIoiE "(https://([[:alnum:]_.:-]*/)+)?${user//./\\.}[/.][[:alnum:]_.-]+" "$revision" ||
