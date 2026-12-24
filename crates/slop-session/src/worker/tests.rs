@@ -2216,6 +2216,147 @@ fn a_lost_agent_wakes_the_manager_also_with_a_saved_session() {
 }
 
 #[test]
+fn a_new_wake_drops_a_worker_that_recovered() {
+    use std::os::unix::fs::PermissionsExt;
+    const NAMES: [&str; 6] = ["works", "counted", "stands", "missing", "away", "new"];
+    let sid = |n: usize| format!("00000000-0000-4000-8000-{n:012}");
+    if std::env::var_os("TEST_RECOVERED_CHILD").is_some() {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let bot = home.join(".orca/bots/demo");
+        let dir = bot.join(".slopmeister-tmp/worker-watch");
+        let t = now();
+        let items: Vec<_> = (0..NAMES.len())
+            .map(|n| Member {
+                workspace: home.join(NAMES[n]).to_str().unwrap().into(),
+                session: sid(n),
+                since: 1,
+                host: if NAMES[n] == "away" { "other" } else { "local" }.into(),
+                ..member()
+            })
+            .collect();
+        let config =
+            json!({"owner":{"workspace":bot,"run":"bot:Demo","handle":"chat"},"workers":items});
+        watch::save(&dir.join("roster.json"), &config).unwrap();
+        let old = [
+            items[0].item("nudge"),
+            items[0].item("over-limit"),
+            items[1].item("count-unknown"),
+            items[2].item("nudge"),
+            items[2].item("count-unknown"),
+            items[3].item("nudge"),
+            items[3].item("count-unknown"),
+            items[4].item("nudge"),
+            items[4].item("count-unknown"),
+        ];
+        watch::save(&dir.join("due.json"), &json!({"workers":old})).unwrap();
+        // The first `quiet` workers had their wake five minutes ago. The others had none, and
+        // a worker that nobody can read is not due again.
+        let round = |quiet: usize| {
+            let at = t - 5 * MINUTE;
+            let rows = items.iter().enumerate().map(|(n, w)| {
+                let sent = if n < quiet { (1, at) } else { (0, 0) };
+                let restart = if matches!(NAMES[n], "missing" | "away") { t } else { 0 };
+                json!({"host":w.host,"workspace":w.workspace,"session":w.session,
+                    "stall":[0,0,null,sent.0,sent.1,true,restart,0,false,0,1,null,null,null,false,-1,null,{"head":"","runs":{}},0]})
+            });
+            let rows = rows.collect::<Vec<_>>();
+            watch::save(&dir.join("stalls.json"), &json!({"workers":rows})).unwrap();
+            watch::sample(&dir, &config, &items).unwrap();
+            let due = watch::load(&dir.join("due.json")).unwrap().unwrap();
+            let due = due["workers"].as_array().unwrap().iter().map(|v| {
+                let path = Path::new(v["workspace"].as_str().unwrap());
+                json!([path.file_name().unwrap().to_str(), v["review"]])
+            });
+            json!(due.collect::<Vec<_>>())
+        };
+        assert_eq!(
+            round(3),
+            json!([
+                ["works", "over-limit"],
+                ["stands", "nudge"],
+                ["stands", "count-unknown"],
+                ["missing", "nudge"],
+                ["missing", "count-unknown"],
+                ["away", "nudge"],
+                ["away", "count-unknown"],
+                ["new", "nudge"]
+            ])
+        );
+        // The first worker stands still again and gets its new wake.
+        std::fs::remove_file(home.join("works/work")).unwrap();
+        let due = round(0);
+        assert!(
+            due.as_array().unwrap().contains(&json!(["works", "nudge"])),
+            "{due}"
+        );
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let bot = home.join(".orca/bots/demo");
+    let private = |dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    private(&bot.join(".slopmeister-tmp/worker-watch"));
+    std::fs::write(bot.join("bot.json"), r#"{"id":"demo"}"#).unwrap();
+    let mut trees = vec![];
+    for (n, name) in NAMES.iter().enumerate() {
+        let ws = home.join(name);
+        std::fs::create_dir(&ws).unwrap();
+        if matches!(*name, "missing" | "away") {
+            continue;
+        }
+        trees.push(json!({"path":ws,"agents":[{"agentType":"claude","orcaSessionId":sid(n),"hasLivePty":true,"state":"working","agentWait":null}]}));
+    }
+    std::fs::write(home.join("works/work"), "new").unwrap();
+    let ws = home.join("counted");
+    let launch = home.join(".local/state/slop/launch");
+    private(&launch);
+    let digest = crate::workspace::hash(ws.as_os_str().as_encoded_bytes());
+    watch::save(
+        &launch.join(format!("{digest}.json")),
+        &json!({"version":1,"state":"confirmed","workspace":ws,"task":"counted","tool":"claude","session_id":sid(1)}),
+    )
+    .unwrap();
+    let logs = home.join(".claude/projects/demo");
+    private(&logs);
+    let row = json!({"type":"assistant","cwd":ws,"sessionId":sid(1),"timestamp":"2026-01-01T00:00:00Z",
+        "message":{"model":"sample","id":"sample","usage":{"input_tokens":42,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}});
+    std::fs::write(logs.join(format!("{}.jsonl", sid(1))), format!("{row}\n")).unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    slop_testkit::api::write_program(&bin.join("lsof"), "#!/bin/sh\nexit 0\n", 0o700);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "worker::tests::a_new_wake_drops_a_worker_that_recovered",
+            "--nocapture",
+        ])
+        .current_dir(&bot)
+        .env_clear()
+        .env("HOME", &home)
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("TEST_RECOVERED_CHILD", "1")
+        .env("ORCA_AGENT_SESSION_ID", "chat")
+        .env(
+            "TEST_WORKERS",
+            json!({"truncated":false,"worktrees":trees}).to_string(),
+        )
+        .env("TEST_CALLS", home.join("calls"))
+        .env(
+            "PLOT_SESSION_ORCA",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
+        )
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn a_lost_agent_gets_its_own_window_and_a_restart_ends_it() {
     let w = member();
     let gap = working(Value::Null);

@@ -108,7 +108,11 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
         taken["error"].as_str().unwrap().contains("slot 1"),
         "{taken}"
     );
-    kept(&t, &data, down(&t, &args, &[]), "missing");
+    kept(&t, &data, down(&t, &args, &[]), &command);
+    for action in ["remove", "forget"] {
+        let reply = t.reply(&t.home, &["workspace", action, path(&t.ws)]);
+        kept(&t, &data, reply, &command);
+    }
     kept(&t, &data, down(&t, &args, &["--slot", "2"]), "missing");
     put(t.ws.join("kept.txt"), "changed\n");
     kept(&t, &data, down(&t, &args, &["--slot", "1"]), "unsaved work");
@@ -148,8 +152,17 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
         }
         let slot = ["--slot", "2"];
         let force = ["--slot", "2", "--force"];
-        // Only the refusal names `--force`, because it also says what can be lost.
-        assert!(status(&t).ends_with("--slot 2"), "{}", status(&t));
+        // Each message names the command that `force` runs below, and says what can be lost.
+        let command = format!(
+            "inspect it first, then release with: slop {} --slot 2 --force",
+            args.join(" ")
+        );
+        assert!(status(&t).ends_with(&command), "{}", status(&t));
+        kept(&t, &data, down(&t, &args, &[]), &command);
+        for action in ["remove", "forget"] {
+            let reply = t.reply(&t.home, &["workspace", action, path(&t.ws)]);
+            kept(&t, &data, reply, &command);
+        }
         let reply = down(&t, &args, &slot);
         kept(
             &t,
@@ -217,6 +230,75 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
     assert_eq!(done["result"]["removed"], true, "{done}");
     assert!(!data.exists());
     assert_eq!(refs(&t), 0);
+}
+
+#[test]
+fn a_stopped_slot_release_names_the_command_that_finishes_it() {
+    let mut t = World::new("slopmeister-stop");
+    put(t.repo.join("kept.txt"), "saved\n");
+    t.git(&t.repo, &["add", "."]);
+    t.git(&t.repo, &["commit", "-m", "Add file"]);
+    let repo = t.target("companion");
+    let mode =
+        |dir: &Path, mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+    // Git stops with its link intact, also after `--force` with an edited file, and without its link.
+    for (name, given, needed) in [
+        ("slopmeister-stop", &[][..], &[][..]),
+        ("slopmeister-edit", &["--force"], &["--force"]),
+        ("slopmeister-left", &[], &["--force"]),
+    ] {
+        let (data, args) = slotted(&mut t, name, 1);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let parent = t.ws.parent().unwrap().to_owned();
+        if name == "slopmeister-left" {
+            mode(&parent, 0o500);
+        } else {
+            let script = "#!/bin/sh\n[ \"$1 $2\" = \"worktree remove\" ] || exec GIT \"$@\"\nrm \"$3/AGENTS.md\"\nexit 1\n";
+            let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join("git"))
+                .find(|file| file.is_file())
+                .unwrap();
+            executable(t.tools.join("git"), script.replace("GIT", path(&git)));
+        }
+        if !given.is_empty() {
+            put(t.ws.join("kept.txt"), "changed\n");
+        }
+        let finish = [&args[..], &["--slot", "1"], needed].concat();
+        let lost = if needed.is_empty() {
+            ""
+        } else {
+            " --force can lose unsaved work."
+        };
+        let command = format!(".{lost} Finish with: slop {}", finish.join(" "));
+        let stopped = t.error(&t.home, &[&args[..], given].concat(), &command);
+        assert!(stopped["error"].as_str().unwrap().ends_with(&command));
+        assert!(data.is_dir() && t.ws.is_dir());
+        if given.is_empty() {
+            let line = format!("release with: slop {}", finish.join(" "));
+            t.error(&t.home, &args, &line);
+            for action in ["remove", "forget"] {
+                t.error(&t.home, &["workspace", action, path(&t.ws)], &line);
+            }
+        }
+        mode(&parent, 0o700);
+        let _ = fs::remove_file(t.tools.join("git"));
+        t.ok(&t.home, &finish);
+        assert!(!data.exists() && !t.ws.exists());
+    }
+
+    // A companion without Git's link needs a look by hand first, so no command is named.
+    let (_, args) = slotted(&mut t, "slopmeister-duo", 1);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let add = ["workspace", "repository", "add", "--workspace"];
+    t.ok(
+        &t.home,
+        &[&add[..], &[path(&t.ws), "--repo", path(&repo)]].concat(),
+    );
+    let storage = t.ws.join(".slopmeister-repos");
+    mode(&storage, 0o500);
+    let stopped = t.error(&t.home, &args, "Inspect the directory");
+    assert!(!stopped.to_string().contains("Finish with"), "{stopped}");
+    mode(&storage, 0o700);
 }
 
 #[test]

@@ -119,6 +119,13 @@ fn checked(
                 repository::sanitize(first)
             ));
         }
+        let common = git(
+            ws,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?;
+        if unfinished(&git_dir(ws)?, Path::new(&common), |args| git(ws, args)) {
+            return Err(format!("workspace contains unsaved work: {UNFINISHED}"));
+        }
     }
     Ok(id)
 }
@@ -202,6 +209,28 @@ fn filled(dir: &Path, index: &str) -> bool {
             Ok(mut entries) => entries.next().is_some(),
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         })
+}
+
+const UNFINISHED: &str = "a rebase, merge or bisect in it has not finished";
+
+/// Whether a stopped operation has put commits or edits aside. Only these files name them.
+fn unfinished(dir: &Path, common: &Path, run: impl Fn(&[&str]) -> Result<String, String>) -> bool {
+    let stopped = [
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+        "MERGE_HEAD",
+        "MERGE_AUTOSTASH",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_START",
+        "NOTES_MERGE_WORKTREE",
+    ];
+    // Some Git repositories keep a few of these names in a table instead of a file.
+    let table = !absent(&common.join("reftable"));
+    stopped.iter().any(|name| {
+        !absent(&dir.join(name)) || table && run(&["show-ref", "--verify", "--quiet", name]).is_ok()
+    })
 }
 
 /// Why a repository in the scratch folder has to stay, or `None` when nothing is lost with it. Work
@@ -338,27 +367,8 @@ fn kept_by(
             shown.join(", ")
         )));
     }
-    // Only these files name the commits and edits that a stopped operation has put aside.
-    let stopped = [
-        "rebase-merge",
-        "rebase-apply",
-        "sequencer",
-        "MERGE_HEAD",
-        "MERGE_AUTOSTASH",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "BISECT_START",
-        "NOTES_MERGE_WORKTREE",
-    ];
-    // Some Git repositories keep a few of these names in a table instead of a file.
-    let table = !absent(&common.join("reftable"));
-    if stopped.iter().any(|name| {
-        !absent(&target.join(name))
-            || table && run(&["show-ref", "--verify", "--quiet", name]).is_ok()
-    }) {
-        return Ok(Some(
-            "a rebase, merge or bisect in it has not finished".into(),
-        ));
+    if unfinished(&target, &common, run) {
+        return Ok(Some(UNFINISHED.into()));
     }
     // The repository of a submodule stays in the Git folder when its checkout goes.
     if [&target, &common]
@@ -552,6 +562,41 @@ fn on_branch(repo: &Path, ws: &Path, dir: &Path, name: &str) -> Result<(), Strin
     Err(format!(
         "{found}. Return to the branch with: git --git-dir {} symbolic-ref HEAD refs/heads/{name}",
         quote(dir)
+    ))
+}
+
+/// Refuses when Git's record of a lost worktree is the only place that still names work.
+fn recorded(repo: &Path, dir: &Path) -> Result<(), String> {
+    let path = dir.to_str().ok_or("invalid path")?;
+    let run = |args: &[&str]| git(repo, &[&["--git-dir", path], args].concat());
+    let why = if unfinished(dir, &repo.join(".git"), run) {
+        UNFINISHED.into()
+    } else if absent(&dir.join("index")) {
+        return Ok(());
+    } else {
+        let staged = run(&[
+            "diff",
+            "--cached",
+            "--ignore-submodules=none",
+            "--name-only",
+            "-z",
+        ])?;
+        let mut names = staged.split_terminator('\0');
+        let Some(first) = names.next() else {
+            return Ok(());
+        };
+        let more = match names.count() {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        format!(
+            "it holds staged files: {}{more}",
+            repository::sanitize(first)
+        )
+    };
+    Err(format!(
+        "the worktree is gone, but Git's record of it contains unsaved work: {why}. Inspect {} first. To delete it anyway add --force",
+        clients::quote(&repository::sanitize(path))
     ))
 }
 
@@ -796,6 +841,12 @@ pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
 /// Removes what a launch left whose worker never started. The reference goes last, because it shows
 /// a repeat that the branch belongs to the launch.
 pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
+    undo(repo, ws, name)?;
+    pin::retire(ws)
+}
+
+/// The same for a launch that goes on. The reference stays until the next one replaces it.
+pub(crate) fn undo(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
     // Git removes a worktree with missing files only by force. This look comes before the check, so
     // a file that appears later is forced away only when files were missing already.
     let missing = !absent(ws) && !git(ws, &["status", "--porcelain"])?.is_empty();
@@ -811,7 +862,7 @@ pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String
     if branch(repo, name)? {
         git(repo, &["branch", "--quiet", "-d", name])?;
     }
-    pin::retire(ws)
+    pin::dismiss(ws)
 }
 
 /// What a launch left in a folder session whose worker never started, each entry before its folder.
@@ -940,6 +991,9 @@ fn finish(
             claim(&dir.join("slopmeister-config"), ws)?;
             worktree_locked(repo, ws, dir)?;
             on_branch(repo, ws, dir, name)?;
+            if id.is_none() && !force {
+                recorded(repo, dir)?;
+            }
         }
         if id.is_none() {
             return Ok(vec![]);
@@ -1030,6 +1084,7 @@ pub(super) fn execute(
             (lost, None) => {
                 let slot_file = absent(&ws.join(".slot.env")).then_some(".slot.env");
                 if let Some(lost) = lost.or(slot_file) {
+                    slots::settled(repo, ws).map_err(|line| format!("missing {lost}. {line}"))?;
                     return Err(format!(
                         "missing {lost}, add --slot <n>. slop slot status <repo> names the number."
                     ));
@@ -1045,6 +1100,11 @@ pub(super) fn execute(
             return Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}));
         };
         return finish(repo, ws, None, force);
+    }
+    // A stopped removal can also leave the link. Then files are only missing, not changed.
+    let missing = || !partial && inspect(ws, false).is_err() && inspect(ws, true).is_ok();
+    if let Some(repo) = repo.filter(|_| unlinked(ws) || missing()) {
+        slots::settled(repo, ws)?;
     }
     let s = inspect(ws, partial)?;
     if s["directory"] != repo.is_none() || s.get("task").is_some_and(|v| v != name) {
@@ -1106,6 +1166,9 @@ pub(super) fn execute(
         )?)
     } else {
         if !s["allocation"].is_null() || ws.join(".slot.env").symlink_metadata().is_ok() {
+            if let Some(repo) = repo.filter(|_| absent(&ws.join(".slot.env"))) {
+                slots::settled(repo, ws)?;
+            }
             return Err("release allocated workspace with slot down".into());
         }
         None
@@ -1127,12 +1190,32 @@ pub(super) fn execute(
     // The worker could still commit until it stopped.
     let goes = nested(ws, &paths, Some(&repos))?;
     announce(&goes);
+    let finishing = |e: String| {
+        let Some(slot) = &allocation else { return e };
+        let (plot, n) = (&slot.env["SLOT_TARGET"], &slot.env["SLOT"]);
+        // A folder without Git's link goes only by force, and a force that was given stays.
+        let force = !absent(ws) && (force || unlinked(ws));
+        let command = slots::command(repo.unwrap(), plot, name, n, force);
+        let lost = if force {
+            " --force can lose unsaved work."
+        } else {
+            ""
+        };
+        format!("{}.{lost} Finish with: {command}", e.trim_end_matches('.'))
+    };
     for (path, (dev, ino), root) in checked_rows {
         if checked(path, force, partial, root.is_some(), None)? != (dev, ino) {
             return Err("workspace replaced".into());
         }
         if let Some(root) = root {
-            delete(Path::new(root), path, name, (dev, ino), true)?;
+            delete(Path::new(root), path, name, (dev, ino), true).map_err(|e| {
+                // No command finishes a companion without Git's link.
+                if path == ws || !unlinked(path) {
+                    finishing(e)
+                } else {
+                    e
+                }
+            })?;
         } else {
             make_writable(path, Some((dev, ino)))?;
             fs::remove_dir_all(path).map_err(|_| "failed to remove directory session")?;
@@ -1147,11 +1230,7 @@ pub(super) fn execute(
         if path == ws
             && let Some(slot) = &allocation
         {
-            slot.release().map_err(|e| {
-                let (plot, n) = (&slot.env["SLOT_TARGET"], &slot.env["SLOT"]);
-                let command = slots::command(repo.unwrap(), plot, name, n, false);
-                format!("{e}, finish with: {command}")
-            })?;
+            slot.release().map_err(&finishing)?;
         }
         pin::retire(path).map_err(|e| format!("{e}. The folder is gone. Repeat the command"))?;
     }
@@ -1161,6 +1240,11 @@ pub(super) fn execute(
 
 pub(crate) fn forget(ws: &Path) -> Result<Value, String> {
     let repo = scope(ws)?;
+    let missing = || inspect(ws, false).is_err() && inspect(ws, true).is_ok();
+    let left = unlinked(ws) || absent(&ws.join(".slot.env")) || missing();
+    if let Some(repo) = repo.filter(|_| left) {
+        slots::settled(repo, ws)?;
+    }
     let arg = ws.to_str().ok_or("invalid worktree")?;
     if !ws
         .symlink_metadata()
@@ -1172,7 +1256,6 @@ pub(crate) fn forget(ws: &Path) -> Result<Value, String> {
         if listed(repo, ws)? {
             return Err("cannot forget live or registered workspace".into());
         }
-        slots::settled(repo, ws)?;
         let list = clients::orca(&["repo", "list"])?;
         let mut ids = list["repos"]
             .as_array()

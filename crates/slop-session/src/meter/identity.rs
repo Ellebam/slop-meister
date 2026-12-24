@@ -133,8 +133,9 @@ impl Identity {
         {
             return Err(bad);
         }
-        let binding = orca(&["orchestration", "run-current", "--from", &handle, "--full"])
-            .map_err(|_| bad)?;
+        // A bot's timer asks too, and Orca lets no chat ask in the name of another terminal.
+        let binding =
+            orca(&["orchestration", "run-show", "--id", id, "--full"]).map_err(|_| bad)?;
         let run = &binding["run"];
         if run["id"] != id
             || run["coordinator_handle"] != handle
