@@ -193,6 +193,7 @@ fn legacy_snapshot_rejects_replaced_modules_and_changed_permissions() {
     assert!(verify(&ws).is_err());
 }
 mod actions;
+mod notes;
 pub mod payload;
 mod permissions;
 mod reload;
@@ -203,7 +204,7 @@ pub(crate) use shipping::{allow_shipping, allowed, plot_shipping};
 pub(crate) mod tests;
 pub(crate) use reload::{reload, upgrade};
 mod remove;
-pub(crate) use remove::{clear, forget, remains, remove, take_back, unused};
+pub(crate) use remove::{clear, forget, remains, remove, take_back, undo, unused};
 
 mod retire;
 pub(crate) use retire::{calling, retire};

@@ -55,6 +55,10 @@ fn shipped_plots_are_a_read_only_fallback() {
             .contains("expected a regular declaration directory"),
         "{result:?}"
     );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("cd ~/.config/slop/overlay"),
+        "{result:?}"
+    );
     assert!(!root.join("assets/plots/sample/plot.toml").exists());
     symlink("absent", root.join("plots")).unwrap();
     assert!(

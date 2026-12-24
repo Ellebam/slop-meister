@@ -225,9 +225,13 @@ mod sqlite;
 fn subagent_sidechain_and_untrusted_counts() {
     let (dir, _) = file("");
     let folder = dir.path().canonicalize().unwrap().join("subagents");
-    fs::create_dir(&folder).unwrap();
+    let run = folder.join("workflows/wf_1");
+    fs::create_dir_all(&run).unwrap();
     let path = folder.join("agent-example.jsonl");
     let row = CLAUDE.replace("\"type\"", "\"isSidechain\":true,\"type\"");
+    let deeper = run.join("agent-example.jsonl");
+    fs::write(&deeper, &row).unwrap();
+    assert_eq!(read(&deeper, &[], 4096).unwrap().usage.input, Some(11));
     fs::write(&path, format!("bad\n{row}{row}")).unwrap();
     let batch = read(&path, &[], 4096).unwrap();
     assert!(batch.truncated);

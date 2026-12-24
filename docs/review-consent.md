@@ -46,7 +46,7 @@ Before testing policy consumption, check what the caller's runtime received. The
 
 Use the [review procedure](../assets/skills/cross-tool-review/SKILL.md) in the primary worktree. Give `--read-dir` only an approved directory within it. Ignored files fall outside the Git status check.
 
-Guided reviewers default to [full permission](permissions.md). They may run commands, tests and builds. Claude uses `bypassPermissions` with Bash, Read, Grep and Glob. Its native directory restriction is off. The runner verifies the original workspace, passes its deny list, skips user and project settings, disables slash commands and uses strict MCP configuration. Codex bypasses approvals and its sandbox. agy uses `always-proceed` with its terminal sandbox and paid credits off.
+Guided reviewers default to [full permission](permissions.md). They may run commands, single tests and builds, not the full suite. Claude uses `bypassPermissions` with Bash, Read, Grep and Glob. Its native directory restriction is off. The runner verifies the original workspace, passes its deny list, skips user and project settings, disables slash commands and uses strict MCP configuration. Codex bypasses approvals and its sandbox. agy uses `always-proceed` with its terminal sandbox and paid credits off.
 
 An explicit ask-first setting keeps a restricted Claude reviewer with Read, Grep and Glob, a read-only Codex sandbox or an agy plan sandbox. In both modes the prompt asks the reviewer not to edit the reviewed files. Only ask-first enforces it. The runner checks Git status and the review subject again before returning advice. Ignored build output can remain.
 

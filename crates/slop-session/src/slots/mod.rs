@@ -19,7 +19,7 @@ use crate::{
     clients,
     launch::{Options, pin},
     plots, repository,
-    workspace::{absent, hash},
+    workspace::{absent, hash, unlinked},
 };
 use rustix::{
     fd::OwnedFd,
@@ -164,11 +164,17 @@ pub(crate) fn leftovers(repo: &Path, held: &[Row]) -> Result<Vec<(Row, String)>,
         {
             continue;
         }
+        // Without Git's link the release always needs `--force`, so that line also says what can be lost.
+        let force = !absent(&ws) && unlinked(&ws);
         let line = format!(
-            "{} leftover, release with: {}",
+            "{} leftover, {}release with: {}",
             label(&row),
-            // Never `--force` here. The refusal names it together with what can be lost.
-            command(repo, plot, name, n, false)
+            if force {
+                "its folder lost Git's link and can hold unsaved work, inspect it first, then "
+            } else {
+                ""
+            },
+            command(repo, plot, name, n, force)
         );
         rows.push((row, line));
     }

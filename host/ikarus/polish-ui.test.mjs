@@ -1,21 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {standInBoard, startIkarus, launchBrowser, question} from './decisions-board.fixture.mjs';
+import {standInBoard, startIkarus, launchBrowser, question, FLEET, CONTEXTS, BOTS, clearSoftware3d, waitSettled} from './decisions-board.fixture.mjs';
 import {makeMix} from './theme.mjs';
-
-const BOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-const bot = (host, name, extra = {}) => ({id: `${host}:bot:${name}`, host, name, tool: 'Claude Code', role: 'bot', status: 'connected', plot: 'bots', turn: 'open', manager: 'Bobbin', managerHost: host, icon: BOT_PNG, ...extra});
-const worker = (host, name, plot, manager, extra = {}) => ({id: `${host}:term-${name}`, host, name, tool: 'Claude Code', status: 'connected', plot, turn: 'open', manager, managerHost: host, ...extra});
-
-const FLEET = [
-  bot('mac', 'Bobbin', {role: 'dispatcher', manager: undefined, managerHost: undefined}),
-  bot('mac', 'Arlo'), bot('mac', 'Emery'), bot('mac', 'Kim'),
-  worker('mac', 'hs-0', 'hollow', 'Arlo'), worker('mac', 'sm-0', 'slopmeister', 'Arlo'),
-  worker('mac', 'em-0', 'self', 'Emery'), worker('mac', 'ask-0', 'kelp', undefined, {turn: 'approval'}),
-  worker('mac', 'ag-free', 'garden', undefined, {tool: 'Antigravity', projectId: 'mac:project:garden', turn: 'quiet'}),
-];
-const CONTEXTS = [{id: 'mac:project:garden', kind: 'project', name: 'garden', parent: 'mac', agents: ['mac:term-ag-free']}];
-const BOTS = ['Bobbin', 'Arlo', 'Emery', 'Kim'];
 
 let browser;
 test.before(async () => { browser = await launchBrowser(); });
@@ -45,19 +31,6 @@ async function readRenderedBots(page) {
       return {name: a.name, vis: a.vis, inView, drawn, x: Math.round(a.drawn?.x ?? -1), y: Math.round(a.drawn?.y ?? -1)};
     });
   });
-}
-
-async function clearSoftware3d(page) {
-  await page.waitForFunction(() => window.__ikarus?.frames > 2, null, {timeout: 60000});
-  // Software WebGL at 3x DPR slows headless CI; clear 3D pass after proving WebGL boot while keeping 2D labels/icons/layout live.
-  await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
-}
-
-async function waitSettled(page, minBots = BOTS.length) {
-  await page.waitForFunction(n => {
-    const E = window.__ikarus;
-    return E && E.frames > 5 && E.W.agents.filter(a => a.bot && a.vis > 0.5 && a.drawn).length >= n && !E.cs.home;
-  }, minBots, {timeout: 60000});
 }
 
 test('verifyDrawnBots fails when a snapshot with bots draws none', () => {

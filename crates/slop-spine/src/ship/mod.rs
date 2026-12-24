@@ -114,7 +114,7 @@ pub fn workspace(s: &Session) -> Result<()> {
             .args(["--json", "workspace", "check", "--verify-only"])
             .arg(s.repo()),
     )
-    .map_err(|_| "pinned workspace check failed")?;
+    .map_err(|_| "pinned workspace check failed, run `slop workspace check .`")?;
     let v: Value = serde_json::from_str(&out).map_err(|_| "invalid workspace receipt")?;
     let proof = &v["result"];
     if v["v"] != 1

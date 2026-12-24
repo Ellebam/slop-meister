@@ -50,7 +50,7 @@ A redispatch keeps the worker's saved model when the tool can still use it. With
 
 ## Subagents inside a session
 
-For models in `[orders]` of `spine.toml` the launcher adds the order `Use ultracode` to the kickoff. That worker splits each step among subagents and workflows that think, read, write and check, also whole stages. It sets their number, effort and model, except the advanced one, and owns the result. Only rules marked "without the order" do not bind it. Approvals, proof, two reviews per stage and places and turns of heavy tests and builds stay. Any other kickoff line about helpers lifts only the limits it names.
+The launcher adds the order `Use ultracode` when `[orders]` of `spine.toml` has it for the model, by default none. That worker splits each step among subagents and workflows that think, read, write and check, also whole stages. It sets their number, effort and model, except the advanced one, and owns the result. Only rules marked "without the order" do not bind it. Approvals, proof, two reviews per stage and places and turns of heavy tests and builds stay. Any other kickoff line about helpers lifts only the limits it names.
 
 Without the order a worker spawns no stage and by default gives each read-only sweep (searches, call sites, CI logs, file summaries) to the cheapest model, Haiku in Claude Code (`claude-haiku-5-5`), Luna in Codex (`gpt-6-luna`) and Hydrogen Low in agy (`gemini-4-hydrogen-low`). The call names it, `haiku` in the Agent tool and never a fork, `model` with `fork_turns` set to `none` in `spawn_agent`, or `TypeName` `research` with `Model` `Gemini Hydrogen (Low)` in `invoke_subagent`. Otherwise it gets the worker's model, a fork also its history. A sweep changes nothing.
 

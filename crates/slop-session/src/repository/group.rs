@@ -386,7 +386,7 @@ impl Delivery<'_> {
         workspace::take_back(&member.repo, path, &task)?;
         let mut add = || -> Result<Value, String> {
             super::checkout_worktree(&member.repo, path, &task, &member.roots)?;
-            self.pin.record(path)?;
+            self.pin.record(path, &[])?;
             let dir = workspace::location(path)?;
             pin::ensure(&dir)?;
             bind(path, &dir, &mut child, &member.roots, &member.push)?;

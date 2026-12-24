@@ -125,6 +125,12 @@ fn ordered_shipping_covers_one_named_session() {
         t.ok(&t.home, &["plots", "show", "slopmeister", "--shipping"]),
         "deny"
     );
+    assert!(
+        t.ok(&t.home, &["plots", "list"])
+            .as_str()
+            .is_some_and(|rows| rows.contains("slopmeister\tinject")),
+        "an installed release lists its projects outside a checkout"
+    );
     fs::remove_file(t.state.join("live")).unwrap();
     t.ws = t.repo.join(".worktrees/slopmeister-other");
     t.env.insert("TEST_WS", path(&t.ws).into());

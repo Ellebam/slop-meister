@@ -45,6 +45,52 @@ fn outgoing_history_scans_deleted_files_including_hidden_diffs() {
 }
 
 #[test]
+fn submodules_pass_without_hiding_a_path_or_a_replaced_file() {
+    let t = minimal();
+    init(&t, "sha1", "main");
+    let scan = ["quality", "--inventory"];
+    let add = |path: &str| {
+        let entry = format!("160000,{},{path}", "1".repeat(40));
+        t.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    let module = t.cwd.join("part [a]");
+    fs::create_dir(&module).unwrap();
+    add("part [a]");
+    t.ok(&scan);
+    t.git(&["commit", "-qm", "Add part"]);
+    t.ok(&["quality"]);
+    // The code of a checked out submodule belongs to another repository.
+    t.git(&["init", "-q", module.to_str().unwrap()]);
+    put(module.join("code"), "SYNTHETIC_99");
+    t.ok(&scan);
+
+    let replaced = "tracked file replaced by a directory";
+    let nested = t.cwd.join("nested");
+    t.git(&["init", "-q", nested.to_str().unwrap()]);
+    t.check(&scan, replaced);
+    let file = t.cwd.join("models.toml");
+    let original = text(&file);
+    fs::remove_file(&file).unwrap();
+    fs::rename(nested, &file).unwrap();
+    t.check(&scan, replaced);
+    fs::remove_dir_all(&file).unwrap();
+    fs::write(file, original).unwrap();
+
+    // Git leaves an ignored submodule out of a diff, also when its path is in history alone.
+    put(
+        t.cwd.join(".gitmodules"),
+        "[submodule \"a\"]\n path = \"SYNTHETIC\\\n_99\"\n ignore = all\n",
+    );
+    t.git(&["add", ".gitmodules"]);
+    t.ok(&scan);
+    add("SYNTHETIC_99");
+    t.git(&["commit", "-qm", "Add another"]);
+    t.git(&["rm", "-q", "--cached", "SYNTHETIC_99"]);
+    t.git(&["commit", "-qm", "Retire it"]);
+    t.check(&scan, "private identifier");
+}
+
+#[test]
 fn replacing_a_bundle_and_its_manifest_is_detected_in_index_and_history() {
     let mut t = Setup::new();
     t.cwd = t.root.join("app");
@@ -277,4 +323,59 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
     t.ok(&sweep);
     let mac = cfg!(target_os = "macos");
     assert_eq!(history(), if mac { "cellar-history: ok" } else { unset });
+}
+
+#[test]
+fn doctor_separates_unused_features_from_broken_ones() {
+    let mut t = minimal();
+    t.release();
+    let ask = |vault: Option<&str>| {
+        let mut cmd = t.cmd(&t.slop);
+        cmd.arg("doctor").env("PATH", t.root.join("clients"));
+        if let Some(vault) = vault {
+            cmd.env("SLOPMEISTER_VAULT", vault);
+        }
+        t.run(cmd, "", "")
+    };
+    let report = || ask(None);
+    let apt = t.root.join("clients/apt-get");
+    put(&apt, "#!/bin/sh\n");
+    mode(&apt, 0o755);
+    let fresh = report();
+    for row in ["tool:op: optional", "cellar: ok, not configured"] {
+        assert!(fresh.contains(row), "{fresh}");
+    }
+    assert!(!fresh.contains("service-actions: problem"), "{fresh}");
+    assert!(
+        fresh.lines().any(|row| {
+            row.starts_with("tool:jq: problem, install this tool: ") && row.contains("install jq")
+        }),
+        "{fresh}"
+    );
+    assert!(ask(Some("/gone")).contains("cellar: problem, check paths.cellar"));
+    fs::remove_file(apt).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(report().contains("tool:jq: problem, install this tool: use your package manager"));
+    }
+
+    fs::create_dir_all(t.home.join(".config/slopmeister/access")).unwrap();
+    fs::create_dir_all(t.home.join(".slopmeister")).unwrap();
+    symlink("gone", t.home.join(".slopmeister/vault")).unwrap();
+    // The hooks call ~/.local/bin/slop, so a stored release alone is not enough.
+    put(t.home.join(".local/share/slop/current/slop"), "");
+    let _ = fs::remove_file(t.home.join(".local/bin/slop"));
+    symlink(&t.slop, t.root.join("clients/op")).unwrap();
+    let node = t.root.join("clients/node");
+    let _ = fs::remove_file(&node);
+    put(&node, "#!/bin/sh\necho v18.19.1\n");
+    mode(&node, 0o755);
+    let broken = report();
+    for row in [
+        "tool:op: problem",
+        "cellar: problem, check paths.cellar",
+        "checkout: problem",
+        "tool:node: problem, install this tool: ",
+    ] {
+        assert!(broken.contains(row), "{broken}");
+    }
 }

@@ -28,6 +28,9 @@ fn add(
         ("mail", "bot-clear-push") => Some(
             "Verify --head (git rev-parse HEAD) and a clean --workspace before sending. --base requires an ancestor. --check-leak scans files and outgoing history from origin/HEAD.",
         ),
+        ("ci", "watch") => Some(
+            "Precheck of a bot automation for a GitHub repository without the Orca app. Exit 0 when others wrote, reviewed, merged or closed something, or when checks ended. Read the news with --seen. It writes only to watches/ in the current folder.",
+        ),
         ("spine", "receipt") => Some(
             "In the proof session send tester or recheck with --candidate DIGEST --verdict pass|fail --evidence-file FILE. In the owner workspace pick up the same kind with --run RUN.",
         ),
@@ -39,6 +42,9 @@ fn add(
         ),
         ("slop", "deliver") => Some(
             "Use --check for readiness across all members. Push the current member with --push-only or supply --title and --body-file for a PR.",
+        ),
+        ("meter", "census") => Some(
+            "Count requests, prompts, usage limits and vault calls from --since to --until (exclusive). The stops field counts refused actions by cause and covers Claude only.",
         ),
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),

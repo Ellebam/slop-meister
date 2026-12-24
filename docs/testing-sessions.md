@@ -2,7 +2,7 @@
 
 ## The diff check and readable handoff
 
-The worker and support each run the [test guide](../assets/skills/test-guide/SKILL.md) and [delivery proof](testing-rust.md#prove-a-delivery) independently. Both must exercise the real user path before readiness or merge, including when end review is off. Reviews are advisory and cannot substitute for test results. Record each candidate, host, observable outcome, refusal and remaining operator action. Keep full logs with their producer. Follow the [task summary](../assets/skills/execute-plan/task-summary.md).
+The worker and support each run the [test guide](../assets/skills/test-guide/SKILL.md) independently. The worker also runs the [delivery proof](testing-rust.md#prove-a-delivery) with the full gate, support does not. Both must exercise the real user path before readiness or merge, including when end review is off. Reviews are advisory and cannot substitute for test results. Record each candidate, host, observable outcome, refusal and remaining operator action. Keep full logs with their producer. Follow the [task summary](../assets/skills/execute-plan/task-summary.md).
 
 ## Run real session QA
 
@@ -12,7 +12,7 @@ The test first prints the host and the launch arguments checked by local test cl
 
 With separate approval, run `cargo test --locked -p slop-spine --test workflow live_guided_reviewers_run_tests -- --ignored --show-output` in the same private proof environment. Each host uses one real guided reviewer per tool. Check the mode, build number, test receipt, advisory result and test status for each tool.
 
-Check the first opening even if a status follows it. For agy, use the final completed answer step because the combined result can include earlier tool updates. Keep any introduction inside that answer when checking the first line. Failures report only known heading names, counts or fixed diagnostics. A forbidden summary token reports its category and section without printing the text. Start with Goal and allow 20 to 650 words across seven nonempty sections. The goal must restate note persistence. The choice must compare local and synced storage and recommend an option. Repeated support and alternative wording are fine. Require the device unlock, task notes with three proof routes and a live check. Product edits fail the test.
+Check the first opening even if a status follows it. For agy, use the final completed answer step because the combined result can include earlier tool updates. Keep any introduction inside that answer when checking the first line. Failures report only known heading names, counts or fixed diagnostics. A forbidden summary token reports its category and section without printing the text. Start with Goal and allow 20 to 650 words across seven nonempty sections. The goal must restate note persistence. The choice must compare local and synced storage and recommend an option. Repeated support and alternative wording are fine. Require the device unlock, task notes with three proof routes and a live check. Product edits fail the test. For Codex a second turn also fails it, because the session must wait for the answer.
 
 Set `SLOP_PROOF_COMMIT` to the full commit SHA. On each host build that commit and install its test binary under `SLOP_PROOF_HOME`, a private directory with mode `0700` directly below a directory named by the SHA. Use a separate home per tester. The test compares the installed binary with the build and leaves the normal installation in place. Any exact commit works, including one without a remote. CI runs only offline checks.
 

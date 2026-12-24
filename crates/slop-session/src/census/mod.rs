@@ -15,11 +15,13 @@ pub const COMMANDS: &[Command] = &[Command {
 
 mod policy;
 mod prompts;
+mod stops;
 #[cfg(test)]
 mod tests;
 mod vault;
 use crate::usage;
 use clap::ArgMatches;
+use serde::Serialize;
 use serde_json::{Value, json};
 use slop_transcripts::reader::{Details, Event, Kind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,11 +115,31 @@ fn classify<'a>(d: &Details, plots: &[&'a str]) -> (&'a str, &'static str) {
     (plot, role)
 }
 
+/// The runs of one week whose only answer was a usage limit.
+#[derive(Default, Serialize)]
+struct Limited {
+    runs: Vec<Value>,
+    unnamed: usize,
+}
+
+/// A task name leaves the census only when it holds no client ID in any case or with any separator.
+fn named(plot: &str, name: &str, clients: Option<&BTreeSet<String>>) -> bool {
+    let dashed = |text: &str| {
+        let text = text.to_lowercase();
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+        format!("-{}-", words.join("-"))
+    };
+    let name = dashed(name);
+    plot != "unknown" && clients.is_some_and(|ids| !ids.iter().any(|id| name.contains(&dashed(id))))
+}
+
 /// What one log adds beside `Details`, read in the same pass.
 #[derive(Default)]
 struct Log {
     prompts: prompts::Prompts,
     calls: vault::Calls,
+    stops: stops::Stops,
 }
 
 pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
@@ -152,7 +174,9 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
     let notes = policy::summary(m.get_many::<String>("notes-root").into_iter().flatten())?;
     let interval = Interval { since, until };
     let mut messages = prompts::Messages::default();
-    let mut vault = vault::Vault::new(clients);
+    let mut vault = vault::Vault::new(clients.clone());
+    let mut stops = BTreeMap::<_, BTreeMap<_, BTreeMap<_, usize>>>::new();
+    let mut limited = BTreeMap::<_, Limited>::new();
     let mut decisions = policy::Decisions::default();
     let mut groups = BTreeMap::new();
     let mut undated = 0;
@@ -163,6 +187,7 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
     let each = |log: &mut Log, client: &str, row: &Value, d: &Details| {
         log.prompts.observe(client, row, d);
         log.calls.observe(client, row, d);
+        log.stops.observe(client, row, d);
     };
     let visit = |client: &str, path: &Path, _, d: Details, log: Log| {
         files += 1;
@@ -172,6 +197,15 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
         }
         messages.add(&log.prompts, &d, &interval);
         vault.add((client, path), (plot, role), log.calls, &interval);
+        for (time, cause) in log.stops.0 {
+            if let Some(week) = interval.week(time) {
+                let plots = stops.entry(week).or_default();
+                *plots.entry(plot).or_default().entry(cause).or_default() += 1;
+            }
+        }
+        let task = workspace(&d).to_owned();
+        let mut limit = None;
+        let mut answered = false;
         for event in d.events {
             let time = time(&event);
             if time.is_none() {
@@ -180,6 +214,11 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
             let Some(week) = interval.week(time) else {
                 continue;
             };
+            match event.kind {
+                Kind::Request => answered = true,
+                Kind::Limit if limit.is_none() => limit = Some(week.clone()),
+                _ => (),
+            }
             let key = (
                 client.to_owned(),
                 event.model.unwrap_or_else(|| "unknown".into()),
@@ -188,7 +227,10 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
                 week,
             );
             let c = groups.entry(key).or_insert_with(Cell::default);
-            c.sessions.insert(files);
+            // A Claude limit is no work, so it adds no session.
+            if client != "claude" || event.kind != Kind::Limit {
+                c.sessions.insert(files);
+            }
             match event.kind {
                 Kind::Compaction => c.compactions += 1,
                 Kind::Limit => c.limit_hits += 1,
@@ -204,6 +246,15 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
                     c.output += u128::from(event.output.unwrap_or(0));
                     c.peak = c.peak.max(event.input)
                 }
+            }
+        }
+        // A helper or an approval reviewer belongs to the run that started it.
+        if let Some(week) = limit.filter(|_| !answered && !matches!(role, "subagent" | "review")) {
+            let week = limited.entry(week).or_default();
+            if named(plot, &task, clients.as_ref()) {
+                week.runs.push(json!({"host":host,"task":task}));
+            } else {
+                week.unnamed += 1;
             }
         }
     };
@@ -230,6 +281,6 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
     }
     Ok(
         json!({"schema":2,"host":host,"interval":[arg("since"),arg("until")],"cells":cells,"coverage":coverage,"files":files,"decisions":decisions.report(limits),"notes_bytes":notes,
-            "messages":messages.report(),"vault":vault.report()}),
+            "stops":stops,"limit_only_runs":limited,"messages":messages.report(),"vault":vault.report()}),
     )
 }

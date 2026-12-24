@@ -8,7 +8,7 @@ From a complete checkout with a current `origin/HEAD`, follow [developer setup](
 |---|---|
 | `task lint` | ShellCheck, Rust formatting, Clippy, dependency edges and the asset inventory |
 | `task quality` | The built command, private identifiers, outgoing Git history, instructions, renders and sandbox |
-| `task test:portable` | `cargo test --locked --workspace`, including integration and adversarial tests |
+| `task test:portable` | `cargo test --locked --workspace`, including integration and adversarial tests. On Linux the test homes go to `/run/user/<uid>` instead of the shared `/tmp`. If that folder is missing or open to others, it says so and uses `/tmp` |
 | `task host:test` | Approval client, local services, browser views and dashboard against the built binary |
 | `task check` | All four groups above |
 | `task check:all` | The same gate plus the reviewed backup, push and escape mutations |

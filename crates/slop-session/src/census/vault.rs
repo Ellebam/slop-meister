@@ -6,7 +6,7 @@
 use super::Interval;
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use slop_transcripts::reader::Details;
+use slop_transcripts::reader::{self, Details};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{fs, path::Path, sync::LazyLock};
 
@@ -233,7 +233,7 @@ impl Calls {
     }
 }
 
-/// The IDs in the client tables of the vault index, or `None` when it cannot be read.
+/// The ID cells of the client tables in the vault index as written, or `None` without any.
 pub(super) fn client_fields(root: &Path) -> Option<BTreeSet<String>> {
     let text = fs::read_to_string(root.join("fields/_INDEX.md")).ok()?;
     let mut table = false;
@@ -245,8 +245,12 @@ pub(super) fn client_fields(root: &Path) -> Option<BTreeSet<String>> {
                 .iter()
                 .any(|name| title.starts_with(name));
         } else if table && line.starts_with('|') {
-            let id = line.trim().trim_matches('|').split('|').nth(1);
-            found.extend(id.map(str::trim).filter(|id| is_id(id)).map(str::to_owned));
+            // An escaped bar belongs to its cell, and a link in the ID cell can hold one.
+            let line = line.replace(r"\|", "\0");
+            let cell = line.trim().trim_matches('|').split('|').nth(1);
+            let ids = cell.unwrap_or_default().split('\0').map(str::trim);
+            let ids = ids.filter(|id| *id != "ID" && id.contains(char::is_alphanumeric));
+            found.extend(ids.map(str::to_owned));
         }
     }
     (!found.is_empty()).then_some(found)
@@ -298,8 +302,12 @@ pub(super) struct Vault {
 
 impl Vault {
     pub(super) fn new(clients: Option<BTreeSet<String>>) -> Self {
+        // The counts know only plain IDs.
+        let plain = |ids: BTreeSet<String>| ids.into_iter().filter(|id| is_id(id)).collect();
         Self {
-            clients,
+            clients: clients
+                .map(plain)
+                .filter(|ids: &BTreeSet<_>| !ids.is_empty()),
             weeks: BTreeMap::new(),
         }
     }
@@ -316,14 +324,8 @@ impl Vault {
         if !main && (role != "subagent" || client_plot.is_none()) {
             return;
         }
-        // A Claude helper log sits in <session>/subagents/ and counts under that session.
-        let owner = if client == "claude" && role == "subagent" {
-            path.parent()
-                .and_then(Path::parent)
-                .and_then(Path::file_name)
-        } else {
-            path.file_stem()
-        };
+        // A Claude helper log counts under the session that started it.
+        let owner = reader::helper_of(path).map_or(path.file_stem(), Path::file_name);
         let owner = owner.unwrap_or_default().to_string_lossy().into_owned();
         let mut weeks: BTreeMap<String, Vec<Call>> = BTreeMap::new();
         for call in calls.list {

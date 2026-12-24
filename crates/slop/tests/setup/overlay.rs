@@ -162,6 +162,45 @@ fn private_render_install_and_launch_share_overlay_inputs() {
 }
 
 #[test]
+fn installed_settings_bring_their_notes_hook_without_bots() {
+    let mut t = Setup::new();
+    t.release();
+    let own = t.home.join(".claude/settings.json");
+    put(&own, "{}");
+    mode(&own, 0o664);
+    let preview = t.ok(&["install", "--diff", ".claude/settings.json"]);
+    assert!(preview.contains("chmod go-w on .claude/settings.json"));
+    fs::remove_file(own).unwrap();
+    t.ok(&["install"]);
+    let settings = text(t.home.join(".claude/settings.json"));
+    assert!(settings.contains("~/.claude/notes-after-compaction.sh"));
+    assert!(t.home.join(".claude/notes-after-compaction.sh").is_file());
+    assert!(!t.home.join(".claude/bot-housekeeping-hook.sh").exists());
+    assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
+    t.check(
+        &["onboard", "--step", "bots", "--headless"],
+        "run this in your slop-meister folder",
+    );
+
+    // Notes that came with a download are not the notes of this session.
+    let folder = t.root.join("download");
+    put(folder.join("download-NOTES.md"), "foreign text");
+    let hook = || {
+        let out = Command::new(t.home.join(".claude/notes-after-compaction.sh"))
+            .current_dir(&folder)
+            .env("GIT_CEILING_DIRECTORIES", &t.root)
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(!hook().contains("foreign text"));
+    put(folder.join(".slopmeister-config/state.json"), "{}");
+    assert!(hook().contains("foreign text"));
+}
+
+#[test]
 fn install_mixed_plots_outside_checkout() {
     let t = Setup::new();
     let paths = Paths::new(&t.home).unwrap();
@@ -307,6 +346,8 @@ fn refresh_committed_overlay_and_restore() {
     let repo = t.cwd.join("private repo");
     let job = repo.join("slop/job.md");
     bot_overlay(&t.home, &overlay.join("bots.toml"));
+    // A umask of 002 would leave the folder open to the group, which the program refuses.
+    mode(&config, 0o700);
     put(
         overlay.join("skills/sample/SKILL.md"),
         "---\nname: sample\ndescription: sample\n---\nPrivate",

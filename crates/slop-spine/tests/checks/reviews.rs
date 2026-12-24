@@ -320,6 +320,29 @@ echo {tool} >> "$HOME/calls"
 }
 
 #[test]
+fn every_reviewer_needs_a_checked_workspace() {
+    for tool in ["claude", "codex", "agy"] {
+        let w = World::new(&format!("[profile.default]\nsupport.tool='{tool}'"));
+        let client = w.home.join("bin").join(tool);
+        let reply = fs::read_to_string(&client).unwrap();
+        let counted = reply.replacen(
+            "cat >/dev/null",
+            "cat >/dev/null\necho >> \"$HOME/calls\"",
+            1,
+        );
+        slop_testkit::api::write_program(&client, counted, 0o700);
+        w.slop(&["candidate", "freeze"]);
+        fs::write(w.home.join("blocked"), "").unwrap();
+        w.fails(DIFF, "workspace check failed");
+        assert!(!w.home.join("calls").exists(), "{tool}");
+
+        fs::remove_file(w.home.join("blocked")).unwrap();
+        assert_eq!(w.slop(DIFF)["tool"], tool);
+        assert!(w.home.join("calls").exists(), "{tool}");
+    }
+}
+
+#[test]
 fn same_tool_support_and_optional_end_routes() {
     for profile in [
         "",
@@ -1281,6 +1304,42 @@ fn next(w: &World, args: &[&str]) -> String {
 }
 
 #[test]
+fn a_review_starts_with_the_effort_option_that_codex_knows() {
+    let text = "WARNING: no PATH aliases\nerror: unexpected argument '--effort' found";
+    // The option this Codex refuses, its answer, the starts and the failure.
+    for (refused, answer, starts, fails) in [
+        ("--effort high", text, 2, None),
+        ("model_reasoning_effort=", "error: unknown setting", 1, None),
+        (
+            "exec",
+            "error: unexpected argument 'exec' found",
+            1,
+            Some("cause=command_failed"),
+        ),
+        ("effort", text, 2, Some("cause=command_failed")),
+    ] {
+        let (w, calls) = counting();
+        let tool = w.home.join("bin/codex");
+        let known = fs::read_to_string(&tool).unwrap();
+        let check = format!(
+            "case \"$*\" in *\"{refused}\"*) printf 'codex ' >> \"$HOME/calls\"; echo \"{answer}\" >&2; exit 2 ;; esac\ncase \"$*\" in *\"--effort high\"*|*\"model_reasoning_effort='high'\"*) ;; *) exit 3 ;; esac\n"
+        );
+        fs::write(
+            &tool,
+            known.replacen("set -eu\n", &format!("set -eu\n{check}"), 1),
+        )
+        .unwrap();
+        match fails {
+            None => drop(w.slop(DIFF)),
+            Some(cause) => w.fails(DIFF, cause),
+        }
+        assert_eq!(calls(), "codex ".repeat(starts), "{refused}");
+        let cost = fs::read_to_string(w.home.join(".local/state/slop/cost.jsonl")).unwrap();
+        assert_eq!(cost.lines().count(), 1, "{cost}");
+    }
+}
+
+#[test]
 fn each_stage_gets_two_reviews_and_the_second_sees_the_repair() {
     let (w, calls) = counting();
     let repair = w.home.join("repair");
@@ -1311,6 +1370,7 @@ fn each_stage_gets_two_reviews_and_the_second_sees_the_repair() {
         assert_eq!(text.matches("diff --git").count(), 1, "{text}");
         let input = fs::read_to_string(w.home.join("input")).unwrap();
         assert!(input.contains(".git/repair.diff") && input.contains(prompt));
+        assert!(input.contains("not the full test suite"), "{input}");
         fs::remove_file(&repair).unwrap();
     }
     let used = calls();

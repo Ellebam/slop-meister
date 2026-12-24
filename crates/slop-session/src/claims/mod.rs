@@ -34,7 +34,7 @@ pub const COMMANDS: &[Command] = &[
         flags: FLAGS,
     },
 ];
-mod github;
+pub(crate) mod github;
 use clap::ArgMatches;
 use github::{CLAIM, Repo, labels};
 use serde_json::{Value, json};

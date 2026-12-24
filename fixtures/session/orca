@@ -14,6 +14,11 @@ args=$*
 number=${args#*--retry-request }
 number=${number%% *}
 kept=${TEST_CALLS-}.$number
+# As the real one: a job without a terminal must name its sender.
+case "${ORCA_TERMINAL_HANDLE-} $* " in
+    " orchestration send"*" --from "*) ;;
+    " orchestration send "*) echo '{"ok":false,"error":{"code":"no_active_sender_terminal"}}'; exit 1 ;;
+esac
 case "$1 $2" in
     "bot list") result='{"bots":[{"id":"demo","name":"Demo","agent":"'"${TEST_CLIENT:-claude}"'"}]}' ;;
     "bot chats") result='{"bot":"Demo","chats":[{"self":true,"id":"chat","home":true}]}' ;;
@@ -26,12 +31,20 @@ case "$1 $2" in
         result='[{"handle":"term_demo","worktreePath":"'"$HOME"'/demo"}]'
         result='{"truncated":false,"terminals":'"${TEST_TERMINALS:-$result}"'}' ;;
     "orchestration run-current")
+        # As the real one: a chat cannot ask in the name of a terminal.
+        case "${ORCA_AGENT_SESSION_ID:+chat} $* " in
+            "chat "*" --from "*) echo '{"ok":false,"error":{"code":"consumer_fenced"}}'; exit 1 ;;
+        esac
         case " $* " in
             *" --full "*)
                 case " $* " in *" --from term_demo "*) ;; *) exit 2 ;; esac
                 result='{"run":{"id":"'"${TEST_RUN:-run_abcdef}"'","objective":"demo","coordinator_handle":"term_demo","legacy":0}}' ;;
             *) result='{"runId":"run_demo"}' ;;
         esac ;;
+    "orchestration run-show")
+        owner=null
+        [ "$4" != "${TEST_RUN:-run_abcdef}" ] || owner='"term_demo"'
+        result='{"run":{"id":"'"$4"'","objective":"demo","coordinator_handle":'"$owner"',"legacy":0}}' ;;
     "orchestration check")
         case "$* ${TEST_CHECK-}" in
             *" slow") echo $$ >"$TEST_CALLS.slow"; sleep 5 ;;
@@ -67,12 +80,14 @@ case "$1 $2" in
                 echo mail >>"$TEST_CALLS.mailbox" ;;
             *" open "*) touch "$kept.hang"; sleep 60 ;;
             *" refused "*) echo '{"ok":false,"error":{"code":"run_not_found","data":{"orchestrationRequestId":"'"$number"'"}}}'; exit 1 ;;
+            *" unknown-bot "*) echo '{"ok":false,"error":{"code":"runtime_error","message":"There is no bot named Sample on this computer. Orchestration mutation request ID: '"$number"'."}}'; exit 1 ;;
+            *" --private "*) echo '{"ok":false,"error":{"code":"invalid_argument","message":"Unknown flag --private for command: orchestration send"}}'; exit 1 ;;
             *" timeout "*)
                 [ -e "$kept" ] || echo mail >>"$TEST_CALLS.mailbox"
                 echo 0 >"$kept"
                 echo '{"ok":false,"error":{"code":"runtime_timeout","data":{"orchestrationRequestId":"'"$number"'","recovery":{"disposition":"outcome_unknown"}}}}'
                 exit 1 ;;
-            *" orca-down "*) echo '{"ok":false,"error":{"code":"runtime_unavailable","data":{"requestSent":false,"orchestrationRequestId":"'"$number"'","recovery":{}}}}'; exit 1 ;;
+            *" orca-down "*) printf '%s\n' '{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running.\nRun it again with --subject orca-down","data":{"requestSent":false,"orchestrationRequestId":"'"$number"'","recovery":{}}}}'; exit 1 ;;
             *" dropped "*) reply='{"messageId":"msg_demo","delivered":false}' ;;
             *" wrong-target "*) reply='{"message":{"id":"msg_demo","to":"bot:Other"}}' ;;
             *" odd-number "*) reply='{"messageId":"private text"}' ;;

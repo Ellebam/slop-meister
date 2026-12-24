@@ -111,7 +111,13 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let interactive =
         !args.get_flag("headless") && io::stdin().is_terminal() && !args.get_flag("json");
     if step != "browser" {
-        results.push(render::run(&root, false)?);
+        results.push(render::run(&root, false).map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                io::Error::other(format!("{e}, run this in your slop-meister folder"))
+            } else {
+                e
+            }
+        })?);
         if matches!(step, "all" | "bots") {
             if let Some(values) = args.get_many::<String>("bot") {
                 let values = values.collect::<Vec<_>>();

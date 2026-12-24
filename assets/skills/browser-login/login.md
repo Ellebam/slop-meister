@@ -28,7 +28,7 @@ Passkeys are not supported yet. Use the service's password and code when offered
 
 Declare only the pages the service shows. Use `BROWSER_LOGIN_OTP` for a generated one-time code in a `text`, `tel`, `number` or `password` field. Use a reference with `?attribute=otp` to generate the code after approval. Use `BROWSER_LOGIN_MAIL_CODE` for a [mailed code](#mailed-codes). Keep the chain together and never pass a seed. A later step waits up to 15 seconds for its page.
 
-Some code pages split the code over several boxes, one per digit or one per group of digits. For such a page, name the boxes as a list of exact selectors in code order instead of one selector, for example `[["#digit-1", "#digit-2", "#digit-3", "#digit-4", "#digit-5", "#digit-6"], "BROWSER_LOGIN_OTP"]`. The consumer gives each box an equal part of the code in order, so the list has 2, 3, 4, 6 or 8 boxes and the box count must divide the code length. Each box gets the checks of a single field. Name each box by a stable attribute such as its id, never by its state such as `:enabled`, so the consumer still finds the box to empty it. One selector on such a page fails with `FIELD_CHANGED`.
+Some code pages split the code over several boxes, one per digit or one per group of digits. For such a page, name the boxes as a list of exact selectors in code order instead of one selector, for example `[["#digit-1", "#digit-2", "#digit-3", "#digit-4", "#digit-5", "#digit-6"], "BROWSER_LOGIN_OTP"]`. The consumer gives each box an equal part of the code in order, so the list has 2, 3, 4, 6 or 8 boxes and the box count must divide the code length. Each box gets the checks of a single field. Name each box by a stable attribute such as its id, never by its state such as `:enabled`, so the consumer still finds the box to empty it. One selector on such a page fails with `CODE_TOO_LONG` or `FIELD_CHANGED`.
 
 For an Apple sign-in, let the operator check the prompt and enter the code on their own device. Resume only after they confirm the sign-in finished. Keep the code outside screenshots, tool commands, chat and evidence.
 
@@ -69,7 +69,7 @@ Give the code page its own step, with `BROWSER_LOGIN_MAIL_CODE` as its only fiel
 "$orca_cli" orchestration check --run '<own-run-id>' --json | jq 'del(.result.messages[]? | select(.from == "<from>") | .body)'
 ```
 
-Pass on only a reply of the named reader. After `BROWSER_CODE_ACCEPTED`, collect the same `fill`. `BROWSER_OTP_REFUSED` means the input was not exactly 6 or 8 digits or does not fit the boxes, and the `fill` still waits. Read such a reply with `.body | gsub("[0-9]"; "#")` and no second pipe. Accept a refusal, otherwise ask once more. `BROWSER_CODE_WAITING` here means nothing was passed on. Never put the code in a command, file, note or message.
+Pass on only a reply of the named reader. After `BROWSER_CODE_ACCEPTED`, collect the same `fill`. `BROWSER_OTP_REFUSED` means the input was not exactly 6 or 8 digits or does not fit the field, and the `fill` still waits. Read such a reply with `.body | gsub("[0-9]"; "#")` and no second pipe. Accept a refusal, otherwise ask once more. `BROWSER_CODE_WAITING` here means nothing was passed on. Never put the code in a command, file, note or message.
 
 ## Submit report
 

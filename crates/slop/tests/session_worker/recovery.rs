@@ -191,7 +191,10 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     fs::remove_file(roster).unwrap();
     assert_eq!(sweep(&status, false, true)["action"], "unconfirmed-run");
     let launches = w.home.join("launches");
-    assert!(!marker.exists() && !launches.exists());
+    let kept: Value = load(&marker).unwrap();
+    assert_eq!(kept["sessions"], json!([]));
+    assert_eq!(kept["waits"][0]["reason"], "unconfirmed-run");
+    assert!(!launches.exists());
     for flag in ["Board question open: 1", "Window open: demo"] {
         fs::write(&notes, format!("{ready}{flag}\n")).unwrap();
         assert_eq!(run(false)["reason"], "open-question-or-window");
@@ -282,7 +285,7 @@ exit 1
         };
         let mails = || {
             let calls = fs::read_to_string(w.home.join("calls")).unwrap();
-            let sent = calls.matches("orchestration send --to bot:Demo --type handoff");
+            let sent = calls.matches("send --from term_demo --to bot:Demo --type handoff");
             (sent.count(), calls)
         };
         let handled = w.home.join(".local/state/slop/host-meter-handled.json");
@@ -334,6 +337,110 @@ exit 1
 }
 
 #[test]
+fn a_lasting_refusal_mails_once_and_a_normal_wait_never() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "codex", SESSION);
+    let state = prepare(&w, &ws, FAKE);
+    let mut saved: Value = load(&state).unwrap();
+    saved["manager_run"] = "bot:Demo".into();
+    save(&state, &saved).unwrap();
+    let log = w
+        .home
+        .join(format!(".codex/sessions/rollout-demo-{SESSION}.jsonl"));
+    let rows = [
+        json!({"type":"session_meta","payload":{"id":SESSION,"cwd":ws}}),
+        json!({"type":"turn_context","payload":{"model":"sample"}}),
+        json!({"type":"compacted"}),
+        json!({"type":"compacted"}),
+        json!({"type":"compacted"}),
+        json!({"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":1000,"last_token_usage":{"input_tokens":42,"output_tokens":1,"total_tokens":43}}}}),
+    ];
+    write_file(&log, rows.map(|r| format!("{r}\n")).concat(), 0o600);
+    let notes = ws.join("demo-NOTES.md");
+    let ready =
+        format!("Context redispatch request: {SESSION}\nContext recovery owner: host:local\n");
+    fs::write(&notes, &ready).unwrap();
+    // The Run of the worker, its turn and the terminals that Orca lists.
+    let run = |id: &str, turn: &str, terminals: &str| {
+        let agent = json!({"state":turn,"agentWait":null,"agentType":"codex","hasLivePty":true,"orcaSessionId":"live","updatedAt":10});
+        let status =
+            json!({"truncated":false,"worktrees":[{"path":ws,"hostId":"local","agents":[agent]}]});
+        let mut cmd = w.slop(&["meter", "run"]);
+        cmd.env_remove("XDG_STATE_HOME")
+            .env("TEST_WORKERS", status.to_string())
+            .env("TEST_TERMINALS", terminals)
+            .env("TEST_RUN", id);
+        result(&mut cmd, 0)["actions"][0].clone()
+    };
+    let (wrong, right) = ("run_123456", "run_abcdef");
+    let file = w.home.join(".local/state/slop/host-meter-handled.json");
+    // Lets a refusal stand for longer than 30 minutes.
+    let age = |reason: &str| {
+        let wait = json!({"session":SESSION,"reason":reason,"since":1,"mailed":false});
+        save(&file, &json!({"version":1,"sessions":[],"waits":[wait]})).unwrap();
+    };
+    let waits = || load::<Value>(&file).unwrap()["waits"].clone();
+    let mails = || {
+        let calls = fs::read_to_string(w.home.join("calls")).unwrap();
+        let sent = calls.matches("send --from term_demo --to bot:Demo --type handoff");
+        (sent.count(), calls)
+    };
+
+    let first = run(wrong, "done", "");
+    assert_eq!(
+        (&first["action"], mails().0),
+        (&json!("unconfirmed-run"), 0)
+    );
+    age("unconfirmed-run");
+    // Another workspace has the saved terminal now, so the notice waits for the next run.
+    let foreign = r#"[{"handle":"term_demo","worktreePath":"/other"}]"#;
+    let kept = run(wrong, "done", foreign);
+    assert_eq!((&kept["mail"], mails().0), (&json!("not-sent"), 0));
+    assert!(kept["mailError"].to_string().contains("another workspace"));
+    // A closed terminal still names the sender.
+    assert_eq!(run(wrong, "done", "[]")["mail"], "sent");
+    for _ in 0..2 {
+        assert_eq!(run(wrong, "done", "")["mail"], Value::Null);
+    }
+    let (count, calls) = mails();
+    assert_eq!(count, 1);
+    assert!(calls.contains("Reason: unconfirmed-run") && calls.contains("automatic notice"));
+
+    // A turn that runs and an open question mail nothing and end the refusal before them.
+    age("unconfirmed-run");
+    assert_eq!(run(wrong, "working", "")["action"], "turn-not-ended");
+    assert_eq!(waits(), json!([]));
+    let store = w.home.join(".local/state/slopmeister/board/board.sqlite3");
+    private_dir(store.parent().unwrap());
+    let db = rusqlite::Connection::open(&store).unwrap();
+    db.execute_batch("CREATE TABLE question (run TEXT, environment TEXT, details TEXT NOT NULL DEFAULT '{}'); INSERT INTO question (run, environment) VALUES ('run_abcdef','');").unwrap();
+    drop(db);
+    age("question-not-clear");
+    assert_eq!(run(right, "done", "")["action"], "question-not-clear");
+    assert_eq!((waits(), mails().0), (json!([]), 1));
+
+    // A board that nobody can read is no open question.
+    fs::write(&store, "no database").unwrap();
+    age("board-unreadable");
+    assert_eq!(run(right, "done", "")["mail"], "sent");
+    // A bad line in the notes counts only once the turn has ended.
+    fs::write(&notes, ready.replace("host:local", "nobody")).unwrap();
+    age("bad-owner-line");
+    assert_eq!(run(right, "working", "")["mail"], Value::Null);
+    age("bad-owner-line");
+    let bad = run(right, "done", "");
+    assert_eq!(bad["mail"], "sent", "{bad}");
+    // Missing notes and notes that nobody can read ask for nothing.
+    fs::remove_file(&notes).unwrap();
+    assert!(run(right, "done", "").is_null());
+    symlink("/dev/null", &notes).unwrap();
+    assert!(run(right, "done", "").is_null());
+    assert_eq!(mails().0, 3);
+}
+
+#[test]
 fn claude_count_uses_the_start_folder() {
     let w = World::new();
     let ws = w.home.join("demo");
@@ -362,6 +469,58 @@ fn claude_count_uses_the_start_folder() {
         let out = result(&mut inspect, 1);
         assert_eq!((&out["compactions"], &out["reason"]), (&count, &reason));
     }
+}
+
+#[test]
+fn a_large_log_folder_keeps_the_restart_and_the_search_stays_strict() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "claude", SESSION);
+    let root = w.home.join(".claude/projects");
+    let log = root.join(format!("demo/{SESSION}.jsonl"));
+    let rows = [
+        json!({"type":"system","subtype":"compact_boundary"}),
+        json!({"type":"assistant","cwd":ws,"sessionId":SESSION,"message":{"model":"sample","id":"sample","usage":{"input_tokens":42,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}),
+    ]
+    .map(|r| format!("{r}\n"))
+    .concat();
+    write_file(&log, &rows, 0o600);
+    let count = |reason: Value| {
+        let mut inspect = w.slop(&["redispatch", "inspect", "--questions-clear"]);
+        inspect.args(["--windows-clear", "--workspace"]).arg(&ws);
+        let out = result(&mut inspect, i32::from(!reason.is_null()));
+        let count = if reason.is_null() {
+            json!(1)
+        } else {
+            json!(null)
+        };
+        assert_eq!((&out["compactions"], &out["reason"]), (&count, &reason));
+    };
+    let results = root.join("demo/other/tool-results");
+    fs::create_dir_all(&results).unwrap();
+    for n in 0..10_001 {
+        fs::write(results.join(format!("{n}.txt")), "").unwrap();
+        fs::write(root.join(format!("demo/{n}.jsonl")), "").unwrap();
+    }
+    count(Value::Null);
+
+    // A second log with this number in any project folder refuses.
+    let second = root.join(format!("second/{SESSION}.jsonl"));
+    write_file(&second, &rows, 0o600);
+    count("unknown-session".into());
+    fs::remove_file(second).unwrap();
+    count(Value::Null);
+
+    // A folder that hides its logs and a folder with too many projects refuse too.
+    let closed = root.join("second");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    count("unavailable-meter".into());
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    for n in 0..20_000 {
+        fs::create_dir(root.join(n.to_string())).unwrap();
+    }
+    count("unavailable-meter".into());
 }
 
 #[test]
@@ -487,6 +646,11 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
             &json!({"owner":{"workspace":bot,"handle":"chat","run":"bot:Demo"},"workers":[member]}),
         )
         .unwrap();
+        // A warning about the session from before the restart.
+        let due = watch.join("due.json");
+        let warning =
+            json!({"host":"local","workspace":ws,"orcaSessionId":SESSION,"review":"over-limit"});
+        save(&due, &json!({"workers":[warning],"reminder":"wake"})).unwrap();
         let stalls = watch.join("stalls.json");
         if stalls.exists() {
             fs::remove_file(&stalls).unwrap();
@@ -498,14 +662,17 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
             let row = load::<Value>(&roster).unwrap()["workers"][0].clone();
             (row != member || stalls.exists()).then_some(row)
         });
+        let warnings = load::<Value>(&due).map_or(json!([]), |v| v["workers"].clone());
         result(&mut worker(&["watch", "--run", "bot:Demo"]), 0);
         assert!(timer.wait().unwrap().success());
         let current = current.expect("no watch decision");
         if manager == "bot:Demo" {
             assert_eq!(current["session"], next);
             assert_eq!(current["nudged"], 0);
+            assert_eq!(warnings, json!([]));
         } else {
             assert_eq!(current, member);
+            assert_eq!(warnings, json!([warning]));
         }
     }
 }
