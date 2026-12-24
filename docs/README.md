@@ -11,11 +11,11 @@ You can use Ikarus with Claude Code, Codex, agy and OpenCode.
 
 What would you like to do? Pick a bed.
 
-[I am new here](#i-am-new-here) · [Set up my computer](#set-up-my-computer) · [Give agents a task](#give-agents-a-task) · [Add my own project](#add-my-own-project) · [Decide what agents may do](#decide-what-agents-may-do) · [Answer and watch from anywhere](#answer-and-watch-from-anywhere) · [Fix something that is stuck](#fix-something-that-is-stuck) · [Change Slopmeister itself](#change-slopmeister-itself)
+[I am new here](#i-am-new-here) · [Set up my computer](#set-up-my-computer) · [Give agents a task](#give-agents-a-task) · [Add my own project](#add-my-own-project) · [Decide what agents may do](#decide-what-agents-may-do) · [Answer and watch from anywhere](#answer-and-watch-from-anywhere) · [Fix something that is stuck](#fix-something-that-is-stuck) · [Change Ikarus itself](#change-ikarus-itself)
 
 ## I am new here
 
-1. [What Slopmeister is and how to try it](../README.md) takes a few minutes.
+1. [What Ikarus is and how to try it](../README.md) takes a few minutes.
 2. [One session, start to finish](session-walkthrough.md) follows a search box from the first message to the merge.
 3. [Orca and bots](orca.md) explains the chat in which you hand out the work.
 
@@ -28,11 +28,11 @@ Four words come up everywhere. A **bot** is the manager you talk to, and it star
 
 ## Set up my computer
 
-The short way is [Try it](../README.md#try-it). Its last command starts the [setup procedure](../assets/skills/workstation/SKILL.md). It works only after `slop render`. These guides explain the parts.
+The short way is [Try it](../README.md#try-it). Its last command starts the [setup procedure](../assets/skills/workstation/SKILL.md). It works only after `ikarus render`. These guides explain the parts.
 
 | I want to… | Guide |
 |---|---|
-| Install Slopmeister or update it | [Install or update from a release](releases.md#install-or-update-from-a-release) |
+| Install Ikarus or update it | [Install or update from a release](releases.md#install-or-update-from-a-release) |
 | See what goes into my home folder before it does | [Install the chosen home entries](home-install.md) |
 | Know what a computer needs, or add a second one | [Agent machines](agent-hosts.md) |
 | Set up `agy` for Google's Gemini models | [Antigravity](agy.md) |
@@ -87,7 +87,7 @@ The short way is [Try it](../README.md#try-it). Its last command starts the [set
 | Know what my answer allows | [What a board answer means](board-answers.md) |
 | Approve one exact action with a button | [Board action buttons](board-actions.md) |
 | Control who can use the board, or read its data | [Board access](board-access.md) and [data routes](board-data.md) |
-| Watch my agents live | [Star Map](../host/ikarus/README.md) |
+| Watch my agents live | [The Star Map](../host/ikarus/README.md) |
 
 ## Fix something that is stuck
 
@@ -100,7 +100,7 @@ First ask your agent or run `ikarus doctor`. It lists what is missing or broken.
 | A slot stays taken | [Release a slot](slot-release.md) |
 | Codex warns about a changed plugin hook | [Codex plugin hook warnings](codex-plugin-hooks.md) |
 
-## Change Slopmeister itself
+## Change Ikarus itself
 
 Start with [Contributing](../CONTRIBUTING.md). It is short at the top.
 

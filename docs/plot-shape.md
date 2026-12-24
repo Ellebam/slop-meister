@@ -64,7 +64,7 @@ none = true
 | `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../assets/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |
 | `[hypergrowth] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when a Hypergrowth grant accepts this plot's work, see [Hypergrowth](../assets/skills/plot-session/hypergrowth.md#acceptance). Session rules name the value. |
-| `[plot] seed` | `true` records that outside configuration was reviewed into Slopmeister. It changes nothing at runtime. |
+| `[plot] seed` | `true` records that outside configuration was reviewed into Ikarus. It changes nothing at runtime. |
 
 The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `ikarus plots show <name>` reads one plot, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field. Use `ikarus plots list` for the source directory inventory as TSV. Template rows cannot launch a session.
 

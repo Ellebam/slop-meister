@@ -35,7 +35,7 @@ export async function metadata(path,budget={remaining:1024*1024}){
   const identity=await jsonFile(join(homedir(),'.local/state/slopmeister/launch',`${key}.json`),budget);
   const git=await smallFile(join(workspace,'.git'),budget),gitdir=git.match(/^gitdir: (.+)\s*$/)?.[1];
   const gitpath=gitdir?resolve(workspace,gitdir):'';
-  // A directory session has no Git metadata; its launcher state sits in the workspace. Like Slopmeister, accept a state only when it names this workspace.
+  // A directory session has no Git metadata; its launcher state sits in the workspace. Like slop, accept a state only when it names this workspace.
   const own=git?{}:await jsonFile(join(workspace,'.slopmeister-config/state.json'),budget);
   const saved=gitpath.startsWith(`${homedir()}/`)?await jsonFile(join(gitpath,'slopmeister-config/state.json'),budget):own.directory===true?own:{};
   const state=saved.worktree===workspace?saved:{};

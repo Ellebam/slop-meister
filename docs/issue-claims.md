@@ -29,7 +29,7 @@ Add optional `backlog_jql` to each machine-local `jira-read.json` profile to def
 
 ## Operator flow
 
-Run these templates from the invoking Slopmeister checkout, replacing the paths, plot, number and name. In another project, use `task --dir <absolute-slopmeister-root>` before the task name.
+Run these templates from the invoking Ikarus checkout, replacing the paths, plot, number and name. In another project, use `task --dir <absolute-ikarus-root>` before the task name.
 
 1. Ask for the backlog: `task issue:claims -- backlog --repo <project-root> --plot <plot> --json`. This reads only. Report available, claimed, blocked and unknown issues, including drift. Recommend only the returned available issue numbers.
 2. Dispatch the issue using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Keep `--issue-id <number> --tool <tool> --model <model>` on the selected command and pipe the kickoff on stdin. `agy` works here unless it is set to [ask first](permissions.md). Add `--managed-by bot:<name>` when launching from a manager bot. The brief starts with its `Mode:` line. Alternatively, `--issue <number>` fetches and associates that issue. A custom brief without `--issue-id` never selects a ticket from its text or name.

@@ -1,22 +1,22 @@
-# Ikarus
+# Star Map
 
-Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
+Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light that circles its planet, each real action flies across the page as a short beam, and agents that need you glow until you look. Star Map is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer. The page itself still shows the name Ikarus.
 
 In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
 ## Try the Rust viewer locally
 
-To run a local viewer, build `cargo build --locked -p slop` from the repository root. Start a shell with a disposable directory and run these commands.
+To run a local viewer, build `cargo build --locked --bin ikarus` from the repository root. Start a shell with a disposable directory and run these commands.
 
 ```sh
 export IKARUS_HOST=pine
 export IKARUS_STATE_DIR="$(mktemp -d)"
 export IKARUS_PUBLISH_DIR="$IKARUS_STATE_DIR"
-target/debug/slop collect
-target/debug/slop serve ikarus --port 0
+target/debug/ikarus collect
+target/debug/ikarus serve ikarus --port 0
 ```
 
-Open the printed loopback address. Run `target/debug/slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary for progress and recent completions. For offline replay, `target/debug/slop collect --recording FILE` takes an absolute path to a JSON inventory with worktrees, runs, messages and optional bots and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
+Open the printed loopback address. Run `target/debug/ikarus collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary for progress and recent completions. For offline replay, `target/debug/ikarus collect --recording FILE` takes an absolute path to a JSON inventory with worktrees, runs, messages and optional bots and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
 
 For two machines, use `IKARUS_SEND_TARGET=user@host` with continuous collection, the existing sender identity and `IKARUS_KNOWN_HOSTS` pointing to the pinned host file. The forced command `slop receive DIRECTORY HOST` accepts `snapshot` or `snapshot-stream` from SSH. Give the viewer and receiver the same comma-separated `IKARUS_SENDERS`. The viewer listens on loopback port 8790 unless `--port` or `IKARUS_PORT` selects another port. Set `IKARUS_VIEWER_URL` on the receiver to its loopback HTTP address. Set `IKARUS_ORIGIN` for the private HTTPS site and `IKARUS_BOARD_ORIGIN` for Decisions. Change settings at startup without a rebuild.
 
@@ -36,7 +36,7 @@ The Star Map has three parts:
 
 With one machine, the collector and the viewer run side by side and nothing crosses the network. With two machines, the Linux host runs the viewer and the Mac runs a collector that sends to it. The Mac collector is the only remote sender, because a launchd template starts it at login.
 
-See [the host guide](../README.md#star-map) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
+See [the host guide](../README.md#the-star-map) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
 
 ## The page
 
@@ -48,7 +48,7 @@ To follow one agent, open its card and choose **Focus**. Press its name at the b
 
 **Group** chooses how the scene is arranged:
 
-- **Plot** puts each agent on its own orbit around its plot. The orbit comes from the session id, so an agent keeps its place after a reload. A bot that manages workers sits with them in their plot. A bot without workers, and the dispatcher, stay in the bot corner.
+- **Planet** puts each agent on its own orbit around its planet. The orbit comes from the session id, so an agent keeps its place after a reload. A bot that manages workers sits with them on their planet. A bot without workers, and the dispatcher, stay in the bot corner.
 - **Machine** groups the agents by the machine they run on.
 - **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you.
 
@@ -61,6 +61,8 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 **Live** is the default. The badge next to the title reads Loading until a machine has sent, then Live. It turns amber with **Reconnecting** when the feed drops. It reads Paused when newer pages took every place, until you press a key or touch the page. The line under it shows how many machines send and how many actions arrive per minute. An event that arrives more than a minute late counts as history and does not fly.
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
+
+The picture in the [project README](../../README.md) is a plain screenshot of this demo, with the scene turned a little by hand. To make it again, open `?demo` in a desktop window of 1920 x 1080 at scale 2, drag the scene until you like the angle and take a screenshot. The lights differ each time, so take several.
 
 ### What each state means
 
@@ -114,7 +116,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. OpenCode sessions give none yet. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
-**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
+**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Ikarus writes while the prompt waits.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 

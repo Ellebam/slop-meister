@@ -45,7 +45,7 @@ PG_PORT = 45432
 
 Slot N adds N to each `ports` value. `max` accepts integers from 1 to 99 and defaults to 6. Resources require a port. `none = true` must stand alone.
 
-Read the project's compose files and environment examples first. Reuse its variable names and manifest. The repository owns stack conventions. Slopmeister owns allocation, readiness, attribution and teardown.
+Read the project's compose files and environment examples first. Reuse its variable names and manifest. The repository owns stack conventions. Ikarus owns allocation, readiness, attribution and teardown.
 
 | Field | Validation |
 |---|---|

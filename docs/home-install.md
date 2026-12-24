@@ -4,6 +4,12 @@ These files give every agent on this computer the Ikarus rules, permissions and 
 
 Run the commands from `~/.local/share/slop/current`, or from a rendered checkout of the same version. In another folder the preview can miss files. On a first install the preview often offers a merge for `.claude/settings.json`, because Claude Code has already written that file. That is normal, and your own settings stay. Use the `--adopt` command from the preview. A plain install skips that file. If the preview asks for `chmod go-w`, run it on the named file in your home folder, for example `chmod go-w ~/.claude/settings.json`. On Ubuntu your group can change new files, and the install refuses that.
 
+## The settings folder
+
+Your own settings for Ikarus are in `~/.config/ikarus`. A computer that has only `~/.config/slop` keeps using that folder. There, read `~/.config/slop` wherever a guide says `~/.config/ikarus`, and do not create the new folder beside it. As soon as `~/.config/ikarus` exists, only that folder counts and `ikarus doctor` reports that both exist. Versions before 1.2.0 read only `~/.config/slop`, so rename the folder only when no worker runs one of them. The folder `~/.config/slopmeister` is a different one and stays.
+
+## Preview and install
+
 Use the [two-host trial](releases.md#try-a-fix-before-release) for binary fixes. Merge and validate each fix on both hosts before publishing a batch. Binary rollback leaves home entries alone. Preview them again before restoring any settings.
 
 Use a verified release. Check the target home and review the intended files before installing.
@@ -27,6 +33,8 @@ If the preview shows only plain install, merge or link actions, use `ikarus inst
 
 With a release installed, `ikarus install --diff .local/bin/op` previews the Rust [1Password wrapper](1password-access.md). A full install or `ikarus install .local/bin/op` links a missing entry to the active release. For the original Python launcher, review the preview and run `ikarus install --adopt <digest> .local/bin/op` to back it up and replace it. Other files and links stay in place with `preserve foreign`. Use `ikarus install --rollback .local/bin/op` to restore the previous launcher or undo a new link.
 
+A full `slop install` or `slop install .local/bin/ikarus` links `~/.local/bin/ikarus` to the active release. It leaves any other file or link there untouched and prints `preserve foreign`. Debian and Ubuntu have a Scheme compiler package with the same name. `slop doctor` warns you when another `ikarus` comes first in `PATH`. Run `slop install --rollback .local/bin/ikarus` to undo a new link.
+
 Use `task home:install` only for an approved full installation. It checks the render before invoking `slop install --all`. Review the [permissions](permissions.md) and [bot definitions](orca.md#bots) separately.
 
 After editing `bots.toml`, refresh all local bot profiles. Every profile records the hash of the whole roster. Run `ikarus install --diff` and review each changed `.orca/bots/<folder>/.slop/bot.json`. To refresh just these files, pass their paths to the preview and then to `ikarus install`. Check the registered name and host against the roster. A [settings change in Orca](orca.md#switch-a-bot-or-restore-its-defaults) needs no refresh. A stale roster, a changed identity or an edited profile blocks bot access to 1Password.
@@ -43,7 +51,7 @@ Use a trusted local Git checkout with the complete private overlay under `slop/`
 ikarus render --overlay /path/to/private-checkout --revision <full-commit-id>
 ```
 
-The command reads committed data only, checks and renders it privately, then switches `~/.config/slop/overlay` and records the commit in `overlay.source` beside it. It accepts regular Markdown, JSON and TOML files without execute bits, up to 1,024 files and 16 MiB in total. It leaves public output and installed profiles alone. Review `ikarus install --diff` outside the checkout before installing. If the roster changed, refresh profiles as above.
+The command reads committed data only, checks and renders it privately, then switches `~/.config/ikarus/overlay` and records the commit in `overlay.source` beside it. It accepts regular Markdown, JSON and TOML files without execute bits, up to 1,024 files and 16 MiB in total. It leaves public output and installed profiles alone. Review `ikarus install --diff` outside the checkout before installing. If the roster changed, refresh profiles as above.
 
 Run `ikarus render --rollback` to swap back to the prior copy and revision. Repeating the same refresh keeps that backup. Each new switch saves the previous files in a private `overlay-backup-*` directory. The `overlay.previous` file identifies the latest backup and checksums. If either copy changed, save your edits separately and restore the expected files before retrying. After interruption, check both copies and their revision markers before any further changes. After rollback, preview and install again if you applied the newer files.
 
@@ -58,7 +66,7 @@ Before enabling or updating generated jobs such as `slop-meter`, `slop-weekly` a
 On macOS, check the [job logs](#macos-job-logs) before setup or updates. Use `ikarus node schedule weekly` for updates or `ikarus node schedule glean` for a recap. These commands can start workers. Each requires an owner-only file in `~/.config/slopmeister/` named `weekly.json` or `glean.json`. Use absolute directories and a declared plot.
 
 ```json
-{"checkout":"/Users/demo/dev/slop-meister","repository":"/Users/demo/dev/shop","plot":"example-app"}
+{"checkout":"/Users/demo/dev/ikarus","repository":"/Users/demo/dev/shop","plot":"example-app"}
 ```
 
-Without its file the job ends with an error that names the file. To pause it, create a matching `weekly-paused` or `glean-paused` marker under `~/.config/slop/` or `~/.config/slopmeister/`. Check managed services with `ikarus node units --check`. Review [weekly sessions](weekly-sessions.md) before enabling a schedule.
+Without its file the job ends with an error that names the file. To pause it, create a matching `weekly-paused` or `glean-paused` marker under `~/.config/ikarus/` or `~/.config/slopmeister/`. Check managed services with `ikarus node units --check`. Review [weekly sessions](weekly-sessions.md) before enabling a schedule.

@@ -18,8 +18,10 @@ fn selected(settings: &Resolved) -> Result<(&Hook, &'static str)> {
         (&settings.gate, "gate", "standard")
     };
     let plot = &settings.plot;
+    let config = || crate::home().map_or_else(|_| "~/.config/ikarus".into(), |p| p.config_shown());
     let hook = hook.as_ref().ok_or_else(|| format!(
-        "Missing {depth} gate. In ~/.config/slop/spine.toml set the reviewed executable and arguments with a positive timeout in seconds.\n[plot.{plot}.{key}]\ncommand = [\"PROGRAM\", \"ARG\"]\ntimeout_s = 1800\nReplace PROGRAM and ARG. Check slop spine resolve --plot {plot} and repeat the original slop launch with --preflight before starting a new session. An existing workspace keeps its old settings until a launch with --redispatch --repin. Add --upgrade when it runs an older release."
+        "Missing {depth} gate. In {}/spine.toml set the reviewed executable and arguments with a positive timeout in seconds.\n[plot.{plot}.{key}]\ncommand = [\"PROGRAM\", \"ARG\"]\ntimeout_s = 1800\nReplace PROGRAM and ARG. Check ikarus spine resolve --plot {plot} and repeat the original ikarus launch with --preflight before starting a new session. An existing workspace keeps its old settings until a launch with --redispatch --repin. Add --upgrade when it runs an older release.",
+        config()
     ))?;
     Ok((hook, depth))
 }

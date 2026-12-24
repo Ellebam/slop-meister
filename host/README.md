@@ -30,7 +30,7 @@ Use the [board guide](../docs/board.md) for a local board. For a remote board, r
 
 [Agent hosts](../docs/agent-hosts.md#grove) describes page publication. Run `slop serve grove --config FILE` with the HTTPS base URL and a read-only page directory. Keep the publisher separate from the viewer. Check that a published page loads, its parent path returns 404 and a viewer cannot change the page.
 
-## Star Map
+## The Star Map
 
 Follow the [local viewer and collector guide](ikarus/README.md#try-the-rust-viewer-locally). Configure each sender with its own restricted SSH key. Give the viewer read-only access to snapshots. Check the latest snapshot on each machine and test [Decisions](ikarus/README.md#decisions) through the private origin.
 

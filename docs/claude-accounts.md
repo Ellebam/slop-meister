@@ -4,7 +4,7 @@
 
 Orca's account switcher chooses the Claude account for a new session. Check the selection before launch. The [restart test](../crates/slop/tests/session_launch/recovery.rs) covers the start on the active account.
 
-Slopmeister reads only the path of the selected account folder. It reads, copies and moves no credential. Do not use a `claude setup-token` token, because it cannot serve Remote Control.
+Ikarus reads only the path of the selected account folder. It reads, copies and moves no credential. Do not use a `claude setup-token` token, because it cannot serve Remote Control.
 
 Account commands run on the machine that owns the account, with `/Applications/Orca.app/Contents/Resources/bin/orca` on the Mac or `/usr/bin/orca-ide` on Linux. [Update Orca](remote-dispatch.md#update-orca-without-stopping-workers) first on a machine whose `account select --help` names no `claude` agent, because that version cannot select a Claude account.
 

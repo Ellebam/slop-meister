@@ -55,7 +55,7 @@ If the reply is lost or the command reports a committed handback with an unconfi
 
 ## Enable or update
 
-To turn the restart on, set `core = true` under `[features]` in `~/.config/slop/config.toml` and list this computer under `agent_hosts` in the [hosts file](agent-hosts.md#the-hosts-file). Then run `ikarus node units`. On the computer under `bots` it also adds the [weekly jobs](home-install.md#optional-weekly-sessions).
+To turn the restart on, set `core = true` under `[features]` in `~/.config/ikarus/config.toml` and list this computer under `agent_hosts` in the [hosts file](agent-hosts.md#the-hosts-file). Then run `ikarus node units`. On the computer under `bots` it also adds the [weekly jobs](home-install.md#optional-weekly-sessions).
 
 Run `ikarus redispatch inspect --workspace "$PWD"` inside the worker to check its count. Compare it with `ikarus worker status --environment local` on the same host. Check the reported worker, owner and outstanding questions before enabling the job.
 

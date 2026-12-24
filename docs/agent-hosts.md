@@ -12,9 +12,9 @@ Each machine runs its own Orca app, local workers, inboxes, and vault Git histor
 
 ## Set the machine alias
 
-Before installing managed Orca or vault entries, give each machine a short, unique alias in `~/.config/slop/host` (mode 0600, one line, lowercase letters, digits, and hyphens, starting with a letter or digit, up to 32 characters). Vault sync through Drive takes `cellar.alias` from `~/.config/slop/config.toml` instead.
+Before installing managed Orca or vault entries, give each machine a short, unique alias in the file `host` in the [settings folder](home-install.md#the-settings-folder), normally `~/.config/ikarus/host` (mode 0600, one line, lowercase letters, digits, and hyphens, starting with a letter or digit, up to 32 characters). Vault sync through Drive takes `cellar.alias` from `~/.config/ikarus/config.toml` instead.
 
-Slopmeister uses this alias to match the machine against [the hosts file](#the-hosts-file), to name macOS vault history bundles, and to name optional standalone dispatchers. When the alias matches a service's host, clients talk to it locally. Otherwise they reach it through the matching `Host <alias>` block in `~/.ssh/slopmeister-remote.conf` ([Remote dispatch](remote-dispatch.md)).
+Ikarus uses this alias to match the machine against [the hosts file](#the-hosts-file), to name macOS vault history bundles, and to name optional standalone dispatchers. When the alias matches a service's host, clients talk to it locally. Otherwise they reach it through the matching `Host <alias>` block in `~/.ssh/slopmeister-remote.conf` ([Remote dispatch](remote-dispatch.md)).
 
 ## The contract
 
@@ -37,7 +37,7 @@ Google Drive for desktop has no deletion guard, and the Linux sync guard cannot 
 
 ## Who provides what
 
-You own the OS, hardening, desktop login, Tailscale enrollment, and root packages. The [workstation skill](../assets/skills/workstation/SKILL.md) manages user-level tools and diagnosis, and `task home:install` installs Slopmeister's user files. Pass explicit entry names during selective onboarding so declined optional jobs stay off, and avoid a second provisioning tool that conflicts with drift checks.
+You own the OS, hardening, desktop login, Tailscale enrollment, and root packages. The [workstation skill](../assets/skills/workstation/SKILL.md) manages user-level tools and diagnosis, and `task home:install` installs Ikarus's user files. Pass explicit entry names during selective onboarding so declined optional jobs stay off, and avoid a second provisioning tool that conflicts with drift checks.
 
 Home installation refuses symlinks at any selected destination, parent directory below home, or backup target before writing anything. Diff and drift flag unsafe symlinks even when contents match. Resolve them deliberately and retry. Unselected links never block unrelated named installs.
 
@@ -85,9 +85,9 @@ The doctor's `agent-browser` result is then `ok`. While the page tool and every 
 
 ## The hosts file
 
-Keep `~/.config/slop/hosts.json` and the machine alias in `~/.config/slop/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `ikarus onboard --adopt-existing` before using its routes.
+Keep `~/.config/ikarus/hosts.json` and the machine alias in `~/.config/ikarus/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `ikarus onboard --adopt-existing` before using its routes.
 
-## Star Map on one machine or two
+## The Star Map on one machine or two
 
 Use [host setup](../host/README.md) to check the collector and receiver. On a shared machine keep traffic local. For a second machine register a separate sender and confirm its identity and transport before accepting snapshots.
 

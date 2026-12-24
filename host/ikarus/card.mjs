@@ -122,11 +122,11 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
     lastCardKey = sig;
     const out = [];
     if (o.type === 'agent') {
-      out.push(el('p', 'sub', (o.bot ? 'Orca bot · ' : '') + (TOOLS[o.tool] || 'unknown tool') + ' · ' + o.machine.name + ' · plot ' + o.project.name + repoSuffix(o)));
+      out.push(el('p', 'sub', (o.bot ? 'Orca bot · ' : '') + (TOOLS[o.tool] || 'unknown tool') + ' · ' + o.machine.name + ' · planet ' + o.project.name + repoSuffix(o)));
       out.push(el('p', 'st' + (o.state === 'wait' ? (['failed', 'approval'].includes(o.why) ? ' fail' : ' need') : ''), W.stateWord(o)));
       if (o.state === 'wait' && WAIT_WHY[o.why]) out.push(el('p', 'sub', WAIT_WHY[o.why]));
-      if (o.state === 'done') out.push(el('p', 'sub', 'The task is done. Next comes the harvest, or more work.'));
-      else if (o.state === 'harvest') out.push(el('p', 'sub', 'Harvest: merge, note, report, then the worktree and the branch go.'));
+      if (o.state === 'done') out.push(el('p', 'sub', 'The task is done. Next it docks, or gets more work.'));
+      else if (o.state === 'harvest') out.push(el('p', 'sub', 'Docking: merge, note, report, then the worktree and the branch go.'));
 
       if (o.bot) {
         if (typeof o.progress === 'number') out.push(kv('Team progress', pct(o.progress)), pbar(o.progress));
@@ -166,7 +166,7 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
       }
     } else if (o.type === 'project') {
       const mine = W.agents.filter(a => a.project === o && !a.faded), p = W.projProgress(o);
-      out.push(el('p', 'sub', 'Plot · ' + mine.length + (mine.length === 1 ? ' agent' : ' agents')), kv('Work', W.projText(o)));
+      out.push(el('p', 'sub', 'Planet · ' + mine.length + (mine.length === 1 ? ' agent' : ' agents')), kv('Work', W.projText(o)));
       if (typeof p === 'number') out.push(kv('Progress', pct(p)), pbar(p));
       if (mine.length) {
         const ul = el('ul');

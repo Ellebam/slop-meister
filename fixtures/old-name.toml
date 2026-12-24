@@ -1,0 +1,119 @@
+# The places where the old name of this project may stand. The new name is Ikarus.
+# The test `old_name_stands_only_in_the_keep_list` in crates/slop/tests/assets.rs reads this list.
+# `texts` are regular expressions with exact upper and lower case, and each one must still match something.
+# `files` limits an entry to paths. `from` and `to` limit it to the part of a file between two lines.
+
+[[keep]]
+name = "Old release notes"
+reason = "They describe versions that were released under the old name."
+files = '^docs/releases\.md$'
+from = "## Upgrading to 1.2.0"
+to = "## Publishing"
+texts = ['Slopmeister|slop-?meister']
+
+[[keep]]
+name = "Address of the project before it moved"
+reason = "A signed build and its proof keep the address of their signing time, so the program and the guide still have to know it."
+files = '^(crates/slop-setup/src/update/mod\.rs|xtask/src/install\.rs|docs/releases\.md)$'
+texts = ['(Ellebam|stranger)/slop-?meister\b']
+
+[[keep]]
+name = "Settings variables"
+reason = "Services, scripts and running sessions of today set and read them."
+texts = ['\bIKARUS_SLOPMEISTER\b', '\bSLOPMEISTER_[A-Z_]+']
+
+[[keep]]
+name = "Folders"
+reason = "They hold the vault, settings, sign-ins and running sessions on every computer. A new name would lose them."
+texts = [
+    '\.slopmeister\b',
+    '(\.config|\.local/share|\$XDG_DATA_HOME|\bstate|/etc|/opt)\}?/slopmeister\b',
+    '''['"]slopmeister/(board|launch|playwright)\b''',
+    '/slopmeister/checks/',
+    '-slopmeister-checks-',
+    '/slopmeister\.env\b',
+    'with_file_name\("slopmeister"\)',
+    '\bslopmeister-(config|coordination)\b',
+]
+
+[[keep]]
+name = "Services, commands and settings files on a computer"
+reason = "Installed computers start, find or replace them under exactly this name."
+texts = [
+    '\bslopmeister-(host-meter|drive-sync|prompt|vault|op)\b',
+    '\bslopmeister-(remote\.conf|known-hosts|agent)\b',
+    '\bslopmeister-(guard|turn-end|agy-guard-probe)\b',
+    '\bslopmeister-(phone-claude|phone-codex|claude-sign-in|dispatcher)\b',
+    '\bslopmeister-(browser-|citrix|claims|doctor)',
+    '\bslopmeister-(certificate|client-certificate)\b',
+    '\bslopmeister\.chrome\.client-certificate\b',
+]
+
+[[keep]]
+name = "Name of the program in old records"
+reason = "The program was called slopmeister before it was called slop. Old histories, processes and scripts still name it so, and they must be recognized."
+files = '^(crates/slop-(policy|secrets|serve|session|transcripts)/src|crates/slop-setup/src/install|host/ikarus|fixtures/(ikarus|secrets)|xtask/src)/'
+texts = [
+    '"slop" \| "slopmeister"',
+    '"slop" \| "task" \| "slopmeister"',
+    '\("slopmeister", \[',
+    '''\buv(\||','| )slopmeister\b''',
+    '''['"]python3['"], ['"]slopmeister['"]''',
+    '\bslopmeister(\\s\+)? ?review\b',
+    '''(return|===) 'slopmeister\'''',
+    'bin/slopmeister\b',
+    '"--slopmeister"',
+    '\bslopmeister\.session\.secret_run\b',
+]
+
+[[keep]]
+name = "Name of the rules for this project"
+reason = "The rules, the notes and the sessions of this project are stored under this name, and settings of today point to it."
+texts = [
+    '\b(plots|fields)/slopmeister\b',
+    '[`"]slopmeister[`"]',
+    '\[plot\.slopmeister\.gate\]',
+    '\bpermissions\.claude\.slopmeister\.mode\b',
+    '\[slopmeister\]\(\.\./assets/plots/slopmeister/\)',
+    '\bslopmeister/CONTEXT\.md\b',
+    '--(profile|directory) slopmeister\b',
+    '\bslopmeister-start-',
+    '''(<repo-root>|checkout'|/tmp/repo) slopmeister slopmeister-''',
+    '\bslopmeister-(123-|<|resume|test\b)',
+]
+
+[[keep]]
+name = "Names of the packages for browser and host tests"
+reason = "They are package names like the crates. Nobody types or reads them in the program."
+files = '/package(-lock)?\.json$'
+texts = ['"(slopmeister-browser-page-tool|slop-meister-host-tests)"']
+
+[[keep]]
+name = "Sample data of the tests"
+reason = "Tests start sessions of this project, with its folders, rules and session names."
+files = '(^crates/[^/]+/tests/|/tests\.rs$|/tests/|\.test\.mjs$|^fixtures/|^crates/slop-testkit/)'
+texts = ['slopmeister', 'slop-meister']
+
+[[keep]]
+name = "A phrase that a test refuses"
+reason = "The test keeps an old merge recipe out of the skills, so it has to name the recipe."
+files = '^crates/slop/tests/session\.rs$'
+texts = ['"Slopmeister merge-tree"']
+
+[[keep]]
+name = "A word that is not the command"
+reason = "A test proves that the rules for `slop` do not reach a longer word."
+files = '^crates/slop-core/src/names\.rs$'
+texts = ['"slopmeister check"']
+
+[[keep]]
+name = "Rules in a home from before the new name"
+reason = "The installer finds an old rule by its old words and shows it under the new name. Without them the old rule would stay beside the new one."
+files = '^crates/slop-setup/src/install/(settings|tests)\.rs$'
+texts = ['"Slopmeister guarded actions[":]', '"(about |About )?Slopmeister"']
+
+[[keep]]
+name = "The test of this list"
+reason = "It proves with invented lines that every spelling of the old name is found."
+files = '^crates/slop/tests/assets\.rs$'
+texts = ['(?i)slop[-_ ]?meister']
