@@ -1,0 +1,528 @@
+//! The three parts of a release with the real scripts, made-up answers of GitHub and a throwaway key.
+use serde_json::{Value, json};
+use slop_testkit::{Sandbox, write_program};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/scripts");
+const MAC: &str = "slop-aarch64-apple-darwin";
+const LINUX: &str = "slop-x86_64-unknown-linux-musl";
+
+struct World {
+    _sandbox: Sandbox,
+    home: PathBuf,
+}
+
+impl World {
+    /// A clean checkout at the tag, whose GitHub run is green on Linux and got no Mac.
+    fn new() -> Self {
+        let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
+        let home = sandbox.home().canonicalize().unwrap();
+        let w = Self {
+            _sandbox: sandbox,
+            home,
+        };
+        for dir in [
+            "fake",
+            "api",
+            ".ssh",
+            ".local/bin",
+            ".local/share/slop",
+            "work/.github/scripts",
+            "work/crates/slop-setup/src/update",
+            "work/docs",
+        ] {
+            fs::create_dir_all(w.home.join(dir)).unwrap();
+        }
+        w.put(".ssh/slopmeister-remote.conf", "Host pair\n");
+        for name in ["release", "other"] {
+            let out = Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-C", "", "-f"])
+                .arg(w.home.join(name))
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        }
+        w.fakes();
+        for name in ["release.sh", "sign.sh"] {
+            fs::copy(
+                Path::new(SCRIPTS).join(name),
+                w.home.join("work/.github/scripts").join(name),
+            )
+            .unwrap();
+        }
+        // Stands in for the tests and the build. The hook is one wrong case.
+        w.put(
+            "work/.github/scripts/mac-job.sh",
+            r#"set -e
+printf '%s\n' "$TARGET $GIT_CONFIG_GLOBAL $(umask) ${GH_TOKEN-none} ${OP_SERVICE_ACCOUNT_TOKEN-none} ${SSH_AUTH_SOCK-none}" > "$HOME/ran"
+git rev-parse HEAD >> "$HOME/ran"
+version="slop 9.9.9 ($(git rev-parse --short=7 HEAD))"
+# The user has the name of the GitHub owner. A public address is no leak.
+extra=https://github.com/QuietFox/tool
+[ ! -e "$HOME/job" ] || . "$HOME/job"
+printf '#!/bin/sh\necho "%s"\n# %s\n' "$version" "$extra" > "slop-$TARGET"
+chmod 755 "slop-$TARGET"
+"#,
+        );
+        fs::copy(
+            w.home.join("release.pub"),
+            w.home.join("work/crates/slop-setup/src/update/release.pub"),
+        )
+        .unwrap();
+        w.put(
+            "work/docs/releases.md",
+            "The source is at QuietFox/tool.\n\n## Upgrading to 9.9.9\n\nNew things.\n\n## Upgrading to 9.9.8\n",
+        );
+        w.git(&["init", "-q", "-b", "main"]);
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-q", "-m", "release"]);
+        w.git(&["tag", "v9.9.9"]);
+        let sha = w.sha();
+        w.answer("", json!({"full_name": "owner/tool"}));
+        w.answer("commits_tags_v9.9.9", json!({"sha": sha}));
+        w.answer(&format!("compare_{sha}...main"), json!({"status": "ahead"}));
+        w.answer(
+            "actions_runs_7",
+            json!({"event": "push", "head_branch": "v9.9.9", "head_sha": sha, "status": "completed",
+                "path": ".github/workflows/slop.yml", "conclusion": "failure"}),
+        );
+        w.jobs("success", "success");
+        w.mac_checks(&["cancelled"]);
+        w
+    }
+    fn fakes(&self) {
+        self.program(
+            "fake/uname",
+            r#"case "$1" in -s) echo Darwin ;; *) echo Darwin arm64 ;; esac"#,
+        );
+        // Made-up names of the user and the computer.
+        self.program(
+            "fake/id",
+            r#"case "$1" in -F) echo Quiet Fox ;; *) echo quietfox ;; esac"#,
+        );
+        self.program("fake/hostname", "echo bluelamp");
+        self.program("fake/scutil", "echo 'Fox’s Blue Lamp'");
+        self.program(
+            "fake/gh",
+            r#"case "$1 $2" in
+'run download')
+    [ "$3 $6 $7" = "7 --name binary-x86_64-unknown-linux-musl" ] || exit 1
+    mkdir -p "$9"
+    printf 'slop 9.9.9 (%.7s)\0' "$(git rev-parse HEAD)" > "$9/slop-x86_64-unknown-linux-musl"
+    [ ! -e "$HOME/linux" ] || cp "$HOME/linux" "$9/slop-x86_64-unknown-linux-musl"
+    exit ;;
+'release create') echo "publish $*" >> "$HOME/log"; exit ;;
+esac
+path=$(echo "$2" | cut -d / -f 4-)
+file="$HOME/api/$(echo "$path" | cut -d '?' -f 1 | tr / _).json"
+[ -e "$file" ] || { echo "no answer for $path" >&2; exit 1; }
+if [ "${3-}" = --jq ]; then jq -r "$4" "$file"; else cat "$file"; fi"#,
+        );
+        self.program(
+            "fake/ssh",
+            r#"cat > "$HOME/sent.tar"; echo 'install linux' >> "$HOME/log""#,
+        );
+        self.program("fake/cargo", r#"echo "$*" >> "$HOME/log""#);
+        self.program(
+            "fake/op",
+            r#"echo sign >> "$HOME/log"
+[ "$1 $2 $3" = "run --env-file=signing.env --" ] || exit 1
+[ -z "${OP_SERVICE_ACCOUNT_TOKEN-}" ] || exit 1
+[ ! -e "$HOME/approval" ] || . "$HOME/approval"
+shift 3
+SIGNING_KEY=$(cat "$HOME/${KEY:-release}")
+export SIGNING_KEY
+exec "$@""#,
+        );
+        // Checks the signature like the installed program, see crates/slop-setup/tests/local.sh.
+        self.program(
+            ".local/bin/slop",
+            r#"[ "$1 $2 $4" = "update --signed --revision" ] || exit 1
+echo "slop $(cat "$HOME/release.pub")" > "$HOME/signers"
+ssh-keygen -Y verify -q -f "$HOME/signers" -I slop -n "slop-release-aarch64-apple-darwin-$5" -s "$3.sig" < "$3" || exit 1
+echo 'install mac' >> "$HOME/log"
+ln -sfn "releases/$(shasum -a 256 "$3" | cut -d ' ' -f 1)" "$HOME/.local/share/slop/current""#,
+        );
+    }
+    fn put(&self, file: &str, text: &str) {
+        fs::write(self.home.join(file), text).unwrap();
+    }
+    fn program(&self, file: &str, body: &str) {
+        write_program(&self.home.join(file), format!("#!/bin/sh\n{body}\n"), 0o755);
+    }
+    fn answer(&self, name: &str, value: Value) {
+        self.put(&format!("api/{name}.json"), &value.to_string());
+    }
+    fn jobs(&self, dependencies: &str, build: &str) {
+        self.answer(
+            "actions_runs_7_jobs",
+            json!({"jobs": [{"name": "dependencies", "conclusion": dependencies},
+                {"name": "build", "conclusion": build}, {"name": "tests", "conclusion": "failure"}]}),
+        );
+    }
+    fn mac_checks(&self, conclusions: &[&str]) {
+        let runs: Vec<_> = conclusions
+            .iter()
+            .map(|c| json!({"conclusion": c}))
+            .collect();
+        self.answer(
+            &format!("commits_{}_check-runs", self.sha()),
+            json!({"check_runs": runs}),
+        );
+    }
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+            .args(args)
+            .current_dir(self.home.join("work"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+    fn sha(&self) -> String {
+        self.git(&["rev-parse", "HEAD"])
+    }
+    fn log(&self) -> String {
+        fs::read_to_string(self.home.join("log")).unwrap_or_default()
+    }
+    fn stage(&self) -> PathBuf {
+        self.home.join(".local/state/slop/release/v9.9.9")
+    }
+    /// Runs one part in a terminal and types `answer` into it.
+    fn part(&self, part: &str, answer: &str, extra: &[(&str, &str)]) -> Output {
+        let rest = match part {
+            "build" => " 7",
+            "publish" => " pair",
+            _ => "",
+        };
+        let line = format!("bash .github/scripts/release.sh --{part} v9.9.9{rest}");
+        let mut command = Command::new("/usr/bin/script");
+        if cfg!(target_os = "macos") {
+            command.args(["-q", "/dev/null"]).args(line.split(' '));
+        } else {
+            command.args(["-qec", &line, "/dev/null"]);
+        }
+        let mut path = vec![self.home.join("fake")];
+        path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        command
+            .current_dir(self.home.join("work"))
+            .env("HOME", &self.home)
+            .env("TMPDIR", self.home.join("tmp"))
+            .env("SHELL", "/bin/sh")
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .env("GH_TOKEN", "a login")
+            .env("OP_SERVICE_ACCOUNT_TOKEN", "a login");
+        for name in [
+            "SLOPMEISTER_SECRET_BROKER",
+            "SLOPMEISTER_SESSION_WORKSPACE",
+            "ORCA_TERMINAL_HANDLE",
+        ] {
+            command.env_remove(name);
+        }
+        command.envs(extra.iter().copied());
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A part that stops early reads no answer.
+        let _ = writeln!(child.stdin.take().unwrap(), "{answer}");
+        child.wait_with_output().unwrap()
+    }
+    /// The owner signs. A launched worker does the rest.
+    fn usual(&self, part: &str) -> Output {
+        let worker = [
+            ("SLOPMEISTER_SECRET_BROKER", "1"),
+            ("SLOPMEISTER_SESSION_WORKSPACE", "/work"),
+            ("ORCA_TERMINAL_HANDLE", "term"),
+        ];
+        self.part(part, "sign", if part == "sign" { &[] } else { &worker })
+    }
+    fn passes(&self, part: &str) {
+        let out = self.usual(part);
+        assert!(out.status.success(), "{part}: {}", text(&out));
+    }
+    fn stops(&self, name: &str, part: &str, reason: &str) {
+        let out = self.usual(part);
+        assert!(!out.status.success(), "{name}: {}", text(&out));
+        assert!(text(&out).contains(reason), "{name}: {}", text(&out));
+    }
+}
+
+fn text(out: &Output) -> String {
+    String::from_utf8_lossy(&[&out.stdout[..], &out.stderr].concat()).into_owned()
+}
+
+type Case<'a> = (&'a str, &'a str, &'a dyn Fn(&World));
+
+#[test]
+fn a_release_is_built_signed_and_published_in_three_parts() {
+    let w = World::new();
+    w.passes("build");
+    assert_eq!(
+        fs::read_to_string(w.home.join("ran")).unwrap(),
+        format!(
+            "aarch64-apple-darwin /dev/null 0022 none none none\n{}\n",
+            w.sha()
+        )
+    );
+    let record = fs::read_to_string(w.stage().join("record")).unwrap();
+    assert!(
+        record.starts_with(&format!(
+            "version 9.9.9\ncommit {}\nmac test passed\n",
+            w.sha()
+        )) && record.lines().count() == 5,
+        "{record}"
+    );
+    assert_eq!(
+        w.log(),
+        "",
+        "the build asks for no key and installs nothing"
+    );
+    let out = w.part("sign", "sign", &[]);
+    assert!(out.status.success(), "{}", text(&out));
+    for line in record.lines() {
+        assert!(text(&out).contains(line), "the owner sees {line}");
+    }
+    assert_eq!(w.log(), "sign\n");
+    w.passes("publish");
+    let log = w.log();
+    let steps: Vec<_> = log
+        .lines()
+        .map(|l| l.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "sign",
+            "install linux",
+            "install mac",
+            "run --locked",
+            "publish release"
+        ],
+        "{log}"
+    );
+    for file in [MAC, LINUX] {
+        assert!(log.contains(&format!("/{file}.sig")), "{log}");
+    }
+    assert_eq!(fs::read_dir(w.home.join("tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn wrong_builds_leave_nothing_to_sign() {
+    let moved = format!(
+        "echo '{{\"sha\":\"{}\"}}' > \"$HOME/api/commits_tags_v9.9.9.json\"\n",
+        "b".repeat(40)
+    );
+    let cases: [Case; 21] = [
+        ("a tag that is not on main", "not on main", &|w| {
+            w.answer(
+                &format!("compare_{}...main", w.sha()),
+                json!({"status": "diverged"}),
+            )
+        }),
+        ("another commit at GitHub", "another commit", &|w| {
+            w.answer("commits_tags_v9.9.9", json!({"sha": "b".repeat(40)}))
+        }),
+        ("a run of another tag", "no build of v9.9.9", &|w| {
+            w.answer(
+                "actions_runs_7",
+                json!({"event": "push", "head_branch": "v9.9.8", "head_sha": w.sha(),
+                    "path": ".github/workflows/slop.yml", "conclusion": "success"}),
+            )
+        }),
+        ("a red Linux build", "not both green", &|w| {
+            w.jobs("success", "failure")
+        }),
+        ("a red dependency check", "not both green", &|w| {
+            w.jobs("failure", "success")
+        }),
+        ("a red Mac test at GitHub", "failed on GitHub", &|w| {
+            w.mac_checks(&["failure", "cancelled", "success"])
+        }),
+        ("a hanging Mac test at GitHub", "failed on GitHub", &|w| {
+            w.mac_checks(&["timed_out"])
+        }),
+        (
+            "a Linux file of another commit",
+            "no build of v9.9.9",
+            &|w| w.put("linux", "slop 9.9.9 (0123456)"),
+        ),
+        ("a longer version", "no build of v9.9.9", &|w| {
+            w.put("linux", &format!("slop 19.9.9 ({:.7})", w.sha()))
+        }),
+        ("a leak in the Linux file", "contains the home path", &|w| {
+            w.put(
+                "linux",
+                &format!("slop 9.9.9 ({:.7})\0at bluelamp", w.sha()),
+            )
+        }),
+        ("a release without notes", "has no notes", &|w| {
+            w.put(
+                "work/docs/releases.md",
+                "## Upgrading to 9.9.8\n\nOld things.\n",
+            );
+            w.git(&["commit", "-qam", "no notes"]);
+            w.git(&["tag", "-f", "v9.9.9"]);
+        }),
+        ("a changed checkout", "clean checkout", &|w| {
+            w.put("work/new", "x")
+        }),
+        ("a red Mac test", "test is red", &|w| {
+            w.put("job", "exit 1\n")
+        }),
+        ("a missing program", "left no program", &|w| {
+            w.put("job", "exit 0\n")
+        }),
+        ("a build of another commit", "no build of v9.9.9", &|w| {
+            w.put("job", "version='slop 9.9.9 (0123456)'\n")
+        }),
+        ("a home path", "contains the home path", &|w| {
+            w.put("job", "extra=$HOME/.cargo/registry\n")
+        }),
+        ("a user name", "contains the home path", &|w| {
+            w.put("job", "extra=/Users/QuietFox/x\n")
+        }),
+        ("a user name alone", "contains the home path", &|w| {
+            w.put("job", "extra=/tmp/QuietFox\n")
+        }),
+        ("a computer name", "contains the home path", &|w| {
+            w.put("job", "extra='on Fox’s Blue Lamp'\n")
+        }),
+        ("a tag that moves during the test", "another commit", &|w| {
+            w.put("job", &moved)
+        }),
+        ("a second build", "exists", &|w| {
+            fs::create_dir_all(w.stage()).unwrap()
+        }),
+    ];
+    for (name, reason, change) in cases {
+        let w = World::new();
+        change(&w);
+        w.stops(name, "build", reason);
+        assert!(!w.stage().join("record").exists(), "{name}");
+        assert_eq!(w.log(), "", "{name}");
+    }
+}
+
+#[test]
+fn a_change_between_the_parts_stops_the_release() {
+    let change = |w: &World, file: &str| {
+        let file = w.stage().join(file);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes.push(b'x');
+        fs::write(file, bytes).unwrap();
+    };
+    let cases: [Case; 7] = [
+        ("a changed Mac file", "not the tested ones", &|w| {
+            change(w, MAC)
+        }),
+        ("a changed Linux file", "not the tested ones", &|w| {
+            change(w, LINUX)
+        }),
+        ("a link", "is a link", &|w| {
+            let file = w.stage().join(MAC);
+            fs::rename(&file, w.home.join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink(w.home.join("elsewhere"), file).unwrap();
+        }),
+        ("no passed Mac test", "not the tested ones", &|w| {
+            let file = w.stage().join("record");
+            let record = fs::read_to_string(&file).unwrap();
+            fs::write(file, record.replace("mac test passed\n", "")).unwrap();
+        }),
+        ("no build", "is missing", &|w| {
+            fs::remove_dir_all(w.stage()).unwrap()
+        }),
+        ("a build of another commit", "not the tested ones", &|w| {
+            let file = w.stage().join("record");
+            let record = fs::read_to_string(&file).unwrap();
+            fs::write(file, record.replace(&w.sha(), &"b".repeat(40))).unwrap();
+        }),
+        ("a Mac job that turned red", "failed on GitHub", &|w| {
+            w.mac_checks(&["failure"])
+        }),
+    ];
+    for (name, reason, change) in cases {
+        let w = World::new();
+        w.passes("build");
+        change(&w);
+        w.stops(name, "sign", reason);
+        assert_eq!(w.log(), "", "{name} asks for no key");
+        let w = World::new();
+        w.passes("build");
+        w.passes("sign");
+        change(&w);
+        w.stops(name, "publish", reason);
+        assert_eq!(w.log(), "sign\n", "{name} installs nothing");
+    }
+    for (name, reason, approval) in [
+        (
+            "a change while the owner approves",
+            "not the tested ones",
+            format!("echo x >> {MAC}\n"),
+        ),
+        ("a wrong key", "Nothing is signed", "KEY=other\n".to_owned()),
+    ] {
+        let w = World::new();
+        w.passes("build");
+        w.put("approval", &approval);
+        w.stops(name, "sign", reason);
+        for file in [MAC, LINUX] {
+            assert!(!w.stage().join(format!("{file}.sig")).exists(), "{name}");
+        }
+        w.stops(name, "publish", "");
+        assert_eq!(w.log(), "sign\n", "{name} installs nothing");
+    }
+}
+
+#[test]
+fn a_signature_that_is_missing_or_foreign_is_not_published() {
+    let w = World::new();
+    w.passes("build");
+    w.stops("no signature", "publish", "has not signed");
+    // The right key signs the same bytes for another commit.
+    for file in [MAC, LINUX] {
+        let out = Command::new("ssh-keygen")
+            .args(["-q", "-Y", "sign", "-f"])
+            .arg(w.home.join("release"))
+            .arg("-n")
+            .arg(format!("slop-release-{}-{}", &file[5..], "b".repeat(40)))
+            .arg(w.stage().join(file))
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    }
+    w.stops("another commit", "publish", "signature");
+    assert_eq!(w.log(), "");
+}
+
+#[test]
+fn only_the_owner_in_an_own_terminal_signs() {
+    let w = World::new();
+    w.passes("build");
+    assert!(!w.part("sign", "no", &[]).status.success());
+    let work = w.home.join("work");
+    for extra in [
+        vec![("ORCA_TERMINAL_HANDLE", "term")],
+        vec![
+            ("SLOPMEISTER_SECRET_BROKER", "1"),
+            ("SLOPMEISTER_SESSION_WORKSPACE", work.to_str().unwrap()),
+        ],
+    ] {
+        let out = w.part("sign", "sign", &extra);
+        assert!(!out.status.success(), "{extra:?}: {}", text(&out));
+    }
+    assert_eq!(w.log(), "", "nobody is asked for the key");
+}

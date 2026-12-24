@@ -4,16 +4,22 @@ set -euo pipefail
 umask 077
 # macOS Bash 3.2 can continue after a failed [[ ... ]] under set -e.
 export COPYFILE_DISABLE=1 LC_ALL=C
-if [[ $# != 3 || ! $3 =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
-    echo 'Usage: release.sh --try main|PR_NUMBER|WORKER_MAIN_SHA SSH_ALIAS  or  release.sh TAG RUN_ID SSH_ALIAS' >&2
+case "${1-} $#" in
+    '--try 3' | '--publish 3') host=$3 ;;
+    '--build 3' | '--sign 2') host=none ;;
+    *) host= ;;
+esac
+if [[ ! $host =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+    echo 'Usage: release.sh --try main|PR_NUMBER|WORKER_MAIN_SHA SSH_ALIAS
+       release.sh --build TAG RUN_ID, then --sign TAG by the owner, then --publish TAG SSH_ALIAS' >&2
     exit 2
 fi
-host=$3
 repo=Ellebam/slop-meister
 [[ $(uname -sm) == 'Darwin arm64' ]] || exit 1
 worker=
 if [[ ${SLOPMEISTER_SECRET_BROKER:-} == 1 && ${SLOPMEISTER_SESSION_WORKSPACE:-} == /* ]]; then
-    # The tag form needs the owner's yes for the version. Its own checks below apply to every caller.
+    [[ $1 != --sign ]] || { echo 'Only the owner signs a release, in their own terminal.' >&2; exit 1; }
+    # Publishing needs the owner's yes for the version. The checks below apply to every caller.
     [[ $1 != --try || ($2 =~ ^[0-9a-f]{40}$ &&
         $(git ls-remote --exit-code "https://github.com/$repo.git" refs/heads/main) == "$2"$'\trefs/heads/main') ]] || {
         echo 'Worker trial expected the full commit on GitHub main.' >&2
@@ -26,10 +32,11 @@ elif [[ ! -t 0 || -n ${SLOPMEISTER_SECRET_BROKER+x}${SLOPMEISTER_SESSION_WORKSPA
 fi
 mac=slop-aarch64-apple-darwin
 linux=slop-x86_64-unknown-linux-musl
-scratch=$(mktemp -d)
+# A worker's TMPDIR is in the home folder, and the program keeps the paths of its build.
+if [[ $1 == --build ]]; then scratch=$(mktemp -d /tmp/slop-release.XXXXXXXX); else scratch=$(mktemp -d); fi
 trap 'rm -rf "$scratch"' EXIT
 route="$HOME/.ssh/slopmeister-remote.conf"
-awk -v host="$host" '
+[[ $1 == --build || $1 == --sign ]] || awk -v host="$host" '
     { sub(/#.*/, ""); gsub(/=/, " ") }
     tolower($1) == "include" { invalid = 1 }
     tolower($1) == "host" && $2 == host && NF == 2 { count++ }
@@ -89,24 +96,109 @@ if [[ $1 == --try ]]; then
     fi
     bash .github/scripts/sign.sh trial "$revision" "$scratch"
 else
-    tag=$1
-    [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $2 =~ ^[1-9][0-9]*$ ]] || exit 1
+    tag=$2
+    stop() { echo "$1" >&2; exit 1; }
+    [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop 'Expected a tag like v1.2.3.'
     revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
-    [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || exit 1
-    command -v cargo >/dev/null || { echo 'Expected cargo on PATH for the live check.' >&2; exit 1; }
+    [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || stop "Use a clean checkout at $tag."
+    [[ $1 == --sign ]] || command -v cargo >/dev/null || stop 'Expected cargo on PATH.'
     awk -v head="## Upgrading to ${tag#v}" '/^## /{on=($0==head);next} on' docs/releases.md > "$scratch/notes.md"
-    grep -q '[^[:space:]]' "$scratch/notes.md" || { echo "docs/releases.md has no notes for $tag." >&2; exit 1; }
+    grep -q '[^[:space:]]' "$scratch/notes.md" || stop "docs/releases.md has no notes for $tag."
     # After a rename GitHub forwards reads from the old name. Create the release under the current one.
     repo=$(gh api "repos/$repo" --jq .full_name)
     check_tag() {
-        [[ $(gh api "repos/$repo/commits/$tag" --jq .sha) == "$revision" ]] || exit 1
+        [[ $(gh api "repos/$repo/commits/tags/$tag" --jq .sha) == "$revision" ]] || stop "$tag names another commit on GitHub."
+        gh api "repos/$repo/compare/$revision...main" --jq .status | grep -qEx 'ahead|identical' || stop "$tag is not on main."
+        # A green test here would hide a fault that GitHub found. A dropped job is only cancelled.
+        [[ $(gh api "repos/$repo/commits/$revision/check-runs?check_name=mac&filter=all&per_page=100" --jq \
+            'any(.check_runs[]; .conclusion == "failure" or .conclusion == "timed_out")') == false ]] ||
+            stop 'A mac job of this commit failed on GitHub.'
     }
     check_tag
-    gh api "repos/$repo/compare/$revision...main" --jq .status | grep -Ex 'ahead|identical'
-    gh api "repos/$repo/actions/runs/$2" | jq -e --arg tag "$tag" --arg sha "$revision" '
-        .event=="push" and .head_branch==$tag and .head_sha==$sha and
-        .path==".github/workflows/slop.yml" and .conclusion=="success"' >/dev/null
-    gh run download "$2" --repo "$repo" --name signed-binaries --dir "$scratch"
+    # The three parts share this folder. The record names what was tested and both files.
+    stage="$HOME/.local/state/slop/release/$tag"
+    record() {
+        printf 'version %s\ncommit %s\nmac test passed\n' "${tag#v}" "$revision"
+        (cd "$1" && shasum -a 256 "$mac" "$linux")
+    }
+    check_record() {
+        local file
+        for file in record "$mac" "$linux"; do
+            [[ -f $1/$file && ! -L $1/$file ]] || stop "$file of $tag is missing or is a link."
+        done
+        [[ $(record "$1") == "$(cat "$1/record")" ]] ||
+            stop "The files in $stage are not the tested ones of $revision."
+    }
+    if [[ $1 == --build ]]; then
+        [[ ! -e $stage && ! -L $stage ]] || stop "$stage exists. Delete it to build again."
+        [[ $3 =~ ^[1-9][0-9]*$ ]] || stop 'Expected the number of the tag run.'
+        [[ $(gh api "repos/$repo/actions/runs/$3" --jq '[.event, .head_branch, .head_sha, .path] | join(" ")') == \
+            "push $tag $revision .github/workflows/slop.yml" ]] || stop "Run $3 is no build of $tag."
+        # The jobs behind mac are skipped without a Mac, so the whole run can be red.
+        [[ $(gh api "repos/$repo/actions/runs/$3/jobs?per_page=100" --jq '[.jobs[] |
+            select(.name == "dependencies" or .name == "build") | .conclusion] | join(" ")') == 'success success' ]] ||
+            stop "The jobs dependencies and build of run $3 are not both green."
+        gh run download "$3" --repo "$repo" --name "binary-${linux#slop-}" --dir "$scratch/files"
+        git clone -q --branch "$tag" "$PWD" "$scratch/src"
+        [[ $(git -C "$scratch/src" rev-parse HEAD) == "$revision" ]] || stop 'The clone has another commit.'
+        # The same conditions as in mac-local.sh. The own Cargo folder keeps the home path out of the file.
+        (umask 022 && cd "$scratch/src" && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
+            -u OP_SERVICE_ACCOUNT_TOKEN -u OP_CONNECT_HOST -u OP_CONNECT_TOKEN -u CARGO_TARGET_DIR \
+            -u SLOP_BUILD_COMMIT -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS GIT_CONFIG_GLOBAL=/dev/null CARGO_HOME="$scratch/cargo" \
+            TARGET="${mac#slop-}" CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 bash .github/scripts/mac-job.sh) \
+            < /dev/null || stop 'The Mac test is red.'
+        [[ -f $scratch/src/$mac && ! -L $scratch/src/$mac ]] || stop 'The Mac test left no program.'
+        [[ -f $scratch/files/$linux && ! -L $scratch/files/$linux ]] || stop "Run $3 left no Linux program."
+        cp "$scratch/src/$mac" "$scratch/files/$mac"
+        record "$scratch/files" > "$scratch/files/record"
+        printf '%s\n' "$(id -un)" "$(id -F 2>/dev/null)" "$(hostname -s)" \
+            "$(scutil --get LocalHostName 2>/dev/null)" "$(scutil --get ComputerName 2>/dev/null)" |
+            grep . | sort -u > "$scratch/names"
+        # A user can have the name of the GitHub owner. Its public forms, such as owner/tool, are no leak.
+        user=$(id -un) version=${tag#v}
+        { git grep -hIoiE "${user//./\\.}[/.][[:alnum:]_.-]+" "$revision" || (($? == 1)); } | sort -ur |
+            sed 's/\./\\./g; s|.*|s#&##g|' > "$scratch/public.sed"
+        for file in "$mac" "$linux"; do
+            grep -aqE "(^|[^0-9.])${version//./\\.} \(${revision:0:7}\)" "$scratch/files/$file" || stop "$file is no build of $tag."
+            sed -f "$scratch/public.sed" "$scratch/files/$file" > "$scratch/rest"
+            # Only 1 means that grep looked and found nothing.
+            home=0 names=0
+            grep -aqiF -e "$HOME" "$scratch/files/$file" || home=$?
+            grep -aqiF -f "$scratch/names" "$scratch/rest" || names=$?
+            ((home == 1 && names == 1)) ||
+                stop "$file contains the home path or the name of this user or computer."
+        done
+        check_tag
+        check_record "$scratch/files"
+        mkdir -p "${stage%/*}"
+        mv "$scratch/files" "$stage"
+        cat "$stage/record"
+        echo "Built in ${SECONDS}s. Now the owner runs: cd '$PWD' && bash .github/scripts/release.sh --sign $tag"
+        exit 0
+    fi
+    check_record "$stage"
+    if [[ $1 == --sign ]]; then
+        [[ ! -e $stage/$mac.sig || ! -e $stage/$linux.sig ]] || stop "$tag is already signed."
+        # The key signs a private copy, so a later change in the shared folder never gets a signature.
+        cp "$stage/record" "$stage/$mac" "$stage/$linux" "$scratch"
+        check_record "$scratch"
+        cat "$scratch/record"
+        read -r -p 'Type sign to continue: ' answer
+        [[ $answer == sign ]] || exit 1
+        bash .github/scripts/sign.sh release "$revision" "$scratch" || stop 'Nothing is signed.'
+        check_record "$scratch"
+        mv "$scratch/$mac.sig" "$scratch/$linux.sig" "$stage"
+        echo "Signed. Close this terminal. A worker can publish $tag now."
+        exit 0
+    fi
+    [[ -f $stage/$mac.sig && -f $stage/$linux.sig ]] || stop "The owner has not signed $tag."
+    cp "$stage/record" "$stage/$mac" "$stage/$mac.sig" "$stage/$linux" "$stage/$linux.sig" "$scratch"
+    check_record "$scratch"
+    printf 'slop %s\n' "$(cat crates/slop-setup/src/update/release.pub)" > "$scratch/signers"
+    for file in "$mac" "$linux"; do
+        ssh-keygen -Y verify -q -f "$scratch/signers" -I slop -n "slop-release-${file#slop-}-$revision" \
+            -s "$scratch/$file.sig" < "$scratch/$file" || stop "The signature of $file is wrong."
+    done
     (cd "$scratch" && shasum -a 256 "$mac" "$mac.sig" "$linux" "$linux.sig" > checksums)
 fi
 mac_sha=$(digest "$scratch/$mac")

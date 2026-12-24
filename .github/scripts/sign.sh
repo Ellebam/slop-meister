@@ -22,7 +22,12 @@ if [[ $1 == trial ]]; then
     fi
 else
     linux=x86_64-unknown-linux-musl
-    [[ ${GITHUB_REF:-} == refs/tags/v* && ${GITHUB_EVENT_NAME:-} == push && $2 == "$GITHUB_SHA" ]] || exit 1
+    if [[ $(uname -s) == Darwin && -t 0 && -z ${SLOPMEISTER_SESSION_WORKSPACE+x}${SLOPMEISTER_SECRET_BROKER+x}${ORCA_TERMINAL_HANDLE+x} ]]; then
+        # The 1Password app asks the owner. An access token would answer instead.
+        unset OP_SERVICE_ACCOUNT_TOKEN OP_CONNECT_HOST OP_CONNECT_TOKEN
+    else
+        [[ ${GITHUB_REF:-} == refs/tags/v* && ${GITHUB_EVENT_NAME:-} == push && $2 == "$GITHUB_SHA" ]] || exit 1
+    fi
 fi
 key="$PWD/crates/slop-setup/src/update/$1.pub"
 [[ -s $key ]] || { echo "The public $1 key is missing. See docs/releases.md." >&2; exit 1; }
@@ -56,7 +61,7 @@ if [[ $worker ]]; then
 fi
 # An agent scoped to this command lets ssh-keygen use the key without a key file.
 /usr/bin/ssh-agent -t 30 /bin/bash -euc '
-    op run --env-file=signing.env -- /bin/bash -euc '\''printf "%s\n" "$SIGNING_KEY" | /usr/bin/ssh-add -q -t 30 -'\''
+    op run --env-file=signing.env -- /bin/bash -euc '\''export -n SIGNING_KEY && printf "%s\n" "$SIGNING_KEY" | /usr/bin/ssh-add -q -t 30 -'\''
     for target in aarch64-apple-darwin "$4"; do
         file=slop-$target
         [[ -f $file && ! -L $file && ! -e $file.sig && ! -L $file.sig ]] || exit 1
