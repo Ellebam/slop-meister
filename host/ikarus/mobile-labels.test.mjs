@@ -10,8 +10,14 @@ import {liveFixtures, waitSettled} from './mobile-labels.fixture.mjs';
 import {publishSnapshot} from './snapshot.mjs';
 
 async function inspectScene(page) {
-  return page.evaluate(() => {
+  return page.evaluate(async () => {
     const E = window.__ikarus, {W, cam, R, THEME, placed} = E;
+    // Count what the next picture of the page itself draws: the shapes of each plot, and the clouds of bots and workers.
+    const drawn = new Map(), clouds = {bot: 0, worker: 0}, {project} = THEME.draw, cloudDraws = W.agents.map(a => [a, a.cloud.draw]), shown = E.drawnFrames, end = performance.now() + 10000;
+    THEME.draw.project = (e, o) => { const [sp, seg, tri] = R.counts(); project(e, o); const after = R.counts(); drawn.set(o, {sp: after[0] - sp, seg: after[1] - seg, tri: after[2] - tri}); };
+    for (const [a, draw] of cloudDraws) a.cloud.draw = function (...args) { if (a.vis > 0.5) clouds[a.bot && a.drawn ? 'bot' : 'worker']++; return draw.apply(this, args); };
+    while (E.drawnFrames === shown && performance.now() < end) await new Promise(requestAnimationFrame);
+    THEME.draw.project = project; for (const [a, draw] of cloudDraws) a.cloud.draw = draw;
     cam.update(innerWidth, innerHeight);
     const m = E.cs.m, inSafe = p => p && p.x >= m.l && p.x <= innerWidth - m.r && p.y >= m.t && p.y <= innerHeight - m.b;
     const labels = placed.filter(r => r[4]).map(([x, y, w, h, txt]) => ({x, y, w, h, txt}));
@@ -23,9 +29,6 @@ async function inspectScene(page) {
     }
     const plots = W.projects.filter(o => o.vis > 0.5).map(o => {
       const p = cam.project(o.x, o.y, o.z);
-      const before = R.counts();
-      THEME.draw.project(E, o);
-      const after = R.counts();
       const lbl = labels.find(l => l.txt === o.name.toUpperCase());
       let barCover = null;
       if (lbl && o.total > 0) {
@@ -37,7 +40,7 @@ async function inspectScene(page) {
       }
       return {
         name: o.name, total: o.total, inSafe: inSafe(p), barCover,
-        drawn: {sp: after[0] - before[0], seg: after[1] - before[1], tri: after[2] - before[2]},
+        drawn: drawn.get(o),
         labelDist: lbl && p ? Number(boxDist(p.x, p.y, lbl).toFixed(1)) : null,
       };
     });
@@ -51,14 +54,7 @@ async function inspectScene(page) {
     for (let i = 0; i < bots.length; i++) for (let j = i + 1; j < bots.length; j++) {
       minBotGap = Math.min(minBotGap, Math.hypot(bots[i].x - bots[j].x, bots[i].y - bots[j].y) - bots[i].r - bots[j].r);
     }
-    let botCloudDraws = 0, workerCloudDraws = 0;
-    for (const a of W.agents) {
-      if (a.vis <= 0.5) continue;
-      const orig = a.cloud.draw;
-      a.cloud.draw = function () { if (a.bot && a.drawn) botCloudDraws++; else workerCloudDraws++; };
-      try { THEME.draw.agent(E, a); } finally { a.cloud.draw = orig; }
-    }
-    return {plots, hubs, botCount: bots.length, minBotGap: Number(minBotGap.toFixed(2)), overlaps, botCloudDraws, workerCloudDraws, hosts: W.machines.length};
+    return {plots, hubs, botCount: bots.length, minBotGap: Number(minBotGap.toFixed(2)), overlaps, botCloudDraws: clouds.bot, workerCloudDraws: clouds.worker, hosts: W.machines.length};
   });
 }
 
@@ -74,7 +70,7 @@ function assertStage(state, label, {expectedBots, expectedHosts, maxPlotDist = 4
     assert.ok(names.has(required), `${label}: missing shown plot ${required}`);
   }
   for (const p of state.plots) {
-    assert.ok(p.drawn.sp >= 16 && p.drawn.seg >= 18, `${label}: plot ${p.name} (total=${p.total}) lacks visible orb geometry: ${JSON.stringify(p.drawn)}`);
+    assert.ok(p.drawn?.sp >= 16 && p.drawn.seg >= 18, `${label}: plot ${p.name} (total=${p.total}) lacks visible orb geometry: ${JSON.stringify(p.drawn)}`);
     if (p.total === 0) assert.ok(p.drawn.seg === 18 && p.drawn.tri >= 36, `${label}: zero-total plot ${p.name} must draw muted crystal (18 edges, >=36 tri verts, 0 bar cells): ${JSON.stringify(p.drawn)}`);
     if (p.inSafe) {
       assert.notEqual(p.labelDist, null, `${label}: plot label ${p.name.toUpperCase()} dropped`);

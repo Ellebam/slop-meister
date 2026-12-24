@@ -142,8 +142,8 @@ export async function waitSettled(page, minBots = BOTS.length) {
 
 // A tap of the test browser returns before the page has handled the click that follows it. This waits for that click.
 export async function tapped(page, tap) {
-  await page.evaluate(() => { window.clicked = new Promise(done => addEventListener('click', () => setTimeout(done), {once: true, capture: true})); });
-  await tap(); await page.evaluate(() => window.clicked);
+  await page.evaluate(() => { window.clicked = new Promise(done => { addEventListener('click', () => setTimeout(done, 0, true), {once: true, capture: true}); setTimeout(done, 10000, false); }); });
+  await tap(); if (!await page.evaluate(() => window.clicked)) throw Error('The tap was no click');
 }
 
 // The camera has taken the shift of the open panels and has drawn ten more frames without a move. It starts to count after the call, so an input just before it counts too.

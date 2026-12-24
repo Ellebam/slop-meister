@@ -1,5 +1,5 @@
 import {execFileSync, spawn} from 'node:child_process';
-import {readFile, rename, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -45,11 +45,13 @@ export async function viewer(directory, live, config, port = 0) {
   return {sync, stop};
 }
 
-// The Node writer drops the state of Orca and the bot id, which the Rust collector sends. This puts them back for the page tests.
+// The Node writer drops the state of Orca and the bot id, which the Rust collector sends. This puts them back for the page tests. The viewer reads each sequence once, so it must never see the file without them.
 export async function publish(directory, snapshot) {
-  await publishSnapshot(directory, snapshot);
-  const file = join(directory, snapshot.host.id + '.json'), next = join(directory, '.state-' + snapshot.host.id);
-  const value = JSON.parse(await readFile(file, 'utf8')), given = new Map(snapshot.sessions.map(s => [s.id, s]));
-  for (const session of value.sessions) for (const key of ['state', 'botId']) if (given.get(session.id)?.[key]) session[key] = given.get(session.id)[key];
-  await writeFile(next, JSON.stringify(value), {mode: 0o640}); await rename(next, file);
+  const draft = await mkdtemp(join(directory, '.state-')), name = snapshot.host.id + '.json', file = join(draft, name);
+  try {
+    await publishSnapshot(draft, snapshot);
+    const value = JSON.parse(await readFile(file, 'utf8')), given = new Map(snapshot.sessions.map(s => [s.id, s]));
+    for (const session of value.sessions) for (const key of ['state', 'botId']) if (given.get(session.id)?.[key]) session[key] = given.get(session.id)[key];
+    await writeFile(file, JSON.stringify(value)); await rename(file, join(directory, name));
+  } finally { await rm(draft, {recursive: true}); }
 }
