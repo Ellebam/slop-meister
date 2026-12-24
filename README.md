@@ -28,7 +28,7 @@ This is the optional [live view](host/ikarus/README.md) with invented demo data.
 
 ## Supported agents
 
-Ikarus starts the agent tools that you have installed and signed in to.
+Ikarus starts these tools. You install them and sign in.
 
 - [Claude Code](https://code.claude.com/docs/en/setup)
 - [Codex](https://developers.openai.com/codex/cli)
@@ -72,7 +72,7 @@ The second line gives the built file `slop` the name `ikarus`.
 
 ### Use a ready file
 
-Each release has a signed file for Apple silicon Macs and Linux x86-64. It needs no compiler. [Install or update from a release](docs/releases.md#install-or-update-from-a-release) has the commands to download, check and install it. Then go back to the repository folder. For other Macs and Linux computers, build from source. No automatic test covers them.
+Each release has a signed file for Apple silicon Macs and Linux x86-64. [Install or update from a release](docs/releases.md#install-or-update-from-a-release) has the commands to download, check and install it. Then go back to the repository folder. For other Macs and Linux computers, build from source. No automatic test covers them.
 
 ## First task
 
@@ -82,7 +82,7 @@ Run this in the repository folder.
 ikarus render
 ```
 
-It writes the instructions into `dist/`. Links such as `AGENTS.md` lead your agent to them. Then start your agent in the repository folder and type this.
+It writes the instructions into `dist/`. The repository already contains symbolic links to them, such as `AGENTS.md`. Then start your agent in the repository folder and type this.
 
 ```text
 onboard me
@@ -92,7 +92,7 @@ The agent checks your computer, lists what is missing and asks before installing
 
 1. [Add your project](docs/context-layer.md#onboard-a-project) with its rules and test command.
 2. [Create a bot](docs/orca.md#bots) in Orca. A bot is an agent that you chat with and that starts your tasks.
-3. Tell the bot which issue to start, for example "Launch issue 12".
+3. Tell the bot which issue to start, for example "Launch issue 12". The bot runs `ikarus launch` for you.
 
 ## One task in five steps
 
@@ -117,7 +117,7 @@ The agent checks your computer, lists what is missing and asks before installing
 | `taskfiles/` | Parts of `Taskfile.yml` |
 | `xtask/` | Ikarus developer tools |
 
-`ikarus render` generates `dist/`. Edit `assets/`, not `dist/`. [Architecture](docs/architecture.md) names each crate's task.
+Edit `assets/`, not the generated `dist/`. [Architecture](docs/architecture.md) names each crate's task.
 
 ## Build and test
 
