@@ -1,8 +1,19 @@
 # Skills
 
-Every launched session receives the same shared skills, rendered from [`assets/skills/`](../assets/skills/). Claude Code invokes a skill as `/flight-plan`, Codex invokes it as `$flight-plan`, and Antigravity (`agy`) reads the Codex `.agents/skills/` rendering too.
+A skill is a written procedure that an agent follows for one job. Every launched agent gets the same shared skills, rendered from [`assets/skills/`](../assets/skills/) for the tool it runs in. Ikarus supports Claude Code, Codex, agy and OpenCode. You can call a skill as `/flight-plan`, or `$flight-plan` in Codex. Most skills start by themselves at the right point of the work.
 
 [Overview](../README.md) · [All documentation](README.md) · [One session, start to finish](session-walkthrough.md)
+
+## Where to start
+
+These skills cover four ways to use Ikarus.
+
+- Run many agents at once. `launch-agent` starts an agent per task in its own worktree. `slot` gives a worktree its own ports and Docker resources, so you run and test projects side by side.
+- Grow project memory. `dock` and `recalibrate` update project notes when a task closes so the next agent starts with them. `starlog` compares two complete weeks of sessions and proposes one improvement.
+- Let bots manage work. A bot uses `launch-agent` to start agents, watch them and check finished work against the goal.
+- Let agents work alone and fast. `flight-plan`, `execute-plan` and `local-qa` carry a task from plan to tested pull request. `board` collects the decisions that need you.
+
+## All skills
 
 - **Agent:** the session runs the skill automatically at the right point.
 - **Agent, on your word:** the session runs it only when you ask.
@@ -11,7 +22,7 @@ Every launched session receives the same shared skills, rendered from [`assets/s
 | Skill | What it does | When | Who |
 |---|---|---|---|
 | [flight-plan](../assets/skills/flight-plan/SKILL.md) | Reads the ticket and code, sets the scope, drafts a plan, and sends one clear proposal. | Spine steps 1 and 2 | Agent |
-| [cross-tool-review](../assets/skills/cross-tool-review/SKILL.md) | Has support check the plan and independently test the change. | Spine steps 3 and 6 | Agent |
+| [cross-tool-review](../assets/skills/cross-tool-review/SKILL.md) | Has a second model of your choice check the plan and independently test the change. | Spine steps 3 and 6 | Agent |
 | [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives an approved plan through implementation, local QA, fixes, and `deliver`. | After plan approval | Agent |
 | [implement](../assets/skills/implement/SKILL.md) | Builds the plan test-first (starting with the tracer bullet), or applies surviving review fixes. | Spine steps 4 and 7 | Agent |
 | [local-qa](../assets/skills/local-qa/SKILL.md) | Runs acceptance checks, drives the change as its user, tries to break it, and runs local gates. | Spine step 5 | Agent |
@@ -19,7 +30,7 @@ Every launched session receives the same shared skills, rendered from [`assets/s
 | [recalibrate](../assets/skills/recalibrate/SKILL.md) | Keeps affected repository docs and vault knowledge accurate, short, and in one place. | Before review when required, at docking, or on request | Agent or operator |
 | [offload](../assets/skills/offload/SKILL.md) | Reassesses findings, plans, diffs, or drafts to drop false alarms and needless complexity. | After a review, or whenever asked | Agent or operator |
 | [filter](../assets/skills/filter/SKILL.md) | Audits outward text (commits, PRs, reviews, Jira, Confluence, published pages, messages) for plain wording, project voice, private-repo links, and workflow traces. Read-only. | Before any outward text leaves, and after every edit | Agent or operator |
-| [council](../assets/skills/council/SKILL.md) | Has the default model of Claude Code, Codex, and `agy` grade one named subject from 1 to 10 in one table with reasons, read-only. | When you ask for a council or multi-model rating | Agent, on your word |
+| [council](../assets/skills/council/SKILL.md) | Has three models from different makers grade one named subject from 1 to 10 in one table with reasons, read-only. | When you ask for a council or multi-model rating | Agent, on your word |
 | [ci-rerun](../assets/skills/ci-rerun/SKILL.md) | Retries initially failed CI jobs once for the saved task branch or its exact merge, reports results, and logs flaky tests. | Suspected transient CI failure | Agent |
 | [deliver](../assets/skills/deliver/SKILL.md) | Commits, pushes the task branch, and opens or updates the pull request. Idempotent. | After proof and inside docking | Agent |
 | [test-guide](../assets/skills/test-guide/SKILL.md) | Writes runnable scenarios with expected results for independent testing. | After local QA | Agent |
@@ -38,6 +49,17 @@ Every launched session receives the same shared skills, rendered from [`assets/s
 | [vault-todos](../assets/skills/vault-todos/SKILL.md) | Rolls, cleans up, and adds tasks in your vault's To-Do files. | When you ask | Agent, on your word |
 
 A planet can also ship its own skills under `plots/<plot>/skills/` (for example [`example-check`](../assets/plots/example-app/skills/example-check/SKILL.md)). See [Planet procedure trees](plot-shape.md#planet-procedure-trees) for how planet skills extend or override shared skills.
+
+## Choose the models
+
+The skills work with the builder, checker and final reviewer roles. You set the tool and model of each role per task with an option, or for all tasks in `~/.config/slop/spine.toml`. You can change them any time for the next task.
+
+```toml
+[profile.default.support]
+tool = "agy"
+```
+
+Here `support` is the checker. `ikarus spine resolve` shows the result.
 
 ## Old and new names
 
