@@ -98,11 +98,50 @@ pub(crate) fn required(home: &Path) -> Result<References, String> {
     Ok(selected)
 }
 
-pub(crate) fn start(args: &[&str], restore: bool) -> Result<serde_json::Value, String> {
+/// The window has no option for the model, but a session keeps its own.
+/// So the window opens an empty session that already has the named model.
+fn session(window: &Command, ws: &str, model: &str) -> Result<String, String> {
+    let (provider, model) = model
+        .split_once('/')
+        .ok_or("OpenCode needs provider/model")?;
+    let id = format!("ses_{}", super::uuid().replace('-', ""));
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .map_err(|_| "invalid clock")?
+        .as_millis() as u64;
+    let data = serde_json::json!({"info":{
+        "id":id,"projectID":"global","model":{"id":model,"providerID":provider},"location":{"directory":ws},
+        "time":{"created":now,"updated":now},"cost":0,
+        "tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}},"messages":[]});
+    let file = tempfile::NamedTempFile::new().map_err(|_| "cannot write the OpenCode session")?;
+    std::fs::write(&file, data.to_string()).map_err(|_| "cannot write the OpenCode session")?;
+    let mut cmd = Command::new(window.get_program());
+    cmd.args(["session", "import"])
+        .arg(file.path())
+        .arg(super::STANDALONE)
+        .current_dir(ws);
+    for (name, value) in window.get_envs() {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
+    let out =
+        slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(60), 1024 * 1024);
+    if out.is_ok_and(|out| out.code == 0) {
+        return Ok(id);
+    }
+    Err("OpenCode did not take the named model, so it does not start with another one. Check the installed OpenCode, see docs/opencode.md".into())
+}
+
+pub(crate) fn start(
+    args: &[&str],
+    model: Option<&String>,
+    restore: bool,
+) -> Result<serde_json::Value, String> {
     let (binary, tail) = args.split_first().ok_or("expected -- <command>")?;
     let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
     let mut cmd = Command::new(binary);
-    cmd.args(tail);
     if restore {
         let saved = env::var(STASH).map_err(|_| "missing provider context")?;
         let rows: References = serde_json::from_slice(
@@ -126,8 +165,11 @@ pub(crate) fn start(args: &[&str], restore: bool) -> Result<serde_json::Value, S
             cmd = Command::new(&slop);
             cmd.args(["op", "run", "--"])
                 .arg(slop)
-                .args(["opencode", "start", "--restore", "--"])
-                .args(args);
+                .args(["opencode", "start", "--restore"]);
+            if let Some(model) = model {
+                cmd.args(["--model", model]);
+            }
+            cmd.arg("--").args(args);
             let mut other = References::new();
             for (name, value) in env::vars_os() {
                 if let Some(value) = value
@@ -149,7 +191,14 @@ pub(crate) fn start(args: &[&str], restore: bool) -> Result<serde_json::Value, S
             cmd.envs(wanted)
                 .env(STASH, stash)
                 .env("SLOPMEISTER_SECRET_BROKER", "1");
+            return Err(format!("OpenCode start failed: {}", cmd.exec().kind()));
         }
     }
+    if let Some(model) = model {
+        let ws = tail.first().ok_or("missing workspace")?;
+        let id = session(&cmd, ws, model)?;
+        cmd.args(["--session", &id]);
+    }
+    cmd.args(tail);
     Err(format!("OpenCode start failed: {}", cmd.exec().kind()))
 }
