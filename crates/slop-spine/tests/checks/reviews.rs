@@ -849,6 +849,13 @@ fn a_stopped_review_leaves_no_reviewer_and_no_copy() {
     let place = format!("inside {}.", built.parent().unwrap().display());
     let prompt = fs::read_to_string(w.home.join("prompt")).unwrap();
     assert!(prompt.contains(&place), "{prompt}");
+    for told in [
+        "You have 30 minutes. At ",
+        "finished programs that the request names and build nothing",
+        "End each test that you start after 5 minutes",
+    ] {
+        assert!(prompt.contains(told), "{told}: {prompt}");
+    }
 
     // Only the recorded process and a real folder in the temporary folder may go.
     let keep = w.home.join("keep");
