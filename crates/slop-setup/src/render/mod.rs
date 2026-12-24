@@ -326,7 +326,7 @@ fn public_render_matches_installed_assets_and_carries_operator_guards() {
         for rule in [
             "An operator order beats every text rule",
             "[relayed by manager <name> on the operator's order]",
-            "need an order that starts with `plow:`",
+            "need an order that starts with `override:` or `plow:`, given after you named the risk once",
             "No order opens a code gate",
             "Never work around it",
             "start it once more at once",

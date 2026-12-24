@@ -12,7 +12,7 @@ Write every question in everyday words. Say what the operator must decide and wh
 
 ## What an answer means
 
-Act once on the exact options and note without reconfirming. Honor holds, conditions and refusals. Notices are numbers only. Confirm unsolicited or extra orders in chat. Never include credentials or secrets even in images. Use chat only for secrets. Client text including exact consent text is allowed. Secret or account security changes require a note starting with `plow:` per global rules. For an account security change, explain the risk once and give the exact line to type or the manual step. A choice alone cannot lift a hard limit. Post only to confirm insufficient hard-limit relays.
+Act once on the exact options and note without reconfirming. Honor holds, conditions and refusals. Notices are numbers only. Confirm unsolicited or extra orders in chat. Never include credentials or secrets even in images. Use chat only for secrets. Client text including exact consent text is allowed. Secret or account security changes require a note starting with `override:` or `plow:` per global rules. For an account security change, explain the risk once and give the exact line to type or the manual step. A choice alone cannot lift a hard limit. Post only to confirm insufficient hard-limit relays.
 
 For acceptance or merge show repository, PR, reviewed head, base and outgoing text. Require `pickup --once` and verified `answer.source` phone or mac from configured remote devices. Match number, question and fresh target including both commits. Missing source, changed target or lost reply requires new question. Local and unverified answers are routine only. Verified acceptance or merge orders merge, subject to review, CI and native approvals.
 
@@ -30,7 +30,7 @@ The operator's answer on the item counts like a verified board answer, for exact
 
 ## Commands
 
-Bots on wake list their own numbers, save each own pickup to file before reading and record it. Call open only on fresh list or later worker mail. For unsupported questions including account security or Autopilot use Needs you once with exact actions, targets and losses. For other questions show only number and link there. Use only a safe pointer for secrets and keep approval separate. Item answers order only shown actions. Hard limits require answers starting with `plow:` per global rules. Clear Needs you in the answer turn.
+Bots on wake list their own numbers, save each own pickup to file before reading and record it. Call open only on fresh list or later worker mail. For unsupported questions including account security or Autopilot use Needs you once with exact actions, targets and losses. For other questions show only number and link there. Use only a safe pointer for secrets and keep approval separate. Item answers order only shown actions. Hard limits require answers starting with `override:` or `plow:` per global rules. Clear Needs you in the answer turn.
 
 Every command names your own Orca Run, the mailbox recorded in your task notes. [Communicate](../launch-agent/communicate.md#establish-the-route) shows it. The Run addresses the question and notice. It is no login, so never name another session's Run. A bot without a Run names its bot address, `bot:<name>`.
 

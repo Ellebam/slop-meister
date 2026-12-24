@@ -57,7 +57,7 @@ Nine skills have new names. The old names stay valid for good.
 
 In Claude Code, `/dock` and `/harvest` open the same skill. In Codex, `$dock` and `$harvest` do. The word alone in an ordinary sentence starts nothing.
 
-Two more words changed. A planet is what was called a plot. Autopilot is what was called Hypergrowth. Files, folders, settings and commands keep `plot`. In `plot.toml`, `[hypergrowth]` still works, and `[autopilot]` is the new setting. A file with both is refused.
+Three more words changed. An order that opens a hard limit starts with `override:` or, as before, with `plow:`. A planet is what was called a plot. Autopilot is what was called Hypergrowth. Files, folders, settings and commands keep `plot`. In `plot.toml`, `[hypergrowth]` still works, and `[autopilot]` is the new setting. A file with both is refused.
 
 A private skill in `skills/harvest/` still replaces the shared one. A private folder under both names is refused. A bot list takes both names. Update every computer first. Then use the new words in a bot list or `plot.toml`. An older program refuses them.
 
