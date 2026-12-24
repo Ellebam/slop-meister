@@ -32,13 +32,13 @@ When GitHub drops the `mac` job because no machine is free, run it on a local Ma
 
 ## The queue of full tests on Linux
 
-The full tests of all your repositories on one Linux computer stand in one queue with two places. `slop spine gate` joins it when its `timeout_s` is over 600, and so does `task test:portable`. While it waits, it names the tests that run. The time limit of a gate starts after the wait. If the frozen version changes meanwhile, the gate stops when its turn comes. To freeze again earlier, end the waiting gate first. On GitHub nothing waits.
+The full tests of all your repositories on one Linux computer stand in one queue with two places. `slop spine gate` joins it when its `timeout_s` is over 600, and so does `task test:portable`. While it waits, it names the tests that run. The time limit of a gate starts after the wait. If the frozen version changes meanwhile, the gate stops when its turn comes. To freeze again earlier, end the waiting gate first. On GitHub nothing waits. `task test:portable` does not wait either when the program `flock` is missing.
 
 A full test takes both places, so no other one runs beside it. When two full tests of a repository may run at the same time, begin its gate command with `"env", "SLOP_FULL_TEST_PLACES=1"`. It then takes one place.
 
 Wait for the place first and take a build lock of your own after it, as in `sh taskfiles/full-test.sh flock <build lock> task test:portable`. The other way round, a waiting test blocks every short build. A test behind that script or inside a gate that stood in the queue does not wait again. In a gate of 600 seconds or less the wait counts in its time limit.
 
-When a gate was killed, the next gate that gets its place ends the test it left behind. Until then `task test:portable` refuses to start. Neither that nor the time limit ends a part of the test in a process group of its own, for example below `timeout`. The lock files are `full-test*.lock` in `~/.local/state/slop`. Never delete them.
+When a gate was killed, the next gate that gets its place ends the test it left behind. Until then `task test:portable` refuses to start. Neither that nor the time limit ends a part of the test in a process group of its own, for example below `timeout`. The next gate also does not find a test whose first process has already ended or whose gate was killed in the first milliseconds of the test. The lock files are `full-test*.lock` in `~/.local/state/slop`. Never delete them.
 
 ## The diff check and readable handoff
 
