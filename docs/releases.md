@@ -351,7 +351,7 @@ Write the notes of a version in this file under `## Upgrading to X.Y.Z`. The rel
 4. **What you must do.** Numbered steps. Install commands stay [above](#install-or-update-from-a-release).
 5. **Known problems.** Open issues a user can meet, each with its link.
 
-The version comes from the workspace in [Cargo.toml](../Cargo.toml). The workflow, the contributor guide, the bug form and an install test repeat it. `git grep -nF` with the old version finds every place, and the Linux build of the tag stops when the workflow still names the old one. Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux and macOS binaries, attests pushes to `main` and eligible pull requests, and on Linux verifies installation and digest, revision and ref refusals.
+The version comes from the workspace in [Cargo.toml](../Cargo.toml). The workflow, the bug form and an install test repeat it. `git grep -nF` with the old version finds every place, and the Linux build of the tag stops when the workflow still names the old one. Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux and macOS binaries, attests pushes to `main` and eligible pull requests, and on Linux verifies installation and digest, revision and ref refusals.
 
 Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history starts the same workflow. Its jobs `dependencies` and `build` need no Mac. They check the tag on Linux and leave the tested Linux file for seven days.
 
