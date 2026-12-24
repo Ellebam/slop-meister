@@ -97,6 +97,7 @@ async function tool(home, name, args) {
     if (args.includes('tab-list')) console.log('- 0: (current) canary-title')
     if (fs.existsSync(home+'/peer')) console.log('- keep:\n  - status: open\n- job: (attached)')
     else if (fs.existsSync(home+'/idle')) console.log('- keep:\n  - status: open')
+    else if (fs.existsSync(home+'/lost')) console.log('- job: (attached)')
   } else {
     const data = JSON.parse(fs.readFileSync(0,'utf8'))
     const socket = connect(data.socket)
@@ -324,8 +325,9 @@ async function test(binary, home, state, runtime, server, s) {
   assert.doesNotMatch(hidden.stderr,/--private-display/)
   fs.unlinkSync(home+'/failure')
   const source = fs.readFileSync('assets/browser/keeper.cjs','utf8')
-  for (const peer of ['none','idle','peer']) {
-    const attached = peer === 'peer'
+  // In the last case the page tool lost its keeper, but a job is still attached to the browser.
+  for (const peer of ['none','idle','peer','lost']) {
+    const attached = ['peer','lost'].includes(peer)
     if (peer !== 'none') fs.writeFileSync(home+'/'+peer,'')
     fs.writeFileSync(home+'/calls','')
     fs.writeFileSync(home+'/keeper','')
@@ -333,23 +335,23 @@ async function test(binary, home, state, runtime, server, s) {
     const result = await invoke(start)
     assert.equal(result.code,1)
     const log = fs.readFileSync(home+'/calls','utf8')
-    assert.equal(log.includes('-s=keep open'),peer === 'none')
+    assert.equal(log.includes('-s=keep open'),['none','lost'].includes(peer))
     assert.ok(log.includes('list --all'))
     assert.equal(log.includes('-s=keep close'),!attached)
     assert.equal(JSON.parse(result.stdout).reason,'BROWSER_PAGE_NOT_REACHED')
     assert.match(result.stderr,/socket/)
     // An attached job keeps every file. Otherwise the copies are gone before the browser is used.
+    if (peer === 'lost') fs.unlinkSync(runtime+'/keeper/.playwright-cli/page-snapshot.yml')
     left(!attached)
     const seen = fs.readFileSync(home+'/keeper','utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
-    assert.deepEqual(seen.map(call => call.action),{none:['open','close'],idle:['close'],peer:[]}[peer])
+    assert.deepEqual(seen.map(call => call.action),{none:['open','close'],idle:['close'],peer:[],lost:['open']}[peer])
     for (const call of seen) {
-      assert.ok(!call.files.includes('canary-name'))
+      assert.equal(call.files.includes('canary-name'),attached)
       assert.deepEqual(call.scripts,call.action === 'open' ? [source] : undefined)
     }
-    fs.rmSync(home+'/idle',{force:true})
+    fs.rmSync(home+'/'+peer,{force:true})
   }
   // A linked folder is never opened. What stays behind stops no start, and no name of a page is shown.
-  fs.unlinkSync(home+'/peer')
   for (const linked of [true,false]) {
     leave(runtime)
     const folder = runtime+'/keeper/'+(linked ? '.playwright-cli' : ARTIFACTS)

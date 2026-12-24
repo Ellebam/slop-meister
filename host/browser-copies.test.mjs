@@ -19,13 +19,21 @@ const script = name => fs.readFileSync(`${assets}browser/${name}`, 'utf8');
 
 // Socket paths have a length limit, so the folder is short.
 const root = fs.mkdtempSync(fs.realpathSync('/tmp') + '/slop-copies-');
+// The page tool's own processes are not in the process group of this test. They end when their
+// sockets in this folder are gone, also when a time limit or Ctrl-C stops the test.
+process.on('exit', () => fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}));
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
 const page = root + '/tool';
 const cli = page + '/node_modules/@playwright/cli/playwright-cli.js';
 
 // All files below a folder whose content is the download, whatever their name.
 function copies(folder) {
   return fs.readdirSync(folder, {recursive: true, withFileTypes: true}).filter(e => e.isFile())
-    .map(e => e.parentPath + '/' + e.name).filter(path => digest(fs.readFileSync(path)) === digest(body));
+    .map(e => e.parentPath + '/' + e.name).filter(path => {
+      try { return digest(fs.readFileSync(path)) === digest(body); }
+      // The browser can remove a file after the listing.
+      catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    });
 }
 async function until(check, what) {
   for (let n = 0; n < 200; n++) { if (check()) return; await sleep(100); }
@@ -83,7 +91,7 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
   const server = createServer((request, response) => {
     if (request.url === '/') {
       response.setHeader('content-type', 'text/html');
-      return response.end('<a id=now href=/now>now</a> <a id=later href=/later>later</a> <a id=tab href=/now target=_blank>tab</a>');
+      return response.end('<a id=now href=/now>now</a> <a id=later href=/later>later</a> <a id=tab href=/now target=_blank>tab</a> <a id=popup href=/ target=_blank>popup</a>');
     }
     response.setHeader('content-disposition', `attachment; filename="${FILE}"`);
     response.setHeader('cache-control', 'no-store');
@@ -117,6 +125,11 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
     await complete(first);
     await first.run('click', '#tab');
     await complete(first, 2);
+    // A new tab that shows a page first and saves a file later.
+    await first.run('click', '#popup');
+    await first.run('tab-select', '1');
+    await first.run('click', '#now');
+    await complete(first, 3);
     await first.close();
     // Nothing of the first job is left, although the browser stays open for the second.
     assert.deepEqual(shared.copies(), []);

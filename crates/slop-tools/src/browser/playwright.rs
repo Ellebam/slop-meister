@@ -246,8 +246,9 @@ impl Browser {
         let open = self
             .tool(true, &["list"], false)?
             .contains("- keep:\n  - status: open");
-        // A killed job or keeper left its files. An attached job can still need them.
-        if !open || !self.attached().unwrap_or(true) {
+        // A killed job or keeper left its files. An attached job can still need them, also when the
+        // page tool lost track of its keeper.
+        if !self.attached().unwrap_or(true) {
             self.sweep()?;
         }
         if !open {
