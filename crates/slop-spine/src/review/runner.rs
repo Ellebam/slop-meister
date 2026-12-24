@@ -384,7 +384,7 @@ pub(super) fn catch_signals() -> std::io::Result<()> {
 }
 
 // End a reviewer. It gets the time to end the commands it started in groups of their own.
-pub(super) fn stop(group: Pid, mut reap: impl FnMut()) {
+pub(crate) fn stop(group: Pid, mut reap: impl FnMut()) {
     for signal in [Signal::TERM, Signal::KILL] {
         let _ = kill_process_group(group, signal);
         let start = Instant::now();

@@ -38,6 +38,13 @@ fn gate_isolates_node() {
     }
     put(
         t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand=['env','SLOP_FULL_TEST_PLACES=1','absent-gate']\ntimeout_s=10\n",
+    );
+    let reply = t.launch(&["--tool", "codex", "--preflight"]);
+    let error = reply["error"].as_str().unwrap();
+    assert!(error.contains("on this host: absent-gate."), "{reply}");
+    put(
+        t.home.join(".config/slop/spine.toml"),
         "[plot.slopmeister.gate]\ncommand=['node','pkg/check.cjs']\ntimeout_s=10\n",
     );
     let launch = t.launch(&["--tool", "codex", "--model", "fixture-model"]);

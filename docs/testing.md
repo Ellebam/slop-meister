@@ -8,7 +8,7 @@ From a complete checkout with a current `origin/HEAD`, follow [developer setup](
 |---|---|
 | `task lint` | ShellCheck, Rust formatting, Clippy, dependency edges and the asset inventory |
 | `task quality` | The built command, private identifiers, outgoing Git history, instructions, renders and sandbox |
-| `task test:portable` | `cargo test --locked --workspace`, including integration and adversarial tests. On Linux the test homes go to `/run/user/<uid>` instead of the shared `/tmp`. If that folder is missing or open to others, it says so and uses `/tmp` |
+| `task test:portable` | `cargo test --locked --workspace`, including integration and adversarial tests. On Linux the test homes go to `/run/user/<uid>` instead of the shared `/tmp`. If that folder is missing or open to others, it says so and uses `/tmp`. On Linux it [waits for a place](#the-queue-of-full-tests-on-linux) first |
 | `task host:test` | Approval client, local services, browser views and dashboard against the built binary |
 | `task check` | All four groups above |
 | `task check:all` | The same gate plus the reviewed backup, push and escape mutations |
@@ -29,6 +29,16 @@ When GitHub drops the `mac` job because no machine is free, run it on a local Ma
 3. Only when all commands pass, run `gh api repos/Ellebam/slop-meister/statuses/<sha> -f state=success -f context=mac-local -f description="Mac job passed locally on <combined commit>, <time> UTC"` for each merged head.
 4. Rerun only the `tests` job with `gh run rerun --job <id>`. It accepts the status only when the `mac` job was dropped, never for a tag, a fork or a failed `mac` job.
 5. A merge makes a new commit on `main`. When `git diff <combined commit> origin/main` is empty, set the status on that commit too and rerun its `tests` job. Otherwise `main` stays red until a run covers it.
+
+## The queue of full tests on Linux
+
+The full tests of all your repositories on one Linux computer stand in one queue with two places. `slop spine gate` joins it when its `timeout_s` is over 600, and so does `task test:portable`. While it waits, it names the tests that run. The time limit of a gate starts after the wait. If the frozen version changes meanwhile, the gate stops when its turn comes. To freeze again earlier, end the waiting gate first. On GitHub nothing waits.
+
+A full test takes both places, so no other one runs beside it. When two full tests of a repository may run at the same time, begin its gate command with `"env", "SLOP_FULL_TEST_PLACES=1"`. It then takes one place.
+
+Wait for the place first and take a build lock of your own after it, as in `sh taskfiles/full-test.sh flock <build lock> task test:portable`. The other way round, a waiting test blocks every short build. A test behind that script or inside a gate that stood in the queue does not wait again. In a gate of 600 seconds or less the wait counts in its time limit.
+
+When a gate was killed, the next gate that gets its place ends the test it left behind. Until then `task test:portable` refuses to start. Neither that nor the time limit ends a part of the test in a process group of its own, for example below `timeout`. The lock files are `full-test*.lock` in `~/.local/state/slop`. Never delete them.
 
 ## The diff check and readable handoff
 
