@@ -244,6 +244,13 @@ impl Browser {
             self.sweep()?;
         }
         if !open {
+            // The page tool writes a snapshot of the blank tab here and would follow a link.
+            let saved = runtime.join("keeper/.playwright-cli");
+            if let Err(e) = opened(CWD, &saved)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(refuse(&saved, e));
+            }
             let hidden = hidden
                 || (cfg!(target_os = "linux")
                     && ["DISPLAY", "WAYLAND_DISPLAY"]
@@ -439,7 +446,10 @@ impl Browser {
     }
     fn attached(&self) -> Result<bool> {
         let listed = self.tool(true, &["list", "--all"], false)?;
-        Ok(listed.contains("(attached)"))
+        // Other lines show folders, and a folder can have any name.
+        Ok(listed
+            .lines()
+            .any(|l| l.starts_with("  - browser-type: ") && l.ends_with(" (attached)")))
     }
     // Both failed starts and normal closes hold the profile lock during this check.
     fn close_if_idle(&self) -> Result<()> {
@@ -514,14 +524,17 @@ fn opened(at: impl AsFd, folder: impl Arg) -> std::io::Result<OwnedFd> {
     Ok(dir)
 }
 
-// Only regular files of this user go. A link, a linked folder and a subfolder stay untouched.
+// Only regular files of this user with one name go, because the page tool and Chrome make no others.
+// A link, a linked folder and a subfolder stay untouched.
 fn empty(dir: OwnedFd) -> std::io::Result<()> {
     let user = rustix::process::getuid().as_raw();
     let mut result = Ok(());
     for entry in Dir::read_from(&dir)? {
         let removed = entry.and_then(|entry| {
             let meta = statat(&dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)?;
-            if FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile && meta.st_uid == user
+            if FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile
+                && meta.st_uid == user
+                && meta.st_nlink == 1
             {
                 return unlinkat(&dir, entry.file_name(), AtFlags::empty());
             }

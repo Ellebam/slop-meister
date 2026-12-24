@@ -53,7 +53,7 @@ A Playwright-launched Chrome keeps drawing a covered or background window, so sc
 
 Any process of the operator's user can drive a profile's Chrome through its owner-only socket, as it can read the profile folder. There is no token, extension or port. `run` cuts every page and link address at its query or fragment, because these can carry an account name or a sign-in flow value. A snapshot file the page tool saves keeps its link addresses whole. The cut scans each run of address characters once, so a hostile page cannot slow it down. The page tool uses the real home to find Chrome, so `PWTEST_CLI_GLOBAL_CONFIG` replaces its global settings, which could otherwise redirect it to another browser.
 
-The page tool saves each download into the state's `playwright/.playwright-cli` folder, not into `~/Downloads`. Close deletes it with the state. A state saves only the downloads of its own tabs. [No second copy](browser-runtime.md#trust-boundary) stays after the last session of the profile ends.
+The page tool saves each download into the state's `playwright/.playwright-cli` folder, not into `~/Downloads`. Close deletes it with the state. A state saves only the downloads of its own tabs. `start` and `close` also [remove second copies](browser-runtime.md#trust-boundary) and warn when one could not be removed.
 
 ## Private display
 

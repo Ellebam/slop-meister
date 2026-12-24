@@ -88,6 +88,7 @@ async function profile(name, source) {
         },
       };
     },
+    list: () => tool(keeper, ['list', '--all']),
     close: () => tool(keeper, ['-s=keep', 'close']),
   };
 }
@@ -127,6 +128,10 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
   await t.test('two jobs on one profile', async () => {
     const shared = await profile('a', script('keeper.cjs'));
     closers.push(shared.close);
+    // slop reads these two lines. The second one keeps it from removing files while a job runs.
+    const open = /^- keep:\n  - status: open$/m, attached = /^  - browser-type: .* \(attached\)$/m;
+    assert.match(await shared.list(), open);
+    assert.doesNotMatch(await shared.list(), attached);
     const [first, second] = [await shared.job('1'), await shared.job('2')];
     await first.run('goto', address);
     await second.run('goto', address);
@@ -142,11 +147,13 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
     await first.run('click', '#now');
     await complete(first, 3);
     await first.close();
+    assert.match(await shared.list(), attached);
     // Nothing of the first job is left, although the browser stays open for the second.
     assert.deepEqual(shared.copies(), []);
     waiting.pop()();
     await complete(second);
     await second.close();
+    assert.doesNotMatch(await shared.list(), attached);
     assert.deepEqual(shared.copies(), []);
   });
 

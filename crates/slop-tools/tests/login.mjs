@@ -95,9 +95,10 @@ async function tool(home, name, args) {
     }
     if (args.includes('close') && fault === 'lock') process.exitCode = 2
     if (args.includes('tab-list')) console.log('- 0: (current) canary-title')
-    if (fs.existsSync(home+'/peer')) console.log('- keep:\n  - status: open\n- job: (attached)')
-    else if (fs.existsSync(home+'/idle')) console.log('- keep:\n  - status: open')
-    else if (fs.existsSync(home+'/lost')) console.log('- job: (attached)')
+    const job = '- job:\n  - status: open\n  - browser-type: chrome (attached)'
+    if (fs.existsSync(home+'/peer')) console.log('- keep:\n  - status: open\n'+job)
+    else if (fs.existsSync(home+'/idle')) console.log('- keep:\n  - status: open\n  - user-data-dir: /home (attached)')
+    else if (fs.existsSync(home+'/lost')) console.log(job)
   } else {
     const data = JSON.parse(fs.readFileSync(0,'utf8'))
     const socket = connect(data.socket)
@@ -150,7 +151,7 @@ function leave(runtime) {
   return swept => {
     for (const folder of folders) {
       assert.deepEqual(fs.readdirSync(folder).sort(),
-        [...swept ? [] : ['canary-name','canary-second-name'],'folder','link','linked-folder'])
+        [...swept ? [] : ['canary-name'],'canary-second-name','folder','link','linked-folder'])
       assert.equal(fs.readFileSync(folder+'/folder/file','utf8'),'canary')
     }
     assert.equal(fs.readFileSync(target+'/file','utf8'),'canary')
@@ -351,7 +352,8 @@ async function test(binary, home, state, runtime, server, s) {
     }
     fs.rmSync(home+'/'+peer,{force:true})
   }
-  // A linked folder is never opened. What stays behind stops no start, and no name of a page is shown.
+  // A linked folder is never opened, and the page tool would write through it, so it refuses a start.
+  // Other files that stay stop no start. No name of a page is shown.
   for (const linked of [true,false]) {
     leave(runtime)
     const folder = runtime+'/keeper/'+(linked ? '.playwright-cli' : ARTIFACTS)
@@ -359,10 +361,13 @@ async function test(binary, home, state, runtime, server, s) {
       fs.rmSync(folder,{recursive:true})
       fs.symlinkSync(runtime+'/target',folder)
     } else fs.chmodSync(folder,0o500)
+    fs.writeFileSync(home+'/calls','')
     const {stdout,stderr} = await invoke(start)
+    assert.equal(fs.readFileSync(home+'/calls','utf8').includes('-s=keep open'),!linked)
     if (linked) fs.unlinkSync(folder)
     else fs.chmodSync(folder,0o700)
-    assert.equal(JSON.parse(stdout).reason,'BROWSER_PAGE_NOT_REACHED')
+    assert.equal(JSON.parse(stdout).reason,linked ? 'BROWSER_STATE_REFUSED' : 'BROWSER_PAGE_NOT_REACHED')
+    assert.deepEqual(fs.readdirSync(runtime+'/target'),['file'])
     assert.ok(stderr.includes(`files are left in "${folder}"`),stderr)
     assert.doesNotMatch(stderr,/canary/)
     assert.equal(fs.readFileSync(runtime+'/target/file','utf8'),'canary')
