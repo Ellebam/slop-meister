@@ -91,7 +91,7 @@ impl Install {
         if crate::update::release(&root, "current")?.is_none() {
             if explicit {
                 return Err(io::Error::other(format!(
-                    "install a slop release before linking {name}"
+                    "install a release of Ikarus before linking {name}"
                 )));
             }
             return Ok(false);
