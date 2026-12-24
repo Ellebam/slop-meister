@@ -478,13 +478,15 @@ fn attempt(
     input
         .rewind()
         .map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
+    if let Some(s) = session {
+        crate::ship::workspace(s).map_err(RunFailure::pre_spawn)?;
+    }
     let schema_file;
     match selection.tool.as_str() {
         "claude" => {
             if let Some(s) = session {
                 // A frozen review checkout has no launcher files. Use the verified
                 // session denies without accepting settings from the reviewed tree.
-                crate::ship::workspace(s).map_err(RunFailure::pre_spawn)?;
                 let text = crate::read(&s.repo().join(".claude/access-settings.json"), false)
                     .map_err(RunFailure::pre_spawn)?;
                 let access: serde_json::Value = serde_json::from_str(&text)

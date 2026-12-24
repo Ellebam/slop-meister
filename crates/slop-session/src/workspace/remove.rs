@@ -119,6 +119,13 @@ fn checked(
                 repository::sanitize(first)
             ));
         }
+        let common = git(
+            ws,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?;
+        if unfinished(&git_dir(ws)?, Path::new(&common), |args| git(ws, args)) {
+            return Err(format!("workspace contains unsaved work: {UNFINISHED}"));
+        }
     }
     Ok(id)
 }
@@ -202,6 +209,28 @@ fn filled(dir: &Path, index: &str) -> bool {
             Ok(mut entries) => entries.next().is_some(),
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         })
+}
+
+const UNFINISHED: &str = "a rebase, merge or bisect in it has not finished";
+
+/// Whether a stopped operation has put commits or edits aside. Only these files name them.
+fn unfinished(dir: &Path, common: &Path, run: impl Fn(&[&str]) -> Result<String, String>) -> bool {
+    let stopped = [
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+        "MERGE_HEAD",
+        "MERGE_AUTOSTASH",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_START",
+        "NOTES_MERGE_WORKTREE",
+    ];
+    // Some Git repositories keep a few of these names in a table instead of a file.
+    let table = !absent(&common.join("reftable"));
+    stopped.iter().any(|name| {
+        !absent(&dir.join(name)) || table && run(&["show-ref", "--verify", "--quiet", name]).is_ok()
+    })
 }
 
 /// Why a repository in the scratch folder has to stay, or `None` when nothing is lost with it. Work
@@ -338,27 +367,8 @@ fn kept_by(
             shown.join(", ")
         )));
     }
-    // Only these files name the commits and edits that a stopped operation has put aside.
-    let stopped = [
-        "rebase-merge",
-        "rebase-apply",
-        "sequencer",
-        "MERGE_HEAD",
-        "MERGE_AUTOSTASH",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "BISECT_START",
-        "NOTES_MERGE_WORKTREE",
-    ];
-    // Some Git repositories keep a few of these names in a table instead of a file.
-    let table = !absent(&common.join("reftable"));
-    if stopped.iter().any(|name| {
-        !absent(&target.join(name))
-            || table && run(&["show-ref", "--verify", "--quiet", name]).is_ok()
-    }) {
-        return Ok(Some(
-            "a rebase, merge or bisect in it has not finished".into(),
-        ));
+    if unfinished(&target, &common, run) {
+        return Ok(Some(UNFINISHED.into()));
     }
     // The repository of a submodule stays in the Git folder when its checkout goes.
     if [&target, &common]
@@ -552,6 +562,41 @@ fn on_branch(repo: &Path, ws: &Path, dir: &Path, name: &str) -> Result<(), Strin
     Err(format!(
         "{found}. Return to the branch with: git --git-dir {} symbolic-ref HEAD refs/heads/{name}",
         quote(dir)
+    ))
+}
+
+/// Refuses when Git's record of a lost worktree is the only place that still names work.
+fn recorded(repo: &Path, dir: &Path) -> Result<(), String> {
+    let path = dir.to_str().ok_or("invalid path")?;
+    let run = |args: &[&str]| git(repo, &[&["--git-dir", path], args].concat());
+    let why = if unfinished(dir, &repo.join(".git"), run) {
+        UNFINISHED.into()
+    } else if absent(&dir.join("index")) {
+        return Ok(());
+    } else {
+        let staged = run(&[
+            "diff",
+            "--cached",
+            "--ignore-submodules=none",
+            "--name-only",
+            "-z",
+        ])?;
+        let mut names = staged.split_terminator('\0');
+        let Some(first) = names.next() else {
+            return Ok(());
+        };
+        let more = match names.count() {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        format!(
+            "it holds staged files: {}{more}",
+            repository::sanitize(first)
+        )
+    };
+    Err(format!(
+        "the worktree is gone, but Git's record of it contains unsaved work: {why}. Inspect {} first. To delete it anyway add --force",
+        clients::quote(&repository::sanitize(path))
     ))
 }
 
@@ -946,6 +991,9 @@ fn finish(
             claim(&dir.join("slopmeister-config"), ws)?;
             worktree_locked(repo, ws, dir)?;
             on_branch(repo, ws, dir, name)?;
+            if id.is_none() && !force {
+                recorded(repo, dir)?;
+            }
         }
         if id.is_none() {
             return Ok(vec![]);

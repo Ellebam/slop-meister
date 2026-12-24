@@ -1538,3 +1538,65 @@ fn a_scratch_repository_with_work_out_of_sight_stays() {
     t.ok(&t.home, &remove);
     assert!(!t.ws.exists());
 }
+
+/// The scratch repositories have the same check for a stopped operation.
+#[test]
+fn a_workspace_with_an_unfinished_merge_stays() {
+    let t = world("slopmeister-unfinished");
+    let started = t.launch(&TOOL);
+    assert_eq!(started["ok"], true, "{started}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    t.git(&t.repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    let merge = ["merge", "-q", "--no-ff", "--no-commit", "main"];
+    t.git(&t.ws, &merge);
+    assert_eq!(t.git(&t.ws, &["status", "--porcelain"]), "");
+    let remove = ["workspace", "remove", path(&t.ws)];
+    t.error(&t.home, &remove, "has not finished");
+    assert!(t.ws.exists());
+
+    t.git(&t.ws, &["commit", "-qm", "Take main"]);
+    let reply = t.reply(&t.home, &remove);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(!t.ws.exists());
+}
+
+/// Git's record of a workspace gets the same check when the folder is gone.
+#[test]
+fn a_lost_workspace_keeps_the_staged_files_of_its_record() {
+    let cases = [
+        ("slopmeister-staged", true),
+        ("slopmeister-module", true),
+        ("slopmeister-merging", false),
+    ];
+    for (name, staged) in cases {
+        let t = world(name);
+        let started = t.launch(&TOOL);
+        assert_eq!(started["ok"], true, "{started}");
+        fs::remove_file(t.state.join("live")).unwrap();
+        let why = if staged {
+            if name.ends_with("module") {
+                // This setting must not hide the staged commit of a submodule.
+                t.git(&t.repo, &["config", "diff.ignoreSubmodules", "all"]);
+                let entry = format!("160000,{},new", t.git(&t.ws, &["rev-parse", "HEAD"]));
+                t.git(&t.ws, &["update-index", "--add", "--cacheinfo", &entry]);
+            } else {
+                put(t.ws.join("new"), "work");
+                t.git(&t.ws, &["add", "new"]);
+            }
+            "holds staged files: new"
+        } else {
+            t.git(&t.repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+            t.git(&t.ws, &["merge", "-q", "--no-ff", "--no-commit", "main"]);
+            "has not finished"
+        };
+        let index = t.config(&t.ws).with_file_name("index");
+        fs::remove_dir_all(&t.ws).unwrap();
+        let remove = ["workspace", "remove", path(&t.ws)];
+        t.error(&t.home, &remove, why);
+        assert!(index.exists());
+
+        let reply = t.reply(&t.home, &[&remove[..], &["--force"]].concat());
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(!index.exists());
+    }
+}
