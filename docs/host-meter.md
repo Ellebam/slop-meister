@@ -1,10 +1,12 @@
 # Automatic worker recovery
 
-The host meter is **off by default**. When enabled it checks local workers every two minutes. It can restart a worker at the compaction limit. Use `host:local` as recovery owner only after you enable it. Otherwise keep a verified bot or dispatcher as recovery owner. If none can act, report the gap.
+With the host meter a worker can keep going on its own after a very long chat. It checks the workers on its computer every two minutes. At the compaction limit it restarts a worker in a new conversation that continues from the worker's notes. It is off by default, and you can [turn it on](#enable-or-update).
 
-## Check recovery with slop
+Use `host:local` as recovery owner only after you enable it. Otherwise keep a verified bot or dispatcher as recovery owner. If none can act, report the gap.
 
-Run `slop --json meter run --dry-run` to see which workers qualify without reserving or starting a session. The `checked` field counts workspaces with agents. A workspace can pass through this list without a count if it has no current recovery request. Check the task, workspace and native session in the action list. A worker needs at least three compactions, one live agent, an ended turn and an explicit empty wait. Proof workers and workers with another recovery owner stay out.
+## Check recovery with ikarus
+
+Run `ikarus --json meter run --dry-run` to see which workers qualify without reserving or starting a session. The `checked` field counts workspaces with agents. A workspace can pass through this list without a count if it has no current recovery request. Check the task, workspace and native session in the action list. A worker needs at least three compactions, one live agent, an ended turn and an explicit empty wait. Proof workers and workers with another recovery owner stay out.
 
 An `owner-held` result leaves the request available for a later run. Check the host drain and planet owner. For `unconfirmed-run`, check that the saved terminal and Run still match the live workspace.
 
@@ -12,7 +14,7 @@ For `question-not-clear`, check the [decision board](board.md), including outsta
 
 If other users can read the agy folder and database, the meter checks the workspace in a private temporary copy of the database and its write-ahead log. This keeps SQLite from creating files in the agy folder. An unsafe path, a rollback journal or a change during the copy gives `unavailable-meter`. If a write interrupted the copy, retry after it finishes. If the database and log together exceed 64 MiB, the meter stays unavailable until their combined size falls within that limit. The reader removes its copy on return. A forced stop can leave a private copy in the temporary folder.
 
-`slop meter run` checks the worker and Run again, records the session under `~/.local/state/slop/` and calls the worker's pinned release with `launch --redispatch`. If the result is `launch-unconfirmed`, inspect the workspace and delivery record before any further action. A missing reply does not establish that the launch failed.
+`ikarus meter run` checks the worker and Run again, records the session under `~/.local/state/slop/` and calls the worker's pinned release with `launch --redispatch`. If the result is `launch-unconfirmed`, inspect the workspace and delivery record before any further action. A missing reply does not establish that the launch failed.
 
 ### Background work is still open
 
@@ -28,7 +30,7 @@ The mail names itself as an automatic notice and uses the saved terminal of the 
 
 ### The Claude sign-in has ended
 
-`slop worker status` shows `claude-login` as the `wait` of a worker whose last answer is the client's own sign-in error. The armed worker watch wakes the manager once for each host. It wakes again only after a worker of that host got an answer in between.
+`ikarus worker status` shows `claude-login` as the `wait` of a worker whose last answer is the client's own sign-in error. The armed worker watch wakes the manager once for each host. It wakes again only after a worker of that host got an answer in between.
 
 ### A restart fails
 
@@ -43,19 +45,21 @@ The mail names itself as an automatic notice and uses the saved terminal of the 
 
 ## Transfer planet ownership
 
-Check `slop node status --host <old>`. A timeout allows no takeover. Use `slop node drain --host <old>` to hold dispatch and restart. From the successor bot's chat, run `slop node takeover --plot <plot> --from <old>`. Check the returned owner and confirmed hosts. Resolve incomplete worker records, claims or pending board questions before resuming. Approvals stay on the original Run and machine.
+Check `ikarus node status --host <old>`. A timeout allows no takeover. Use `ikarus node drain --host <old>` to hold dispatch and restart. From the successor bot's chat, run `ikarus node takeover --plot <plot> --from <old>`. Check the returned owner and confirmed hosts. Resolve incomplete worker records, claims or pending board questions before resuming. Approvals stay on the original Run and machine.
 
-Only an explicit operator order can replace a drain with `--attested "<old> cannot act or restart for <plot>. Successor is <new>."` Use the actual host aliases and planet name. Keep the isolated writer stopped until it can return under a drain. Drain the temporary owner before running `slop node handback --plot <plot>` from the original bot. A returning primary that missed the transfer must be drained and see matching transfer records on the other hosts.
+Only an explicit operator order can replace a drain with `--attested "<old> cannot act or restart for <plot>. Successor is <new>."` Use the actual host aliases and planet name. Keep the isolated writer stopped until it can return under a drain. Drain the temporary owner before running `ikarus node handback --plot <plot>` from the original bot. A returning primary that missed the transfer must be drained and see matching transfer records on the other hosts.
 
-After handback, check `slop node status --host <alias>` on both hosts. A drain sets earlier returns to generation zero in `active`. A new handback restores them only when all hosts confirm the same return records. The original host resumes unrelated launches once every returned planet is active at its recorded generation. The temporary host checks the return against the original host before it lifts its drain. It stays drained while it owns another planet or awaits another return. Retrying an old handback cannot lift a later drain.
+After handback, check `ikarus node status --host <alias>` on both hosts. A drain sets earlier returns to generation zero in `active`. A new handback restores them only when all hosts confirm the same return records. The original host resumes unrelated launches once every returned planet is active at its recorded generation. The temporary host checks the return against the original host before it lifts its drain. It stays drained while it owns another planet or awaits another return. Retrying an old handback cannot lift a later drain.
 
 If the reply is lost or the command reports a committed handback with an unconfirmed drain, compare the planet, owner and generation on both hosts. If the original host is active for that generation and the other host still awaits confirmation, restore the route back to the original host and repeat the same handback. This confirms the return without transferring ownership again.
 
 ## Enable or update
 
-Run `slop redispatch inspect --workspace "$PWD"` inside the worker to check its count. Compare it with `slop worker status --environment local` on the same host. Check the reported worker, owner and outstanding questions before enabling the job.
+To turn the restart on, set `core = true` under `[features]` in `~/.config/ikarus/config.toml` and list this computer under `agent_hosts` in the [hosts file](agent-hosts.md#the-hosts-file). Then run `ikarus node units`. On the computer under `bots` it also adds the [weekly jobs](home-install.md#optional-weekly-sessions).
 
-Check `slop node units --check` for the managed `slop-meter` job. On macOS, check the [job log destinations](home-install.md#macos-job-logs) before setup or updates. Review the selected services and host before installing or updating units with `slop node units`. Check the service log for failed runs.
+Run `ikarus redispatch inspect --workspace "$PWD"` inside the worker to check its count. Compare it with `ikarus worker status --environment local` on the same host. Check the reported worker, owner and outstanding questions before enabling the job.
+
+Check `ikarus node units --check` for the managed `slop-meter` job. On macOS, check the [job log destinations](home-install.md#macos-job-logs) before setup or updates. Review the selected services and host before installing or updating units with `ikarus node units`. Check the service log for failed runs.
 
 ## How it works
 
@@ -71,19 +75,19 @@ Check `slop node units --check` for the managed `slop-meter` job. On macOS, chec
 
 | `kind` | Written by | Fields |
 |---|---|---|
-| `review` | `slop review run`, for each reviewer that started | `task`, `repository`, `mode`, `tool`, `model`, `start`, `end`, `verdict` or `failure`, `tokens` |
-| `gate` | `slop spine gate`, also at its time limit (`exit_code` 124). `start` comes after the wait for a place | `task`, `repository`, `depth`, `start`, `end`, `exit_code` |
-| `limit` | `slop meter run`, one line for each limit and limit week | `tool`, `limit`, `plan`, `percent`, `reset`, `at` |
+| `review` | `ikarus review run`, for each reviewer that started | `task`, `repository`, `mode`, `tool`, `model`, `start`, `end`, `verdict` or `failure`, `tokens` |
+| `gate` | `ikarus spine gate`, also at its time limit (`exit_code` 124). `start` comes after the wait for a place | `task`, `repository`, `depth`, `start`, `end`, `exit_code` |
+| `limit` | `ikarus meter run`, one line for each limit and limit week | `tool`, `limit`, `plan`, `percent`, `reset`, `at` |
 
 `tokens` holds `input` (new input), `cache_write`, `cache_read`, `output` and `total`, each only as the tool names it. Codex names one total. The total of agy is `input` plus `output`, without `cache_read`.
 
 The meter reads `orca account list` after its other work and copies no account data. A newer reading replaces the line of the same limit week. Two reset times less than one hour apart are the same week. While the meter is off, the percent stays unknown.
 
-If a line cannot be written, the command keeps its result and says so on standard error. A killed `slop` command, a council run and a limit without a reset time leave no line. Accounts of the same tool are told apart only by their reset time.
+If a line cannot be written, the command keeps its result and says so on standard error. A killed `ikarus` command, a council run and a limit without a reset time leave no line. Accounts of the same tool are told apart only by their reset time.
 
 ## Uninstall and rollback
 
-To stop automatic per-host timer runs without removing manual or bot-owned `slop redispatch verify` recovery, disable and remove the user service on that machine.
+To stop automatic per-host timer runs without removing manual or bot-owned `ikarus redispatch verify` recovery, disable and remove the user service on that machine.
 
 On Linux:
 
@@ -100,4 +104,4 @@ launchctl bootout "gui/$(id -u)/local.host-meter"
 rm -f ~/Library/LaunchAgents/local.host-meter.plist
 ```
 
-Remove `~/.local/state/slopmeister/host-meter.lock` and `~/.local/state/slopmeister/host-meter-handled.json` only while no run is active. After rolling back the timer, name a local bot or dispatcher session as each worker's sole recovery owner in its kickoff so `slop redispatch verify` and `plot-session --redispatch` continue to run locally on that host.
+Remove `~/.local/state/slopmeister/host-meter.lock` and `~/.local/state/slopmeister/host-meter-handled.json` only while no run is active. After rolling back the timer, name a local bot or dispatcher session as each worker's sole recovery owner in its kickoff so `ikarus redispatch verify` and `plot-session --redispatch` continue to run locally on that host.

@@ -15,6 +15,7 @@ case "$*" in
   *--version*) echo 'cargo-mutants 27.1.0';;
   *--list*) if [ "$MODE" != empty ]; then echo mutant; fi;;
   *)
+    [ "$SLOP_BUILD_COMMIT" = 1234567 ] || exit 91
     [ "$MODE" != baseline ] || exit 4
     [ "$MODE" != missed ] || exit 2
     while [ "$1" != --output ]; do shift || exit 90; done
@@ -23,6 +24,11 @@ case "$*" in
     ;;
 esac
 "#,
+        0o700,
+    );
+    slop_testkit::api::write_program(
+        &lab.path().join("git"),
+        "#!/bin/sh\n[ \"$*\" = 'rev-parse HEAD' ] && echo 1234567\n",
         0o700,
     );
     for mode in ["invalid", "empty", "baseline", "missed", "caught"] {

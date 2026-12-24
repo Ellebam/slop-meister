@@ -11,8 +11,8 @@ use std::{
 };
 
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/scripts");
-const MAC: &str = "slop-aarch64-apple-darwin";
-const LINUX: &str = "slop-x86_64-unknown-linux-musl";
+const MAC: &str = "ikarus-aarch64-apple-darwin";
+const LINUX: &str = "ikarus-x86_64-unknown-linux-musl";
 
 struct World {
     _sandbox: Sandbox,
@@ -68,8 +68,8 @@ version="slop 9.9.9 ($(git rev-parse --short=7 HEAD))"
 # The user has the name of the GitHub owner. A public address is no leak.
 extra="https://github.com/QuietFox/tool of QuietFox/tool"
 [ ! -e "$HOME/job" ] || . "$HOME/job"
-printf '#!/bin/sh\necho "%s"\n# %s\n' "$version" "$extra" > "slop-$TARGET"
-chmod 755 "slop-$TARGET"
+printf '#!/bin/sh\necho "%s"\n# %s\n' "$version" "$extra" > "ikarus-$TARGET"
+chmod 755 "ikarus-$TARGET"
 "#,
         );
         fs::copy(
@@ -118,8 +118,8 @@ case "$1 $2" in
 'run download')
     [ "$3 $6 $7" = "7 --name binary-x86_64-unknown-linux-musl" ] || exit 1
     mkdir -p "$9"
-    printf 'slop 9.9.9 (%.7s)\0' "$(git rev-parse HEAD)" > "$9/slop-x86_64-unknown-linux-musl"
-    [ ! -e "$HOME/linux" ] || cp "$HOME/linux" "$9/slop-x86_64-unknown-linux-musl"
+    printf 'slop 9.9.9 (%.7s)\0' "$(git rev-parse HEAD)" > "$9/ikarus-x86_64-unknown-linux-musl"
+    [ ! -e "$HOME/linux" ] || cp "$HOME/linux" "$9/ikarus-x86_64-unknown-linux-musl"
     exit ;;
 'release create')
     [ ! -e "$HOME/publishing" ] || . "$HOME/publishing"
@@ -208,7 +208,7 @@ ln -sfn "releases/$(shasum -a 256 "$3" | cut -d ' ' -f 1)" "$HOME/.local/share/s
         fs::read_to_string(self.home.join("log")).unwrap_or_default()
     }
     fn stage(&self) -> PathBuf {
-        self.home.join(".local/state/slop/release/v9.9.9")
+        self.home.join(".local/state/ikarus/release/v9.9.9")
     }
     /// Runs one part in a terminal and types `answer` into it.
     fn part(&self, part: &str, answer: &str, extra: &[(&str, &str)]) -> Output {
@@ -524,7 +524,7 @@ fn wrong_builds_leave_nothing_to_sign() {
         ("two builds at the same time", "exists", &|w| {
             w.put(
                 "job",
-                "mkdir -p \"$HOME/.local/state/slop/release/v9.9.9\"\n",
+                "mkdir -p \"$HOME/.local/state/ikarus/release/v9.9.9\"\n",
             )
         }),
         ("a checkout without the tag", "has no tag", &|w| {
@@ -637,7 +637,11 @@ fn a_signature_that_is_missing_or_foreign_is_not_published() {
             .args(["-q", "-Y", "sign", "-f"])
             .arg(w.home.join("release"))
             .arg("-n")
-            .arg(format!("slop-release-{}-{}", &file[5..], "b".repeat(40)))
+            .arg(format!(
+                "slop-release-{}-{}",
+                file.strip_prefix("ikarus-").unwrap(),
+                "b".repeat(40)
+            ))
             .arg(w.stage().join(file))
             .output()
             .unwrap();

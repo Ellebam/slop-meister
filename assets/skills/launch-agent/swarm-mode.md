@@ -19,7 +19,7 @@ Before a launch, slot launch or redispatch, check the selected tool, model and t
 
 ## Short-term overrides
 
-For Claude, Codex and agy, the launcher reads `~/.config/slop/models.toml` on the target host. If absent, it checks `~/.config/slopmeister/models.toml`. An invalid or unreadable file or an active pause stops launch and preflight. A pause also stops redispatch before the old worker is stopped. Check the selected model and effort after an override.
+For Claude, Codex and agy, the launcher reads `~/.config/ikarus/models.toml` on the target host, or `~/.config/slop/models.toml` when only that folder exists. If absent, it checks `~/.config/slopmeister/models.toml`. An invalid or unreadable file or an active pause stops launch and preflight. A pause also stops redispatch before the old worker is stopped. Check the selected model and effort after an override.
 
 ```toml
 [default.claude]

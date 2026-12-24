@@ -45,8 +45,9 @@ impl<'a> Roster<'a> {
         let mut managed = BTreeMap::new();
         let mut pending = vec![];
         if let Some(manifest) = manifest {
+            let settings = Paths::new(home)?.config_shown();
             let alias = bots::local(home)
-                .map_err(|_| io::Error::other("set the local alias in ~/.config/slop/host"))?;
+                .map_err(|_| io::Error::other(format!("set the local alias in {settings}/host")))?;
             let mut records: BTreeMap<String, Vec<_>> = BTreeMap::new();
             for path in homes.drain(..) {
                 let record: Value = serde_json::from_slice(&read(&path.join("bot.json"), false)?)?;

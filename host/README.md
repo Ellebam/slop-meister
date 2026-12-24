@@ -1,6 +1,6 @@
 # Linux host services
 
-The Rust `slop` program serves the decision board, Grove and the view. This checkout does not provision servers, change accounts or install Home Assistant. Keep service accounts, private settings and backups under the host administrator's control.
+The Rust program `slop` runs three services on a Linux computer. They are the decision board where you answer agent questions, Grove for private pages and the Star Map for the live view of your agents. You provide the server, the service accounts and, for approvals on your phone, Home Assistant. Your host administrator keeps accounts, private settings and backups.
 
 ## Check without deployment
 
@@ -24,13 +24,13 @@ Follow the [short agent setup guide](approval.md). Use the existing managed Home
 
 ## Decision board
 
-Use the [board guide](../docs/board.md) for a local board. For a remote board, run `slop serve board --config FILE` as a dedicated account. Give the service a private store, separate agent and web sockets, the expected agent and proxy user IDs, the operator login and the exact origins of the board and the view. Keep device identities and private settings outside Git. Only the trusted proxy may set identity headers. Run `slop serve board-notify` under the account that sends notices. Verify a test answer from each permitted device and check that another login cannot read or change it.
+Use the [board guide](../docs/board.md) for a local board. For a remote board, run `slop serve board --config FILE` as a dedicated account. Give the service a private store, separate agent and web sockets, the expected agent and proxy user IDs, the operator login and the exact origins of the board and the Star Map. Keep device identities and private settings outside Git. Only the trusted proxy may set identity headers. Run `ikarus serve board-notify` under the account that sends notices. Verify a test answer from each permitted device and check that another login cannot read or change it.
 
 ## Grove operation and recovery
 
 [Agent hosts](../docs/agent-hosts.md#grove) describes page publication. Run `slop serve grove --config FILE` with the HTTPS base URL and a read-only page directory. Keep the publisher separate from the viewer. Check that a published page loads, its parent path returns 404 and a viewer cannot change the page.
 
-## The view
+## The Star Map
 
 Follow the [local viewer and collector guide](ikarus/README.md#try-the-rust-viewer-locally). Configure each sender with its own restricted SSH key. Give the viewer read-only access to snapshots. Check the latest snapshot on each machine and test [Decisions](ikarus/README.md#decisions) through the private origin.
 

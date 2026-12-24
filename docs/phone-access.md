@@ -23,7 +23,7 @@ Pair Orca Mobile following [Orca onboarding](orca.md#steps-the-managed-settings-
 
 ### Orca Mobile's two network paths
 
-Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `slop doctor`.
+Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `ikarus doctor`.
 
 Orca's phone connection and Home Assistant approval notifications are completely separate. Follow the [host guide](../host/README.md#home-assistant-and-private-https) for Tailscale certificates, HA proxy trust, and companion URLs, and test both from your phone with Wi-Fi off.
 

@@ -1,16 +1,25 @@
 # Permission contract
 
+Agents work alone by default. A new worker runs commands without asking you, while fixed denies, secret checks and service approvals still apply. In ask-first mode an automatic reviewer checks risky commands, and only some wait for you. To let a worker go on after a very long chat too, [turn on the restart](host-meter.md#enable-or-update). You choose the mode for all agents, for one tool or for one project.
+
 [Launcher](launcher.md#the-permission-contract) · [Global configuration](architecture.md#global-agent-configuration)
 
-[`assets/permissions.toml`](../assets/permissions.toml) owns command prefixes, decisions and reasons for all tools. Edit it and run `slop render`. Never edit tool output. Rendering refuses unknown decisions, conflicting prefixes and missing reasons.
+[`assets/permissions.toml`](../assets/permissions.toml) owns command prefixes, decisions and reasons for all tools. Edit it and run `ikarus render`. Never edit tool output. Rendering refuses unknown decisions, conflicting prefixes and missing reasons.
 
 | Decision | Effect |
 |---|---|
 | `allow` | Runs with no check. |
-| `needs_intent` | Requires the operator's intent as the delivered agreement states it. Claude gets `autoMode.soft_deny` beside `"$defaults"`, Codex a `prompt` judged against the conversation. Claude's token lists, `allow_unless` and `ask_when`, generate native `ask` rules. OpenCode asks for these. With full permission it allows them, except the credential routes of the GitLab API, which it always refuses. [agy](agy-rules.md) workers run only with full permission and have [their own rules](agy-rules.md). |
+| `needs_intent` | Requires the operator's intent as the delivered agreement states it. The table of tools below shows how each one asks. |
 | `deny` | Refuses the matching direct command. |
 
-**Full permission and ask-first.** Ask-first does not bring every command to you. An automatic reviewer checks risky commands first, and only some wait for you. Fresh workers, proof sessions and dispatchers default to full permission. Claude uses `--dangerously-skip-permissions` and Codex uses `--dangerously-bypass-approvals-and-sandbox`. agy uses `always-proceed` and refuses proof sessions or ask-first. Denies, secret checks and service approvals still apply. Codex `approvals_reviewer="user"` selects the reviewer only in ask-first mode.
+**Full permission and ask-first.** Ask-first does not bring every command to you. An automatic reviewer checks risky commands first, and only some wait for you. Fresh workers, proof sessions and dispatchers default to full permission. Denies, secret checks and service approvals still apply.
+
+| Tool | Full permission | How it asks for `needs_intent` |
+|---|---|---|
+| Claude Code | `--dangerously-skip-permissions` | `autoMode.soft_deny` beside `"$defaults"`. The token lists `allow_unless` and `ask_when` generate native `ask` rules. |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` | A `prompt` judged against the conversation. `approvals_reviewer="user"` selects the reviewer only in ask-first mode. |
+| agy | `always-proceed`, the only mode. Proof sessions and ask-first are refused. | It has [its own rules](agy-rules.md). |
+| OpenCode | Allows `needs_intent` commands, except the credential routes of the GitLab API, which it always refuses. | It asks for these commands. |
 
 In the host or overlay `config.toml`, set `permissions.mode` to `"ask-first"` or `"full"`. A tool setting such as `permissions.claude.mode` overrides that choice. A planet setting such as `permissions.claude.slopmeister.mode` wins over both. Redispatch keeps the saved choice. Start fresh to change it.
 
@@ -50,7 +59,7 @@ Deliver and claim helpers call `gh` internally. The [CI rerun command](../assets
 - Global flags such as `op --account … read …` can miss rules. `op run --no-masking` covers that prefix only.
 - `gh auth status --show-token` and `-t` require literal spelling after the subcommand. Values (`--show-token=true`) and grouped flags (`-at`) miss them.
 - Absolute paths, aliases, shell indirection, scripts and Task targets bypass direct matching.
-- The Codex and agy guards skip the text of a quoted heredoc only when it is the whole command and goes to `cat > <file>` or `slop mail send` (also as `ikarus`). In every other form they check each line. A text written now and run by a later command is not checked.
+- The Codex and agy guards skip the text of a quoted heredoc only when it is the whole command and goes to `cat > <file>` or `ikarus mail send` (also as `slop`). In every other form they check each line. A text written now and run by a later command is not checked.
 - An allow rule matches one literal command, and Orca rules name its absolute path. A leading assignment, a compound command, a pipe into a shell, an input redirect from outside the session's directories, a variable such as `"$orca_cli"` and a bare `orca` reach the reviewer in an ask-first session, so its agreement tells it to type each external command alone and literally. With full permission they run on the agent's judgment, and its agreement says that a missing allow rule or reviewer is no reason to decline, while deny rules and client questions still apply.
 - In a launched session, `op run`, `op tier-two` and `op desktop` refuse an inner command that starts with a denied prefix. The session's `op` reads the prefixes from `.claude/access-settings.json` in the workspace, and it starts no inner command if that file is unreadable or differs from the delivered one. Every other inner command starts with no rule check. This includes `sh -c`, `env <denied prefix>`, an absolute path, a leading global option, a script, a Task target and every ask-first command. Claude's refusal of `env <denied prefix>` does not apply behind these prefixes. A shell without the launcher's workspace mark gets no check. A session that changes the `SLOPMEISTER_SESSION_WORKSPACE` value through a leading assignment changes what this check refuses.
 - In Claude Code, a saved allow for an ask-first command runs it with no check of the operator's order. Central denials still win. Remove such allows.
@@ -61,4 +70,4 @@ Deliver and claim helpers call `gh` internally. The [CI rerun command](../assets
 - A settings file that your own private group can write is accepted on Linux. The check reads the accounts that `getent` lists, so it can miss an account of a central login service that shares the group. This limit is accepted.
 - Masking hides recognized secrets in output. Consuming programs can still write or send them.
 
-The [native test](testing-sessions.md#run-real-session-qa) proves direct refusals and central deny precedence over saved allows in both clients. It doesn't prove real 1Password authentication or masking. Home installation adds central denies and updates the restricted Claude reviewer's classifier policy. It keeps user approvals and classifier entries outside the managed rules. [Global files](architecture.md#global-agent-configuration) owns drift checks and file ownership. For [self-cleanup](workspace-removal.md#a-worker-removes-its-own-worktree), use `slop workspace remove --self -- <this workspace>`. It does not authorize a different path or force. The command still checks the caller, claims and unsaved work. Home updates require the operator.
+The [native test](testing-sessions.md#run-real-session-qa) proves direct refusals and central deny precedence over saved allows in both clients. It doesn't prove real 1Password authentication or masking. Home installation adds central denies and updates the restricted Claude reviewer's classifier policy. It keeps user approvals and classifier entries outside the managed rules. [Global files](architecture.md#global-agent-configuration) owns drift checks and file ownership. For [self-cleanup](workspace-removal.md#a-worker-removes-its-own-worktree), use `ikarus workspace remove --self -- <this workspace>`. It does not authorize a different path or force. The command still checks the caller, claims and unsaved work. Home updates require the operator.

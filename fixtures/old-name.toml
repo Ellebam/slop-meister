@@ -7,20 +7,15 @@
 name = "Old release notes"
 reason = "They describe versions that were released under the old name."
 files = '^docs/releases\.md$'
-from = "## Upgrading to 1.1.0"
+from = "## Upgrading to 1.2.0"
 to = "## Publishing"
 texts = ['Slopmeister|slop-?meister']
 
 [[keep]]
-name = "The change of the name"
-reason = "The first page says once what the project was called before."
-files = '^README\.md$'
-texts = ['formerly Slopmeister']
-
-[[keep]]
-name = "Address of the project"
-reason = "The address changes only when the project moves. A clone gets its folder name from it, and installed programs know both addresses."
-texts = ['(Ellebam|stranger)/slop-?meister\b', '`slop-meister` folder', 'cd slop-meister$', 'dev/slop-meister\b', 'in your slop-meister folder']
+name = "Address of the project before it moved"
+reason = "A signed build and its proof keep the address of their signing time, so the program and the guide still have to know it."
+files = '^(crates/slop-setup/src/update/mod\.rs|xtask/src/install\.rs|docs/releases\.md)$'
+texts = ['(Ellebam|stranger)/slop-?meister\b']
 
 [[keep]]
 name = "Settings variables"

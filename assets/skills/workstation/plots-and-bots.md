@@ -37,7 +37,7 @@ Launched sessions (workers, proof sessions, dispatchers and reviews) run command
 
 No answer means write nothing. Say what then stays set. Never infer consent from existing settings. An answer covers both files.
 
-| Answer | `~/.config/slop/config.toml` | `~/.claude/settings.json` |
+| Answer | `config.toml` in the settings folder | `~/.claude/settings.json` |
 |---|---|---|
 | Check first | `mode = "ask-first"` under `[permissions]` | Reverse an earlier **Everywhere** |
 | Launched only | Remove that `mode` | Reverse an earlier **Everywhere** |

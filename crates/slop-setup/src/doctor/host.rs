@@ -1,5 +1,6 @@
 use super::{probe, read};
 use serde_json::Value;
+use slop_core::{names, paths::Paths};
 use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Duration};
 
 pub(super) fn row(name: &str, ok: bool, fix: &str) -> String {
@@ -243,6 +244,14 @@ fn second_name(home: &Path) -> String {
 
 pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
     let mut rows = orca().to_vec();
+    let config = home.join(".config");
+    let [old, new] = names::NAMES.map(|name| config.join(name));
+    if !super::missing(&old) && !super::missing(&new) {
+        rows.push(
+            "settings: problem, both folders exist, ~/.config/ikarus counts and ~/.config/slop is not read"
+                .into(),
+        );
+    }
     // Only the plot knows which of these tools its scripts need.
     for tool in ["cargo", "rustc", "node", "npm", "flock", "GNU tar"] {
         let available = if tool == "GNU tar" {
@@ -386,7 +395,7 @@ pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
             |p| row("power:sleep", p == "0", "check AC sleep settings"),
         ));
         rows.push(
-            if home.join(".config/slop/grove.toml").exists() {
+            if Paths::new(home).is_ok_and(|p| p.config().join("grove.toml").exists()) {
                 "grove: unknown, check Mac settings"
             } else {
                 "grove: optional"
