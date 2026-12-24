@@ -42,17 +42,18 @@ pub(crate) fn twice(first: &str, second: &str) -> io::Error {
 }
 
 /// Leads the links of a private text to the present folders.
-fn relink(text: &str, skill: bool) -> String {
+pub(crate) fn relink(text: &str, skill: bool) -> String {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         let old: Vec<_> = former().keys().map(|v| regex::escape(v)).collect();
-        // Another folder or a web address before `skills/` is not a skill of this program.
-        let root = r#"(?:^|[\s(<\[`"'])(?:(?:\.\.?|~|\.claude|\.agents|src|assets)/)*skills/"#;
-        Regex::new(&format!(r"({root}|\.\./)({})/", old.join("|"))).unwrap()
+        // Another folder or a web address before `skills/` or `../` is not a skill of this program.
+        let root = r"(?:(?:\.\.?|~|\.claude|\.agents|src|assets)/)*skills/|\.\./";
+        let start = r#"^|[\s(<\[`"']"#;
+        Regex::new(&format!(r"({start})({root})({})/", old.join("|"))).unwrap()
     });
     LINK.replace_all(text, |c: &regex::Captures| {
         // Outside a skill, `../` leads to a folder of the project.
-        if skill || &c[1] != "../" {
-            format!("{}{}/", &c[1], folder(&c[2]))
+        if skill || &c[2] != "../" {
+            format!("{}{}{}/", &c[1], &c[2], folder(&c[3]))
         } else {
             c[0].to_owned()
         }
@@ -441,7 +442,7 @@ mod tests {
     #[test]
     fn only_a_private_skill_and_its_links_take_the_present_names() {
         let link = "[a](../harvest/x) [b](skills/harvest/SKILL.md)";
-        let other = "docs/skills/harvest/a.md https://example.test/skills/harvest/";
+        let other = "docs/skills/harvest/a.md https://example.test/skills/harvest/?a=../harvest/";
         let head = "---\nname: other\n---\n";
         let rows = [
             ("src/skills/harvest/SKILL.md", head),

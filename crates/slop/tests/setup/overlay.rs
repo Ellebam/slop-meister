@@ -234,14 +234,22 @@ fn a_renamed_skill_answers_to_both_names() {
         dist.join("codex/skills/harvest/agents/openai.yaml")
             .is_file()
     );
+    put(
+        overlay.join("job.md"),
+        "Read [it](./skills/harvest/SKILL.md).\n",
+    );
     t.ok(&["install"]);
     assert_eq!(links(), ["dock"]);
+    assert!(text(bot.join("SOUL.md")).contains("(./skills/dock/SKILL.md)"));
     assert_eq!(text(bot.join("skills/dock/SKILL.md")), private);
     // Metadata that names the older word does not hide the present one from Codex.
     let meta = overlay.join("skills/harvest/skill.meta.yaml");
     put(&meta, "codex_name: harvest\n");
     t.ok(&["render"]);
     assert!(head("codex/skills/dock/SKILL.md").contains("\nname: dock\n"));
+    put(&meta, "codex_name: archive-note\n");
+    t.ok(&["render"]);
+    assert!(head("codex/skills/dock/SKILL.md").contains("\nname: archive-note\n"));
     fs::remove_file(meta).unwrap();
     put(overlay.join("skills/dock/SKILL.md"), private);
     let twice = "dock and harvest are two names of one skill, keep one folder";
@@ -249,6 +257,9 @@ fn a_renamed_skill_answers_to_both_names() {
     // An install from a checkout takes the rendered folder and reads the private one itself.
     t.check(&["install"], twice);
     list(r#"["launch-agent"]"#);
+    t.check(&["install"], twice);
+    // Also before Orca has the bot.
+    fs::remove_dir_all(&bot).unwrap();
     t.check(&["install"], twice);
 }
 

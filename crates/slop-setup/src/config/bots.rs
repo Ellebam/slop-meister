@@ -163,7 +163,15 @@ pub(crate) fn parse(
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| error(field.span().start, why))
     };
-    manifest.rules = markdown(&manifest.global, "missing or unsafe global rules")?;
+    // A start of a worker refuses two folders of one skill, whether a bot selects it or not.
+    for (old, new) in workspace::former() {
+        let skills = overlay.join("skills");
+        if skills.join(old).try_exists()? && skills.join(new).try_exists()? {
+            return Err(workspace::twice(new, old));
+        }
+    }
+    let rules = markdown(&manifest.global, "missing or unsafe global rules")?;
+    manifest.rules = workspace::relink(&rules, false);
     let shared = markdown(&manifest.shared, "missing or unsafe shared rules")?;
     let mut names = BTreeSet::new();
     let mut owners = BTreeSet::new();
@@ -263,7 +271,7 @@ pub(crate) fn parse(
         } else {
             &job
         };
-        bot.soul = format!("{body}\n{shared}");
+        bot.soul = workspace::relink(&format!("{body}\n{shared}"), false);
     }
     manifest.path = manifest_path;
     manifest.digest = slop_core::api::hex::sha256(text);

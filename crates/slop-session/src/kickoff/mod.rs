@@ -34,7 +34,7 @@ const RULES: &[(&str, &str, &str)] = &[
     ),
     (
         "close-out",
-        "close[- ]out at every|run (the |a )?close-out|[/$]?(harvest|dock) at every|run (the |a )?(harvest|[/$]dock[.,;]?(\\s|$))",
+        "close[- ]out at every|run (the |a )?close-out|\\b(harvest|dock) at every|run (the |a )?(harvest|`?[/$]dock[.,;:!`]*(\\s|$))",
         "dock, which the operator orders",
     ),
     (
@@ -189,13 +189,21 @@ pub(crate) fn order(text: &str, order: &str) -> String {
 
 /// The ways a session can work. A kickoff names one in its first lines.
 const MODES: [&str; 2] = ["spine", "freeform"];
+/// The first lines of a kickoff can name the mode. Later ones can hold an example.
+const HEAD: usize = 3;
+
+pub(crate) fn spine(text: &str) -> bool {
+    text.lines()
+        .take(HEAD)
+        .any(|line| mode(line) == Some("spine"))
+}
 
 fn modes() -> String {
     MODES.map(|m| format!("'Mode: {m}'")).join(" or ")
 }
 
 /// The mode that a line names. A note can stand behind it, as in `Mode: spine (ticket 5)`.
-pub(crate) fn mode(line: &str) -> Option<&str> {
+fn mode(line: &str) -> Option<&str> {
     let rest = line.trim().strip_prefix("Mode:")?;
     let name = rest.split_whitespace().next().unwrap_or_default();
     Some(name.trim_end_matches([',', '.', ';', ':']))
@@ -203,7 +211,7 @@ pub(crate) fn mode(line: &str) -> Option<&str> {
 
 /// Refuses a mode that no session knows. A kickoff without the line is a freeform one.
 pub(crate) fn known(text: &str) -> Result<(), String> {
-    for line in text.lines().take(3) {
+    for line in text.lines().take(HEAD) {
         if mode(line).is_some_and(|name| !MODES.contains(&name)) {
             let mode = line.trim().trim_start_matches("Mode:").trim();
             let mode: String = mode.escape_default().take(40).collect();
@@ -329,11 +337,15 @@ fn an_order_to_dock_at_each_step_is_found_under_both_names() {
         "Run /dock.",
         "Run the $dock now.",
         "Dock at every step.",
+        "Run /dock: then report.",
+        "Run `/dock`.",
     ] {
         assert!(found(line), "{line}");
     }
     for line in [
         "Run /dock-icon.svg through the check.",
+        "Run /dock.svg through the check.",
+        "Undock at every step.",
         "Dock the panel left.",
     ] {
         assert!(!found(line), "{line}");
@@ -353,6 +365,8 @@ fn only_a_named_mode_that_nobody_knows_is_refused() {
     ] {
         assert_eq!(known(text), Ok(()), "{text}");
     }
+    assert!(spine("/sow\nMode: spine (ticket 5)"));
+    assert!(!spine("Mode: freeform\n\nAn example:\nMode: spine"));
     for mode in [
         "warp",
         "Spine",
