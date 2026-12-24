@@ -8,7 +8,7 @@ Run `slop --json meter run --dry-run` to see which workers qualify without reser
 
 An `owner-held` result leaves the request available for a later run. Check the host drain and plot owner. For `unconfirmed-run`, check that the saved terminal and Run still match the live workspace.
 
-For `question-not-clear`, check the [decision board](board.md), including outstanding answers. An unreadable board also blocks recovery. For `unknown-mode`, check the first five lines of the saved kickoff for `Mode: spine` or `Mode: freeform`.
+For `question-not-clear`, check the [decision board](board.md), including outstanding answers. `board-unreadable` means that the board could not be read, which also blocks recovery. For `unknown-mode`, check the first five lines of the saved kickoff for `Mode: spine` or `Mode: freeform`.
 
 If other users can read the agy folder and database, the meter checks the workspace in a private temporary copy of the database and its write-ahead log. This keeps SQLite from creating files in the agy folder. An unsafe path, a rollback journal or a change during the copy gives `unavailable-meter`. If a write interrupted the copy, retry after it finishes. If the database and log together exceed 64 MiB, the meter stays unavailable until their combined size falls within that limit. The reader removes its copy on return. A forced stop can leave a private copy in the temporary folder.
 
@@ -19,6 +19,16 @@ If other users can read the agy folder and database, the meter checks the worksp
 `background-open` means that the turn has ended, but the client still waits for something. The `kind` field names it as `command`, `helper agent`, `timer` or `watch`, or several of them. It is read from the Claude session log and is only a label. It never allows a restart. `unknown` means that the log shows no match or that the worker runs another client. A turn that still runs gives `turn-not-ended`.
 
 The job stops nothing. After 30 minutes in this state it sends the worker's manager one mail with the kind. The restart follows by itself once the work ends.
+
+### A check refuses the restart
+
+Some results are normal waits and give no mail. These are `turn-not-ended`, `wait-not-clear`, `question-not-clear`, `open-question-or-window`, `other-owner`, `owner-held` and `already-handled`. Every other refusal, for example `unconfirmed-run`, `bad-owner-line` or `below-threshold`, keeps the worker without its restart until someone corrects the cause. After 30 minutes the worker's manager gets one mail for each reason. A normal wait before that mail starts the 30 minutes again. After the mail the same reason stays silent for the rest of the session.
+
+The mail names itself as an automatic notice and uses the saved terminal of the worker as its sender. If that terminal is missing or belongs to another workspace, the row shows `"mail":"not-sent"` with the cause in `mailError`, and the next run tries again.
+
+### The Claude sign-in has ended
+
+`slop worker status` shows `claude-login` as the `wait` of a worker whose last answer is the client's own sign-in error. The armed worker watch wakes the manager once for each host. It wakes again only after a worker of that host got an answer in between.
 
 ### A restart fails
 
@@ -50,7 +60,7 @@ Check `slop node units --check` for the managed `slop-meter` job. On macOS, chec
 ## How it works
 
 1. The job acquires an exclusive non-blocking lock at `~/.local/state/slop/host-meter.lock` (mode `0600`) so overlapping runs exit cleanly.
-2. It lists local Orca worktrees. For eligible requests it uses the same reader as `redispatch inspect`, `redispatch verify` and `worker status`. On the worker’s host, the reader selects the confirmed Claude or Codex session from local transcripts or checks the agy conversation in its local store. A session lookup checks up to 20,000 entries per Claude or Codex root and collects only matching files. The 5,000-file limit on a full usage scan still applies. An incomplete search, ambiguous match or unknown figures block recovery.
+2. It lists local Orca worktrees. For eligible requests it uses the same reader as `redispatch inspect`, `redispatch verify` and `worker status`. On the worker’s host, the reader selects the confirmed Claude or Codex session from local transcripts or checks the agy conversation in its local store. A Claude lookup asks each of up to 20,000 project folders for the log of the session, so other logs and tool output do not count. A Codex lookup checks up to 20,000 entries per root. The 5,000-file limit on a full usage scan still applies. An incomplete search, ambiguous match or unknown figures block recovery.
 3. For each local launcher-confirmed worker with no `proof_owner` whose owned non-symlink `<workspace folder>-NOTES.md` holds both `Context redispatch request: <session-id>` and `Context recovery owner: host:local` as whole lines in its first 1 MiB (a leading list marker is allowed), the job confirms no open decision-board question for that worker's Run (failing closed when a board is configured and the `.run` file is missing or unreadable) and runs `context_redispatch.verify` with `owner=host:local` and `receiver=host:local`. Handoff and lab or deploy window readiness rely on [recovery.md](../assets/skills/plot-session/recovery.md#worker-context-check), which requires the worker to verify both before writing its request marker. A `Restart blocked: <what>` line in the notes holds the restart back as `open-question-or-window`. A request for the live session that fails a check of its notes, owner or saved state gives an action row `skipped` with its `reason`, such as `bad-owner-line`, on each run until it is corrected. A refusal by `verify`, such as `turn-not-ended`, is the `action` itself.
 4. Immediately before launching, it reads the launch identity and the local Orca status again and rejects a stale or changed session. It records the session in `~/.local/state/slop/host-meter-handled.json` (mode `0600`) and calls the worker's pinned release with `launch ... --redispatch` on that host. A recorded session is not started again, except for the one more try below. A saved kickoff without a `Mode: spine` or `Mode: freeform` line in its first five lines gives `unknown-mode`. Restart that worker by hand with a kickoff that has the line.
 5. The host meter skips workers assigned to a bot or dispatcher. The manager’s stall watch reads each host’s own counts and only informs the manager of a worker that `host:local` owns.

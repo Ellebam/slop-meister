@@ -419,7 +419,7 @@ fn identity(ws: &Path, tool: &str, session: &str) -> PathBuf {
         .unwrap()
         .join(format!(".local/state/slop/launch/{digest}.json"));
     private_dir(file.parent().unwrap());
-    save(&file,&json!({"workspace":ws,"task":"demo","version":1,"state":"confirmed","tool":tool,"session_id":session})).unwrap();
+    save(&file,&json!({"workspace":ws,"task":ws.file_name().unwrap().to_str(),"version":1,"state":"confirmed","tool":tool,"session_id":session})).unwrap();
     file
 }
 
