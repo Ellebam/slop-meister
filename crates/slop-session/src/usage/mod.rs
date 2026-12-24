@@ -193,10 +193,11 @@ fn inventory(
         _ => error,
     };
     while let Some((dir, depth)) = queue.pop() {
-        if missing(&dir) {
-            return Err(MOVED.into());
-        }
-        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        let meta = dir.symlink_metadata();
+        if !meta
+            .map_err(|e| failed(e, "invalid log directory"))?
+            .is_dir()
+        {
             return Err("invalid log directory".into());
         }
         for entry in fs::read_dir(dir).map_err(|e| failed(e, "cannot list logs"))? {
