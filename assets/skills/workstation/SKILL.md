@@ -1,40 +1,40 @@
 ---
-description: "Set up, update or diagnose agent tools, logins and launch failures on Mac or Linux."
+description: "Onboard me, set up, update or diagnose agent tools, logins and launch failures on Mac or Linux."
 ---
 
 # Workstation
 
-Use this procedure from setup to dispatcher, or enter at Check for an existing installation. Both agent subscriptions and Orca are required. macOS and Ubuntu support the clients. Home Assistant and Grove need Linux. Both secret tiers resolve locally on macOS and Ubuntu. Keep machine facts and credentials outside this public checkout. `assets/workstation-tools.toml` is the single list of required and optional daily tools, features, install commands and sign-ins. Do not keep or invent a second list.
+Use this procedure from setup to dispatcher, or enter at Check for an existing installation. Both agent subscriptions and Orca are required. macOS and Linux support the clients. Home Assistant and Grove need Linux. Both secret tiers resolve locally on macOS and Ubuntu. Keep machine facts and credentials outside this public checkout. `assets/workstation-tools.toml` is the single list of required and optional daily tools, features, install commands and sign-ins. Do not keep or invent a second list.
 
-Run repository commands from your main checkout. You can keep it in any folder. Reuse an existing checkout instead of cloning over it. Confirm the machine, the vault location or no vault, optional Drive sync and access to a Linux approval host. Use existing authorization. Before a home install, vault initialization, update or deployment without that authorization, show the exact targets and effects and obtain the operator's approval. Linux packages requiring root belong to the operator. Never run `sudo` there. Logins, device pairing and privacy consent also belong to the operator.
+Run repository commands from your main checkout. You can keep it in any folder. Reuse an existing checkout instead of cloning over it. Confirm the machine, the vault location or no vault, optional Drive sync and access to a Linux approval host. Use existing authorization. Before a home install, vault initialization, update or deployment without that authorization, show the exact targets and effects and obtain the operator's approval. For Linux packages requiring root give the operator one exact command and never run `sudo`. Without administrator rights follow `docs/agent-hosts.md` and name what stays off. Logins, device pairing and privacy consent also belong to the operator.
 
 ## Prepare the tools
 
-Use `assets/workstation-tools.toml` for the selected features. On macOS use the approved package sources and vendor installers. On Ubuntu check `/usr/bin/systemd-inhibit` and use `/usr/bin/orca-ide` for Orca. Check 1Password, Tailscale, Orca and the selected clients. Preserve existing settings when adding `~/.local/bin` to the login path. Verify the installed release with `slop --version` and check the selected clients in a fresh terminal.
+Use `assets/workstation-tools.toml` for the selected features. On macOS use the approved package sources and vendor installers. On Linux check `/usr/bin/systemd-inhibit` and use `/usr/bin/orca-ide` for Orca. Check the selected clients. Preserve existing settings when adding `~/.local/bin` to the login path. Verify the installed release with `slop --version` and check the selected clients in a fresh terminal.
 
 The operator signs in through `claude auth login`, `~/.local/bin/codex login` and `gh auth login`, and runs `claude` once so its one-time theme and security prompts finish before the first worker launch. Complete workspace trust prompts. GitLab users follow `docs/gitlab.md` (`~/.config/slopmeister/glab.env` mode `0600`, then the approved sign-in procedure). Inspect Git identity and let the operator set name and email if missing. Never copy another user's identity or report an untested login as working.
 
 ## Clone and check
 
-Use the trusted release workspace with the matching public sources. For a fresh source checkout use `git clone https://github.com/Ellebam/slop-meister.git` only at an absent destination. Follow the Rust candidate section of `CONTRIBUTING.md`. Stage the [Rust workspace](https://github.com/Ellebam/slop-meister/blob/main/docs/testing-rust.md#stage-the-rust-workspace) from the matching sources. Run `slop config check` and `slop render --check` there. The public checkout renders the shipped assets. Use a private stage for local overlays.
+Use the clone in which you were started. Clone `https://github.com/Ellebam/slop-meister.git` only at an absent destination. Run `slop config check` and `slop render --check` there. If `~/.local/bin/slop --version` fails, follow First install in `docs/releases.md` before the home install, also after a source build. Only changes to Slopmeister itself follow `CONTRIBUTING.md`.
 
 ## Prepare the vault
 
-The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
+The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it and set `paths.cellar` in `~/.config/slop/config.toml`. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
 
 Run `slop doctor --cellar <absolute-vault>`. Before agent note edits, obtain approval and run `slop cellar init <absolute-vault>` (`docs/vault-version-control.md`), keeping Git metadata out of the vault. Tailor context and conventions in the vault, not in this repository.
 
 ## Install the chosen home entries
 
-On an existing workstation, use `slop onboard --adopt-existing` to review the host, board and existing vault and session paths. It writes only under `~/.config/slop/`. Adding `--headless` confirms those settings without a prompt. Review `slop install --diff` separately.
+On an existing workstation, `slop onboard --adopt-existing` reviews host, board, vault and session paths and writes only under `~/.config/slop/`. Adding `--headless` confirms those settings without a prompt. Review `slop install --diff` separately.
 
-Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates. Only the install of a merged build by a manager needs none where the project text allows it ([routine steps](../merge/SKILL.md#routine-steps)). Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup. To restore it, run `slop install --rollback <managed-path>` with the original path relative to the home directory.
+Follow `docs/home-install.md`. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates. Only the install of a merged build by a manager needs none where the project text allows it ([routine steps](../merge/SKILL.md#routine-steps)). Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup. To restore it, run `slop install --rollback <managed-path>` with the original path relative to the home directory.
 
 The `session-permissions` row shows effective Claude and Codex modes, denies and hook trust. `context-meter` is optional for compaction-count redispatch, while manual `--redispatch` works without it.
 
 ## Secrets and optional Linux services
 
-Use the two-tier secret route on both supported workstations. Follow `docs/1password-access.md` for account rights, private reference files and operator-controlled setup and approval checks. Setup needs the operator's desktop 1Password login on each machine. It provides no unattended token transfer. Tier two follows the contract in that guide.
+Ask if the user wants 1Password and phone approvals. If not, skip this section. Otherwise follow `docs/1password-access.md` for account rights, private reference files and operator-controlled setup and approval checks. Setup needs the operator's desktop 1Password login on each machine. It provides no unattended token transfer. Tier two follows the contract in that guide.
 
 Follow `host/README.md` for the existing managed Home Assistant service and its narrow approval route. The operator enrolls the machines and phone in Tailscale, enables MagicDNS and HTTPS certificates, and merges the example's narrow policy grants. Preserve unrelated routes. Home Assistant receives request metadata and decisions, never the 1Password tokens or resolved values.
 
@@ -55,7 +55,7 @@ The decision board is optional. It holds the questions agents owe the operator, 
 For answers on this computer only, set up the local board on `127.0.0.1`.
 
 1. Run `slop board start`, then `slop board status`, which prints its address.
-2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with the `board` skill's `post` command and your own Orca Run. Give the operator the printed link. After the answer, `pickup --board local` must print it.
+2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with `slop board post --board local --run bot:setup < <file>`. Give the operator the printed link. After the answer, `slop board pickup --run bot:setup --number <number> --board local` must print it.
 
 For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 

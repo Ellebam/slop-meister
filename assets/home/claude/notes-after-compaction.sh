@@ -45,6 +45,9 @@ if [ "${found:-0}" -ge "$compactions" ]; then
 elif [ "${found:-0}" -eq 0 ]; then
   check="The compaction count is unknown, so do not assume that you are below the limit of $compactions."
 fi
+# Outside Git nothing shows who wrote a file, so only a session or bot that Slopmeister set up reads notes.
+[ -f "$dir/.slopmeister-config/state.json" ] || [ -f "$dir/.slop/bot.json" ] ||
+  git -c core.fsmonitor=false -C "$dir" rev-parse --git-dir > /dev/null 2>&1 || dir=/dev/null
 # The recovery checks read only the notes named after the workspace, so an older file of another name
 # is only a fallback.
 for notes in "$dir/${dir##*/}-NOTES.md" "$dir"/*-NOTES.md; do
