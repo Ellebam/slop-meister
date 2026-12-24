@@ -62,11 +62,11 @@ A folder is not an exact pointer. Empty cells leave the reader guessing. Reposit
 
 ## Onboard a project
 
-1. Your own projects stay in your private overlay, never in the public checkout. Declare one there. The command asks for the task source and whether the project has a repository, then for the commit permission. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used.
+1. Your own projects stay in your private overlay, never in the public checkout. Declare one there. The command asks for the task source and whether the project has a repository, then for the commit permission. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used. On a computer that has only `~/.config/slop`, use [that folder](home-install.md#the-settings-folder) in the commands.
 
    ```sh
-   (umask 077; mkdir -p ~/.config/slop/overlay/plots)
-   cd ~/.config/slop/overlay
+   (umask 077; mkdir -p ~/.config/ikarus/overlay/plots)
+   cd ~/.config/ikarus/overlay
    slop plots declare my-app
    ```
 

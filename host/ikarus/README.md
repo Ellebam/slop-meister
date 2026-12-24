@@ -62,6 +62,8 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
 
+The picture in the [project README](../../README.md) is a plain screenshot of this demo, with the scene turned a little by hand. To make it again, open `?demo` in a desktop window of 1920 x 1080 at scale 2, drag the scene until you like the angle and take a screenshot. The lights differ each time, so take several.
+
 ### What each state means
 
 Each agent shows one state. Only a prompt, or a question from an agent that no manager in view looks after, calls you.

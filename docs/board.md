@@ -11,7 +11,7 @@ The board runs in one of two modes, with the same code and the same SQLite store
 - `local` is a board on this machine for its one user, with no Tailscale and no sudo, on macOS and Linux. It listens on `127.0.0.1` only and serves its own answer page at `http://127.0.0.1:8447/` by default. It has no notifier, so a session picks up an answer by its number on its own. This is the default on a machine without a remote board.
 - `remote` is the board on one Linux machine of your [hosts file](agent-hosts.md#the-hosts-file). The operator answers in the Decisions panel of the Star Map on the phone or the computer over Tailscale. [The Star Map](../host/ikarus/README.md) is the optional live page of your agent sessions, and Decisions is its panel for the open board questions. The board's own address answers with one line that points to Decisions in the Star Map.
 
-`slop board` reads `board.json`, `host` and `hosts.json` from `~/.config/slop/`. The file `board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
+`slop board` reads `board.json`, `host` and `hosts.json` from the [settings folder](home-install.md#the-settings-folder) `~/.config/ikarus/`. The file `board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
 
 ```json
 {"mode": "local", "port": 8447, "actions": false, "ikarus_origins": "http://127.0.0.1:8790"}

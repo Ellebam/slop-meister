@@ -1,4 +1,4 @@
-use crate::release::Digest;
+use crate::{names, release::Digest};
 use rustix::fs::{OFlags, fgetxattr};
 use rustix::io::Errno;
 use std::fs::{File, OpenOptions, Permissions};
@@ -18,8 +18,27 @@ impl Paths {
         }
         Ok(Self(home.to_owned()))
     }
+    /// The settings folder has the name of the program. A computer that has only the folder with the older name keeps it.
     pub fn config(&self) -> PathBuf {
-        self.0.join(".config/slop")
+        let [old, new] = names::NAMES.map(|name| self.0.join(".config").join(name));
+        // Anything else under the new name counts, so that its reader refuses it instead of taking the older folder.
+        let missing = |path: &Path| {
+            path.symlink_metadata()
+                .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        };
+        if missing(&new) && !missing(&old) {
+            old
+        } else {
+            new
+        }
+    }
+    /// The settings folder as a message shows it.
+    pub fn config_shown(&self) -> String {
+        let config = self.config();
+        format!(
+            "~/{}",
+            config.strip_prefix(&self.0).unwrap_or(&config).display()
+        )
     }
     pub fn overlay(&self) -> PathBuf {
         self.config().join("overlay")

@@ -92,7 +92,7 @@ jobs:
             --symlink usr/lib64 /lib64 --tmpfs /tmp --chdir /tmp -- /usr/bin/true
       - name: Build and run the native candidate
         run: |
-          cargo build --locked --release --target "$TARGET" -p slop
+          cargo build --locked --release --target "$TARGET" -p slop --bin slop
           cp "target/$TARGET/release/slop" "ikarus-$TARGET"
           headers=$(readelf -l "ikarus-$TARGET")
           ! grep INTERP <<< "$headers" || exit 1

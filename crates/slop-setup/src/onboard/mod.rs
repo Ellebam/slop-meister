@@ -113,7 +113,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     if step != "browser" {
         results.push(render::run(&root, false).map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
-                io::Error::other(format!("{e}, run this in your ikarus folder"))
+                io::Error::other(format!("{e}, run this in your Ikarus checkout"))
             } else {
                 e
             }

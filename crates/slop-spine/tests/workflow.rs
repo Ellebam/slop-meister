@@ -13,7 +13,15 @@ fn binary() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| {
         let output = Command::new(env!("CARGO"))
-            .args(["build", "--locked", "-p", "slop", "--message-format=json"])
+            .args([
+                "build",
+                "--locked",
+                "-p",
+                "slop",
+                "--bin",
+                "slop",
+                "--message-format=json",
+            ])
             .output()
             .unwrap();
         assert!(

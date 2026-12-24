@@ -6,7 +6,7 @@ fn adoption_only_writes_reviewed_config() {
     let t = Setup::new();
     let home = &t.home;
     let old = home.join(".config/slopmeister");
-    let cfg = home.join(".config/slop");
+    let cfg = home.join(".config/ikarus");
     let vault = home.join(".slopmeister/vault");
     let sessions = home.join(".slopmeister/sessions");
     let history = home.join(".vault-git/obsidian.git");
