@@ -19,7 +19,7 @@ Before a launch, slot launch or redispatch, check the selected tool, model and t
 
 ## Short-term overrides
 
-For Claude, Codex and agy, the launcher reads `~/.config/slop/models.toml` on the target host. If absent, it checks `~/.config/slopmeister/models.toml`. An invalid or unreadable file or an active pause stops launch and preflight. A pause also stops redispatch before the old worker is stopped. Check the selected model and effort after an override.
+For Claude, Codex and agy, the launcher reads `~/.config/ikarus/models.toml` on the target host, or `~/.config/slop/models.toml` when only that folder exists. If absent, it checks `~/.config/slopmeister/models.toml`. An invalid or unreadable file or an active pause stops launch and preflight. A pause also stops redispatch before the old worker is stopped. Check the selected model and effort after an override.
 
 ```toml
 [default.claude]
@@ -70,4 +70,4 @@ The worker reads each commit's full diff with `git show <hash>` and runs the acc
 
 ## Measurement
 
-After a confirmed launch with `--kind` or `--tier`, the launcher records the model, tier and branches in `tmp/plot-session/<name>.tier` under the Slopmeister checkout. A nonempty `PLOT_SESSION_STATE_DIR` replaces that directory. Preflight writes no record. [Glean](../glean/sessions.md) can measure token use by model. Never assume a default tier.
+After a confirmed launch with `--kind` or `--tier`, the launcher records the model, tier and branches in `tmp/plot-session/<name>.tier` under the Ikarus checkout. A nonempty `PLOT_SESSION_STATE_DIR` replaces that directory. Preflight writes no record. [Glean](../glean/sessions.md) can measure token use by model. Never assume a default tier.

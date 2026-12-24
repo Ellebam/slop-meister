@@ -15,7 +15,7 @@ Replace the host and consumer with the operator-ordered target and command. The 
 
 Keep the whole pipe inside `op run` for output masking. A pipe outside can send masked text. One approval shows the originating session and host, references and SSH command. Denial starts nothing. The remote consumer needs no `op` call.
 
-`"$HOME/.local/bin/op"` selects Slopmeister over SSH regardless of PATH. Its `tier-two` refuses unmarked shells or unconfirmed launcher identity, naming this route. Never forward identity files, session markers or tokens. Sessions launched remotely keep their local route.
+`"$HOME/.local/bin/op"` selects Ikarus over SSH regardless of PATH. Its `tier-two` refuses unmarked shells or unconfirmed launcher identity, naming this route. Never forward identity files, session markers or tokens. Sessions launched remotely keep their local route.
 
 ## Proof
 

@@ -6,7 +6,7 @@ Use one command from outside the selected workspace:
 slop workspace remove /absolute/repo/.worktrees/session
 ```
 
-The Task interface is `task workspace:remove -- <path> [--force] [--self] [--stop-only]`. In another repository, use the absolute Slopmeister entry. This removes one directory and its abandoned check runs. Branches stay. Delete a merged local branch separately with `git branch -d <branch>`.
+The Task interface is `task workspace:remove -- <path> [--force] [--self] [--stop-only]`. In another repository, use the absolute Ikarus entry. This removes one directory and its abandoned check runs. Branches stay. Delete a merged local branch separately with `git branch -d <branch>`.
 
 ## Session endings
 
@@ -72,7 +72,7 @@ The only sweep is the [weekly housekeeping](weekly-sessions.md). Orca trash cont
 
 Orca keeps a worktree record after its directory is gone when a tab, saved layout or visit refers to it, so every removed worker would stay in the sidebar with a missing icon. Orca's CLI cannot forget such a record, because `orca worktree rm` looks the worktree up with `worktree show` first, and that lookup fails for a missing path.
 
-Slopmeister therefore puts an empty detached checkout back at the removed path with `git worktree add --detach --no-checkout`, waits until Orca sees it and removes it through `orca worktree rm --worktree id:<repo id>::<path> --force`. Git refuses a path that exists or that it still lists, so a live worktree is never touched. A detached checkout has no branch, so Orca deletes no branch. Orca's CLI removal runs no `orca.yaml` archive hook without `--run-hooks`. Orca also drops its saved tabs and layout for that worktree, and it removes a `pr-*` fork remote that Orca itself created once no workspace uses it. It never removes `origin` or `upstream`.
+Ikarus therefore puts an empty detached checkout back at the removed path with `git worktree add --detach --no-checkout`, waits until Orca sees it and removes it through `orca worktree rm --worktree id:<repo id>::<path> --force`. Git refuses a path that exists or that it still lists, so a live worktree is never touched. A detached checkout has no branch, so Orca deletes no branch. Orca's CLI removal runs no `orca.yaml` archive hook without `--run-hooks`. Orca also drops its saved tabs and layout for that worktree, and it removes a `pr-*` fork remote that Orca itself created once no workspace uses it. It never removes `origin` or `upstream`.
 
 `slop workspace remove`, harvest, `slot:down` and a failed slot launch's rollback make Orca forget the worktree or session folder they removed. Removal still succeeds when Orca is closed or refuses, and prints `stays in Orca's sidebar` and the next step.
 
@@ -86,7 +86,7 @@ Finished and unfinished harvests require a nonempty UTF-8 report on standard inp
 
 Before it detaches, the command looks for notes that the task may have made false. It takes the issue, the merged pull request of the branch, the numbers which that pull request names, the ticket keys in its title and the files it removed. It searches the field of the session's plot, `knowledge` and `_system`, never the field of another plot. It leaves out research notes, `retros`, `_archived` and links. A note whose path stands in the report is not listed. When notes remain, or GitHub or a note cannot be read, the command refuses once with the reason or the list, which names the matched word behind each line, and the next call for the same commit goes through. It changes no note. `--stop-only`, directory sessions and repositories outside GitHub skip the search. In a multi-repository session only the primary repository counts.
 
-The command returns a pending line with that private result log under Slopmeister's `tmp/plot-session/`. If that line never appears, read the newest `<main-checkout>/tmp/plot-session/<worktree-name>.remove.*.log` on the worker host. An empty log does not deliver a report. The cleanup process leaves the worker's process tree, stops the worker and its recorded descendants through the launcher, waits for terminal closure, then runs the ordinary checks again before deletion. A slotted worktree uses the same command and unique result log, with its allocation and check lease checked before shutdown and its resources released afterwards. An active claim always keeps the workspace. Shutdown failure also keeps it. Read the exact log for completion or refusal. A late refusal names the kept workspace and cleanup command.
+The command returns a pending line with that private result log under Ikarus's `tmp/plot-session/`. If that line never appears, read the newest `<main-checkout>/tmp/plot-session/<worktree-name>.remove.*.log` on the worker host. An empty log does not deliver a report. The cleanup process leaves the worker's process tree, stops the worker and its recorded descendants through the launcher, waits for terminal closure, then runs the ordinary checks again before deletion. A slotted worktree uses the same command and unique result log, with its allocation and check lease checked before shutdown and its resources released afterwards. An active claim always keeps the workspace. Shutdown failure also keeps it. Read the exact log for completion or refusal. A late refusal names the kept workspace and cleanup command.
 
 ## Stop an unfinished session
 

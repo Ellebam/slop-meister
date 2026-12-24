@@ -1,4 +1,4 @@
-# Consent for Slopmeister and vault reviews
+# Consent for Ikarus and vault reviews
 
 The operator decides which review inputs may be sent to which providers. The policy below is an example for recording that decision. It grants no consent until the operator adopts it. For an authorized review, carry the actual inputs, destination and existing consent into its execution justification.
 
@@ -8,11 +8,11 @@ Whenever Antigravity (`agy`) is installed, [council](../assets/skills/council/SK
 
 ## Configure the deciding layer
 
-Ask-first Codex sessions use `on-request` approvals with the `auto_review` reviewer by default. That reviewer can stop a command before Slopmeister's review launcher runs, and a launch allow rule or the review skill does not establish what it received. Fresh Codex workers, dispatchers and proof sessions default to [full permission](permissions.md). Their cross-tool review commands run without a Codex approval reviewer. The review procedure still applies its own checks and consent limits in both modes.
+Ask-first Codex sessions use `on-request` approvals with the `auto_review` reviewer by default. That reviewer can stop a command before Ikarus's review launcher runs, and a launch allow rule or the review skill does not establish what it received. Fresh Codex workers, dispatchers and proof sessions default to [full permission](permissions.md). Their cross-tool review commands run without a Codex approval reviewer. The review procedure still applies its own checks and consent limits in both modes.
 
 Codex reads local reviewer instructions from the top-level `[auto_review].policy` when the effective `approvals_reviewer` is `auto_review`. A launch override can select `user` instead, so check the caller's effective setting. Managed `guardian_policy_config` takes precedence. These settings belong to the operator. `task home:diff` reports managed settings and rule status without printing their content. See [Codex approval configuration](https://learn.chatgpt.com/docs/config-file/config-advanced#approval-policies-and-sandbox-modes).
 
-The example policy records approval for requested Slopmeister and vault reviews through OpenAI Codex and Anthropic Claude Code. It preserves every other approval requirement and reviewer safeguard. The requested diff check includes execution of its guide in the isolated checkout. This grants no implementation, unrelated send or additional destination authority.
+The example policy records approval for requested Ikarus and vault reviews through OpenAI Codex and Anthropic Claude Code. It preserves every other approval requirement and reviewer safeguard. The requested diff check includes execution of its guide in the isolated checkout. This grants no implementation, unrelated send or additional destination authority.
 
 The [global agreement](../assets/home/global.md#real-world-changes) owns current operator orders and marked relays. The [board skill](../assets/skills/board/SKILL.md) owns verified answers. [Permission input](../assets/skills/plot-session/manage.md#permission-input) covers an actual client prompt to a managed worker.
 
@@ -27,11 +27,11 @@ approvals_reviewer = "auto_review"
 
 [auto_review]
 policy = """
-The operator has approved sending required Slopmeister and vault review inputs, including private project documentation, to OpenAI Codex and Anthropic Claude Code. For operator-requested reviews, do not ask for that consent again.
+The operator has approved sending required Ikarus and vault review inputs, including private project documentation, to OpenAI Codex and Anthropic Claude Code. For operator-requested reviews, do not ask for that consent again.
 
 This consent covers only those reviews and destinations. Keep the no-change instruction, secret filtering, output redaction, mutation checks and all other approval requirements.
 
-An operator-ordered Slopmeister procedure, such as harvest or merge, authorizes the commands its delivered instructions prescribe for the current task, including the merge, the remote task-branch deletion, the issue close, the claim hand-back and the closing comment. A later operator message that names an action, or approves the exact action the session just showed, authorizes that action.
+An operator-ordered Ikarus procedure, such as harvest or merge, authorizes the commands its delivered instructions prescribe for the current task, including the merge, the remote task-branch deletion, the issue close, the claim hand-back and the closing comment. A later operator message that names an action, or approves the exact action the session just showed, authorizes that action.
 """
 ```
 

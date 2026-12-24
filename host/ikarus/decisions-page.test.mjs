@@ -101,7 +101,7 @@ test('opening and closing Decisions on desktop releases the camera cleanly, keep
   } finally { await ikarus.stop(); await board.stop(); }
 });
 
-test('Decisions header shows round bot avatars with clean spacing and never shows "no plot" next to a known bot', {timeout: 120000}, async () => {
+test('Decisions header shows round bot avatars with clean spacing and never shows "no planet" next to a known bot', {timeout: 120000}, async () => {
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from('IHDR'), Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0])]).toString('base64');
   const ikarus = await startIkarus({
     sessions: [
@@ -128,19 +128,19 @@ test('Decisions header shows round bot avatars with clean spacing and never show
         return {text: from?.textContent ?? '', radius: imgStyle?.borderRadius, width: imgStyle?.width, height: imgStyle?.height,
           marginLeft: imgStyle?.marginLeft, marginRight: imgStyle?.marginRight, gap: botStyle?.columnGap || botStyle?.gap, objectFit: imgStyle?.objectFit};
       });
-      assert.ok(!q21.text.includes('no plot'), `OAK header must not show "no plot": ${q21.text}`);
+      assert.ok(!q21.text.includes('no planet'), `OAK header must not show "no planet": ${q21.text}`);
       assert.ok(q21.text.includes('oak'), `OAK header must show OAK's plot: ${q21.text}`);
       assert.equal(q21.radius, '50%');
       assert.equal(q21.objectFit, 'cover');
       assert.equal(q21.marginRight, '0px');
       assert.ok(parseFloat(q21.gap) >= 6, `bot header gap must be >= 6px, got ${q21.gap}`);
-      // Question 22 from Bobbin (known dispatcher bot with no single non-bots plot) hides "no plot" completely.
+      // Question 22 from Bobbin (known dispatcher bot with no single non-bots plot) hides "no planet" completely.
       await page.locator('#dz [data-nav="1"]').click();
       const q22Text = await page.locator('#dq-scroll .from').innerText();
-      assert.ok(!q22Text.includes('no plot'), `Bobbin header must hide "no plot": ${q22Text}`);
+      assert.ok(!q22Text.includes('no planet'), `Bobbin header must hide "no planet": ${q22Text}`);
       assert.ok(q22Text.includes('Bobbin'));
       await page.locator('#dz-queue').click();
-      assert.match(await page.locator('.qrow[data-q="21"]').getAttribute('title'), /OAK asks · plot oak ·/);
+      assert.match(await page.locator('.qrow[data-q="21"]').getAttribute('title'), /OAK asks · planet oak ·/);
       assert.equal(await page.locator('.qrow[data-q="22"]').getAttribute('title'), 'Bobbin asks · one choice');
       await page.close();
     }

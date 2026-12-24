@@ -169,7 +169,9 @@ fn cli() -> Command {
             }
         }
     }
+    // The help texts above are found by the first name.
     root.subcommand(Command::new("remote-stdio").about("Read one JSON request from standard input"))
+        .name(slop_core::api::names::called())
 }
 
 fn main() -> ExitCode {
