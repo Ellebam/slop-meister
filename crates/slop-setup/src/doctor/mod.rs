@@ -241,7 +241,10 @@ fn tools(home: &Path, secrets: bool) -> io::Result<Vec<String>> {
         let status = if ok {
             "ok".into()
         } else if required {
-            let hint = tool.get(install).and_then(|v| v.as_str()).unwrap_or(id);
+            let mut hint = tool.get(install).and_then(|v| v.as_str()).unwrap_or(id);
+            if hint.contains("sudo apt-get") && !executable("apt-get") {
+                hint = "use your package manager";
+            }
             format!("problem, install this tool: {hint}")
         } else {
             "optional".into()
@@ -325,6 +328,7 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
             "cellar: ok"
         } else if args.get_one::<String>("cellar").is_none()
             && config.source("paths.cellar") == Some(slop_core::config::Source::Default)
+            && std::env::var_os("SLOPMEISTER_VAULT").is_none()
             && missing(Path::new(cellar))
             && missing(&paths.data().join("cellar.git"))
             && missing(&home.join(".slopmeister/vault"))

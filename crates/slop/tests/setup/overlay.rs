@@ -181,6 +181,23 @@ fn installed_settings_bring_their_notes_hook_without_bots() {
         &["onboard", "--step", "bots", "--headless"],
         "run this in your slop-meister folder",
     );
+
+    // Notes that came with a download are not the notes of this session.
+    let folder = t.root.join("download");
+    put(folder.join("download-NOTES.md"), "foreign text");
+    let hook = || {
+        let out = Command::new(t.home.join(".claude/notes-after-compaction.sh"))
+            .current_dir(&folder)
+            .env("GIT_CEILING_DIRECTORIES", &t.root)
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(!hook().contains("foreign text"));
+    put(folder.join(".slopmeister-config/state.json"), "{}");
+    assert!(hook().contains("foreign text"));
 }
 
 #[test]

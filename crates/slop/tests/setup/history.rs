@@ -282,11 +282,18 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
 #[test]
 fn doctor_separates_unused_features_from_broken_ones() {
     let t = minimal();
-    let report = || {
+    let ask = |vault: Option<&str>| {
         let mut cmd = t.cmd(&t.slop);
         cmd.arg("doctor").env("PATH", t.root.join("clients"));
+        if let Some(vault) = vault {
+            cmd.env("SLOPMEISTER_VAULT", vault);
+        }
         t.run(cmd, "", "")
     };
+    let report = || ask(None);
+    let apt = t.root.join("clients/apt-get");
+    put(&apt, "#!/bin/sh\n");
+    mode(&apt, 0o755);
     let fresh = report();
     for row in ["tool:op: optional", "cellar: ok, not configured"] {
         assert!(fresh.contains(row), "{fresh}");
@@ -298,6 +305,11 @@ fn doctor_separates_unused_features_from_broken_ones() {
         }),
         "{fresh}"
     );
+    assert!(ask(Some("/gone")).contains("cellar: problem, check paths.cellar"));
+    fs::remove_file(apt).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(report().contains("tool:jq: problem, install this tool: use your package manager"));
+    }
 
     fs::create_dir_all(t.home.join(".config/slopmeister/access")).unwrap();
     fs::create_dir_all(t.home.join(".slopmeister")).unwrap();
