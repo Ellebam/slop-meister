@@ -23,9 +23,9 @@ use std::{
     time::Duration,
 };
 
-const REPO: &str = "Ellebam/slop-meister";
+const REPO: &str = "Ellebam/ikarus";
 // A certificate keeps the repository name of its signing time. Only the ID survives a rename.
-const SIGNERS: [&str; 3] = [REPO, "Ellebam/slopmeister", "Ellebam/ikarus"];
+const SIGNERS: [&str; 3] = [REPO, "Ellebam/slop-meister", "Ellebam/slopmeister"];
 const REPO_ID: &str = "1413165074";
 const RELEASE_KEY: &str = include_str!("release.pub");
 // Empty until the owner creates the trial key. Every signed trial is refused until then.

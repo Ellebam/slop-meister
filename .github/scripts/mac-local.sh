@@ -8,7 +8,7 @@
 # arguments and keeps the computer for them, or ends with 75 when the computer is busy.
 set -euo pipefail
 
-repo=Ellebam/slop-meister
+repo=Ellebam/ikarus
 free=${MAC_LOCAL_FREE:?}
 umask 077
 mkdir -p "${MAC_LOCAL_STATE:?}"

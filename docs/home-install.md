@@ -60,7 +60,7 @@ Before enabling or updating generated jobs such as `slop-meter`, `slop-weekly` a
 On macOS, check the [job logs](#macos-job-logs) before setup or updates. Use `slop node schedule weekly` for updates or `slop node schedule glean` for a recap. These commands can start workers. Each requires an owner-only file in `~/.config/slopmeister/` named `weekly.json` or `glean.json`. Use absolute directories and a declared plot.
 
 ```json
-{"checkout":"/Users/demo/dev/slop-meister","repository":"/Users/demo/dev/shop","plot":"example-app"}
+{"checkout":"/Users/demo/dev/ikarus","repository":"/Users/demo/dev/shop","plot":"example-app"}
 ```
 
 Without its file the job ends with an error that names the file. To pause it, create a matching `weekly-paused` or `glean-paused` marker under `~/.config/slop/` or `~/.config/slopmeister/`. Check managed services with `slop node units --check`. Review [weekly sessions](weekly-sessions.md) before enabling a schedule.

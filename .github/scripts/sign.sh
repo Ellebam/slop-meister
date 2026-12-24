@@ -14,7 +14,7 @@ if [[ $1 == trial ]]; then
     [[ $(uname -s) == Darwin ]] || exit 1
     if [[ ${SLOPMEISTER_SECRET_BROKER:-} == 1 && ${SLOPMEISTER_SESSION_WORKSPACE:-} == /* ]]; then
         # Recheck main after both builds, before asking for access.
-        main=$(git ls-remote --exit-code https://github.com/Ellebam/slop-meister.git refs/heads/main)
+        main=$(git ls-remote --exit-code https://github.com/Ellebam/ikarus.git refs/heads/main)
         [[ $main == "$2"$'\trefs/heads/main' ]] || { echo 'Trial commit no longer matches GitHub main.' >&2; exit 1; }
         worker=1
     else

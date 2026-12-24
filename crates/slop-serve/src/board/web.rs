@@ -173,8 +173,8 @@ fn get_root(config: &Value) -> Result<Reply> {
             .split_whitespace();
         let first = origins.clone().next();
         match origins.find(|url| url.contains("://ikarus.")).or(first) {
-            Some(url) => Bytes::from(format!("Answer questions in the view: {url}/\n")),
-            None => Bytes::from_static(b"Answer questions in the view.\n"),
+            Some(url) => Bytes::from(format!("Answer questions in the Star Map: {url}/\n")),
+            None => Bytes::from_static(b"Answer questions in the Star Map.\n"),
         }
     };
     Ok(r.body(Full::new(body))?)

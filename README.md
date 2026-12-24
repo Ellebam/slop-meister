@@ -1,20 +1,20 @@
 <div align="center">
 
-# Ikarus, formerly Slopmeister
+# Ikarus
 
 **Your agent says it's done. Is it?**
 
-[![Checks](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml/badge.svg)](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square&color=35654d)](https://github.com/Ellebam/slop-meister/releases/latest)
+[![Checks](https://github.com/Ellebam/ikarus/actions/workflows/check.yml/badge.svg)](https://github.com/Ellebam/ikarus/actions/workflows/check.yml)
+[![Release](https://img.shields.io/github/v/release/Ellebam/ikarus?style=flat-square&color=35654d)](https://github.com/Ellebam/ikarus/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-9b6639?style=flat-square)](LICENSE)
 
-[Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
+[Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/ikarus/releases/latest)
 
 </div>
 
-Ikarus, formerly Slopmeister, is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
+Ikarus is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
 
-It is a terminal program with instructions for your agents. For now, these instructions use the command `slop`, and folders and settings keep the old name. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
+It is a terminal program with instructions for your agents. For now, these instructions use the command `slop`. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
 
 ## Why not just one agent?
 
@@ -37,8 +37,8 @@ An agent on its own is the only one who checks its work. That is like asking the
 For a first look you need macOS or Linux, Git, curl, a C compiler, [Rust](https://rustup.rs) and [Claude Code](https://code.claude.com/docs/en/setup), signed in. On Ubuntu or Debian start with `sudo apt install git curl build-essential`, on Fedora with `sudo dnf install git curl gcc`.
 
 ```sh
-git clone https://github.com/Ellebam/slop-meister.git
-cd slop-meister
+git clone https://github.com/Ellebam/ikarus.git
+cd ikarus
 cargo build --locked -p slop
 export PATH="$PWD/target/debug:$PATH"   # again in each new terminal
 slop render               # writes the instructions for your agents into dist/
@@ -47,7 +47,7 @@ claude "onboard me"       # or: codex "onboard me"
 
 Claude asks if you trust this folder. Say yes, and it checks your computer, tells you what is missing and asks before installing anything.
 
-No Rust or administrator rights? After `cd`, [install the finished program](docs/releases.md#install-or-update-from-a-release), return to the `slop-meister` folder and continue with `slop render`.
+No Rust or administrator rights? After `cd`, [install the finished program](docs/releases.md#install-or-update-from-a-release), return to the `ikarus` folder and continue with `slop render`.
 
 For real work you need the installed program, Claude Code, [Codex](https://developers.openai.com/codex/cli) and Orca, which an administrator installs on Linux. Then [add your own project](docs/context-layer.md#onboard-a-project), let your agent [create a bot](docs/orca.md#bots) for it in Orca and give the bot an issue.
 

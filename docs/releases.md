@@ -101,7 +101,7 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Timing the loop
 
-On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch. The installed Mac preview stopped at an unknown plot, so the old complete workstation loop has no successful time.
+On 20 December the [previous PR run](https://github.com/Ellebam/ikarus/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch. The installed Mac preview stopped at an unknown plot, so the old complete workstation loop has no successful time.
 
 In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. A 20× result would require 28.45 seconds. Clean builds and transfer alone took almost that long. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
 
@@ -116,7 +116,7 @@ case $(uname -sm) in
     'Linux x86_64') file=slop-x86_64-unknown-linux-musl ;;
     *) file= && echo 'There is no ready file for this system. Stop here.' ;;
 esac
-repo=Ellebam/slop-meister
+repo=Ellebam/ikarus
 from=https://github.com/$repo/releases/download/v$version
 dir=$(mktemp -d) && cd "$dir" &&
     curl -fL --fail-early --remote-name-all "$from/$file" "$from/$file.sig" \
@@ -158,7 +158,7 @@ export PATH="$HOME/.local/bin:$PATH"
 grep -qs 'HOME/.local/bin:' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 ```
 
-For a first look, go back to your `slop-meister` folder now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
+For a first look, go back to your `ikarus` folder now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
 
 **Home files.** Do this after an update, or after a first install without an agent. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices. A clone that is newer than your program can show other changes there, so compare from this folder.
 
@@ -471,7 +471,7 @@ The parts share the folder `~/.local/state/slop/release/<tag>`. Delete it to bui
 
 Every release file has a signature from the release key for its exact target and commit. [Install or update](#install-or-update-from-a-release) shows how to check the signature, and `slop update --signed` checks it too.
 
-For a release that GitHub built, such as 1.1.0 and 1.2.0, you can also check where the build ran. `gh attestation verify FILE --repo Ellebam/slop-meister` shows that a workflow of this repository on GitHub made the file. From 1.2.0 on, the notes of a version say where its files come from. A release that our own Mac built is weaker in three ways.
+For a release that GitHub built, such as 1.1.0 and 1.2.0, you can also check where the build ran. `gh attestation verify FILE --repo Ellebam/ikarus` shows that a workflow of this repository on GitHub made the file. For 1.1.0 use `--repo Ellebam/slop-meister`, because its proof holds the address of that time. From 1.2.0 on, the notes of a version say where its files come from. A release that our own Mac built is weaker in three ways.
 
 - **No proof of origin from GitHub.** `gh attestation verify` finds nothing for the Mac file. It works for the Linux file only when GitHub had a Mac for that tag. Nobody outside can check that the Mac file comes from the source of the tag. You trust the owner of the key for that.
 - **One Mac for test and signature.** GitHub signs on a separate machine. Here tests, build and signature run as the same user on one Mac. Harmful code in the tag or in a dependency could change the files and the record before the owner signs, or use the key while it is unlocked. Reading each change is the only protection from it.

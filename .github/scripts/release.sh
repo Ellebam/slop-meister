@@ -14,7 +14,7 @@ if [[ ! $host =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
        release.sh --build TAG RUN_ID, then --sign TAG by the owner, then --publish TAG SSH_ALIAS' >&2
     exit 2
 fi
-repo=Ellebam/slop-meister
+repo=Ellebam/ikarus
 [[ $(uname -sm) == 'Darwin arm64' ]] || exit 1
 worker=
 if [[ ${SLOPMEISTER_SECRET_BROKER:-} == 1 && ${SLOPMEISTER_SESSION_WORKSPACE:-} == /* ]]; then
