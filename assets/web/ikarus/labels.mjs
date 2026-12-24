@@ -189,12 +189,12 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     const cap = bossMode ? (E.phone ? NAMES_BOSS_PHONE : NAMES_BOSS) : (E.phone ? NAMES_PHONE : NAMES);
     const queue = nameQueue(W.agents.filter(a => a !== W.sel && (!E.follow || E.inFocus(a)) && shown(a)), cap);
     const cp = W.core ? raw(W.core, -1) : null;
-    // Names that stand come first, so nothing that moves can push them away.
+    // Names that stand come first, so nothing that moves can push them away. In Boss the planets stand too, and their names go before those of the computers beside them.
     if (stands(W.sel)) selected();
-    if (ui.labels) places(['hub', 'machine']);
+    if (ui.labels) places(bossMode ? ['project', 'hub', 'machine'] : ['hub', 'machine']);
     for (const a of queue) if (a.state === 'wait') { const p = P(a); for (let k = 0; k < 2 * NEED_RINGS && !chip(short(a.name) + ' · ' + NEED_WORDS[a.why], p.x, p.y, a.r * p.s * 1.7 + 8 + RING * (k % NEED_RINGS), color(a), true, 1, a, a, k >= NEED_RINGS); k++); }
     if (W.sel && !stands(W.sel)) selected();
-    if (ui.labels) places(['project']);
+    if (ui.labels && !bossMode) places(['project']);
     if (ui.labels) for (const a of queue) { if (a.state === 'wait' || attention(a) > 2) continue; agentTag(a, P(a), .9, 600); }
     if (!ui.labels) return; let budget = W.maxHero;
     if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && x.top) { const o = x.o, p = P(o, -1); if (p) chip(x.label, p.x, p.y, o.r * p.s * 2.3 + 8, THEME.colors[x.kc], true, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, o); }

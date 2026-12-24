@@ -7,6 +7,8 @@ import {createWorld} from './sim.mjs';
 import {demoWorld} from './demo.mjs';
 import {liveWorld} from './world.mjs';
 import {addPlatform} from './platform.mjs';
+import {addLabels} from './labels.mjs';
+import {makeMix} from './theme.mjs';
 import {TURN, distances, shapeOf, sizeOf, spring, turnAt} from './rings.mjs';
 
 const example = JSON.parse(await readFile(new URL('../../fixtures/ikarus/platform.json', import.meta.url), 'utf8'));
@@ -66,7 +68,7 @@ function windowOf(width, height, mode, W = demoWorld({seed: 7}, () => 1e12)) {
   const box = o => { const p = cam.project(o.tx, o.ty, o.tz), r = o.r * p.s, plot = o.type === 'project', high = plot ? r * 1.5 : r * (1.5 * Math.cos(cam.pitch) + .5 * Math.sin(cam.pitch)), half = Math.max(r * (plot ? 1.3 : .8), 3.6 * o.name.length + 5);
     return [p.x - half, p.y - high, p.x + half, p.y + high + 16]; };
   const gap = (a, b) => { const p = box(a), q = box(b); return Math.max(q[0] - p[2], p[0] - q[2], q[1] - p[3], p[1] - q[3]); };
-  return {W, cs, box, gap};
+  return {W, cam, cs, box, gap};
 }
 
 test('in Boss no outside service stands on the Vault, a computer or a plot, from an upright tablet to a wide screen', () => {
@@ -76,6 +78,20 @@ test('in Boss no outside service stands on the Vault, a computer or a plot, from
     if (w >= 768 && w < 1200) assert.ok(gap(...['lumen', 'tundra'].map(n => W.projects.find(p => p.name === n))) > -8, `${w}x${h}: tundra stands on lumen`);
   }
   const {W, gap} = windowOf(820, 1180, 'boss'); assert.ok(gap(W.hubs.claude, W.hubs.vault) > 10, 'Claude is not clear of the Vault');
+});
+
+test('in Boss on a phone the name of every planet stands nearer to its own planet than to another one', () => {
+  for (const [w, h] of [[360, 740], [375, 812], [390, 844], [430, 932]]) for (const letter of [.52, .6]) {
+    const {W, cam, cs} = windowOf(w, h, 'boss'); Object.assign(globalThis, {getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}}); W.fx.length = W.flights.length = 0;
+    for (const o of W.objs) Object.assign(o, {vis: 1, x: o.tx, y: o.ty, z: o.tz});
+    const g2 = new Proxy({font: '', measureText: text => ({width: letter * parseFloat(/([\d.]+)px/.exec(g2.font)[1]) * text.length})}, {get: (t, k) => k in t ? t[k] : () => {}}), E = {W, cam, THEME: makeMix(), phone: true, reduce: true};
+    addLabels(E, g2, {cs, ui: {labels: true}, icons: () => {}}).draw(1000, true, false);
+    for (const own of W.projects) {
+      const r = E.placed.find(r => r[4] === own.name.toUpperCase()); assert.ok(r, `${w}x${h}: ${own.name} has no name`);
+      const away = o => { const p = cam.project(o.x, o.y, o.z); return Math.hypot(Math.max(r[0] - p.x, 0, p.x - r[0] - r[2]), Math.max(r[1] - p.y, 0, p.y - r[1] - r[3])); };
+      for (const other of W.projects) assert.ok(other === own || away(own) < away(other), `${w}x${h}: the name of ${own.name} stands beside ${other.name}`);
+    }
+  }
 });
 
 test('a panel that opens again while the camera still flies home does not leave the picture small, but keeps a place that somebody chose', () => {
