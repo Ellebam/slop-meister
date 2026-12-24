@@ -1,6 +1,6 @@
 use slop_testkit::Sandbox;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
 #[test]
@@ -81,6 +81,8 @@ fn a_socket_file_alone_is_no_started_server() {
     let socket = sandbox.home().join("run/service.sock");
     // A closed listener leaves its file, which refuses like a socket that is bound but not listening.
     drop(UnixListener::bind(&socket).unwrap());
+    // A program that another test starts just now can hold the listener for a moment.
+    while UnixStream::connect(&socket).is_ok() {}
     let mut server = None;
     slop_testkit::api::wait_for_socket(&socket, std::time::Duration::from_secs(60), || {
         std::fs::remove_file(&socket).unwrap();
