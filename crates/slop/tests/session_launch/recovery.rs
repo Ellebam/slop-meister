@@ -2302,20 +2302,31 @@ fn an_account_switch_restarts_once_on_the_active_account() {
     assert!(new.join(".claude.json").is_file());
 }
 
+/// Writes the plot with this acceptance. No value means `proof`.
+fn acceptance(t: &World, plot: &str, value: &str) {
+    let table = match value {
+        "" => String::new(),
+        value => format!("\n[hypergrowth]\nacceptance = \"{value}\"\n"),
+    };
+    put(
+        t.home
+            .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+        format!("{plot}{table}"),
+    );
+}
+
+/// The arguments of the command that a refused reload prints.
+fn next_worker(error: &str) -> Vec<String> {
+    let command = error.split_once("start a new worker with slop ").unwrap().1;
+    let command = command.strip_suffix(" < <kickoff-file>").unwrap();
+    let command = command.replace("<new-name>", "next");
+    command.split_whitespace().map(String::from).collect()
+}
+
 /// A reload may not change who accepts the work of a running worker, in neither direction.
 #[test]
 fn a_reload_refuses_a_changed_acceptance() {
-    let plot = |t: &World, acceptance: &str| {
-        let table = match acceptance {
-            "" => String::new(),
-            value => format!("\n[hypergrowth]\nacceptance = \"{value}\"\n"),
-        };
-        put(
-            t.home
-                .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
-            format!("{PLOT}{table}"),
-        );
-    };
+    let plot = |t: &World, value: &str| acceptance(t, PLOT, value);
     let line = |value: &str| format!("\nHypergrowth acceptance for this plot is {value}.\n");
     let refused = |t: &World, trees: &[PathBuf], old: &str, new: &str| {
         let files = || -> Vec<_> {
@@ -2350,16 +2361,21 @@ fn a_reload_refuses_a_changed_acceptance() {
         plot(&t, new);
         let named = if new.is_empty() { "proof" } else { new };
         let error = refused(&t, &trees, old, named);
+        // Another changed rule does not hide the acceptance.
+        let denied = PLOT.replace("shipping = \"allow\"", "shipping = \"deny\"");
+        acceptance(&t, &denied, new);
+        refused(&t, &trees, old, named);
+        plot(&t, new);
 
         // The command in the message starts a worker with the new value.
-        let command = error.split_once("start a new worker with slop ").unwrap().1;
-        let command = command.strip_suffix(" < <kickoff-file>").unwrap();
-        let command = command.replace("<new-name>", "slopmeister-next");
         fs::remove_file(t.state.join("live")).unwrap();
         let next = t.repo.join(".worktrees/slopmeister-next");
         t.env.insert("TEST_WS", path(&next).into());
-        let args: Vec<_> = command.split_whitespace().collect();
-        t.ok(&t.home, &args);
+        let args = next_worker(&error);
+        t.ok(
+            &t.home,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
         for file in ["AGENTS.md", "CLAUDE.md"] {
             assert!(text(next.join(file)).contains(&line(named)));
             assert!(text(trees[0].join(file)).contains(&line(old)));
@@ -2389,4 +2405,65 @@ fn a_reload_refuses_a_changed_acceptance() {
         }
         assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
     }
+}
+
+/// The printed command starts the same kind of worker, so it needs its slot, manager and role.
+#[test]
+fn a_refused_reload_names_a_worker_of_the_same_kind() {
+    let line = "Hypergrowth acceptance for this plot is live.";
+    let next = |t: &mut World, cwd: &Path, reload: &[&str], old: &str| {
+        let error = t.error(cwd, reload, old)["error"].clone();
+        fs::remove_file(t.state.join("live")).unwrap();
+        t.ws = t.repo.join(".worktrees/slopmeister-next");
+        t.env.insert("TEST_WS", path(&t.ws).into());
+        let args = next_worker(error.as_str().unwrap());
+        t.ok(cwd, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(text(t.ws.join("AGENTS.md")).contains(line));
+        read(t.config(&t.ws).join("state.json"))
+    };
+    let prepare = |name: &str| {
+        let mut t = World::new(name);
+        t.env.insert("TEST_TOOL", "codex".into());
+        t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+        t
+    };
+
+    // A managed worker in a slot.
+    let name = "slopmeister-slot-reload";
+    let mut t = prepare(name);
+    let (bot, _guard) = manager(&mut t);
+    t.env
+        .insert("SLOT_STATE_DIR", path(&t.home.join("slots")).into());
+    let ports = format!("max = 2\n[slots.ports]\nAPP_PORT = {}", free_ports());
+    let slots = PLOT.replace("none = true", &ports);
+    acceptance(&t, &slots, "operator");
+    let repo = path(&t.repo).to_owned();
+    let new = ["slot", "up", &repo, "slopmeister", name, "--tool", "codex"];
+    t.ok(&bot, &[&new[..], &["--managed-by", "bot:sample"]].concat());
+    acceptance(&t, &slots, "live");
+    let reload = ["launch", &repo, "slopmeister", name, "--reload"];
+    let state = next(&mut t, &bot, &reload, "has operator in");
+    assert_eq!(state["allocation"], ".slot.env");
+    assert_eq!(state["manager_run"], "bot:sample");
+
+    // A proof session never ships.
+    let owner = "slopmeister-owner";
+    let mut t = prepare(owner);
+    acceptance(&t, PLOT, "operator");
+    let first = t.launch(&["--tool", "codex"]);
+    assert_eq!(first["ok"], true, "{first}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    t.env.insert("TEST_OWNER", path(&t.ws).into());
+    let name = "slopmeister-proof";
+    t.ws = t.repo.join(".worktrees").join(name);
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    let proof = t.launch(&["--tool", "codex", "--proof-for", owner]);
+    assert_eq!(proof["ok"], true, "{proof}");
+    acceptance(&t, PLOT, "live");
+    let repo = path(&t.repo).to_owned();
+    let reload = ["launch", &repo, "slopmeister", name, "--reload"];
+    let home = t.home.clone();
+    let state = next(&mut t, &home, &reload, "has operator in");
+    assert_eq!(state["proof_owner"]["name"], owner);
+    assert_eq!(state["shipping"], "deny");
 }

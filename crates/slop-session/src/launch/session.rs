@@ -435,11 +435,20 @@ fn steps(
             "worktree",
             "plot",
             "directory",
+            "acceptance",
             "commit",
             "shipping",
             "service_actions",
             "proof_owner",
         ] {
+            if field == "acceptance" {
+                // A restart keeps the agreement. Only a reload writes the value of the plot into it.
+                if o.has("reload") {
+                    let next = clients::new_worker(o, repo.as_deref(), &saved);
+                    workspace::same_acceptance(&ws, &saved, &plot, &next)?;
+                }
+                continue;
+            }
             let found = match field {
                 "shipping" => workspace::plot_shipping(&saved),
                 _ => &saved[field],
@@ -447,15 +456,6 @@ fn steps(
             if *found != state[field] {
                 return Err(format!("saved {field} disagrees with launch"));
             }
-        }
-        // A restart keeps the agreement. Only a reload writes the value of the plot into it.
-        if o.has("reload") {
-            workspace::same_acceptance(
-                &ws,
-                &saved,
-                &plot,
-                &clients::new_worker(o, repo.as_deref()),
-            )?;
         }
         for field in [
             "task",
