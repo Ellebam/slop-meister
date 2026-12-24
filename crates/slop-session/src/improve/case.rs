@@ -150,6 +150,9 @@ fn changed(path: &Path, old: &str, new: &str) -> Result<(String, String), String
 
 fn files(dir: &Path, found: &mut Vec<PathBuf>, bytes: &mut u64) -> Result<(), String> {
     let bad = |e: std::io::Error| format!("cannot read the made-up project: {e}");
+    if fs::symlink_metadata(dir).map_err(bad)?.is_symlink() {
+        return Err("the made-up project is a link".into());
+    }
     for entry in fs::read_dir(dir).map_err(bad)? {
         let entry = entry.map_err(bad)?;
         let kind = entry.file_type().map_err(bad)?;
@@ -181,6 +184,9 @@ impl Case {
             if value.trim().is_empty() {
                 return Err(format!("case.json: {name} is empty"));
             }
+        }
+        if [&case.old, &case.new].iter().any(|t| t.trim_end() != **t) {
+            return Err("case.json: old and new must end with a visible character, because the question cannot show another end".into());
         }
         if case.old == case.new {
             return Err("case.json: old and new are the same".into());

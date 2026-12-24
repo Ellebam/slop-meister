@@ -56,14 +56,16 @@ impl Desk {
             .post(json!({"op":"post","question":question}))
     }
 
-    pub fn answer(&self, number: u64, title: &str) -> Result<Answer> {
+    /// Only an answer to exactly this text counts, because another board can use the same number.
+    pub fn answer(&self, number: u64, question: &Value) -> Result<Answer> {
         let client = self.client()?;
         let list = client.ask(json!({"op":"list"}))?;
-        let row = list["questions"]
-            .as_array()
-            .ok_or(BAD)?
-            .iter()
-            .find(|q| q["number"] == number && q["title"] == title);
+        let row = list["questions"].as_array().ok_or(BAD)?.iter().find(|q| {
+            q["number"] == number
+                && ["title", "context"]
+                    .iter()
+                    .all(|key| q[key].as_str() == question[key].as_str().map(str::trim))
+        });
         Ok(match row.map(|q| q["state"].as_str()) {
             None => Answer::Gone,
             // The board keeps a removed question until its session collects it.

@@ -176,9 +176,8 @@ fn settle(store: &Store, record: &mut Record) -> Result<Value, String> {
     let Some(number) = current.number.filter(|_| current.stage != Stage::Check) else {
         return Ok(json!({"next": "check", "problem": current.case.problem}));
     };
-    let title = current.question["title"].as_str().unwrap_or_default();
     let back = current.stage == Stage::AskedBack;
-    let answer = match current.desk.answer(number, title)? {
+    let answer = match current.desk.answer(number, &current.question)? {
         Answer::Open => {
             return Ok(json!({"next": "wait", "question": number, "url": current.url}));
         }

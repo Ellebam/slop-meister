@@ -282,6 +282,18 @@ fn every_other_answer_leaves_the_file_as_it_is() {
         assert_eq!((w.target.exists(), w.questions()), (false, 0));
         std::fs::rename(&away, &w.target).unwrap();
     }
+    // A yes to another text is no yes to this one, whatever its number is.
+    std::fs::write(&w.target, &before).unwrap();
+    w.evidence(8);
+    w.press(&w.case().unwrap()["question"], "choice=1", MAC);
+    let record = w.home.join(".local/state/slop/improve/record.json");
+    let saved = std::fs::read_to_string(&record).unwrap();
+    let other = saved.replace("**Problem:** ", "**Problem:** Other. ");
+    assert_ne!(saved, other);
+    std::fs::write(&record, other).unwrap();
+    let settled = w.call(&["settle"]).unwrap();
+    assert_eq!(settled["outcome"], "removed without an answer");
+    assert_eq!(w.text(), before);
 }
 
 #[test]
@@ -372,6 +384,10 @@ fn a_bad_case_costs_no_run() {
     refuse("inside the made-up project", &|c| {
         c["file"] = json!("../AGENTS.md")
     });
+    refuse("visible character", &|c| {
+        c["old"] = json!(format!("{OLD}\n"))
+    });
+    refuse("board refuses", &|c| c["problem"] = json!("Notes \0 fail."));
     refuse("characters", &|c| c["task"] = json!("Do it. ".repeat(700)));
     let link = w.home.join("LINK.md");
     std::os::unix::fs::symlink(&w.target, &link).unwrap();
@@ -382,6 +398,10 @@ fn a_bad_case_costs_no_run() {
     refuse("own .md file", &|c| {
         c["target"] = json!(w.home.join("mode"))
     });
+    let project = w.home.join("case/project");
+    std::fs::rename(&project, w.home.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(w.home.join("elsewhere"), &project).unwrap();
+    refuse("is a link", &|_| ());
     assert_eq!((w.runs(), w.questions()), (0, 0));
 }
 

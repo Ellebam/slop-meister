@@ -15,7 +15,7 @@ fn block(text: &str) -> String {
     while text.contains(&fence) {
         fence.push('`');
     }
-    format!("{fence}\n{}\n{fence}", text.trim_end_matches('\n'))
+    format!("{fence}\n{}\n{fence}", text)
 }
 
 fn percent(chance: f64) -> String {
@@ -65,6 +65,9 @@ fn effect(local: bool, does: &str) -> String {
 }
 
 fn post(title: &str, context: String, options: [&str; 2], limit: usize) -> Result<Value, String> {
+    if context.contains('\0') {
+        return Err("the case holds a character that the board refuses".into());
+    }
     let length = context.chars().count();
     if length > limit {
         return Err(format!(
