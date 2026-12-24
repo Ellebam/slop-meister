@@ -2,4 +2,4 @@ blank_issues_enabled: true
 contact_links:
   - name: Report a security problem in private
     url: https://github.com/Ellebam/slop-meister/security/advisories/new
-    about: Only you and the maintainers see the report until publication, unlike public issues.
+    about: Issues are public, but only the maintainers, people they invite to help, and you can see your report until publication.
