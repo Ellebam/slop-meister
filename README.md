@@ -15,7 +15,7 @@ Ikarus was formerly Slopmeister. The old `slop` command still works.
   <img src="assets/live-view.webp" width="838" alt="The live view with demo data. Five groups of agents in different colors on a dark background, each group is a project. Labels name the agents and mark the ones that need you. At the top the page counts how many agents need you, how much is done and how many work.">
 </picture>
 
-This is the optional [live view](host/ikarus/README.md) with invented demo data. Each small light is an agent. Each group is a project.
+This is the optional [live view](host/ikarus/README.md) with invented demo data. Each light is an agent, and each group is a project.
 
 ## What you get
 
@@ -43,7 +43,7 @@ One is enough to look around. The full setup needs the first two. By default, th
 - There is no sandbox by default. A blocked command list stops actions like printing a stored token. Because it checks the start of a command, a script can get around it.
 - The instructions tell an agent to merge only on your order. You can switch on automatic merges for a project.
 - Ikarus uses your accounts and plans for the agent tools.
-- Ikarus has no hosted service and sends no usage data.
+- Ikarus has no hosted service and sends no usage data. [Security](SECURITY.md) has the details.
 - Windows is not supported.
 
 <a id="try-it"></a>
@@ -102,7 +102,7 @@ The agent checks your computer, lists what is missing and asks before installing
 4. **Review.** A second agent tests the same version. The agent fixes what is broken and opens the pull request.
 5. **Merge.** By default, you read the report and order the merge. Then the agent removes the worktree.
 
-[One session, start to finish](docs/session-walkthrough.md) shows these steps with an example.
+[One session, start to finish](docs/session-walkthrough.md) shows an example.
 
 ## Folders
 
