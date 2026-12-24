@@ -78,4 +78,4 @@ On Linux set `cellar.drive.remote` to the rclone folder and `paths.documents` to
 
 Run `slop cellar init` with a Git identity. Check `slop cellar status --porcelain -- note.md` before editing, then run `slop cellar commit "Update note" -- note.md`. Retry exit 75 later. For a change from another host follow [the rule above](#a-note-committed-on-the-other-host).
 
-Run `slop cellar sweep` to snapshot notes and refresh the recovery bundle. Test `slop cellar init --from-bundle <bundle>` in a spare home with an empty folder and unused Git directory. Compare `slop cellar log` and restored files. Run `cargo test --locked -p slop-cellar` for disposable examples.
+Run `slop cellar sweep` to snapshot notes and refresh the recovery bundle. Test `slop cellar init --from-bundle <bundle>` in a spare home with an empty folder and unused Git directory. Compare `slop cellar log` and restored files. `slop cellar log -- note.md` lists only the commits of that note, also after its deletion. Run `cargo test --locked -p slop-cellar` for disposable examples.

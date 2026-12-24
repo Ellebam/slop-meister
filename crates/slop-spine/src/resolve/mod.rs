@@ -14,7 +14,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         path: &["spine", "explain"],
-        flags: &[],
+        flags: &[("cwd", 1)],
     },
 ];
 
