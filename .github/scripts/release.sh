@@ -99,7 +99,7 @@ else
     tag=$2
     stop() { echo "$1" >&2; exit 1; }
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop 'Expected a tag like v1.2.3.'
-    revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+    revision=$(git rev-parse -q --verify "refs/tags/$tag^{commit}") || stop "This checkout has no tag $tag."
     [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || stop "Use a clean checkout at $tag."
     [[ $1 == --sign ]] || command -v cargo >/dev/null || stop 'Expected cargo on PATH.'
     awk -v head="## Upgrading to ${tag#v}" '/^## /{on=($0==head);next} on' docs/releases.md > "$scratch/notes.md"
@@ -174,7 +174,10 @@ else
         check_tag
         check_record "$scratch/files"
         mkdir -p "${stage%/*}"
-        mv "$scratch/files" "$stage"
+        # Only one of two builds at the same time gets the folder.
+        mkdir "$stage" || stop "$stage exists. Delete it to build again."
+        mv "$scratch/files"/* "$stage"
+        check_record "$stage"
         cat "$stage/record"
         echo "Built in ${SECONDS}s. Now the owner runs: cd '$PWD' && bash .github/scripts/release.sh --sign $tag"
         exit 0

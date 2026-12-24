@@ -332,7 +332,7 @@ fn wrong_builds_leave_nothing_to_sign() {
         "echo '{{\"sha\":\"{}\"}}' > \"$HOME/api/commits_tags_v9.9.9.json\"\n",
         "b".repeat(40)
     );
-    let cases: [Case; 21] = [
+    let cases: [Case; 23] = [
         ("a tag that is not on main", "not on main", &|w| {
             w.answer(
                 &format!("compare_{}...main", w.sha()),
@@ -412,6 +412,15 @@ fn wrong_builds_leave_nothing_to_sign() {
         }),
         ("a second build", "exists", &|w| {
             fs::create_dir_all(w.stage()).unwrap()
+        }),
+        ("two builds at the same time", "exists", &|w| {
+            w.put(
+                "job",
+                "mkdir -p \"$HOME/.local/state/slop/release/v9.9.9\"\n",
+            )
+        }),
+        ("a checkout without the tag", "has no tag", &|w| {
+            w.git(&["tag", "-d", "v9.9.9"]);
         }),
     ];
     for (name, reason, change) in cases {
