@@ -101,7 +101,7 @@ export SIGNING_KEY
 exec "$@"
 EOF
 chmod 700 "$scratch/bin/op"
-for name in aarch64-apple-darwin x86_64-unknown-linux-musl; do cp "$file" "$scratch/stage/slop-$name"; done
+for name in aarch64-apple-darwin x86_64-unknown-linux-musl; do cp "$file" "$scratch/stage/ikarus-$name"; done
 sign_release() {
     env HOME="$agent" TMPDIR="$agent" PATH="$scratch/bin:$PATH" DISPOSABLE="$scratch/$1" GITHUB_REF=refs/tags/v0.0.0 \
         GITHUB_EVENT_NAME=push GITHUB_SHA="$revision" \
@@ -110,7 +110,7 @@ sign_release() {
 if sign_release trial; then echo "Signed a release with the trial key" >&2; exit 1; fi
 test -z "$(find "$scratch/stage" -name '*.sig')"
 sign_release release
-"$slop" update --signed "$scratch/stage/slop-$release_target" --revision "$revision"
+"$slop" update --signed "$scratch/stage/ikarus-$release_target" --revision "$revision"
 links "$(digest "$file")" "$original"
 "$slop" update --rollback
 links "$original" "$(digest "$file")"
@@ -126,6 +126,7 @@ cp "$scratch/clean" "$file"
 "$slop" update "${signed[@]}"
 slop=$installed
 test "$("$slop" --version)" = "slop 1.0.0-local"
+test "$("$HOME/.local/bin/ikarus" --version)" = "ikarus 1.0.0-local"
 build=$((SECONDS-start))
 candidate=$(digest "$slop")
 test "$candidate" != "$original"
@@ -143,6 +144,7 @@ test "$(digest "$prior")" = "$original"
 start=$SECONDS
 "$slop" update --rollback
 test "$("$slop" --version)" = "$original_version"
+test "$("$HOME/.local/bin/ikarus" --version)" = "${original_version/#slop/ikarus}"
 rollback=$((SECONDS-start))
 links "$original" "$candidate"
 test "$(digest "$data/previous/slop")" = "$candidate"

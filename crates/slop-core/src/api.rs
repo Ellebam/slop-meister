@@ -1,5 +1,5 @@
 pub use crate::{
-    Command, boardwire, config, doctor, envelope, hex, hosts, ledger, lock, paths, process,
+    Command, boardwire, config, doctor, envelope, hex, hosts, ledger, lock, names, paths, process,
     release, state, units, validate,
 };
 

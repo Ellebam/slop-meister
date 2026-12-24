@@ -1,8 +1,8 @@
-# Ikarus
+# Star Map
 
-Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
+Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light that circles its planet, each real action flies across the page as a short beam, and agents that need you glow until you look. Star Map is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
-The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
+The Star Map only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
 ## Try the Rust viewer locally
 
@@ -28,7 +28,7 @@ The viewer checks its embedded files at startup. The doctor compares the served 
 
 ## How it fits together
 
-Ikarus has three parts:
+The Star Map has three parts:
 
 - A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of Claude Code and Codex, then writes one small snapshot with only the facts that may leave the machine.
 - A **receiver** on the viewer's machine. A second machine sends its snapshots there over SSH with a key that can do nothing else.
@@ -36,7 +36,7 @@ Ikarus has three parts:
 
 With one machine, the collector and the viewer run side by side and nothing crosses the network. With two machines, the Linux host runs the viewer and the Mac runs a collector that sends to it. The Mac collector is the only remote sender, because a launchd template starts it at login.
 
-See [the host guide](../README.md#ikarus) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
+See [the host guide](../README.md#the-star-map) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
 
 ## The page
 
@@ -48,12 +48,12 @@ To follow one agent, open its card and choose **Focus**. Press its name at the b
 
 **Group** chooses how the scene is arranged:
 
-- **Plot** arranges the Star Map in three rings with the heart of the fleet in the middle. The inner ring holds your own things, which are you, the Vault and your computers. The next ring holds the plots, which turn together slowly once in 12 minutes. The outer ring holds the outside services Claude, GPT, Gemini, GitHub and Web. Only the plots turn. Each agent circles its plot on its own orbit. The session id picks that orbit, so the agent keeps its place after a reload. The clock sets the angle, so a reload or a second device shows the same picture. A bot that manages workers sits with them in their plot. A bot without workers and the dispatcher stay in the bot corner.
-- **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you. Below the tree, the floor repeats the order of the rings, from your own things through the plots to the outside services. Nothing turns there.
+- **Planet** arranges the Star Map in three rings with the heart of the fleet in the middle. The inner ring holds your own things, which are you, the Vault and your computers. The next ring holds the planets, which turn together slowly once in 12 minutes. The outer ring holds the outside services Claude, GPT, Gemini, GitHub and Web. Only the planets turn. Each agent circles its planet on its own orbit. The session id picks that orbit, so the agent keeps its place after a reload. The clock sets the angle, so a reload or a second device shows the same picture. A bot that manages workers sits with them on their planet. A bot without workers and the dispatcher stay in the bot corner.
+- **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you. Below the tree, the floor repeats the order of the rings, from your own things through the planets to the outside services. Nothing turns there.
 
 Tap a computer to open its card. The card shows whether the computer is up, its CPU and memory use, the agents that run there and, on the computer that runs your own CI, the jobs by result. Under the name of that computer, each CI job has a small sign for queued, running, passed or failed. Each sign has its own form so you can read it without colour. A GitHub event, such as a push or a finished CI run, flies as a light from GitHub to the agent it belongs to. Without a matching agent, it appears as a short note at GitHub.
 
-Anything without fresh data appears as a dashed outline with the word unknown. It never looks healthy and never reads zero. A computer counts as fresh for 60 seconds. A service and the CI list count as fresh for 120 seconds. [Computers, CI and GitHub](../../docs/ikarus-live-data.md) describes the data format. With reduced motion, the plots stand still.
+Anything without fresh data appears as a dashed outline with the word unknown. It never looks healthy and never reads zero. A computer counts as fresh for 60 seconds. A service and the CI list count as fresh for 120 seconds. [Computers, CI and GitHub](../../docs/ikarus-live-data.md) describes the data format. With reduced motion, the planets stand still.
 
 **Agents** lists every agent as text, with its state, its progress bar and its time in the current step, the agents that need you first. The bar of a ticket is the share of the steps finished on the way to acceptance. The bar of a freeform session is the ticked share of its checklist. It ends with **Done today**, the tasks finished since your local midnight. On a phone the panels open as bottom sheets you can drag up. The counters at the top show the agents that need you, the share of known work done, the agents working now and the open Decisions.
 
@@ -64,6 +64,8 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 **Live** is the default. The badge next to the title reads Loading until a machine has sent, then Live. It turns amber with **Reconnecting** when the feed drops. It reads Paused when newer pages took every place, until you press a key or touch the page. The line under it shows how many machines send and how many actions arrive per minute. An event that arrives more than a minute late counts as history and does not fly.
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
+
+The picture in the [project README](../../README.md) is a plain screenshot of this demo, with the scene turned a little by hand. To make it again, open `?demo` in a desktop window of 1920 x 1080 at scale 2, drag the scene until you like the angle and take a screenshot. The lights differ each time, so take several.
 
 ### What each state means
 
@@ -83,7 +85,7 @@ A fact that the feed does not carry reads `unknown`, never an invented value.
 
 ## Decisions
 
-The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the Ikarus server. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
+The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the server of the Star Map. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
 
 Tap **Super cryptic** to send “Super cryptic, did not understand anything.” immediately. This sends only that note, even if you selected an option or wrote a draft. It approves no action. You cannot undo this reply. If it fails, reopen the question to see your draft and try again. For an ordinary answer, tap **Undo** or press **Z** during the five-second wait.
 
@@ -91,9 +93,9 @@ Swipe sideways on the question text to see the next or the previous question. On
 
 Tap a screenshot above the question details to see it full size, with its position such as `2 of 4`. Swipe sideways or press the left or right arrow key to see the others. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
 
-When the live feed reconnects to an updated server, Ikarus checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
+When the live feed reconnects to an updated server, the Star Map checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
 
-Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the Ikarus addresses it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only an Ikarus on the same machine that its `ikarus_origins` lists, because a hosted Ikarus needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
+Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the addresses of the Star Map it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only the Star Map on the same machine that its `ikarus_origins` lists, because a hosted view needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
 
 ## Settings
 
@@ -117,7 +119,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
-**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
+**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file slop writes while the prompt waits.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
@@ -133,7 +135,7 @@ Only fixed activity words, the state words and counts above, times, source refer
 
 Message bodies and subjects, terminal output, command arguments, file contents, diffs, private note names and web queries never leave. A vault read shows as a native event reference, never as a note path.
 
-Every device that can reach the Ikarus address can see this metadata. No extra account is needed, so keep the address on your own tailnet. Ikarus refuses Tailscale Funnel, the public kind of address.
+Every device that can reach the address of the Star Map can see this metadata. No extra account is needed, so keep the address on your own tailnet. The Star Map refuses Tailscale Funnel, the public kind of address.
 
 ## Safety and limits
 
@@ -153,6 +155,6 @@ The goal is that 95 percent of actions fly within five seconds. To measure it on
 task host:test
 ```
 
-This checks every Ikarus file's syntax, verifies byte parity between the 28 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+This checks the syntax of every file of the Star Map, verifies byte parity between the 28 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all tests of the Star Map in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
 Use the [deployment checks](docs/test-guide.md#checks-on-a-real-deployment) to verify a running host.

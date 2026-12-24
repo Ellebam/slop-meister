@@ -38,16 +38,16 @@ async function collect(start, end, plots) {
       if (typeof cmd !== 'string') return
       // A redirect is common for long checks. Only the last command owns the exit code.
       const last = cmd.trim().split(/\n|;|&&/).at(-1).trim()
-      const check = /^(?:\S*\/)?(?:task check|slop (?:spine gate|check))(\s|$)/
+      const check = /^(?:\S*\/)?(?:task check|(?:slop|ikarus) (?:spine gate|check))(\s|$)/
       if (check.test(last)) {
         const simple = !/[|;&]/.test(last.replaceAll('2>&1', '')) &&
           !/ --(?:help|list|dry|status)\b/.test(last)
         green = simple && ok ? time : undefined
       }
-      if (/^(?:\S*\/)?slop(?:meister)? review run .*--mode[ =]diff\b/.test(last) &&
+      if (/^(?:\S*\/)?(?:slop(?:meister)?|ikarus) review run .*--mode[ =]diff\b/.test(last) &&
           !/ --(?:help|status)\b/.test(last)) rounds++
       if (!ok || !green || time < green || typeof output !== 'string' ||
-          !/(?:^|\s)(?:\S*\/)?(?:slop (?:--json )?deliver|deliver\.py)\b/.test(cmd)) return
+          !/(?:^|\s)(?:\S*\/)?(?:(?:slop|ikarus) (?:--json )?deliver|deliver\.py)\b/.test(cmd)) return
       for (const line of output.split('\n')) {
         if (!line.includes('"pushed"')) continue
         try {

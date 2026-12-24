@@ -66,7 +66,7 @@ function assertStage(state, label, {expectedBots, expectedHosts, maxPlotDist = 4
   assert.ok(state.workerCloudDraws > 0, `${label}: active workers must still draw 3D clouds`);
   assert.deepEqual(state.overlaps, [], `${label}: labels overlap`);
   const names = new Set(state.plots.map(p => p.name));
-  for (const required of ['plot unknown', 'clover', 'hollow', 'meadow', 'self', 'bots']) {
+  for (const required of ['planet unknown', 'clover', 'hollow', 'meadow', 'self', 'bots']) {
     assert.ok(names.has(required), `${label}: missing shown plot ${required}`);
   }
   for (const p of state.plots) {

@@ -23,9 +23,9 @@ use std::{
     time::Duration,
 };
 
-const REPO: &str = "Ellebam/slop-meister";
+const REPO: &str = "Ellebam/ikarus";
 // A certificate keeps the repository name of its signing time. Only the ID survives a rename.
-const SIGNERS: [&str; 3] = [REPO, "Ellebam/slopmeister", "Ellebam/ikarus"];
+const SIGNERS: [&str; 3] = [REPO, "Ellebam/slop-meister", "Ellebam/slopmeister"];
 const REPO_ID: &str = "1413165074";
 const RELEASE_KEY: &str = include_str!("release.pub");
 // Empty until the owner creates the trial key. Every signed trial is refused until then.
@@ -123,7 +123,13 @@ fn verify(
     {
         return Err(io::Error::other("invalid build identity"));
     }
-    let name = format!("slop-{}", platform()?);
+    let platform = platform()?;
+    // GitHub still stores a candidate under the first name, because older versions look for that one.
+    let name = ["ikarus", "slop"]
+        .map(|name| format!("{name}-{platform}"))
+        .into_iter()
+        .find(|name| artifacts.join(name).symlink_metadata().is_ok())
+        .ok_or_else(|| io::Error::other("invalid artifact"))?;
     let input = artifacts.join(&name);
     let list = artifacts.join("SHA256SUMS");
     let bundle = artifacts.join("bundle.json");
@@ -411,10 +417,30 @@ fn short_reason(stderr: &[u8]) -> String {
     }
 }
 
+/// Whether a release knows this name for itself. A release from before the second name answers with the first one.
+pub(crate) fn answers(root: &Path, link: &str, name: &str) -> io::Result<bool> {
+    use std::os::unix::process::CommandExt;
+    let Some(release) = release(root, link)? else {
+        return Ok(false);
+    };
+    let mut cmd = std::process::Command::new(root.join(release).join("slop"));
+    cmd.arg0(name).arg("--version");
+    // The first start of a new program can take long, and no answer would drop the link.
+    Ok(process::run(&mut cmd, Duration::from_secs(60), 4096)
+        .is_ok_and(|out| out.code == 0 && out.stdout.starts_with(format!("{name} ").as_bytes())))
+}
+
 fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String> {
+    // Before any step that can stop here, because an older release must not keep the second name.
+    let mut notes = install::link_name(home).unwrap_or_else(|e| {
+        vec![format!(
+            "~/.local/bin/ikarus not checked: {e}, remove this link when ikarus --version answers slop"
+        )]
+    });
     let refresh = install::refresh_bot_releases(home).map_err(|e| {
+        let notes: String = notes.iter().map(|note| format!("{note}; ")).collect();
         io::Error::other(format!(
-            "release selected but bot refresh failed: {e}. Review slop install --diff"
+            "{notes}release selected but bot refresh failed: {e}. Review slop install --diff"
         ))
     })?;
     let mut failed = refresh.refused;
@@ -436,7 +462,6 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             }
         }
     }
-    let mut notes = vec![];
     // This comes first, because the notes below end with a command to copy.
     match crate::gc::collect(home) {
         Ok((_, 0)) => (),
@@ -742,6 +767,24 @@ echo {id}
             .unwrap_or_else(|e| panic!("must accept {signer}: {e}"));
         assert_eq!(fs::read(dir.join("current/slop")).unwrap(), body.as_bytes());
     }
+
+    // The same file under the new name counts only with a list that has the new name too.
+    let digest = stage("sixth");
+    let renamed = name.replacen("slop", "ikarus", 1);
+    fs::rename(&artifact, dir.join(&renamed)).unwrap();
+    assert_eq!(
+        verify(&dir, &dir, &digest, &rev, SourceRef::Main, &gh)
+            .unwrap_err()
+            .to_string(),
+        "digest mismatch"
+    );
+    fs::write(
+        dir.join("SHA256SUMS"),
+        format!("{}  {renamed}\n", digest.as_str()),
+    )
+    .unwrap();
+    verify(&dir, &dir, &digest, &rev, SourceRef::Main, &gh).unwrap();
+    assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"sixth");
 }
 
 #[test]

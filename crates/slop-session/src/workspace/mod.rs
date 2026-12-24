@@ -201,6 +201,8 @@ mod roles;
 mod shipping;
 pub(crate) use shipping::{allow_shipping, allowed, plot_shipping};
 #[cfg(test)]
+mod both_names;
+#[cfg(test)]
 pub(crate) mod tests;
 pub(crate) use reload::{reload, upgrade};
 mod remove;

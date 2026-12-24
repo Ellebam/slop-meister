@@ -1,12 +1,12 @@
 # Project secrets through 1Password
 
-Owning repositories retain their operational commands and credential references. Slopmeister can also deliver checked-in fixed provider consumers for explicitly selected plot/action combinations, using private runtime profiles outside the repository. In a launched session on either machine, `op run` goes through [Slopmeister's own `op`](1password-access.md), which takes the tier from the named vaults and starts the real `op run` with that tier's service-account token. Tier two also needs the operator's word and a Home Assistant approval. It offers no secret-value API to the agent beyond that command's environment. See [selected service read and write actions](service-actions.md).
+Owning repositories retain their operational commands and credential references. Ikarus can also deliver checked-in fixed provider consumers for explicitly selected plot/action combinations, using private runtime profiles outside the repository. In a launched session on either machine, `op run` goes through [Ikarus's own `op`](1password-access.md), which takes the tier from the named vaults and starts the real `op run` with that tier's service-account token. Tier two also needs the operator's word and a Home Assistant approval. It offers no secret-value API to the agent beyond that command's environment. See [selected service read and write actions](service-actions.md).
 
 ## Desktop integration
 
 Install the 1Password desktop app and CLI on the workstation. The operator signs in, unlocks the app and enables its CLI integration in Settings, Developer. In an ordinary operator terminal, `op --version` checks the CLI and `op whoami` checks the account. These commands do not retrieve secret values.
 
-Slopmeister's `op` forwards ordinary operator-terminal commands to the vendor CLI next on `PATH`. In a launched session, the operator can order the desktop route for one exact command at any time:
+Ikarus's `op` forwards ordinary operator-terminal commands to the vendor CLI next on `PATH`. In a launched session, the operator can order the desktop route for one exact command at any time:
 
 ```text
 op desktop -- op run --env-file=secrets/example.env -- <fixed-consumer>
@@ -30,7 +30,7 @@ The operator-authorized [dedicated Mac-to-agent-host key](remote-dispatch.md#acc
 
 ## Current boundary
 
-Each owning repository documents its Taskfile targets and access requirements across supported tools. Separately declared Slopmeister actions use fixed templates and private profiles as described above. A placeholder scaffold is preparation, not proof that credentials work or that a deployment is ready.
+Each owning repository documents its Taskfile targets and access requirements across supported tools. Separately declared Ikarus actions use fixed templates and private profiles as described above. A placeholder scaffold is preparation, not proof that credentials work or that a deployment is ready.
 
 Operating-system consent, agent command approval and 1Password authorization are separate boundaries. [Secret requests](1password-access.md) owns session authorization and command refusals.
 

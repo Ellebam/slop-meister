@@ -17,7 +17,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
   function allGroups() { const rank = W.mode === 'boss' ? bossOrder(W) : [], at = l => rank.includes(l) ? rank.indexOf(l) : rank.length;
     if (W.mode === 'boss') return [...W.leads].sort((a, b) => at(a) - at(b) || byName(a, b)).map(l => ({title: l.name + ' and team' + (l.boss ? ' · reports to ' + l.boss.name : ''), list: [l].concat(W.agents.filter(a => a.boss === l && !a.lead)), lead: l})).concat([{title: 'Report to you', list: W.directs}]);
     return W.projects.map(p => ({title: p.name, list: W.agents.filter(a => a.project === p), p})); }
-  function buildBoard() { rows = []; heads = []; hosts = []; const frag = document.createDocumentFragment(); $('board-title').textContent = 'Agents · ' + (sort === 'group' ? 'by ' + (W.mode === 'project' ? 'plot' : W.mode) : SORTS[sort][0]); for (const s of document.querySelectorAll('#board-tools [data-sort]')) s.setAttribute('aria-pressed', String(s.dataset.sort === sort));
+  function buildBoard() { rows = []; heads = []; hosts = []; const frag = document.createDocumentFragment(); $('board-title').textContent = 'Agents · ' + (sort === 'group' ? 'by ' + (W.mode === 'project' ? 'planet' : W.mode) : SORTS[sort][0]); for (const s of document.querySelectorAll('#board-tools [data-sort]')) s.setAttribute('aria-pressed', String(s.dataset.sort === sort));
     // the live Agents panel opens with the state of each host in every grouping
     if (W.hostText) { const box = el('div', 'hosts'); for (const m of W.hosts) { const p = el('p'); box.append(p); hosts.push({m, p}); } frag.append(box); }
     for (const g of groups()) { const sec = el('section', 'grp'), h = el('h3'), hm = el('span', 'gm'), hb = el('div', 'pbar'), hi = el('i'), gf = el('small', 'gf'); hb.append(hi); h.append(el('span', 'gt', g.title), hm); sec.append(h, hb); if (g.lead && W.waveText) sec.append(gf); heads.push({g, hm, hb, gf});
@@ -32,7 +32,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
     if (key === doneKey) return; doneKey = key;
     const h = el('h3'), box = el('div', 'hosts'); h.append(el('span', 'gt', 'Done today')); for (const line of lines.hosts) box.append(el('p', '', line));
     const out = [h, box]; for (const [name, text] of lines.tasks) { const r = el('div', 'drow'); r.append(el('span', 'n', name), el('small', 'm', text)); out.push(r); }
-    if (lines.empty) out.push(el('p', 'sum', 'Nothing harvested today')); for (const line of sums) out.push(el('p', 'sum', line)); done.replaceChildren(...out); }
+    if (lines.empty) out.push(el('p', 'sum', 'Nothing docked today')); for (const line of sums) out.push(el('p', 'sum', line)); done.replaceChildren(...out); }
   function refreshBoard() { if (sort !== 'group') { const now = flat(); if (now.length !== rows.length || now.some((a, i) => rows[i].a !== a)) { const at = body.scrollTop; buildBoard(); body.scrollTop = at; return; } }
     for (const h of hosts) setTxt(h.p, h.m.name + ' · ' + W.hostText(h.m)); if (done) refreshDone();
     for (const r of rows) { const a = r.a; if (r.nt.data !== a.name) r.nt.data = a.name; setTxt(r.tg, a.machine.name); setTxt(r.s, W.stateWord(a));

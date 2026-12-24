@@ -1,6 +1,6 @@
-# Ikarus test guide
+# Test guide for the Star Map
 
-These scenarios show that Ikarus draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Every scenario checks the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
+These scenarios show that the Star Map draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Every scenario checks the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
 
 ## Set up a fresh checkout
 
@@ -57,7 +57,7 @@ Expect every case to pass on desktop (1440 by 900 and 1280 by 800), phone (393 b
 node --test host/ikarus/orbit.test.mjs host/ikarus/orbit-bots.test.mjs host/ikarus/boss.test.mjs host/ikarus/orbit-page.test.mjs host/ikarus/routes.test.mjs
 ```
 
-Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, you stand over the dispatcher, the bots stand in one row sorted by name and each worker hangs in the column of its bot. A crew of nine wraps into two columns. A worker without a manager stands beside the dispatcher. When the view changes, each agent that glides takes 0.7 to 1 second, some after a short wait. Between Plot and Boss, every plot, computer and service travels in sight, and nothing fades out or passes through the heart of the fleet.
+Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, you stand over the dispatcher, the bots stand in one row sorted by name and each worker hangs in the column of its bot. A crew of nine wraps into two columns. A worker without a manager stands beside the dispatcher. When the view changes, each agent that glides takes 0.7 to 1 second, some after a short wait. Between Planet and Boss, every planet, computer and service travels in sight, and nothing fades out or passes through the heart of the fleet.
 
 ### Rings: computers, CI and outside services
 
@@ -65,7 +65,7 @@ Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, y
 node --test host/ikarus/rings.test.mjs host/ikarus/rings-page.test.mjs
 ```
 
-Expect every case to pass. The first file calculates the places without a browser for fleets from zero to 12 plots. Every object stays on its ring at every window shape, and the plots turn once in 12 minutes. In Boss, no outside service stands on the Vault, a computer or a plot. The second file opens the page in Chromium. Demo runs at six window sizes from 390 by 844 to 1920 by 1080 and follows a whole turn. Every object stays in the window and the camera stays still. In Live, the test taps three computers. It taps one with numbers, the one that runs CI and one without data that must read unknown. With reduced motion, the plots stand still. When the data gets 70 seconds old, the computers turn into dashed outlines although the server sends nothing new.
+Expect every case to pass. The first file calculates the places without a browser for fleets from zero to 12 planets. Every object stays on its ring at every window shape, and the planets turn once in 12 minutes. In Boss, no outside service stands on the Vault, a computer or a planet. The second file opens the page in Chromium. Demo runs at six window sizes from 390 by 844 to 1920 by 1080 and follows a whole turn. Every object stays in the window and the camera stays still. In Live, the test taps three computers. It taps one with numbers, the one that runs CI and one without data that must read unknown. With reduced motion, the planets stand still. When the data gets 70 seconds old, the computers turn into dashed outlines although the server sends nothing new.
 
 To check by hand, open the page on a computer and on a phone. Resize the window or turn the phone. The rings glide to the new form in about a second. Tap a computer and compare its CPU and memory with the computer itself. Stop its collector and expect unknown within about a minute.
 
@@ -75,9 +75,9 @@ To check by hand, open the page on a computer and on a phone. Resize the window 
 node --test host/ikarus/labels.test.mjs host/ikarus/pick.test.mjs host/ikarus/board-page.test.mjs host/ikarus/camera-page.test.mjs host/ikarus/mobile-labels.test.mjs host/ikarus/panel-recenter.test.mjs host/ikarus/layout-panel.test.mjs
 ```
 
-Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or plots. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
+Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or planets. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
 
-### Decisions: you answer the board inside Ikarus
+### Decisions: you answer the board inside the Star Map
 
 ```sh
 node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-release.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs host/ikarus/decisions-flip.test.mjs
@@ -118,7 +118,7 @@ task host:test
 task check
 ```
 
-Expect both to pass. `task host:test` checks the syntax of every Ikarus file and runs every Ikarus test, so it covers the scenarios above in one go.
+Expect both to pass. `task host:test` checks the syntax of every file of the Star Map and runs every test of the Star Map, so it covers the scenarios above in one go.
 
 ## Checks on a real deployment
 

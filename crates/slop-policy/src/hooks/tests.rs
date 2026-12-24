@@ -603,6 +603,7 @@ fn a_written_or_mailed_text_and_a_plain_read_are_no_credential_read() {
     for cmd in [
         format!("cat > note.md <<'EOF'\n{text}\n"),
         format!("slop mail send --subject 'a (b)' --body-file - <<'EOF'\n{text}"),
+        format!("ikarus mail send --subject 'a (b)' --body-file - <<'EOF'\n{text}"),
         "glab api projects/1/issues?search=tokenizer".into(),
         "glab api --method GET 'projects/1/issues?search=token&state=opened' --paginate".into(),
         "glab api \"projects/1/issues?search=TOKENIZER&state=opened\"".into(),

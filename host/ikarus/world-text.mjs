@@ -55,7 +55,7 @@ export function addWorldText(W, {clock, getHostsLive}) {
       .sort((a, b) => a.end - b.end);
     return {hosts, tasks, complete: hosts.every(h => h.status === 'read')}; };
   W.doneHost = (h, tasks) => h.m.name + ' · ' + (h.status === 'unknown' ? 'host unknown' : h.status !== 'read' ? 'history ' + h.status :
-    tasks.filter(t => t.machine === h.m).length + ' harvested');
+    tasks.filter(t => t.machine === h.m).length + ' docked');
   W.doneText = t => [t.tool, t.machine.name, projectName(t), hm(t.start) + ' to ' + hm(t.end), (t.earlier ? 'at least ' : '') + span(t.seconds) + ' worked',
     t.earlier && 'started earlier'].filter(Boolean).join(' · ');
   W.doneSums = ({tasks, complete}) => { const sums = new Map();

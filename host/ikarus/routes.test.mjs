@@ -58,7 +58,7 @@ function makeFleetWorld(phone, extra) {
   const hollowP = W.addProject({id: 'p:hollow', name: 'hollow', total: 4, done: 2});
   const meadowP = W.addProject({id: 'p:meadow', name: 'meadow', total: 3, done: 1});
   const selfP = W.addProject({id: 'p:self', name: 'self', total: 1, done: 0});
-  const unkP = W.addProject({id: 'p:unknown', name: 'plot unknown', total: 0});
+  const unkP = W.addProject({id: 'p:unknown', name: 'planet unknown', total: 0});
   const bots = {};
   for (const name of ['Bobbin', 'Arlo', 'Emery', 'Bark', 'FERN', 'HAZEL', 'OAK', 'KELP', 'Cedar']) {
     const a = W.addAgent({id: (name === 'Cedar' ? 'spruce' : 'mac') + ':bot:' + name, name, project: botsP, machine: name === 'Cedar' ? spruce : mac, tool: 'Codex', lead: true});
