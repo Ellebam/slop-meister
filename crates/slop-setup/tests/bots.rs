@@ -35,13 +35,14 @@ fn declared_approval_guards_reach_shared_and_named_bot_templates() {
     let before = templates.map(settings);
     for template in &before {
         let allows = template["permissions"]["allow"].as_array().unwrap();
-        assert_eq!(
-            allows
-                .iter()
-                .filter(|rule| *rule == "Bash(slop action jira-read *)")
-                .count(),
-            1
-        );
+        for rule in [
+            "Bash(slop action jira-read *)",
+            "Bash(ikarus action jira-read *)",
+            "Bash(slop launch *)",
+            "Bash(ikarus launch *)",
+        ] {
+            assert_eq!(allows.iter().filter(|allow| *allow == rule).count(), 1);
+        }
         assert!(!template.to_string().contains("entry.py"));
     }
     let guards = r#"

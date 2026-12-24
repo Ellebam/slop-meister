@@ -36,10 +36,10 @@ fn remote(sandbox: &Sandbox, home: &Path) -> Server {
 #[test]
 fn fresh_board() {
     for (origins, pointer) in [
-        ("", "Answer questions in Ikarus."),
+        ("", "Answer questions in the Star Map."),
         (
             "https://viewer.invalid https://ikarus.invalid",
-            "Answer questions in Ikarus: https://ikarus.invalid/",
+            "Answer questions in the Star Map: https://ikarus.invalid/",
         ),
     ] {
         let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();

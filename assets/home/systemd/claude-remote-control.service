@@ -1,6 +1,6 @@
 # The phone's way in while no agent session runs, see docs/phone-access.md.
 [Unit]
-Description=Claude Code remote control for Slopmeister
+Description=Claude Code remote control for Ikarus
 
 [Service]
 WorkingDirectory=%h/.slopmeister/checkout

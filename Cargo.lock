@@ -820,7 +820,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "slop"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "mimalloc",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "slop-cellar"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "regex",
  "rustix",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "slop-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "rustix",
  "serde",
@@ -869,7 +869,7 @@ dependencies = [
 
 [[package]]
 name = "slop-policy"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "regex",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "slop-secrets"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "regex",
  "rustix",
@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "slop-serve"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "clap",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "slop-session"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "clap",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "slop-setup"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "regex",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "slop-spine"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "regex",
@@ -982,14 +982,14 @@ dependencies = [
 
 [[package]]
 name = "slop-testkit"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "slop-tools"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "clap",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "slop-transcripts"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "regex",
  "rusqlite",
@@ -1395,7 +1395,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "xtask"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "rustix",
  "serde_json",

@@ -5,8 +5,7 @@ const MAX_DEPTH: usize = 32;
 const MAX_COMMANDS: usize = 4096;
 
 // The first line of a call that writes a quoted text to a file or mails it. Neither program runs the text.
-const TEXT: &str =
-    r#"^(?:cat >>? ?[\w./~-]+|slop mail send(?: [\w./:-]+| '[^'\\]*'| "[^"$`\\]*")+) <<'(\w+)'$"#;
+const TEXT: &str = r#"^(?:cat >>? ?[\w./~-]+|(?:slop|ikarus) mail send(?: [\w./:-]+| '[^'\\]*'| "[^"$`\\]*")+) <<'(\w+)'$"#;
 
 pub(super) fn commands(text: &str) -> Option<Vec<String>> {
     let source = without_text(text).unwrap_or(text).replace("\\\n", "");

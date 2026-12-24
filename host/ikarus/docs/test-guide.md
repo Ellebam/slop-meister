@@ -1,6 +1,6 @@
-# Ikarus test guide
+# Test guide for the Star Map
 
-These scenarios show that Ikarus draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Every scenario checks the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
+These scenarios show that the Star Map draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Every scenario checks the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
 
 ## Set up a fresh checkout
 
@@ -65,9 +65,9 @@ Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, y
 node --test host/ikarus/labels.test.mjs host/ikarus/pick.test.mjs host/ikarus/board-page.test.mjs host/ikarus/camera-page.test.mjs host/ikarus/mobile-labels.test.mjs host/ikarus/panel-recenter.test.mjs host/ikarus/layout-panel.test.mjs
 ```
 
-Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or plots. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
+Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or planets. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
 
-### Decisions: you answer the board inside Ikarus
+### Decisions: you answer the board inside the Star Map
 
 ```sh
 node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-release.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs host/ikarus/decisions-flip.test.mjs
@@ -108,7 +108,7 @@ task host:test
 task check
 ```
 
-Expect both to pass. `task host:test` checks the syntax of every Ikarus file and runs every Ikarus test, so it covers the scenarios above in one go.
+Expect both to pass. `task host:test` checks the syntax of every file of the Star Map and runs every test of the Star Map, so it covers the scenarios above in one go.
 
 ## Checks on a real deployment
 

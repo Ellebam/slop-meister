@@ -174,6 +174,8 @@ fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, (u32, Vec<u8>)> 
 
 #[path = "setup/adopt.rs"]
 mod adopt;
+#[path = "setup/names.rs"]
+mod names;
 #[path = "setup/overlay.rs"]
 mod overlay;
 #[path = "setup/quality.rs"]

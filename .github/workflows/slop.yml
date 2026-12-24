@@ -92,16 +92,16 @@ jobs:
             --symlink usr/lib64 /lib64 --tmpfs /tmp --chdir /tmp -- /usr/bin/true
       - name: Build and run the native candidate
         run: |
-          cargo build --locked --release --target "$TARGET" -p slop
-          cp "target/$TARGET/release/slop" "slop-$TARGET"
-          headers=$(readelf -l "slop-$TARGET")
+          cargo build --locked --release --target "$TARGET" -p slop --bin slop
+          cp "target/$TARGET/release/slop" "ikarus-$TARGET"
+          headers=$(readelf -l "ikarus-$TARGET")
           ! grep INTERP <<< "$headers" || exit 1
-          test "$(./slop-"$TARGET" --version)" = "slop 1.1.0 (${GITHUB_SHA:0:7})"
+          test "$(./ikarus-"$TARGET" --version)" = "slop 1.2.0 (${GITHUB_SHA:0:7})"
       - name: Check setup and three independent safety mutations
         if: steps.hotfix.outcome == 'skipped'
         run: &setup |
           set -euo pipefail
-          bin="$PWD/slop-$TARGET"
+          bin="$PWD/ikarus-$TARGET"
           bash crates/slop-setup/tests/local.sh "$bin"
           SLOP_SETUP_BINARY="$bin" cargo test --locked -p slop --test setup
           scratch=$(mktemp -d)
@@ -120,7 +120,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: binary-${{ env.TARGET }}
-          path: slop-${{ env.TARGET }}
+          path: ikarus-${{ env.TARGET }}
           if-no-files-found: error
           retention-days: 7
 
@@ -138,7 +138,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: binary-${{ env.TARGET }}
-          path: slop-${{ env.TARGET }}
+          path: ikarus-${{ env.TARGET }}
           if-no-files-found: error
           retention-days: 7
 
@@ -164,15 +164,18 @@ jobs:
         with:
           name: binary-${{ env.TARGET }}
           path: stage
-      - name: Calculate the digest without running the binary
-        working-directory: stage
-        run: sha256sum "slop-$TARGET" > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         id: provenance
         with:
-          subject-path: stage/slop-${{ env.TARGET }}
+          subject-path: stage/ikarus-${{ env.TARGET }}
           create-storage-record: false
-      - run: cp "$BUNDLE" stage/bundle.json
+      # An installed version from before the new file names finds a candidate only under the name slop.
+      - name: Name the candidate and calculate its digest without running it
+        working-directory: stage
+        run: |
+          cp "$BUNDLE" bundle.json
+          mv "ikarus-$TARGET" "slop-$TARGET"
+          sha256sum "slop-$TARGET" > SHA256SUMS && cat SHA256SUMS
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -219,7 +222,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signed-binaries
-          path: stage/slop-*
+          path: stage/ikarus-*
           if-no-files-found: error
           retention-days: 7
 
@@ -240,7 +243,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: binary-${{ env.TARGET }}
-      - run: chmod +x "slop-$TARGET"
+      - run: chmod +x "ikarus-$TARGET"
       - name: Check setup and three independent safety mutations
         run: *setup
 
@@ -314,7 +317,7 @@ jobs:
             target/debug/xtask install stage "$root" "$1" "$2" "$3"
           }
           verify_install "$hash" "$GITHUB_SHA" "$REF"
-          test "$("$root/current/slop" --version)" = "slop 1.1.0 (${GITHUB_SHA:0:7})"
+          test "$("$root/current/slop" --version)" = "slop 1.2.0 (${GITHUB_SHA:0:7})"
           assert_refused() {
             if verify_install "$1" "$2" "$3" 2>failure.log; then exit 1; fi
             grep -F "$4" failure.log

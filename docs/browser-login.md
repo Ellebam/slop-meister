@@ -10,7 +10,7 @@ Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../
 
 `slop browser start --mode playwright --profile NAME URL` starts new profiles empty. Use `--private-display` for headless operation. Pass the returned state to `slop browser run STATE snapshot` and `slop browser close STATE`. Use the approved `op` route for fills and to supply `BROWSER_LOGIN_OTP` to `slop authenticator code STATE --account ACCOUNT`. Rust has no emulator code fallback. For a matching number request on this task's sign-in, follow the approval rules before `slop authenticator approve STATE --account ACCOUNT`. Verify the resulting page.
 
-For non-sensitive pages, use `--mode orca` with an isolated profile ID. Set `mode = "orca"` under `[browser]` in `~/.config/slop/config.toml` to change the default. Flags take precedence. Switch at a verified checkpoint in a fresh session. Keep refusals in force.
+For non-sensitive pages, use `--mode orca` with an isolated profile ID. Set `mode = "orca"` under `[browser]` in `~/.config/ikarus/config.toml` to change the default. Flags take precedence. Switch at a verified checkpoint in a fresh session. Keep refusals in force.
 
 ## Route and setup
 
