@@ -158,7 +158,7 @@ export PATH="$HOME/.local/bin:$PATH"
 grep -qs 'HOME/.local/bin:' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 ```
 
-For a first look, go back to your `slop-meister` folder now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
+For a first look, go back to your clone of Ikarus now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
 
 **Home files.** Do this after an update, or after a first install without an agent. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices. A clone that is newer than your program can show other changes there, so compare from this folder.
 

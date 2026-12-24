@@ -180,7 +180,7 @@ fn installed_settings_bring_their_notes_hook_without_bots() {
     assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
     t.check(
         &["onboard", "--step", "bots", "--headless"],
-        "run this in your slop-meister folder",
+        "run this in your Ikarus checkout",
     );
 
     // Notes that came with a download are not the notes of this session.

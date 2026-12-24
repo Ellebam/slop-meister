@@ -14,7 +14,7 @@ texts = ['Slopmeister|slop-?meister']
 [[keep]]
 name = "Address of the project"
 reason = "The address changes only when the project moves. A clone gets its folder name from it, and installed programs know both addresses."
-texts = ['(Ellebam|stranger)/slop-?meister\b', '`slop-meister` folder', 'cd slop-meister$', 'dev/slop-meister\b', 'in your slop-meister folder']
+texts = ['(Ellebam|stranger)/slop-?meister\b']
 
 [[keep]]
 name = "Settings variables"
