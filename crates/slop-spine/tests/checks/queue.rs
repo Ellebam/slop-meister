@@ -213,6 +213,8 @@ fn only_the_leftover_of_an_ended_gate_is_ended() {
         .spawn()
         .unwrap();
     let (me, id) = (std::process::id(), test.id());
+    let session = rustix::process::getsid(Some(Pid::from_child(&test))).unwrap();
+    let session = session.as_raw_nonzero().get();
     let old = "1";
     // The number of the test belongs to another process now, its gate still runs, no gate is known.
     for (gate, test_start) in [
@@ -220,7 +222,7 @@ fn only_the_leftover_of_an_ended_gate_is_ended() {
         (json!([me, start(me)]), start(id)),
         (Value::Null, start(id)),
     ] {
-        let row = json!({"test":"x","gate":gate,"group":[id, test_start]});
+        let row = json!({"test":"x","gate":gate,"group":[id, test_start],"session":session});
         fs::write(&place, row.to_string()).unwrap();
         fs::set_permissions(&place, fs::Permissions::from_mode(0o600)).unwrap();
         w.slop(&["spine", "gate"]);
