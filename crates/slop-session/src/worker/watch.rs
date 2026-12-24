@@ -1,5 +1,5 @@
 use super::{
-    LIMIT, ORPHAN, ci, now, observe,
+    LIMIT, ORPHAN, SIGNED_OUT, ci, now, observe,
     progress::{Member, Progress},
     reminder, valid,
 };
@@ -399,6 +399,27 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         }
         progress.push(p)
     }
+    // One wake for each host. The next one needs an answer there in between, which a worker that
+    // has left since can have got.
+    let mut sign_ins = previous["signIns"].as_object().cloned().unwrap_or_default();
+    for host in rows.keys() {
+        let on_host = || (0..items.len()).filter(|i| items[*i].host == **host);
+        let at = |i: usize, key: &str| samples[i].0[key].as_u64();
+        let saved = &previous["signIns"][host.as_str()];
+        let answered = on_host().filter_map(|i| at(i, "answered"));
+        let answered = answered.chain(saved["answered"].as_u64()).max();
+        let mut reported = saved["reported"].as_u64();
+        let ended = on_host()
+            .find(|i| samples[*i].0["wait"] == SIGNED_OUT && at(*i, "signedOut") > answered);
+        if let Some(i) = ended.filter(|_| reported <= answered) {
+            due.push((i, items[i].item(SIGNED_OUT)));
+            reported = at(i, "signedOut");
+        }
+        let record = json!({"answered":answered,"reported":reported});
+        if answered.or(reported).is_some() {
+            sign_ins.insert(host.to_string(), record);
+        }
+    }
     if !(ci_actions.is_empty() && ci_clear.is_empty() && due.is_empty())
         && owner(run)? != config["owner"]
     {
@@ -409,13 +430,15 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         let notice: Vec<_> = due.iter().map(|(_, v)| v.clone()).collect();
         // A wait belongs to the notes, so it outlives a restart of its worker.
         reminder::deliver(dir, run, &notice, |v| {
-            items.iter().zip(&progress).any(|(w, p)| {
-                w.same_place(v)
-                    && if v["review"] == "wait-over" {
-                        p.waits_on(&v["waitingOn"])
-                    } else {
-                        v["orcaSessionId"] == w.session
-                    }
+            let mut workers = items.iter().zip(&progress).zip(&samples);
+            workers.any(|((w, p), (row, _))| match v["review"].as_str() {
+                // A host that nobody could read just now proves no new sign-in.
+                Some(SIGNED_OUT) => {
+                    v["host"] == w.host
+                        && (row["activityRead"] != true || row["wait"] == SIGNED_OUT)
+                }
+                Some("wait-over") => w.same_place(v) && p.waits_on(&v["waitingOn"]),
+                _ => w.same_place(v) && v["orcaSessionId"] == w.session,
             })
         })?;
         for (i, item) in due {
@@ -425,8 +448,11 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             progress[i].sent_ci(&ids);
         }
     }
-    let current =
+    let mut current =
         json!({"workers":items.iter().zip(&progress).map(|(w,p)|p.record(w)).collect::<Vec<_>>()});
+    if !sign_ins.is_empty() {
+        current["signIns"] = sign_ins.into();
+    }
     if current != previous {
         save(&file, &current)?;
     }

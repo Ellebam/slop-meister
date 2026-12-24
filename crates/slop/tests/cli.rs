@@ -283,6 +283,32 @@ fn workstation_units_check() {
 }
 
 #[test]
+fn scheduled_job_without_settings_fails_and_a_pause_succeeds() {
+    use std::{fs, path::Path};
+    let lab = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
+    let home = lab.home().canonicalize().unwrap();
+    for job in ["weekly", "glean"] {
+        let run = || {
+            let out = lab
+                .command(env!("CARGO_BIN_EXE_slop"))
+                .env("HOME", &home)
+                .args(["node", "schedule", job])
+                .output()
+                .unwrap();
+            let text = [out.stdout, out.stderr].concat();
+            (out.status.code(), String::from_utf8(text).unwrap())
+        };
+        let file = home.join(format!(".config/slopmeister/{job}.json"));
+        let (code, text) = run();
+        assert_eq!(code, Some(1), "{text}");
+        assert!(text.contains(file.to_str().unwrap()), "{text}");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file.with_file_name(format!("{job}-paused")), "").unwrap();
+        assert_eq!(run(), (Some(0), format!("{job} paused\n")));
+    }
+}
+
+#[test]
 fn doctor_checks_installed_workstation_jobs() {
     use std::{fs, path::Path};
     let binary = env!("CARGO_BIN_EXE_slop");

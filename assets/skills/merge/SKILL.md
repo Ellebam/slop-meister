@@ -39,9 +39,9 @@ On the default branch, "This is the default branch. There is nothing to merge.".
 
 ### 2. Check status
 
-`gh pr checks <number>`. Every required check must be terminal, and you log each check's name and result before merging. Never call a missing result green.
+`gh pr checks <number>`. Every required check must be terminal. Log each check's name and result before merging. Never call a missing result green.
 
-- Any check pending, refuse. Wait with `gh pr checks <number> --watch`, then re-run.
+- Any pending, refuse. Wait with `gh pr checks <number> --watch --interval 60`, then re-run.
 - Any check failed or cancelled, stop and name it. Do not merge. Where the plot declares `merge_dropped=<job>:<gate>`, only that cancelled job counts as passed, when the commit status `<job>-local` on the same head is success and the check `<gate>` is green.
 - Zero checks reported, refuse unless the operator's own message names `<owner>/<repo>#<number>` and authorizes a CI-less bootstrap merge. A notes entry or bare `harvest` request is not authority. Inspect CI configuration on the current default branch and `headRefOid`, including workflow files and documented integrations. Refuse if any CI is configured, inspection is uncertain or the operator has not explicitly confirmed that no external CI is expected. A non-CI workflow alone does not disqualify the PR. Check `gh pr view <number> --json mergeable,mergeStateStatus`; unknown mergeability still refuses.
 - Every check skipped, refuse, even with bootstrap authorization.

@@ -39,6 +39,10 @@ pub struct Details {
     pub role: Option<&'static str>,
     pub model: Option<String>,
     pub startup: Option<[Option<u64>; 3]>,
+    /// When Claude last answered.
+    pub answered: Option<String>,
+    /// When Claude's sign-in ended, unless a later row shows an answer or another error.
+    pub signed_out: Option<String>,
     turn: u64,
     last: Option<[u8; 32]>,
     positions: BTreeMap<[u8; 32], usize>,
@@ -173,7 +177,19 @@ impl Details {
         let mut known = true;
         let mut update = None;
         let mut event = request;
-        let mut limit = false;
+        // Claude writes a usage limit as an answer of the model `<synthetic>`.
+        let mut limit = tag == "assistant"
+            && row["error"] == "rate_limit"
+            && (sub || row["isSidechain"] != true);
+        if tag == "assistant" && !sub && row["isSidechain"] != true {
+            let at = label(&row["timestamp"]);
+            if row["isApiErrorMessage"] == true {
+                self.signed_out = at.filter(|_| row["error"] == "authentication_failed");
+            } else if msg["model"] != "<synthetic>" {
+                self.answered = at;
+                self.signed_out = None;
+            }
+        }
         if sub {
             self.role = Some("subagent")
         }
@@ -229,7 +245,6 @@ impl Details {
                 if let Some(model) = label(&msg["model"]) {
                     self.model = Some(model)
                 }
-                limit = row["error"] == "rate_limit";
                 let u = &msg["usage"];
                 if u.is_object() {
                     let counts = [
@@ -320,7 +335,7 @@ pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
 /// `measure`, and hand each row to the caller once after `Details` has read it.
 pub fn measure_rows(store: &Path, each: Each) -> Result<(Report, Details), Unavailable> {
     let file = regular(store).map_err(|_| Unavailable)?;
-    let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
+    let subagent = super::helper_of(store).is_some();
     let mut details = Details::default();
     let mut cursor = vec![];
     for _ in 0..4 {

@@ -16,7 +16,7 @@ const INJECTED: [&str; 6] = [
     "This session is being continued",
 ];
 
-fn pattern(text: &str) -> Regex {
+pub(super) fn pattern(text: &str) -> Regex {
     Regex::new(text).expect("static census pattern")
 }
 static PASTED: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*<pasted_content[^>]*>\s*"));
@@ -26,7 +26,7 @@ static NOTICE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^You have \d+ orches
 static RELAY: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^(\[relay|Manager decision|Dispatcher relay|Operator order, rel)"));
 
-fn joined(content: &Value, only_text: bool) -> String {
+pub(super) fn joined(content: &Value, only_text: bool) -> String {
     let parts = content.as_array().into_iter().flatten();
     parts
         .filter(|part| !only_text || part["type"] == "text")
