@@ -21,6 +21,16 @@ async function watch(context) {
   return chrome;
 }
 
+// Chrome keeps its own file of a download until the profile's last session ends. The library deletes
+// it as soon as the page tool's own copy is complete. This listener runs before the page tool's own.
+function single(download) {
+  const {saveAs} = download;
+  download.saveAs = async path => {
+    await saveAs.call(download, path);
+    download.delete().catch(() => {});
+  };
+}
+
 async function settle(context) {
   const {emit} = context;
   const watched = watch(context);
@@ -29,7 +39,9 @@ async function settle(context) {
     return own.has(await identity(page).catch(() => null));
   };
   const announce = async page => {
-    if (await mine(page) && !page.isClosed()) emit.call(context, 'page', page);
+    if (!await mine(page) || page.isClosed()) return;
+    page.prependListener('download', single);
+    emit.call(context, 'page', page);
   };
   // A later foreign tab is never announced to this page tool.
   context.emit = (event, ...values) => event === 'page'
@@ -42,6 +54,7 @@ async function settle(context) {
       // Without the own tab no command reaches its popups, so they end with it.
       page.on('close', () => own.forEach(targetId =>
         chrome.send('Target.closeTarget', {targetId}).catch(() => {})));
+      page.prependListener('download', single);
       return;
     }
     // A foreign tab that is already open is reported closed, to this page tool only. Its dialog

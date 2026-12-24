@@ -1,0 +1,141 @@
+// A real browser, the pinned page tool and the two scripts that slop gives it. The scripts use
+// parts of the page tool that a new version can change, so a second copy must fail this test.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFile, execFileSync, spawnSync} from 'node:child_process';
+import {createHash, randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import * as fs from 'node:fs';
+import {createServer} from 'node:http';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import {chromium} from './node_modules/@playwright/test/index.mjs';
+
+const assets = fileURLToPath(new URL('../assets/', import.meta.url));
+const FILE = 'made-up.bin';
+const body = randomBytes(300000);
+const digest = data => createHash('sha256').update(data).digest('hex');
+const script = name => fs.readFileSync(`${assets}browser/${name}`, 'utf8');
+
+// Socket paths have a length limit, so the folder is short.
+const root = fs.mkdtempSync(fs.realpathSync('/tmp') + '/slop-copies-');
+const page = root + '/tool';
+const cli = page + '/node_modules/@playwright/cli/playwright-cli.js';
+
+// All files below a folder whose content is the download, whatever their name.
+function copies(folder) {
+  return fs.readdirSync(folder, {recursive: true, withFileTypes: true}).filter(e => e.isFile())
+    .map(e => e.parentPath + '/' + e.name).filter(path => digest(fs.readFileSync(path)) === digest(body));
+}
+async function until(check, what) {
+  for (let n = 0; n < 200; n++) { if (check()) return; await sleep(100); }
+  assert.fail('no ' + what);
+}
+
+// One profile as slop sets it up: a keeper that holds the browser, and jobs with a tab of their own.
+async function profile(name, source) {
+  const run = `${root}/${name}`, keeper = run + '/keeper';
+  const tool = (work, args, scripts, own = '') => new Promise((resolve, reject) => {
+    fs.mkdirSync(work + '/tmp', {recursive: true});
+    fs.mkdirSync(work + '/.playwright', {recursive: true});
+    const browser = {launchOptions: {executablePath: chromium.executablePath()}};
+    if (scripts) {
+      fs.writeFileSync(work + '/hook.cjs', scripts);
+      browser.initPage = [work + '/hook.cjs'];
+    }
+    fs.writeFileSync(work + '/.playwright/cli.config.json', JSON.stringify({console: {level: 'none'}, browser}));
+    execFile(process.execPath, [cli, ...args], {cwd: work, timeout: 60000, env: {
+      PATH: process.env.PATH, HOME: root, TMPDIR: work + '/tmp', BROWSER_OWN_TAB: own,
+      PWTEST_SOCKETS_DIR: run + '/sockets', PWTEST_DAEMON_SESSION_DIR: run + '/daemon',
+      PWTEST_SERVER_REGISTRY: run + '/registry', PWTEST_CLI_GLOBAL_CONFIG: work,
+    }}, (error, stdout, stderr) => error ? reject(Error(stdout + stderr)) : resolve(stdout));
+  });
+  const opened = await tool(keeper, ['-s=keep', 'open', '--persistent', `--profile=${run}/profile`, 'about:blank'], source);
+  assert.match(opened, /about:blank/);
+  const helper = request => {
+    const [socket] = fs.readdirSync(run + '/sockets/browser').filter(file => file.endsWith('.sock'));
+    const out = spawnSync(process.execPath, [assets + 'browser/input.cjs'], {encoding: 'utf8', input: JSON.stringify(
+      {...request, socket: `${run}/sockets/browser/${socket}`, library: page + '/node_modules/playwright-core'})});
+    return JSON.parse(out.stdout);
+  };
+  return {
+    // Both folders of the keeper: the page tool's own and the one that Chrome saves into.
+    copies: () => copies(keeper),
+    async job(id) {
+      const work = `${run}/${id}`, target = helper({action: 'open', viewport: {width: 800, height: 600}}).target;
+      await tool(work, ['attach', 'keep', '--session=job'], script('own-tabs.cjs'), target);
+      return {
+        saved: () => copies(work + '/.playwright-cli').length,
+        run: (...args) => tool(work, ['-s=job', ...args]),
+        async close() {
+          assert.equal(helper({action: 'close', own: target}).result, 'CLOSED');
+          await tool(work, ['-s=job', 'detach']);
+        },
+      };
+    },
+    close: () => tool(keeper, ['-s=keep', 'close']),
+  };
+}
+
+test('only the job keeps its download', {timeout: 200000}, async t => {
+  const waiting = [];
+  const server = createServer((request, response) => {
+    if (request.url === '/') {
+      response.setHeader('content-type', 'text/html');
+      return response.end('<a id=now href=/now>now</a> <a id=later href=/later>later</a> <a id=tab href=/now target=_blank>tab</a>');
+    }
+    response.setHeader('content-disposition', `attachment; filename="${FILE}"`);
+    response.setHeader('cache-control', 'no-store');
+    if (request.url === '/now') return response.end(body);
+    response.write(body.subarray(0, 100000));
+    waiting.push(() => response.end(body.subarray(100000)));
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = `http://127.0.0.1:${server.address().port}/`;
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers.reverse()) await close().catch(() => {});
+    server.close();
+    server.closeAllConnections();
+    fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+  });
+  fs.mkdirSync(page);
+  for (const name of ['package.json', 'package-lock.json']) fs.copyFileSync(`${assets}home/playwright/${name}`, `${page}/${name}`);
+  execFileSync('npm', ['ci', '--prefer-offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', page], {stdio: 'inherit'});
+  const complete = (job, count = 1) => until(() => job.saved() === count, 'complete download of the job');
+
+  await t.test('two jobs on one profile', async () => {
+    const shared = await profile('a', script('keeper.cjs'));
+    closers.push(shared.close);
+    const [first, second] = [await shared.job('1'), await shared.job('2')];
+    await first.run('goto', address);
+    await second.run('goto', address);
+    await second.run('click', '#later');
+    await until(() => waiting.length, 'running download');
+    await first.run('click', '#now');
+    await complete(first);
+    await first.run('click', '#tab');
+    await complete(first, 2);
+    await first.close();
+    // Nothing of the first job is left, although the browser stays open for the second.
+    assert.deepEqual(shared.copies(), []);
+    waiting.pop()();
+    await complete(second);
+    await second.close();
+    assert.deepEqual(shared.copies(), []);
+  });
+
+  // This also shows that the check above finds a copy.
+  for (const [name, part] of [['b', 'page.context()'], ['c', 'page.removeAllListeners(']]) await t.test(`a keeper script that fails at ${part} stops neither the page nor the download`, async () => {
+    const broken = script('keeper.cjs').replace(part, 'page.missing(');
+    assert.notEqual(broken, script('keeper.cjs'));
+    const shared = await profile(name, broken);
+    closers.push(shared.close);
+    const job = await shared.job('1');
+    await job.run('goto', address);
+    await job.run('click', '#now');
+    await complete(job);
+    await until(() => shared.copies().some(path => path.endsWith('/.playwright-cli/' + FILE)), 'copy in the keeper');
+    await job.close();
+  });
+});

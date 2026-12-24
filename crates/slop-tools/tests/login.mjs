@@ -14,6 +14,7 @@ const account = 'tester@example.test'
 const other = 'other@example.test'
 const origin = 'https://login.microsoftonline.com'
 const exec = promisify(execFile)
+const ARTIFACTS = 'tmp/playwright-artifacts-test'
 
 function screen(s) {
   const name = s.test === 'mismatch' ? other : account
@@ -77,6 +78,7 @@ async function tool(home, name, args) {
   else if (args.includes('eval')) console.log('### Result\n'+JSON.stringify(JSON.stringify(await request('/page',{})))+'\n###')
   else if (basename(args[0]) === 'playwright-cli.js') {
     fs.appendFileSync(home+'/calls',args.slice(1).join(' ')+'\n')
+    if (args[1] === '-s=keep') keeper(home,args[2])
     if (args.includes('open') && fault && !fault.startsWith('load:')) {
       fs.appendFileSync(home+'/launch',JSON.stringify([
         args.includes('--headed'), process.env.DISPLAY, process.env.WAYLAND_DISPLAY,
@@ -94,6 +96,7 @@ async function tool(home, name, args) {
     if (args.includes('close') && fault === 'lock') process.exitCode = 2
     if (args.includes('tab-list')) console.log('- 0: (current) canary-title')
     if (fs.existsSync(home+'/peer')) console.log('- keep:\n  - status: open\n- job: (attached)')
+    else if (fs.existsSync(home+'/idle')) console.log('- keep:\n  - status: open')
   } else {
     const data = JSON.parse(fs.readFileSync(0,'utf8'))
     const socket = connect(data.socket)
@@ -111,6 +114,44 @@ async function tool(home, name, args) {
     }
     assert.ok(['filled','fill'].includes(data.action))
     console.log(JSON.stringify(data.action === 'filled' ? {result:'EMPTY',address:origin+'/test'} : await request('/fill',data)))
+  }
+}
+
+// The keeper's page tool reads its script once, on open, and leaves a snapshot in its folder.
+function keeper(home, action) {
+  const files = () => ['.playwright-cli',ARTIFACTS].flatMap(name =>
+    fs.existsSync(name) ? fs.readdirSync(name) : [])
+  const {browser} = JSON.parse(fs.readFileSync('.playwright/cli.config.json'))
+  fs.appendFileSync(home+'/keeper',JSON.stringify({action,files:files(),
+    scripts:browser?.initPage.map(path => fs.readFileSync(path,'utf8'))})+'\n')
+  fs.mkdirSync('.playwright-cli',{recursive:true})
+  fs.writeFileSync('.playwright-cli/page-snapshot.yml','')
+}
+
+// What a killed keeper leaves, with entries that it did not make.
+function leave(runtime) {
+  const folders = ['.playwright-cli',ARTIFACTS].map(name => runtime+'/keeper/'+name)
+  const target = runtime+'/target'
+  fs.mkdirSync(target,{recursive:true})
+  fs.writeFileSync(target+'/file','canary')
+  for (const folder of folders) {
+    fs.rmSync(folder,{recursive:true,force:true})
+    // The page tool uses the umask of its user, so other users can have access.
+    fs.mkdirSync(folder,{recursive:true})
+    fs.chmodSync(folder,0o775)
+    fs.writeFileSync(folder+'/canary-name','canary')
+    fs.mkdirSync(folder+'/folder')
+    fs.writeFileSync(folder+'/folder/file','canary')
+    fs.symlinkSync(target+'/file',folder+'/link')
+    fs.symlinkSync(target,folder+'/linked-folder')
+  }
+  return swept => {
+    for (const folder of folders) {
+      assert.deepEqual(fs.readdirSync(folder).sort(),
+        [...swept ? [] : ['canary-name'],'folder','link','linked-folder'])
+      assert.equal(fs.readFileSync(folder+'/folder/file','utf8'),'canary')
+    }
+    assert.equal(fs.readFileSync(target+'/file','utf8'),'canary')
   }
 }
 
@@ -146,7 +187,9 @@ async function gone(invoke, home, state, runtime, browser) {
   await close('BROWSER_STATE_REFUSED',/No such file/)
   fs.mkdirSync(profile,{recursive:true,mode:0o700})
   fs.writeFileSync(home+'/peer','')
+  const left = leave(runtime)
   await close('BROWSER_CONNECTION_LOST')
+  left(false)
   fs.unlinkSync(home+'/peer')
   fs.symlinkSync('host-'+process.pid,lock)
   await close('BROWSER_CONNECTION_LOST',/SingletonLock/)
@@ -172,6 +215,7 @@ async function gone(invoke, home, state, runtime, browser) {
   await close('BROWSER_STATE_REFUSED',/unknown entry/)
   fs.unlinkSync(state+'/.tmpLink00')
   await close('BROWSER_CLOSED')
+  left(true)
   assert.ok(!fs.existsSync(state))
   fs.mkdirSync(state,{mode:0o700})
   fs.writeFileSync(owner,saved,{mode:0o600})
@@ -275,23 +319,52 @@ async function test(binary, home, state, runtime, server, s) {
   assert.match(hidden.stderr,/timed out.*124/)
   assert.doesNotMatch(hidden.stderr,/--private-display/)
   fs.unlinkSync(home+'/failure')
-  for (const peer of [false,true]) {
-    if (peer) fs.writeFileSync(home+'/peer','')
+  const source = fs.readFileSync('assets/browser/keeper.cjs','utf8')
+  for (const peer of ['none','idle','peer']) {
+    const attached = peer === 'peer'
+    if (peer !== 'none') fs.writeFileSync(home+'/'+peer,'')
     fs.writeFileSync(home+'/calls','')
+    fs.writeFileSync(home+'/keeper','')
+    const left = leave(runtime)
     const result = await invoke(start)
     assert.equal(result.code,1)
     const log = fs.readFileSync(home+'/calls','utf8')
-    assert.equal(log.includes('-s=keep open'),!peer)
+    assert.equal(log.includes('-s=keep open'),peer === 'none')
     assert.ok(log.includes('list --all'))
-    assert.equal(log.includes('-s=keep close'),!peer)
+    assert.equal(log.includes('-s=keep close'),!attached)
     assert.equal(JSON.parse(result.stdout).reason,'BROWSER_PAGE_NOT_REACHED')
     assert.match(result.stderr,/socket/)
+    // An attached job keeps every file. Otherwise the copies are gone before the browser is used.
+    left(!attached)
+    const seen = fs.readFileSync(home+'/keeper','utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    assert.deepEqual(seen.map(call => call.action),{none:['open','close'],idle:['close'],peer:[]}[peer])
+    for (const call of seen) {
+      assert.ok(!call.files.includes('canary-name'))
+      assert.deepEqual(call.scripts,call.action === 'open' ? [source] : undefined)
+    }
+    fs.rmSync(home+'/idle',{force:true})
+  }
+  // A linked folder is never opened. What stays behind stops no start, and no name of a page is shown.
+  const copies = runtime+'/keeper/.playwright-cli'
+  fs.unlinkSync(home+'/peer')
+  for (const linked of [true,false]) {
+    leave(runtime)
+    if (linked) {
+      fs.rmSync(copies,{recursive:true})
+      fs.symlinkSync(runtime+'/target',copies)
+    } else fs.chmodSync(copies,0o500)
+    const {stdout,stderr} = await invoke(start)
+    assert.equal(JSON.parse(stdout).reason,'BROWSER_PAGE_NOT_REACHED')
+    assert.match(stderr,/files are left in .*\.playwright-cli/)
+    assert.doesNotMatch(stderr,/canary/)
+    assert.equal(fs.readFileSync(runtime+'/target/file','utf8'),'canary')
+    if (linked) fs.unlinkSync(copies)
+    else fs.chmodSync(copies,0o700)
   }
   // A killed keeper leaves this socket file, and the new browser listens beside it.
   assert.ok(fs.existsSync(socket))
   s.browser = createSocket().listen(dirname(socket)+'/new.sock')
   await once(s.browser,'listening')
-  fs.unlinkSync(home+'/peer')
   if (process.platform === 'linux') {
     fs.writeFileSync(home+'/launch','')
     fs.writeFileSync(home+'/failure','crash')
@@ -302,8 +375,10 @@ async function test(binary, home, state, runtime, server, s) {
     assert.match(stderr,/SIGTRAP.*retrying headless/)
     assert.match(stderr,/display without a screen.*--private-display/)
     assert.doesNotMatch(stdout+stderr,/canary|\x1b/)
+    const left = leave(runtime)
     const closed = await invoke(['browser','close',ready.state])
     assert.equal(JSON.parse(closed.stdout).result,'BROWSER_CLOSED')
+    left(true)
     assert.ok(!fs.existsSync(ready.state))
   }
   for (const [result,diagnosis,peer=false] of [

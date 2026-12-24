@@ -109,19 +109,35 @@ impl Browser {
         }
         let mut config = json!({"console":{"level":"none"}});
         let mut cmd = node(&work)?;
-        if args.first() == Some(&"attach") {
-            let script = work.join("own-tabs.cjs");
+        let hook: Option<(_, &[u8])> = match args {
+            ["attach", ..] => {
+                cmd.env("BROWSER_OWN_TAB", self.owner["own"].as_str().ok_or(STATE)?);
+                let tabs = include_bytes!("../../../../assets/browser/own-tabs.cjs");
+                Some(("own-tabs.cjs", tabs))
+            }
+            ["-s=keep", "open", ..] => {
+                let keeper = include_bytes!("../../../../assets/browser/keeper.cjs");
+                Some(("keeper.cjs", keeper))
+            }
+            _ => None,
+        };
+        if let Some((name, source)) = hook {
+            let script = work.join(name);
+            // The keeper's folder outlives its Chrome, so an earlier start left this file.
+            if keeper
+                && let Err(e) = fs::remove_file(&script)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(refuse(&script, e));
+            }
             fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .mode(0o600)
                 .open(&script)
-                .and_then(|mut f| {
-                    f.write_all(include_bytes!("../../../../assets/browser/own-tabs.cjs"))
-                })
+                .and_then(|mut f| f.write_all(source))
                 .map_err(|e| refuse(&script, e))?;
             config["browser"] = json!({"initPage":[script]});
-            cmd.env("BROWSER_OWN_TAB", self.owner["own"].as_str().ok_or(STATE)?);
         }
         let path = work.join(".playwright/cli.config.json");
         // An older release wrote this generated file under the host umask. Replace it
@@ -227,10 +243,14 @@ impl Browser {
                 eprintln!("Playwright cleanup failed. Chrome may still be running");
             }
         };
-        if !self
+        let open = self
             .tool(true, &["list"], false)?
-            .contains("- keep:\n  - status: open")
-        {
+            .contains("- keep:\n  - status: open");
+        // A killed job or keeper left its files. An attached job can still need them.
+        if !open || !self.attached().unwrap_or(true) {
+            self.sweep()?;
+        }
+        if !open {
             let hidden = hidden
                 || (cfg!(target_os = "linux")
                     && ["DISPLAY", "WAYLAND_DISPLAY"]
@@ -422,16 +442,65 @@ impl Browser {
         {
             return Err(LOST);
         }
-        Ok(())
+        self.sweep()
+    }
+    fn attached(&self) -> Result<bool> {
+        let listed = self.tool(true, &["list", "--all"], false)?;
+        Ok(listed.contains("(attached)"))
     }
     // Both failed starts and normal closes hold the profile lock during this check.
     fn close_if_idle(&self) -> Result<()> {
-        if !self
-            .tool(true, &["list", "--all"], false)?
-            .contains("(attached)")
-        {
+        if !self.attached()? {
             self.tool(true, &["-s=keep", "close"], false)?;
+            self.sweep()?;
         }
         Ok(())
     }
+    // Removes what the keeper's page tool and Chrome saved. A page chose the names in the first
+    // folder, so the folder decides and a warning never names a file. Nothing else reads these
+    // files. The folders stay, because a running Chrome saves into one of them. The caller holds
+    // the profile lock.
+    fn sweep(&self) -> Result<()> {
+        let keeper = self.runtime()?.join("keeper");
+        let raw = fs::read_dir(keeper.join("tmp")).into_iter().flatten();
+        let raw = raw.filter_map(|e| Some(e.ok()?.path())).filter(|p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.starts_with("playwright-artifacts-"))
+        });
+        for folder in std::iter::once(keeper.join(".playwright-cli")).chain(raw) {
+            if let Err(e) = empty(&folder)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("Playwright files are left in {folder:?}: {e}");
+            }
+        }
+        Ok(())
+    }
+}
+
+// Only regular files of this user go. A link, a linked folder and a subfolder stay untouched.
+fn empty(folder: &Path) -> std::io::Result<()> {
+    let meta = folder.symlink_metadata()?;
+    if !meta.is_dir() || !own(&meta) {
+        return Err(std::io::Error::other("not a folder of this user"));
+    }
+    let mut result = Ok(());
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        // The metadata of an entry never follows a link.
+        let removed = entry.metadata().and_then(|meta| {
+            if meta.is_file() && own(&meta) {
+                fs::remove_file(entry.path())
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(e) = removed
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            result = Err(e);
+        }
+    }
+    result
 }
