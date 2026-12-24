@@ -22,13 +22,24 @@ Before publication, run the [six first replies](testing-sessions.md#six-first-re
 
 The [check workflow](../.github/workflows/check.yml) runs lint, quality and host jobs. CI uses synthetic patterns. Run the real private scan before committing. Each Node host test file in `task host:test` runs in its own process group with an external 360-second limit so a hanging test fails fast, terminates its child processes and names its file. Keep each browser file below 240 seconds in CI and split a slower one. The orbit page test ends itself after 240 seconds and names the step it was in. The [candidate workflow](../.github/workflows/slop.yml) reports the required tests result after the Linux and macOS workspace suites, including the follow-up suite on a hotfix and the unset `TMPDIR` and short `PATH` check on macOS. It also checks licenses, advisories, static build, setup, main and pull request attestations and installer refusals. See [environment boundaries](testing-environments.md).
 
-When GitHub drops the `mac` job because no machine is free, run it on a local Mac. One run can cover several finished pull requests.
+When GitHub drops the `mac` job because no machine is free, a local Mac can replace it. The script [mac-local.sh](../.github/scripts/mac-local.sh) does this for one finished head of `main` or of an open pull request of this repository, never for a fork, a draft, a tag or a hotfix. Install a reviewed copy of it on the Mac and never run it from the tested change.
 
-1. Make a scratch clone on current `origin/main` and merge each finished head with `git merge --no-ff <sha>`. Take only heads of this repository. Never run code from a fork on your own machine.
-2. Run the commands of the `mac` job in the [candidate workflow](../.github/workflows/slop.yml) unchanged, with its `TARGET`, `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Set `GIT_CONFIG_GLOBAL=/dev/null` for them, because personal Git settings such as commit signing can fail tests that pass on GitHub.
-3. Only when all commands pass, run `gh api repos/Ellebam/slop-meister/statuses/<sha> -f state=success -f context=mac-local -f description="Mac job passed locally on <combined commit>, <time> UTC"` for each merged head.
-4. Rerun only the `tests` job with `gh run rerun --job <id>`. It accepts the status only when the `mac` job was dropped, never for a tag, a fork or a failed `mac` job.
-5. A merge makes a new commit on `main`. When `git diff <combined commit> origin/main` is empty, set the status on that commit too and rerun its `tests` job. Otherwise `main` stays red until a run covers it.
+1. Set `MAC_LOCAL_STATE` to a private folder and `MAC_LOCAL_FREE` to the full path of your own program. That program runs its arguments and keeps the Mac for them, or ends with 75 while the Mac is busy.
+2. Let a timer run `mac-local.sh look` every five minutes. It starts no test. It ends with 0 only when `mac-local.sh seen` has news. `run <sha>` names a head that the Mac may test now. `wait <sha> <reason>` comes once when a dropped job is an hour old and still cannot start.
+3. Read the change, then run `mac-local.sh run <sha>`. It merges the head with `main` in a scratch clone and runs [mac-job.sh](../.github/scripts/mac-job.sh), the same commands as on GitHub. Only one head runs at a time. Only when all commands pass and `main`, the head and the build are still the same, it sets the commit status `mac-local` and reruns the `tests` job. It deletes the clone and keeps the log. A red run is not offered again. To decline a head, create the empty file `<sha>.red` in `MAC_LOCAL_STATE`.
+
+| Reason | Meaning |
+|---|---|
+| `busy` | The Mac is in use |
+| `one-try` | GitHub dropped the job only once, so start it there again |
+| `failed-before` | The job failed on GitHub in one attempt or an older build of the commit, so a green run here would hide a fault |
+| `touches-git` | The change touches Git, and GitHub has another Git version |
+| `conflict` | The head does not merge with `main` |
+| `status-set` | The head already has the status, but the `tests` job is still red |
+
+A change touches Git when a changed function of the program calls it or a changed line of a test does. The script does not see a changed test line that only affects a Git call elsewhere in that test, or a function that reaches Git through a helper without `git` in its name.
+
+One run by hand can cover several finished heads. Merge them into one scratch clone and run `mac-job.sh` there with the variables that `mac-local.sh` sets. Then set the status for each head and rerun its `tests` job as the script does. A merge makes a new commit on `main`. When `git diff <combined commit> origin/main` is empty, that commit may get the status too. Otherwise `main` stays red until a run covers it.
 
 ## The diff check and readable handoff
 
