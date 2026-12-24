@@ -107,6 +107,7 @@ else
     [[ $1 == --sign ]] || command -v cargo >/dev/null || stop 'Expected cargo on PATH.'
     awk -v head="## Upgrading to ${tag#v}" '/^## /{on=($0==head);next} on' docs/releases.md > "$scratch/notes.md"
     grep -q '[^[:space:]]' "$scratch/notes.md" || stop "docs/releases.md has no notes for $tag."
+    [[ -z $(gh config get api_host -h github.com) ]] || stop 'Unset api_host of github.com in the GitHub CLI.'
     # After a rename GitHub forwards reads from the old name. Create the release under the current one.
     repo=$(gh api "repos/$repo" --jq .full_name)
     check_tag() {
@@ -158,34 +159,38 @@ else
         [[ -f $scratch/files/$linux && ! -L $scratch/files/$linux ]] || stop "Run $3 left no Linux program."
         cp "$scratch/src/$mac" "$scratch/files/$mac"
         record "$scratch/files" > "$scratch/files/record"
-        # grep -i knows no capitals outside ASCII here.
         printf '%s\n' "$(id -un)" "$(id -F 2>/dev/null)" "$(hostname -s)" \
             "$(scutil --get LocalHostName 2>/dev/null)" "$(scutil --get ComputerName 2>/dev/null)" |
-            grep . | perl -CS -ne 'print $_, lc, uc' | sort -u > "$scratch/names"
-        # A user can have the name of the GitHub owner. Its public forms, such as owner/tool, are no leak.
-        # One without its host counts only when no other address or path stands before it.
+            grep . | sort -u > "$scratch/names"
+        # A user can have the name of the GitHub owner. Its public forms in the source, such as owner/tool, are no leak.
         user=$(id -un) version=${tag#v}
-        { git grep -hIoiE "([[:alnum:]_.:-]*/)*${user//./\\.}[/.][[:alnum:]_.-]+" "$revision" || (($? == 1)); } |
-            sort -ur | awk -v user="$user" '{
-                bare = index(tolower($0), tolower(user)) == 1
-                gsub(/\./, "[.]")
-                if (bare) print "s#^" $0 "##;s#\\([^/]\\)" $0 "#\\1#g"
-                else print "s#" $0 "##g"
-            }' > "$scratch/public.sed"
+        { git grep -hIoiE "(https://([[:alnum:]_.:-]*/)+)?${user//./\\.}[/.][[:alnum:]_.-]+" "$revision" ||
+            (($? == 1)); } | sort -ur > "$scratch/public"
+        # Exits 0 only when the file has neither the home path nor one of the names.
+        search='sub text { open(my $in, "<:raw", $_[0]) or exit 1; local $/; <$in> }
+            $_ = text($ARGV[0]);
+            exit 1 if !length || /\Q$ENV{HOME}\E/i;
+            for my $form (split /\n/, text($ARGV[1])) {
+                # After a slash, owner/tool belongs to an address or path that is not in the source.
+                my $start = $form =~ m{^https://} ? "" : "(?<!/)";
+                s/$start\Q$form\E/ /gi;
+            }
+            for my $name (split /\n/, decode("UTF-8", text($ARGV[2]))) {
+                my $any = join "", map {
+                    "(?:" . join("|", map { quotemeta encode("UTF-8", $_) } $_, lc, uc) . ")"
+                } split //, $name;
+                exit 1 if /$any/;
+            }'
         for file in "$mac" "$linux"; do
             grep -aqE "(^|[^0-9.])${version//./\\.} \(${revision:0:7}\)" "$scratch/files/$file" || stop "$file is no build of $tag."
-            sed -f "$scratch/public.sed" "$scratch/files/$file" > "$scratch/rest"
-            # Only 1 means that grep looked and found nothing.
-            home=0 names=0
-            grep -aqiF -e "$HOME" "$scratch/files/$file" || home=$?
-            grep -aqiF -f "$scratch/names" "$scratch/rest" || names=$?
-            ((home == 1 && names == 1)) ||
+            perl -MEncode -e "$search" "$scratch/files/$file" "$scratch/public" "$scratch/names" ||
                 stop "$file contains the home path or the name of this user or computer."
         done
         check_tag
         check_record "$scratch/files"
         mkdir -p "${stage%/*}"
-        # Only one of two builds at the same time gets the folder.
+        # Only one of two builds at the same time gets the folder. A stop now would leave half of it.
+        trap '' HUP INT TERM
         mkdir "$stage" || stop "$stage exists. Delete it to build again."
         trap 'rm -rf "$scratch" "$stage"' EXIT
         mv "$scratch/files"/* "$stage"
@@ -239,8 +244,8 @@ if [[ -z $trial ]]; then
     SLOP_LINUX_HOST="$host" cargo run --locked -p xtask -- live-starts "$mac_sha" "$linux_sha"
     check_tag
     (cd "$scratch" && shasum -a 256 -c checksums)
-    # A stop here would leave gh running and hide what it did.
-    echo "Publishing $tag. This step ignores a stop."
+    # Without the trap a stop ends only this script, and gh publishes unseen.
+    echo "Publishing $tag. Do not stop this step. After an error look at the release on GitHub first."
     trap '' HUP INT TERM
     gh release create "$tag" --verify-tag --repo "$repo" --notes-file "$scratch/notes.md" \
         "$scratch/$mac" "$scratch/$mac.sig" "$scratch/$linux" "$scratch/$linux.sig" "$scratch/checksums"

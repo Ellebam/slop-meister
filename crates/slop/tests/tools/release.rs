@@ -77,7 +77,7 @@ chmod 755 "slop-$TARGET"
         .unwrap();
         w.put(
             "work/docs/releases.md",
-            "The source is QuietFox/tool on GitHub.\n\n## Upgrading to 9.9.9\n\nNew things.\n\n## Upgrading to 9.9.8\n",
+            "The source is QuietFox/tool or github.com/QuietFox/tool.\n\n## Upgrading to 9.9.9\n\nNew things.\n\n## Upgrading to 9.9.8\n",
         );
         w.git(&["init", "-q", "-b", "main"]);
         w.git(&["add", "-A"]);
@@ -112,6 +112,7 @@ chmod 755 "slop-$TARGET"
             "fake/gh",
             r#"[ "$GH_HOST" = github.com ] || exit 1
 case "$1 $2" in
+'config get') cat "$HOME/$3" 2>/dev/null; exit 0 ;;
 'run download')
     [ "$3 $6 $7" = "7 --name binary-x86_64-unknown-linux-musl" ] || exit 1
     mkdir -p "$9"
@@ -282,6 +283,7 @@ type Case<'a> = (&'a str, &'a str, &'a dyn Fn(&World));
 #[test]
 fn a_release_is_built_signed_and_published_in_three_parts() {
     let w = World::new();
+    w.put("job", "extra=\"$extra QuietFox/toolQuietFox/tool\"\n");
     w.passes("build");
     assert_eq!(
         fs::read_to_string(w.home.join("ran")).unwrap(),
@@ -344,10 +346,16 @@ fn moved() -> String {
 #[test]
 fn a_stop_leaves_no_half_build_and_no_hidden_publication() {
     let w = World::new();
-    w.program("fake/mv", r#"kill -TERM "$PPID"; sleep 1"#);
-    w.stops("a stop while the build is saved", "build", "");
+    // An error leaves nothing of the folder, a stop leaves all of it.
+    w.program("fake/mv", "exit 1");
+    w.stops("a folder that cannot be filled", "build", "");
     assert!(!w.stage().exists());
     fs::remove_file(w.home.join("fake/mv")).unwrap();
+    w.program(
+        "fake/mkdir",
+        r#"/bin/mkdir "$@" || exit
+case "$*" in "$HOME"*/v9.9.9) kill -TERM "$PPID"; sleep 1 ;; esac"#,
+    );
     w.passes("build");
     w.passes("sign");
     w.put("publishing", "kill -TERM \"$PPID\"; sleep 1\n");
@@ -357,7 +365,7 @@ fn a_stop_leaves_no_half_build_and_no_hidden_publication() {
 
 #[test]
 fn wrong_builds_leave_nothing_to_sign() {
-    let cases: [Case; 26] = [
+    let cases: [Case; 28] = [
         ("a tag that is not on main", "not on main", &|w| {
             w.answer(
                 &format!("compare_{}...main", w.sha()),
@@ -450,11 +458,19 @@ fn wrong_builds_leave_nothing_to_sign() {
             &|w| w.put("job", "extra=https://files.example.test/QuietFox/tool\n"),
         ),
         (
+            "a user name at a longer host",
+            "contains the home path",
+            &|w| w.put("job", "extra=files-github.com/QuietFox/tool\n"),
+        ),
+        ("another address of the GitHub API", "api_host", &|w| {
+            w.put("api_host", "api.example.test\n")
+        }),
+        (
             "a computer name in capitals",
             "contains the home path",
             &|w| {
-                w.program("fake/scutil", "echo 'Grüne Lampe'");
-                w.put("job", "extra='on GRÜNE LAMPE'\n")
+                w.program("fake/scutil", "echo 'Grüne Lämpe'");
+                w.put("job", "extra='on GRüNE LÄMPE'\n")
             },
         ),
         ("a tag that moves during the test", "another commit", &|w| {
