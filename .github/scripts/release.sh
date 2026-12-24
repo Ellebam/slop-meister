@@ -111,9 +111,10 @@ else
     # After a rename GitHub forwards reads from the old name. Create the release under the current one.
     repo=$(gh api "repos/$repo" --jq .full_name)
     check_tag() {
-        local red
+        local red place
         [[ $(gh api "repos/$repo/commits/tags/$tag" --jq .sha) == "$revision" ]] || stop "$tag names another commit on GitHub."
-        [[ $(gh api "repos/$repo/compare/$revision...main" --jq .status) =~ ^(ahead|identical)$ ]] || stop "$tag is not on main."
+        place=$(gh api "repos/$repo/compare/$revision...main" --jq .status) && [[ $place =~ ^(ahead|identical)$ ]] ||
+            stop "$tag is not on main."
         # A green test here would hide a fault that GitHub found. A dropped job is only cancelled.
         red=$(gh api "repos/$repo/commits/$revision/check-runs?check_name=mac&filter=all&per_page=100" --jq \
             'any(.check_runs[]; .conclusion == "failure" or .conclusion == "timed_out")' --paginate) &&

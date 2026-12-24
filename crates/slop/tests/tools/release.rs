@@ -386,11 +386,18 @@ case "$*" in "$HOME"*/v9.9.9) kill -TERM "$PPID"; sleep 1 ;; esac"#,
 
 #[test]
 fn wrong_builds_leave_nothing_to_sign() {
-    let cases: [Case; 31] = [
+    let cases: [Case; 32] = [
         ("a tag that is not on main", "not on main", &|w| {
             w.answer(
                 &format!("compare_{}...main", w.sha()),
                 json!({"status": "diverged"}),
+            )
+        }),
+        // The program prints the good word and then fails.
+        ("a comparison that breaks off", "not on main", &|w| {
+            w.put(
+                &format!("api/compare_{}...main.json", w.sha()),
+                "{\"status\": \"ahead\"} {",
             )
         }),
         ("another commit at GitHub", "another commit", &|w| {

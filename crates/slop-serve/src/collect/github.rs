@@ -452,11 +452,9 @@ impl Github {
             };
             let open = row["status"] != "completed";
             let attempt = row["run_attempt"].as_u64().unwrap_or(1);
-            // A short run can start and end between two readings.
-            if !open
-                && !self.runs.contains_key(&id)
-                && !new.contains(&format!("run:{id}:{attempt}:ended"))
-            {
+            // A short run can start and end between two readings, and so can another try of an ended run.
+            let ended = new.contains(&format!("run:{id}:{attempt}:ended"));
+            if !open && !ended && !self.runs.contains_key(&id) {
                 continue;
             }
             let run = self.runs.entry(id).or_insert_with(|| Run {
@@ -465,12 +463,13 @@ impl Github {
                 ..Run::default()
             });
             run.listed = true;
-            if open {
-                if run.done {
-                    run.known = before
-                }
+            if run.done && (open || ended) {
+                run.known = before;
                 run.ended = None;
                 run.done = false
+            }
+            if open {
+                run.ended = None
             } else {
                 run.ended.get_or_insert(at);
             }

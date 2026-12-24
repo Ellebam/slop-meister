@@ -463,6 +463,26 @@ fn an_unreadable_run_off_the_list_ends_and_a_running_one_stays() {
 }
 
 #[test]
+fn a_quick_rerun_replaces_the_job_of_the_first_try() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    step(&mut github, &mut fake);
+    for (id, attempt, conclusion) in [(11, 1, "failure"), (12, 2, "success")] {
+        // Each try starts and ends between two readings.
+        let end = fake.now + 20_000;
+        let mut row = run(1, "completed", json!(conclusion), end);
+        row["run_attempt"] = attempt.into();
+        fake.runs(json!([row]));
+        fake.set(
+            "runs/1/jobs",
+            json!({"jobs":[work(id, "completed", json!(conclusion), end, "own")]}),
+        );
+        let block = step(&mut github, &mut fake);
+        let state = if attempt == 1 { "failed" } else { "passed" };
+        assert_eq!(states(&block), [format!("{id} {state}")]);
+    }
+}
+
+#[test]
 fn one_unread_run_makes_the_ci_list_unsure() {
     let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
     fake.runs(
