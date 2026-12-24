@@ -1154,10 +1154,11 @@ fn removal_takes_nothing_from_a_running_neighbour() {
         }
     }
     let running = t.ws.join(".slopmeister-tmp/claude/scratchpad/clone");
-    t.git(
-        &running,
-        &["commit", "-q", "--allow-empty", "-m", "only here"],
-    );
+    // Since version 2.55 Git removes the lock of its upkeep in the background after a commit has
+    // returned. In the foreground nothing changes this clone after the first look.
+    let wait = ["-c", "gc.autoDetach=false"];
+    let commit = ["commit", "-q", "--allow-empty", "-m", "only here"];
+    t.git(&running, &[&wait[..], &commit].concat());
     put(running.join("unsaved"), "work");
     put(t.ws.join("unsaved"), "work");
     let gate = slop_spine::receipt::gate_root(&t.home, "slopmeister-running").unwrap();
