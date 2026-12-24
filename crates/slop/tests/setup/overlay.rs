@@ -237,10 +237,10 @@ fn a_renamed_skill_answers_to_both_names() {
     assert_eq!(links(), ["dock"]);
     assert_eq!(text(bot.join("skills/dock/SKILL.md")), private);
     put(overlay.join("skills/dock/SKILL.md"), private);
-    t.check(
-        &["render"],
-        "dock and harvest are two names of one skill, keep one folder",
-    );
+    let twice = "dock and harvest are two names of one skill, keep one folder";
+    t.check(&["render"], twice);
+    // An install from a checkout takes the rendered folder and reads the private one itself.
+    t.check(&["install"], twice);
 }
 
 #[test]

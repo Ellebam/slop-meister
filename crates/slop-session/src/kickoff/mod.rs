@@ -198,7 +198,9 @@ fn modes() -> String {
 pub(crate) fn known(text: &str) -> Result<(), String> {
     let word = |l: &str| Some(l.trim().strip_prefix("Mode:")?.trim().to_owned());
     for mode in text.lines().take(3).filter_map(word) {
-        let name = mode.split(|c: char| !c.is_alphanumeric()).next();
+        let name = mode
+            .split(|c: char| !c.is_alphanumeric() && !"-_/".contains(c))
+            .next();
         if !MODES.iter().any(|m| name == Some(m)) {
             let mode: String = mode.escape_default().take(40).collect();
             return Err(format!(
@@ -317,13 +319,14 @@ fn only_a_named_mode_that_nobody_knows_is_refused() {
         "Mode: spine\n\nGo.",
         "Mode: freeform",
         "/sow\nMode: spine (ticket 5)",
+        "Mode: spine, then report.",
         "Check it.",
         "One\nTwo\nThree\nMode: warp",
         "The mode: warp is a word in a sentence.",
     ] {
         assert_eq!(known(text), Ok(()), "{text}");
     }
-    for mode in ["warp", "Spine", "autopilot", "hypergrowth", ""] {
+    for mode in ["warp", "Spine", "autopilot", "spine-warp", "freeform/x", ""] {
         let error = known(&format!("\nMode: {mode}\n\nGo.")).unwrap_err();
         let wanted = "in the kickoff, use 'Mode: spine' or 'Mode: freeform'";
         assert_eq!(error, format!("unknown mode '{mode}' {wanted}"));

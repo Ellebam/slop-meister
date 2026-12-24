@@ -35,14 +35,25 @@ pub(crate) fn old_name(folder: &str) -> Option<&'static str> {
     all.find_map(|(old, new)| (*new == folder).then_some(*old))
 }
 
+pub(crate) fn twice(first: &str, second: &str) -> io::Error {
+    io::Error::other(format!(
+        "{first} and {second} are two names of one skill, keep one folder"
+    ))
+}
+
 /// Leads the links of a private text to the present folders.
-fn relink(text: &str) -> String {
+fn relink(text: &str, skill: bool) -> String {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         let old: Vec<_> = former().keys().map(|v| regex::escape(v)).collect();
         Regex::new(&format!(r"(\bskills/|\.\./)({})/", old.join("|"))).unwrap()
     });
     LINK.replace_all(text, |c: &regex::Captures| {
-        format!("{}{}/", &c[1], folder(&c[2]))
+        // Outside a skill, `../` leads to a folder of the project.
+        if skill || &c[1] != "../" {
+            format!("{}{}/", &c[1], folder(&c[2]))
+        } else {
+            c[0].to_owned()
+        }
     })
     .into_owned()
 }
@@ -91,11 +102,9 @@ fn modern(files: Tree) -> io::Result<Tree> {
                 .entry(parent.join(folder(&id)))
                 .or_insert_with(|| id.clone());
             if *first != id {
-                return Err(io::Error::other(format!(
-                    "{first} and {id} are two names of one skill, keep one folder"
-                )));
+                return Err(twice(first, &id));
             }
-            if target.ends_with("SKILL.md")
+            if target.iter().skip(i + 1).eq(["SKILL.md"])
                 && let Some(old) = old_name(folder(&id))
                 && let Ok(text) = std::str::from_utf8(&bytes)
             {
@@ -105,7 +114,7 @@ fn modern(files: Tree) -> io::Result<Tree> {
         if path.extension().is_some_and(|e| e == "md")
             && let Ok(text) = std::str::from_utf8(&bytes)
         {
-            bytes = relink(text).into_bytes();
+            bytes = relink(text, at(&path).is_some()).into_bytes();
         }
         out.insert(target, (bytes, mode));
     }
@@ -421,4 +430,39 @@ pub(super) fn checksum(tree: &Tree) -> Vec<u8> {
         hash.update(Sha256::digest(bytes));
     }
     hash.finalize().to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_private_skill_and_its_links_take_the_present_names() {
+        let link = "[a](../harvest/x) [b](skills/harvest/SKILL.md)";
+        let head = "---\nname: other\n---\n";
+        let rows = [
+            ("src/skills/harvest/SKILL.md", head),
+            ("src/skills/harvest/sub/SKILL.md", head),
+            ("src/skills/harvest/more.md", link),
+            ("plots/example/project.md", link),
+        ];
+        let files = rows.map(|(path, text)| (PathBuf::from(path), (text.into(), 0o600)));
+        let out = modern(files.into_iter().collect()).unwrap();
+        for (path, text) in [
+            ("src/skills/dock/SKILL.md", "---\nname: harvest\n---\n"),
+            ("src/skills/dock/sub/SKILL.md", head),
+            (
+                "src/skills/dock/more.md",
+                "[a](../dock/x) [b](skills/dock/SKILL.md)",
+            ),
+            (
+                "plots/example/project.md",
+                "[a](../harvest/x) [b](skills/dock/SKILL.md)",
+            ),
+        ] {
+            let (bytes, _) = &out[Path::new(path)];
+            assert_eq!(std::str::from_utf8(bytes).unwrap(), text, "{path}");
+        }
+        assert_eq!(out.len(), 4);
+    }
 }

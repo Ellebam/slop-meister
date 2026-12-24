@@ -40,13 +40,12 @@ pub(super) fn source(
         }
         fs::read_to_string(path).map_err(|_| "cannot read note")?
     } else {
-        let text = input.map_or_else(stdin, |text| Ok(text.into()))?;
-        // A restart brings the text of an older launch, which started without this look.
-        if !o.has("redispatch") {
-            crate::kickoff::known(&text)?;
-        }
-        text
+        input.map_or_else(stdin, |text| Ok(text.into()))?
     };
+    // A restart brings the text of an older launch, which started without this look.
+    if !o.has("redispatch") {
+        crate::kickoff::known(&text)?;
+    }
     text.truncate(text.trim_end_matches('\n').len());
     if text.trim().is_empty() || text.len() > 1024 * 1024 - 128 || text.contains('\0') {
         return Err("empty or invalid kickoff".into());

@@ -121,11 +121,7 @@ pub(crate) fn start(
     } else {
         ".claude"
     };
-    // A workspace from an older release has the older folder.
-    let skills = ws.join(source).join("skills");
-    let [new, old] =
-        ["launch-agent", "plot-session"].map(|name| skills.join(name).join("dispatcher.md"));
-    let body = workspace::read(if new.exists() { &new } else { &old })?;
+    let body = workspace::read(&instructions(&ws.join(source).join("skills")))?;
     let mut kickoff = String::from_utf8(body).map_err(|_| "invalid dispatcher instructions")?;
     if !name.is_empty() && o.tool() == "codex" {
         kickoff.insert_str(
@@ -174,4 +170,27 @@ pub(crate) fn start(
         "dispatcher execution failed: {}",
         run.exec().kind()
     ))
+}
+
+/// A workspace from an older release has the older folder.
+fn instructions(skills: &Path) -> PathBuf {
+    let [new, old] =
+        ["launch-agent", "plot-session"].map(|name| skills.join(name).join("dispatcher.md"));
+    if new.exists() { new } else { old }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_workspace_still_gives_the_dispatcher_its_text() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["plot-session", "launch-agent"] {
+            let file = dir.path().join(name).join("dispatcher.md");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, name).unwrap();
+            assert_eq!(instructions(dir.path()), file);
+        }
+    }
 }

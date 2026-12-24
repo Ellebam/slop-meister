@@ -231,7 +231,10 @@ impl<'a> Roster<'a> {
             for name in &names {
                 let dir = overlay.join(name);
                 parents(&dir, false)?;
-                if private.is_none() && dir.try_exists()? {
+                if dir.try_exists()? {
+                    if private.is_some() {
+                        return Err(workspace::twice(names[0], name));
+                    }
                     read(&dir.join("SKILL.md"), false)?;
                     private = Some(dir);
                 }
