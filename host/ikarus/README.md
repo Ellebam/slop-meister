@@ -38,6 +38,8 @@ With one machine, the collector and the viewer run side by side and nothing cros
 
 See [the host guide](../README.md#ikarus) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
 
+The galaxy is the one look of the scene today. [Looks of the Ikarus page](../../docs/ikarus-looks.md) says how the page carries another one and what that costs.
+
 ## The page
 
 Drag to turn the scene, Shift-drag to move it and use the wheel or a pinch to zoom. A click or a tap on an object opens its card, and Escape or **Show all** takes you back. With **Auto** on, the camera frames the whole fleet and then rests until the scene changes. It goes back to the full view after ten seconds without input.
@@ -150,6 +152,6 @@ The goal is that 95 percent of actions fly within five seconds. To measure it on
 task host:test
 ```
 
-This checks every Ikarus file's syntax, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+This checks every Ikarus file's syntax, verifies byte parity between the 29 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
 Use the [deployment checks](docs/test-guide.md#checks-on-a-real-deployment) to verify a running host.
