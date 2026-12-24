@@ -29,7 +29,7 @@ impl World {
         w.program(
             "fake/gh",
             r#"path=$(echo "$2" | cut -d / -f 4-)
-[ ! -e "$HOME/hook" ] || . "$HOME/hook"
+if { true >&9; } 2> /dev/null; then echo 'gh has the lock' >&2; exit 1; fi
 [ ! -e "$HOME/broken" ] || { echo 'gh: not signed in' >&2; exit 4; }
 case " $* " in *' -f '*|*' -X '*) shift; echo "$path $*" >> "$HOME/writes"
     case $path in */rerun) [ ! -e "$HOME/no-rerun" ]; exit ;; *) exit ;; esac ;; esac
@@ -40,14 +40,18 @@ pages='(if type == "array" then [] else [keys[] as $k | select(.[$k] | type == "
     if type == "object" and $p == [] then . else getpath($p) as $all |
     range(0; [($all | length), 1] | max; 100) as $i | setpath($p; $all[$i:$i + 100]) end'
 case " $* " in *' --paginate '*) ;; *) pages="first($pages)" ;; esac
+# Only the builds of the wanted commit and event.
+sha=$(echo "$path" | sed -n 's/.*[?&]head_sha=\([0-9a-f]*\).*/\1/p') event=$(echo "$path" | sed -n 's/.*[?&]event=\([a-z_]*\).*/\1/p')
+wanted='if type == "object" and has("workflow_runs") then .workflow_runs |= map(select(.head_sha == $sha and .event == $event)) else . end'
 answer=$(jq '(.jobs?[]? | select(.ago)) |= (.completed_at = (now - .ago | todate))' "$file") || exit 1
-echo "$answer" | jq "$pages" | jq -r "$4""#,
+echo "$answer" | jq --arg sha "$sha" --arg event "$event" "$wanted" | jq "$pages" | jq -r "$4""#,
         );
         w.program("fake/sw_vers", "echo 15.7");
         w.program("fake/uname", "echo Darwin");
         w.program(
             "free",
             r#"[ ! -e "$HOME/busy" ] || exit 75
+if [ "$1" = true ] && { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi
 [ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
 # This program keeps the lock of the run as long as the test runs.
 [ "$1" != bash ] || { true >&9; } || exit 1
@@ -57,7 +61,7 @@ exec "$@""#,
         w.put(
             "origin/.github/scripts/mac-job.sh",
             // Something that the test leaves running must not keep the lock.
-            "set -e\nif { true >&9; } 2> /dev/null; then exit 1; fi\necho \"$TARGET $CARGO_BUILD_JOBS $RUST_TEST_THREADS $GIT_CONFIG_GLOBAL ${GH_TOKEN-none}\" > \"$HOME/ran\"\n\
+            "set -e\nif { true >&9; } 2> /dev/null; then exit 1; fi\nsh b.sh > \"$HOME/called\"\necho \"$TARGET $CARGO_BUILD_JOBS $RUST_TEST_THREADS $GIT_CONFIG_GLOBAL ${GH_TOKEN-none}\" > \"$HOME/ran\"\n\
              git rev-parse HEAD^1 HEAD^2 >> \"$HOME/ran\"\n[ ! -e \"$HOME/during\" ] || . \"$HOME/during\"\n",
         );
         w.git(&["init", "-q", "-b", "main"]);
@@ -65,7 +69,7 @@ exec "$@""#,
         w.git(&["checkout", "-q", "-b", "change"]);
         // A change that calls Git counts like every other one.
         w.put("origin/a", "2\n");
-        w.put("origin/b.sh", "git status\n");
+        w.put("origin/b.sh", "git rev-parse HEAD^2\n");
         w.commit();
         w.answer("commits_main", json!({"sha": w.sha("main")}));
         w.pull(&w.sha("change"));
@@ -132,9 +136,12 @@ exec "$@""#,
         draft["id"] = 8.into();
         draft["event"] = "pull_request".into();
         draft["head_branch"] = "draft".into();
+        // This build stands behind many others.
+        let mut all = vec![draft; 100];
+        all.push(run);
         self.answer(
             "actions_workflows_slop.yml_runs",
-            json!({"workflow_runs": [draft, run]}),
+            json!({"workflow_runs": all}),
         );
     }
     fn mac(&self, attempt: u64, id: u64) -> Value {
@@ -265,6 +272,8 @@ fn dropped_job_is_replaced_once_for_the_exact_head() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let called = fs::read_to_string(w.home.join("called")).unwrap();
+    assert_eq!(called, format!("{sha}\n"));
     let ran = fs::read_to_string(w.home.join("ran")).unwrap();
     assert_eq!(
         ran,
@@ -310,7 +319,7 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
     let pulls = |change: &dyn Fn(&mut Value)| w.edit("pulls", |v| change(&mut v[0]));
     let runs = |key: &str, value: Value| {
         w.edit("actions_workflows_slop.yml_runs", |v| {
-            v["workflow_runs"][1][key] = value.clone()
+            v["workflow_runs"][100][key] = value.clone()
         })
     };
     let cases: [(&str, &dyn Fn()); 13] = [
@@ -617,6 +626,12 @@ while [ -e "$HOME/api" ] && [ ! -e "$HOME/end" ]; do sleep 0.05; done
     w.put("end", "");
     assert!(first.wait().unwrap().success());
     assert_eq!(w.writes().lines().count(), 2);
+    // A link in place of the lock is refused and not written.
+    let lock = w.home.join("state/lock");
+    fs::remove_file(&lock).unwrap();
+    std::os::unix::fs::symlink(w.home.join("elsewhere"), &lock).unwrap();
+    assert_eq!(w.script(&["run", &sha]).status.code(), Some(75));
+    assert!(!w.home.join("elsewhere").exists());
     assert_eq!(fs::read_to_string(w.home.join("runs")).unwrap(), "x\n");
 }
 

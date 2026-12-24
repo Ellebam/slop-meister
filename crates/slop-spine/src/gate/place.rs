@@ -114,7 +114,8 @@ impl Places {
             if let (true, Some(group)) = (ended, alive(&old.group)) {
                 review::runner::stop(group, || ());
                 // The record stays, so nothing starts beside this test as long as it runs.
-                if test_kill_process_group(group).is_ok() {
+                // Only this answer says that it is gone. Without the right to ask it can still run.
+                if test_kill_process_group(group) != Err(rustix::io::Errno::SRCH) {
                     let group = group.as_raw_nonzero();
                     return Err(format!(
                         "no place for the full test: the test of a killed gate still runs as process group {group} and cannot be ended"

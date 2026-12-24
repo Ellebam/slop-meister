@@ -16,23 +16,26 @@ cd "$MAC_LOCAL_STATE"
 export GIT_CONFIG_GLOBAL=/dev/null GH_PROMPT_DISABLED=1
 
 # A command substitution forgets set -e, so the functions below pass each failure on themselves.
-api() { gh api "repos/$repo/$1" "${@:2}"; }
+# Nothing but the program that keeps the computer may inherit file 9, the lock of a run.
+api() { gh api "repos/$repo/$1" "${@:2}" 9>&-; }
 
 # Prints "SHA RUN" for main and each finished pull request whose newest build is completed and red.
 heads() {
-    local main pulls runs
-    main=$(api commits/main --jq .sha) || return
-    pulls=$(api 'pulls?state=open&base=main&per_page=100' --jq '.[] | select(.draft == false and
+    local list sha event branch runs
+    list=$(api commits/main --jq '.sha + " push main"') || return
+    list+=$'\n'$(api 'pulls?state=open&base=main&per_page=100' --jq '.[] | select(.draft == false and
         .head.repo.id == .base.repo.id and (.head.ref | startswith("hotfix/") | not)) |
-        .head.sha + " " + .head.ref' --paginate) || return
-    runs=$(api 'actions/workflows/slop.yml/runs?per_page=100' --jq '.workflow_runs[] |
-        select(.head_repository.id == .repository.id) | [.head_sha, .event, .head_branch, .id, .status, .conclusion // "none"] | @tsv') || return
-    # A draft, a fork or a hotfix can hold the same commit, so the branch must be the same too.
-    # The awk of macOS takes no line break in -v.
-    pulls=$pulls awk -F '\t' -v main="$main" '
-        BEGIN { n = split(ENVIRON["pulls"], list, "\n"); for (i = 1; i <= n; i++) open[list[i]] = 1 }
-        ($2 == "push" && $3 == "main" && $1 == main) || ($2 == "pull_request" && ($1 " " $3) in open) {
-            if (!seen[$1 $2]++ && $5 == "completed" && $6 == "failure") print $1, $4 }' <<< "$runs"
+        .head.sha + " pull_request " + .head.ref' --paginate) || return
+    while read -r sha event branch; do
+        [[ -n $sha ]] || continue
+        runs=$(api "actions/workflows/slop.yml/runs?head_sha=$sha&event=$event&per_page=100" --jq '.workflow_runs[] |
+            select(.head_repository.id == .repository.id) |
+            [.head_branch, .id, .status, .conclusion // "none"] | @tsv' --paginate) || return
+        # A draft, a fork or a hotfix can hold the same commit, so the branch must be the same too.
+        awk -F '\t' -v sha="$sha" -v branch="$branch" '$1 == branch {
+            if ($3 == "completed" && $4 == "failure") print sha, $2
+            exit }' <<< "$runs"
+    done <<< "$list" | awk '!seen[$1]++'
 }
 
 # Prints "SECONDS-SINCE-THE-DROP TESTS-JOB MAC-JOB VERDICT" for a build whose mac job was dropped.
@@ -73,7 +76,7 @@ judge() {
 
 # Only one run or clean-up at a time. The system frees the lock when this shell ends, also after a kill.
 # macOS has no flock command, but perl can lock the open file 9 of this shell.
-hold() { exec 9> lock && perl -e 'use Fcntl ":flock"; open my $f, ">&=", 9 or die; exit !flock $f, LOCK_EX | LOCK_NB'; }
+hold() { [[ ! -L lock ]] && exec 9>> lock && perl -e 'use Fcntl ":flock"; open my $f, ">&=", 9 or die; exit !flock $f, LOCK_EX | LOCK_NB'; }
 
 look() {
     local fails list line sha id age verdict
@@ -83,7 +86,7 @@ look() {
         echo "the last $fails looks failed" >> news
     else
         # A run whose shell was killed leaves its clone.
-        if [[ -d work ]]; then (if hold && "$free" true; then rm -rf work; fi); fi
+        if [[ -d work ]]; then (if hold && "$free" true 9>&-; then rm -rf work; fi); fi
         list=$(heads)
         while read -r sha id; do
             [[ -n $sha ]] || continue
@@ -126,15 +129,17 @@ run() {
     local sha=$1 before tests after commit versions code; job=
     [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "expected a full commit" >&2; return 2; }
     # The test of a killed run can still use the clone, and then the computer is not free.
-    if ! hold || ! "$free" true; then echo "the computer is busy" >&2; return 75; fi
-    before=$(snapshot "$sha") || { echo "GitHub shows no dropped build for this head" >&2; return 1; }
+    if ! hold || ! "$free" true 9>&-; then echo "the computer is busy" >&2; return 75; fi
+    before=$(snapshot "$sha" 9>&-) || { echo "GitHub shows no dropped build for this head" >&2; return 1; }
     [[ $before == *' ready' ]] || { echo "refused: ${before##* }" >&2; return 1; }
     trap 'set +e; if [[ -n $job ]]; then kill -- "-$job"; wait "$job"; fi 2> /dev/null; rm -rf work' EXIT
     trap 'exit 1' HUP INT TERM
-    rm -rf work
-    git clone -q --no-checkout git work
-    git -C work checkout -q --detach "${before%% *}"
-    git -C work -c user.name=mac-local -c user.email=mac-local@localhost merge -q --no-ff --no-edit "$sha"
+    {
+        rm -rf work
+        git clone -q --no-checkout git work
+        git -C work checkout -q --detach "${before%% *}"
+        git -C work -c user.name=mac-local -c user.email=mac-local@localhost merge -q --no-ff --no-edit "$sha"
+    } 9>&-
     commit=$(git -C work rev-parse --short=8 HEAD)
     # The job gets its own process group, so the end of this shell can end all of it.
     set -m
@@ -156,7 +161,7 @@ run() {
     versions=$({ git version; PATH=/usr/bin:/bin git version; } | cut -d ' ' -f 3 | sort -u | paste -sd / -)
     versions="macOS $(sw_vers -productVersion), Git $versions, $(date -u '+%F %H:%M') UTC"
     # GitHub takes no status that depends on its state, so nothing stands between this check and the status.
-    after=$(snapshot "$sha") || after=
+    after=$(snapshot "$sha" 9>&-) || after=
     [[ $after == "$before" ]] || { echo "no status: main, the head or the build changed" >&2; return 1; }
     api "statuses/$sha" --silent -f state=success -f context=mac-local \
         -f description="Mac job passed locally on $commit, $versions"

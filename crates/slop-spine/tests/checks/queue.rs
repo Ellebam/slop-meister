@@ -288,6 +288,18 @@ fn a_link_in_place_of_a_queue_file_is_refused_and_not_written() {
         assert_eq!(fs::read_to_string(&mine).unwrap(), "text", "{name}");
         fs::remove_file(state.join(name)).unwrap();
     }
+    // A second name for a file of yours is as bad as a link.
+    fs::set_permissions(&mine, fs::Permissions::from_mode(0o600)).unwrap();
+    for name in ["full-test-1.lock", "full-test-2.lock"] {
+        let _ = fs::remove_file(state.join(name));
+        fs::hard_link(&mine, state.join(name)).unwrap();
+        w.fails(&["spine", "gate"], "no place for the full test");
+        let out = w.cmd("sh").args([script, "touch", "ran"]).output().unwrap();
+        assert!(!out.status.success(), "{name}");
+        assert!(!w.repo.join("ran").exists() && log(&w).is_empty());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "text", "{name}");
+        fs::remove_file(state.join(name)).unwrap();
+    }
 }
 
 #[test]

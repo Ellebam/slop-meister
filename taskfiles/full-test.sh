@@ -28,6 +28,11 @@ done
 run='
 kill -0 "$3" 2>/dev/null || exit 143
 for place in "$1" "$2"; do
+  # Somebody can have changed the file during the wait.
+  if [ -L "$place" ] || [ "$(stat -c "%h %u" "$place")" != "1 $(id -u)" ]; then
+    echo "The full test does not start, because $place is a link or not your own file." >&2
+    exit 1
+  fi
   old=$(sed -n "s/.*\"group\":\[\([0-9]*\),\"\([0-9]*\)\"\].*/\1 \2/p" "$place")
   if [ -n "$old" ] && [ "${old#* }" = "$(sed "s/.*) //" "/proc/${old% *}/stat" 2>/dev/null | cut -d" " -f20)" ]; then
     echo "The test of a killed gate still runs as process group ${old% *}. The next slop spine gate ends it. Then start this again." >&2
