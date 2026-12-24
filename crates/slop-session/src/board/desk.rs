@@ -65,7 +65,12 @@ impl Desk {
             .iter()
             .find(|q| q["number"] == number && q["title"] == title);
         Ok(match row.map(|q| q["state"].as_str()) {
-            None | Some(Some("removed")) => Answer::Gone,
+            None => Answer::Gone,
+            // The board keeps a removed question until its session collects it.
+            Some(Some("removed")) => {
+                self.remove(number)?;
+                Answer::Gone
+            }
             Some(Some("answered")) => {
                 let row = client.ask(json!({"op":"read","number":number}))?;
                 Answer::Given(row["answer"].clone())
