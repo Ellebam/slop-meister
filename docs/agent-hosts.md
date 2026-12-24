@@ -1,12 +1,14 @@
 # Agent machines
 
-Slopmeister runs on **macOS** and **Linux**. Ubuntu is the tested system. The setup up to the first sign-in was also tried on Debian and Fedora. Install commands in the tool list are for Ubuntu and Debian, so use the same tools from your own package manager elsewhere. On Linux an administrator must install Orca (the `.deb` or `.rpm` from its [releases](https://github.com/stablyai/orca/releases/latest)), `lsof` and the build tools. Without administrator rights, unpack [`gh`](https://github.com/cli/cli/releases/latest), [`rg`](https://github.com/BurntSushi/ripgrep/releases/latest), [`jq`](https://github.com/jqlang/jq/releases/latest) and [Node.js](https://nodejs.org/en/download) below `~/.local` and link their programs, also `npm`, in `~/.local/bin`. A single workstation is enough to get started. The optional Linux host layer (Home Assistant approvals, Grove page hosting, and the decision board) requires Linux, and Grove's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
+You can run agents on as many of your computers as you like. Each computer runs its own workers, and your bots start and check them across computers through [remote dispatch](remote-dispatch.md). You can start with one computer and add the next one later. Each computer needs its own setup and sign-ins.
+
+Slopmeister runs on **macOS** and **Linux**. Ubuntu is the tested system. The setup up to the first sign-in was also tried on Debian and Fedora. Install commands in the tool list are for Ubuntu and Debian, so use the same tools from your own package manager elsewhere. On Linux an administrator must install Orca (the `.deb` or `.rpm` from its [releases](https://github.com/stablyai/orca/releases/latest)), `lsof` and the build tools. Without administrator rights, unpack [`gh`](https://github.com/cli/cli/releases/latest), [`rg`](https://github.com/BurntSushi/ripgrep/releases/latest), [`jq`](https://github.com/jqlang/jq/releases/latest) and [Node.js](https://nodejs.org/en/download) below `~/.local` and link their programs, also `npm`, in `~/.local/bin`. The optional Linux host layer (Home Assistant approvals, Grove page hosting, and the decision board) requires Linux, and Grove's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
 
 [Overview](../README.md) · [All documentation](README.md) · [Remote dispatch](remote-dispatch.md)
 
 ## Roles
 
-A setup can use one machine or several. Each machine runs its own Orca app, local workers, inboxes, and vault Git history. One designated machine (listed under the `bots` group in [the hosts file](#the-hosts-file)) hosts your [Orca bots](orca.md#bots), which can launch and inspect workers locally or on paired machines through [remote dispatch](remote-dispatch.md). Standalone per-machine dispatchers remain optional.
+Each machine runs its own Orca app, local workers, inboxes, and vault Git history. One designated machine (listed under the `bots` group in [the hosts file](#the-hosts-file)) hosts your [Orca bots](orca.md#bots), which can launch and inspect workers locally or on paired machines through [remote dispatch](remote-dispatch.md). Standalone per-machine dispatchers remain optional.
 
 ## Set the machine alias
 
@@ -20,7 +22,7 @@ Run `ikarus doctor` anytime to verify local prerequisites without modifying file
 
 | Requirement | Why |
 |---|---|
-| **Claude Code and Codex installed and signed in** (`agy` optional) | Every plot can use Claude Code or Codex. Workers can also use [Antigravity (`agy`)](agy.md) unless you set them to [ask first](permissions.md). Reviews and council can use it too. |
+| **Claude Code and Codex installed and signed in** (`agy` and OpenCode optional) | Every plot can use Claude Code or Codex. Workers can also use [OpenCode](opencode.md), and [Antigravity (`agy`)](agy.md) unless you set them to [ask first](permissions.md). Reviews and council can use `agy` too. |
 | **`jq` installed** | Claude hooks use it for skill tracking and the status line. |
 | **Home install matches this checkout** | Machines share reviewed configuration sources without sharing live sessions. |
 | **Workers open inside local Orca** | One launch path delivers fixed rules, kickoff evidence, and issue claims. |

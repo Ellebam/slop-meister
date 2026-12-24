@@ -1,6 +1,6 @@
 # OpenCode
 
-OpenCode is an optional worker tool alongside Claude Code, Codex, and [Antigravity (`agy`)](agy.md). It runs as an interactive worker started by the launcher. Workstation preflight does not require it, so a machine without OpenCode stays healthy.
+OpenCode is one of the supported agent tools and lets a worker or bot run on the model provider you set up in it. Support for OpenCode is experimental, and it takes the worker role. The setup check treats OpenCode as optional, so a computer without it stays healthy.
 
 ## Setup
 

@@ -1,6 +1,6 @@
 # Linux host services
 
-The Rust `slop` program serves the decision board, Grove and Ikarus. This checkout does not provision servers, change accounts or install Home Assistant. Keep service accounts, private settings and backups under the host administrator's control.
+The Rust program `slop` runs three services on a Linux computer. They are the decision board where you answer agent questions, Grove for private pages and Ikarus for the live view of your agents. You provide the server, the service accounts and, for approvals on your phone, Home Assistant. Your host administrator keeps accounts, private settings and backups.
 
 ## Check without deployment
 

@@ -1,8 +1,8 @@
 # Browser login
 
-When Playwright startup fails, check stderr for the failed step and a safe diagnostic. Follow [browser recovery](../assets/skills/browser-login/recover.md#failures) for the JSON reason.
+An agent can sign in to a website for its task. It uses its own Chrome profile and fills in passwords from 1Password without seeing them. Codes and approvals follow fixed rules. Workers use the [browser-login skill](../assets/skills/browser-login/SKILL.md), which owns the steps, and the [secret-access contract](1password-access.md) owns the `op` routes. This guide covers setup and how it works inside.
 
-Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../assets/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
+When Playwright startup fails, check stderr for the failed step and a safe diagnostic. Follow [browser recovery](../assets/skills/browser-login/recover.md#failures) for the JSON reason.
 
 [Launcher](launcher.md) · [Agent machines](agent-hosts.md) · [Testing](testing.md)
 

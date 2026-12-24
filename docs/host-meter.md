@@ -1,6 +1,8 @@
 # Automatic worker recovery
 
-The host meter is **off by default**. When enabled it checks local workers every two minutes. It can restart a worker at the compaction limit. Use `host:local` as recovery owner only after you enable it. Otherwise keep a verified bot or dispatcher as recovery owner. If none can act, report the gap.
+With the host meter a worker can keep going on its own after a very long chat. It checks the workers on its computer every two minutes. At the compaction limit it restarts a worker in a new conversation that continues from the worker's notes. It is off by default, and you can [turn it on](#enable-or-update).
+
+Use `host:local` as recovery owner only after you enable it. Otherwise keep a verified bot or dispatcher as recovery owner. If none can act, report the gap.
 
 ## Check recovery with ikarus
 

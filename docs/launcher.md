@@ -1,8 +1,6 @@
 # The launcher
 
-`task plot-session` prepares a worktree (or directory session) with fixed rules, skills, and permissions, opens a Claude Code, Codex, `agy`, or OpenCode worker in Orca with its kickoff, and confirms delivery from native session records. Manager bots invoke this command for their waves, and you can run it directly too. The [launcher procedure](../assets/skills/plot-session/SKILL.md) owns launch and recovery commands.
-
-A normal delivery report requires a saved, confirmed launcher identity. `worker running, launcher identity unconfirmed` exits nonzero. Inspect the worker and its evidence before recovery.
+The launcher starts each task in its own Git worktree, so many agents work side by side on one or many projects. `task plot-session` prepares the worktree, or a plain directory, with fixed rules, skills and permissions. It opens the worker in Orca with its task and confirms from the session records that the task arrived. The worker runs on Claude Code, Codex, `agy` or OpenCode. Bots use this command for their workers, and you can run it yourself. The [launcher procedure](../assets/skills/plot-session/SKILL.md) owns launch and recovery commands.
 
 For fresh workers, follow [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). An unslotted repository spine launch with declared resources refuses before creating a worktree, worker or claim. It may create an issue lock. Run its quoted slot retry with the same repository, name, options and kickoff source. Re-pipe stdin and append original native arguments after `--` when instructed. Their values are not printed. No cleanup or new name is needed. Freeform, directory and redispatch routes remain available.
 
@@ -30,7 +28,7 @@ Use `--host <alias>` for a remote launch. The [remote-dispatch process](remote-d
 
 Fresh launches and slot starts default to Claude Code. Use `--tool` to select another client. Recovery keeps the saved tool unless an operator-ordered `--redispatch --repin` changes it. If the workspace predates that record, specify the tool explicitly.
 
-Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, Claude Code, Codex and agy start with the default model and effort in `assets/spine.toml`. An ordinary redispatch keeps the worker's saved pin while the tool can use it, and an operator-ordered `--redispatch --repin` re-resolves the tool, model, effort, reviewers and gate from current settings. `--kind <kind>` and `--tier default|light <reason>` pick the model tier instead. [Swarm mode](../assets/skills/plot-session/swarm-mode.md) owns the tiers, the model check and short-term overrides. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
+Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, a worker starts with the default model and effort of its tool in `assets/spine.toml`. An ordinary redispatch keeps the worker's saved pin while the tool can use it, and an operator-ordered `--redispatch --repin` re-resolves the tool, model, effort, reviewers and gate from current settings. `--kind <kind>` and `--tier default|light <reason>` pick the model tier instead. [Swarm mode](../assets/skills/plot-session/swarm-mode.md) owns the tiers, the model check and short-term overrides. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
 
 `--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line. `--issue` and `--note` refuse text on stdin before any write, also with `--preflight`, because that text would be lost. To start with your own text, put it in a file and use `--issue-id <n> < kickoff.md`. The launcher never waits for input here, so an open pipe that has sent nothing by the end of the checks counts as empty. With `--host` that point comes before the request goes to the other host, so its own checks give a slow producer no extra time.
 
@@ -186,7 +184,7 @@ The primary task branch starts at the target checkout’s current HEAD. The oper
 
 Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and a standalone dispatcher gets the invoking checkout. Claude receives grants in `.claude/access-settings.json` (`permissions.additionalDirectories`), Codex receives `writable_roots` in `.codex/config.toml`, and `agy` receives `read_file`/`write_file` allow rules in its inline `--settings` (never `--add-dir`). A grant is file access, never permission to load vault configuration as instructions.
 
-Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. `CLAUDE_CODE_TMPDIR` names it too, because Claude Code on macOS ignores `TMPDIR` for its own scratch folder. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants and allows writes to the [task's gate folder](testing-rust.md#prove-a-delivery) outside the worktree.
+Each workspace gets `.slopmeister-tmp` with mode 700. Every tool uses it as `TMPDIR`. `CLAUDE_CODE_TMPDIR` names it too, because Claude Code on macOS ignores `TMPDIR` for its own scratch folder. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants and allows writes to the [task's gate folder](testing-rust.md#prove-a-delivery) outside the worktree.
 
 Use a private scratch root outside a Git checkout for directory sessions. See [test cleanup](testing.md#test-files-and-cleanup).
 
@@ -222,6 +220,8 @@ Remove retired worktrees and directory sessions through [workspace removal](work
 Recurring dependency updates and recaps run as ordinary launched sessions. Follow [weekly sessions](weekly-sessions.md) for the schedule and the report.
 
 ## Recovery
+
+A normal delivery report requires a saved, confirmed launcher identity. `worker running, launcher identity unconfirmed` exits nonzero. Inspect the worker and its evidence before recovery.
 
 Follow [launcher recovery](launcher-recovery.md) for abandonment, redispatch, rule reload and failed-launch safeguards.
 

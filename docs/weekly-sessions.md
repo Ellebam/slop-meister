@@ -1,5 +1,7 @@
 # Weekly sessions
 
+Two jobs can run every week. The recap looks at your own work, lists problems that came back and proposes one improvement. The update job prepares and tests dependency updates for one project. You decide which changes to apply. Set up a schedule with [optional weekly sessions](home-install.md#optional-weekly-sessions) or start a run by hand.
+
 ## Weekly dependency updates
 
 Set up the target plot and repository first. Its contributing guide should describe the eligible dependency changes and their checks. From your Slopmeister checkout, use an unused session name and your repository path.
@@ -8,13 +10,17 @@ Set up the target plot and repository first. Its contributing guide should descr
 ikarus launch /path/to/shop example-app example-app-updates-20261116 --weekly-update --tool claude < assets/home/launchd/update-kickoff.md
 ```
 
-The worker prepares and tests one eligible batch under the plot’s normal permissions. Review its report before ordering publication or deployment. To run a recap manually, omit the update flag and supply the recap kickoff.
+The worker prepares and tests one eligible batch under the plot’s normal permissions. Review its report before ordering publication or deployment.
+
+## Weekly recap
+
+The recap compares the last complete week with the week before. It measures your sessions and deliveries, lists each problem that two or more finished tasks named, and proposes one change for the next week with the number it should move. It writes its report into the vault and leaves your setup as it is. The report also names any source the recap left unread.
+
+To run a recap by hand, start it from your Slopmeister checkout.
 
 ```sh
 ikarus launch /path/to/shop example-app example-app-recap-20261116 < assets/home/launchd/glean-kickoff.md
 ```
-
-The recap compares the last complete week with its predecessor. Unread sources are labeled in the report. Set up a recurring run with the [optional weekly sessions](home-install.md#optional-weekly-sessions).
 
 ## Measure speed and cost
 

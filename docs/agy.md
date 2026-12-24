@@ -1,6 +1,6 @@
 # Antigravity CLI (`agy`)
 
-The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Google's Gemini models alongside Claude Code and Codex. You can use `agy` as an interactive worker, a guided reviewer, a council member, or an Orca chat/bot backend. Workstation preflight keeps `agy` optional so machines without it stay healthy.
+`agy` is one of the supported agent tools and runs Google's Gemini models. You can use it as a worker, as support, as a reviewer, as a council member or for an Orca chat or bot. The setup check treats `agy` as optional, so a computer without it stays healthy.
 
 [Overview](../README.md) · [All documentation](README.md) · [agy permission rules](agy-rules.md)
 
@@ -22,7 +22,7 @@ Slopmeister never installs `agy` and never reads its credentials:
 
 1. Install `agy` into `~/.local/bin` using Google's installer.
 2. Run `agy` once in a terminal and sign in with your Google account through its browser sign-in. Your subscription stays under your account.
-3. Run `agy models` to verify available models (for example `gemini-4-neon-high`). Update later with `agy update`.
+3. Run `agy models` to verify available models. Update later with `agy update`.
 
 `agy` stores its login in the system keyring. On Linux this requires `libsecret-tools` and a running `gnome-keyring` on your user bus. After a reboot the keyring stays locked until you sign in once at the desktop. Logging in unlocks `agy` without signing in again.
 
@@ -84,7 +84,7 @@ The launcher includes the selected service commands in the agreement and deliver
 task plot-session -- [<repo>] <plot> <name> [--directory] --tool agy [--model <model> | [--kind <kind>] [--tier default <reason>]] < kickoff.md
 ```
 
-The terminal runs `agy --no-server --settings <workspace>/.agents/agy-settings.json [--model <model>] -i "<kickoff>"`. `--no-server` keeps the embedded language server inside the worker's own `agy` process so the session never attaches to a shared `agy server`. For plots with `service_actions`, the launcher writes `0400` profiles under `.agents/service-actions/agy/` and, when write actions are selected, a `0400` workspace plugin under `.agents/plugins/slop-service-actions/` (`plugin.json` and `mcp_config.json`). In interactive `-i` launches, workspace plugin MCP servers finish connecting asynchronously after startup, so a native write tool that is not yet listed on the very first turn appears on the next turn. Because `agy` runs in `always-proceed` mode and its guard hook checks shell commands only, native write calls skip any conversation-level intent review and rely on mandatory Home Assistant approval showing the session and exact command. See [temporary overrides](../assets/skills/plot-session/swarm-mode.md#short-term-overrides). Without `--model`, it uses the default `agy` model from [`assets/spine.toml`](../assets/spine.toml) (where model names carry their effort, such as `gemini-4-neon-high`). `--kind` and `--tier default` work normally. `--tier light` is refused, and light kinds start on `default` with a notice.
+The terminal runs `agy --no-server --settings <workspace>/.agents/agy-settings.json [--model <model>] -i "<kickoff>"`. `--no-server` keeps the embedded language server inside the worker's own `agy` process so the session never attaches to a shared `agy server`. For plots with `service_actions`, the launcher writes `0400` profiles under `.agents/service-actions/agy/` and, when write actions are selected, a `0400` workspace plugin under `.agents/plugins/slop-service-actions/` (`plugin.json` and `mcp_config.json`). In interactive `-i` launches, workspace plugin MCP servers finish connecting asynchronously after startup, so a native write tool that is not yet listed on the very first turn appears on the next turn. Because `agy` runs in `always-proceed` mode and its guard hook checks shell commands only, native write calls skip any conversation-level intent review and rely on mandatory Home Assistant approval showing the session and exact command. See [temporary overrides](../assets/skills/plot-session/swarm-mode.md#short-term-overrides). Without `--model`, it uses the default `agy` model from [`assets/spine.toml`](../assets/spine.toml) (where model names carry their effort). `--kind` and `--tier default` work normally. `--tier light` is refused, and light kinds start on `default` with a notice.
 
 The launcher refuses before creating a worktree if:
 

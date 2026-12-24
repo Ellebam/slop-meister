@@ -30,7 +30,7 @@ The viewer checks its embedded files at startup. The doctor compares the served 
 
 Ikarus has three parts:
 
-- A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of Claude Code and Codex, then writes one small snapshot with only the facts that may leave the machine.
+- A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of the agents, then writes one small snapshot with only the facts that may leave the machine.
 - A **receiver** on the viewer's machine. A second machine sends its snapshots there over SSH with a key that can do nothing else.
 - A **viewer**, the web server that turns the snapshots into a live feed for the page. It listens on loopback, and Tailscale HTTPS (the private address that only your own devices can reach) puts it on port 8444.
 
@@ -112,7 +112,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 ## Where the facts come from
 
-**Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. A tool that fits no kind reads `tool`, and its name stays on the machine.
+**Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. OpenCode sessions give none yet. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
 **State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
 
@@ -120,7 +120,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Progress** uses checklists, the gates in the launcher state and timing from the session records. The furthest step counts. The Rust collector runs `ikarus spine-timing --since` with a UTC timestamp once a minute for the steps and the recent completions and joins them by session number. The Node collector here also runs `ikarus spine-timing --live` for estimates. The command reads local session records so that removing a finished workspace leaves its times available. Only spine tasks count as finished tasks, freeform sessions do not. A task also stays uncounted when its launch session ended before the asked time and the session after it has no launch text. When a session file could not be read in time or at all, `--since` ends with an error and the page keeps its last good reading for five minutes. It hides names when private rules are missing or invalid. The Node collector caches typical durations in the owner-only file `progress-medians.json`. A freeform session can show a bar without a tracked ticket. The page shows no estimates.
 
-**Token use** on an agent card adds up the available counts for Claude Code, Codex and Antigravity. For a worker, totals cover sessions in its worktree, including earlier runs. For a bot, they cover its latest session. The collector reads live activity first, so counts can take time to catch up. Missing counts stay off the card.
+**Token use** on an agent card adds up the counts that the agent's tool provides. For a worker, totals cover sessions in its worktree, including earlier runs. For a bot, they cover its latest session. The collector reads live activity first, so counts can take time to catch up. Missing counts stay off the card.
 
 Whatever the collector cannot see stays unknown, such as the effect of a shell command or the target of an SSH command.
 

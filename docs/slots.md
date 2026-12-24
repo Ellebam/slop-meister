@@ -1,6 +1,8 @@
 # Run sessions beside each other
 
-A slot gives each worktree ports and optional Compose resources. Dispatch using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
+Many agents can work on one project at the same time, and each agent tests its own running copy of the app. A slot gives each worktree its own ports and, when the project needs them, its own Docker Compose services.
+
+Dispatch using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
 
 [Overview](../README.md) · [All documentation](README.md) · [Slot procedure](../assets/skills/slot/SKILL.md)
 

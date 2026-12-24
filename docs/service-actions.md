@@ -2,7 +2,7 @@
 
 Enable Rust `service_actions` and `onepassword` under `[features]` in your private `~/.config/slop/config.toml` (`0600`). Confirmed workers with a pinned release and installed Orca bots in their homes use `ikarus action jira-read --issue DEMO-1` for a private result file.
 
-Run lookups from the registered bot home in Claude, agy, Codex or OpenCode. Repeat `ikarus install` after changing profiles or projects. The installer stores references in `.slop/bot.json`. Keep results private and share only permitted data.
+Run lookups from the registered bot home in any supported tool. Repeat `ikarus install` after changing profiles or projects. The installer stores references in `.slop/bot.json`. Keep results private and share only permitted data.
 
 Bots automatically use the sole matching project. For shared actions specify the project first, as in `ikarus action jira-read --plot demo --issue DEMO-1`. Missing profiles never select another account. Unknown projects and repeated selectors fail.
 

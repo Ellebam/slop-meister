@@ -10,7 +10,7 @@ The Task interface is `task workspace:remove -- <path> [--force] [--self] [--sto
 
 ## Session endings
 
-Claude Code, Codex, `agy`, and OpenCode share these paths on macOS and Linux. Slots add resource release, and companions go before the primary. Directory sessions use both `--self` entries with their own path.
+All supported tools share these paths on macOS and Linux. Slots add resource release, and companions go before the primary. Directory sessions use both `--self` entries with their own path.
 
 | Entry and state | Result |
 |---|---|

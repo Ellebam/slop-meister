@@ -1,6 +1,6 @@
 # Save and recover vault notes
 
-The Markdown notes are ordinary local files. Drive sync is optional. Obsidian is the preferred editor, but correctness and history do not depend on it. Their Git repository stays outside the vault, by default at `~/.local/share/slop/cellar.git`.
+The vault holds the growing memory of your projects as plain Markdown files on your computer, and you can open them in any editor such as Obsidian. Git tracks each saved change, so you can see what an agent changed and bring back an older note. By default the Git history sits outside the vault at `~/.local/share/slop/cellar.git`. Syncing with Google Drive is optional.
 
 [Overview](../README.md) · [All documentation](README.md) · [Context and ownership](context-layer.md) · [Scheduled history](vault-history-scheduled.md) · [macOS vault history access](vault-history-macos.md)
 

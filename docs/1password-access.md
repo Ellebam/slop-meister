@@ -1,5 +1,7 @@
 # Secret requests in two tiers
 
+An agent can use a password or key from 1Password without seeing its value. Tier one covers everyday secrets that an agent uses on its own. Tier two covers sensitive secrets, and you approve each request, normally on your phone.
+
 The Rust candidate accepts `ikarus op` and the installed `op` alias. For workers and installed bots, enable `onepassword = true` under `[features]` in the private `~/.config/slop/config.toml`. Metadata and tier two also need `home_assistant = true`. The client reads these switches at run time and uses the existing private tier and approval files. A disabled feature returns 78 before contact.
 
 The launcher puts a private `op` link to the workspace's pinned Rust release first on the client's `PATH`. It stays on that release across updates. The wrapper skips the installed helper at `~/.local/bin/op`, its aliases and other Slopmeister releases when finding the 1Password CLI. OpenCode starts through the pinned binary directly.
@@ -136,6 +138,6 @@ This is a guardrail for cooperative agents, not a security boundary.
 - Tool rules match command text, so route words inside scripts, `sh -c` or Task targets are invisible. Agents can also set the route environment variable. Then only Home Assistant approval or desktop app authorization remains.
 - The tier-two account can write to its vaults. Nothing here offers item writes, and the rules keep `op item create`, `edit` and `delete` behind the operator's word.
 - Real `op` masks textual output, except transformed, encoded or split values. Commands can still write or send values, so the operator judges the command before approving.
-- All installed standing bots, including a manifest Dispatcher, can use masked tier-one lookups and [installed reads](service-actions.md) in Claude, agy, Codex and OpenCode. Leave code edits, writes, tier two, browser and Citrix logins to workers. Workers follow the [tier-two approval route](#tier-two). Masking protects output only. Choose a trusted child command. The chat signal and local files cannot isolate another process running as the same user.
+- All installed standing bots, including a manifest Dispatcher, can use masked tier-one lookups and [installed reads](service-actions.md) in every supported tool. Leave code edits, writes, tier two, browser and Citrix logins to workers. Workers follow the [tier-two approval route](#tier-two). Masking protects output only. Choose a trusted child command. The chat signal and local files cannot isolate another process running as the same user.
 - A standalone dispatcher outside installed bot homes has no secret mark or launcher identity. Its `op` uses the real desktop client. Route secret requests to the worker that owns the task.
 - The question in Home Assistant shows what this program read. Root, Docker administration and a compromised Home Assistant administrator can forge an approval, which is the hosts' existing accepted risk.

@@ -15,7 +15,7 @@ Orca is the terminal and mobile hub where you talk to your **bots**, watch activ
 
 ## Bots
 
-**Bot management is the primary way to work in Slopmeister.** Instead of opening terminals yourself, you chat with Orca bots that own groups of projects (plots). Each manager bot plans with you, launches isolated workers (`--managed-by bot:<name>`), tracks stalls, relays your answers, reviews finished work against its Goal block, and brings back clean reports. Bots never merge, deploy, or push code themselves.
+**Bot management is the primary way to work in Slopmeister.** Instead of opening terminals yourself, you chat with Orca bots that own groups of projects (plots). Each manager bot plans with you, launches isolated workers (`--managed-by bot:<name>`), tracks stalls, relays your answers, reviews finished work against its Goal block, and brings back clean reports. The workers push and merge, and a production deploy waits for your order.
 
 ### How bots are built and installed
 
@@ -35,7 +35,7 @@ The roster supplies defaults for creation and explicit reset. To restore them, u
 
 ### Set up your bots in Orca
 
-From the checkout, the agent runs `ikarus onboard --step bots`. The shortcut `ikarus onboard --headless --step bots --bot "Build | Manager" example-app` declares a local bot with the available skills and default Claude model. On a new machine with a saved manifest and registered bots, one `ikarus install` restores the files. If registration comes later, the agent repeats the install after creation. It never makes a placeholder folder. Orca would use a different name.
+From the checkout, the agent runs `ikarus onboard --step bots`. The shortcut `ikarus onboard --headless --step bots --bot "Build | Manager" example-app` declares a local bot with the available skills and the default model. On a new machine with a saved manifest and registered bots, one `ikarus install` restores the files. If registration comes later, the agent repeats the install after creation. It never makes a placeholder folder. Orca would use a different name.
 
 On a computer with only Linux, create the first bot yourself in Orca. In the sidebar choose **Bots**, then the plus sign, **New bot** and start from scratch. Use the exact name and tool that `ikarus onboard --step bots` printed, then run `ikarus install` again. That bot can offer the next ones. In a terminal outside Orca the command is `orca-ide`, not `orca`.
 

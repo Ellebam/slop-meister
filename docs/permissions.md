@@ -1,5 +1,7 @@
 # Permission contract
 
+Agents work alone by default. A new worker runs commands without asking you, while fixed denies, secret checks and service approvals still apply. In ask-first mode an automatic reviewer checks risky commands, and only some wait for you. To let a worker go on after a very long chat too, [turn on the restart](host-meter.md#enable-or-update). You choose the mode for all agents, for one tool or for one project.
+
 [Launcher](launcher.md#the-permission-contract) · [Global configuration](architecture.md#global-agent-configuration)
 
 [`assets/permissions.toml`](../assets/permissions.toml) owns command prefixes, decisions and reasons for all tools. Edit it and run `ikarus render`. Never edit tool output. Rendering refuses unknown decisions, conflicting prefixes and missing reasons.
@@ -7,10 +9,17 @@
 | Decision | Effect |
 |---|---|
 | `allow` | Runs with no check. |
-| `needs_intent` | Requires the operator's intent as the delivered agreement states it. Claude gets `autoMode.soft_deny` beside `"$defaults"`, Codex a `prompt` judged against the conversation. Claude's token lists, `allow_unless` and `ask_when`, generate native `ask` rules. OpenCode asks for these. With full permission it allows them, except the credential routes of the GitLab API, which it always refuses. [agy](agy-rules.md) workers run only with full permission and have [their own rules](agy-rules.md). |
+| `needs_intent` | Requires the operator's intent as the delivered agreement states it. The table of tools below shows how each one asks. |
 | `deny` | Refuses the matching direct command. |
 
-**Full permission and ask-first.** Ask-first does not bring every command to you. An automatic reviewer checks risky commands first, and only some wait for you. Fresh workers, proof sessions and dispatchers default to full permission. Claude uses `--dangerously-skip-permissions` and Codex uses `--dangerously-bypass-approvals-and-sandbox`. agy uses `always-proceed` and refuses proof sessions or ask-first. Denies, secret checks and service approvals still apply. Codex `approvals_reviewer="user"` selects the reviewer only in ask-first mode.
+**Full permission and ask-first.** Ask-first does not bring every command to you. An automatic reviewer checks risky commands first, and only some wait for you. Fresh workers, proof sessions and dispatchers default to full permission. Denies, secret checks and service approvals still apply.
+
+| Tool | Full permission | How it asks for `needs_intent` |
+|---|---|---|
+| Claude Code | `--dangerously-skip-permissions` | `autoMode.soft_deny` beside `"$defaults"`. The token lists `allow_unless` and `ask_when` generate native `ask` rules. |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` | A `prompt` judged against the conversation. `approvals_reviewer="user"` selects the reviewer only in ask-first mode. |
+| agy | `always-proceed`, the only mode. Proof sessions and ask-first are refused. | It has [its own rules](agy-rules.md). |
+| OpenCode | Allows `needs_intent` commands, except the credential routes of the GitLab API, which it always refuses. | It asks for these commands. |
 
 In the host or overlay `config.toml`, set `permissions.mode` to `"ask-first"` or `"full"`. A tool setting such as `permissions.claude.mode` overrides that choice. A plot setting such as `permissions.claude.slopmeister.mode` wins over both. Redispatch keeps the saved choice. Start fresh to change it.
 

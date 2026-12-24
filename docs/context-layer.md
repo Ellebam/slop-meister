@@ -1,6 +1,6 @@
 # Find the project's knowledge
 
-A plot tells the worker where to look. The vault holds what it needs to know about the project.
+The vault holds your project memory in a folder of Markdown notes on your computer. A plot, the set of rules for one project, tells each agent where to look. An agent reads its project's notes before it works. When a task closes, the agent updates and commits the notes the task touched, so the next agent starts with more.
 
 [Overview](../README.md) · [All documentation](README.md) · [Plot composition](plot-shape.md)
 
