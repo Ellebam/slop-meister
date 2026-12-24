@@ -231,9 +231,10 @@ fn second_name(home: &Path) -> String {
         (Some(ours), Some(first)) if first.canonicalize().is_ok_and(|file| file == ours) => {
             "command:ikarus: ok".into()
         }
-        (_, Some(first)) => format!(
-            "command:ikarus: problem, {} is another program and comes first in PATH, use slop or put ~/.local/bin before it",
-            first.display().to_string().escape_default()
+        (ours, Some(first)) => format!(
+            "command:ikarus: problem, {} is another program and comes first in PATH, use slop{}",
+            first.display().to_string().escape_default(),
+            ours.map_or("", |_| " or put ~/.local/bin before it")
         ),
         (Some(_), None) => "command:ikarus: problem, add ~/.local/bin to PATH".into(),
         (None, None) => "command:ikarus: problem, run slop install".into(),

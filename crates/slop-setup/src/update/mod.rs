@@ -426,10 +426,15 @@ pub(crate) fn answers(root: &Path, link: &str, name: &str) -> io::Result<bool> {
 
 fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String> {
     // Before any step that can stop here, because an older release must not keep the second name.
-    let named = install::link_name(home);
+    let mut notes = install::link_name(home).unwrap_or_else(|e| {
+        vec![format!(
+            "~/.local/bin/ikarus not checked: {e}, remove this link when ikarus --version answers slop"
+        )]
+    });
     let refresh = install::refresh_bot_releases(home).map_err(|e| {
+        let notes: String = notes.iter().map(|note| format!("{note}; ")).collect();
         io::Error::other(format!(
-            "release selected but bot refresh failed: {e}. Review slop install --diff"
+            "{notes}release selected but bot refresh failed: {e}. Review slop install --diff"
         ))
     })?;
     let mut failed = refresh.refused;
@@ -451,12 +456,6 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             }
         }
     }
-    let mut notes = match named {
-        Ok(changes) => changes,
-        Err(e) => vec![format!(
-            "~/.local/bin/ikarus not checked: {e}, run slop install --diff"
-        )],
-    };
     // This comes first, because the notes below end with a command to copy.
     match crate::gc::collect(home) {
         Ok((_, 0)) => (),

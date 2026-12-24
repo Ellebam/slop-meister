@@ -248,7 +248,10 @@ fn begin(
 
 /// The second name follows the selected release, also without a home install. Reports all but the ordinary new link.
 pub(crate) fn link_name(home: &Path) -> io::Result<Vec<String>> {
-    let (mut session, _lock) = begin(home, false, &Approval::None)?;
+    // The release is already selected, so this cannot simply refuse beside another install.
+    let (mut session, _lock) = Lock::within(std::time::Duration::from_secs(30), || {
+        begin(home, false, &Approval::None)
+    })?;
     session.plan_link(IKARUS, false)?;
     session.finish(&[], Approval::None)?;
     session.changes.retain(|line| !line.starts_with("link "));

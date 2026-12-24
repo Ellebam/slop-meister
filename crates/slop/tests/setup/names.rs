@@ -50,6 +50,64 @@ fn an_update_links_the_second_name_and_the_way_back_takes_it_away() {
 }
 
 #[test]
+fn the_way_back_waits_for_another_install() {
+    let t = releases("old");
+    t.ok(&["update", "--rollback"]);
+    let lock = Paths::new(&t.home).unwrap().state().join("install.lock");
+    let other = slop_core::api::lock::Lock::acquire(&lock).unwrap();
+    std::thread::scope(|scope| {
+        let back = scope.spawn(|| t.ok(&["update", "--rollback"]));
+        let second = || std::thread::sleep(std::time::Duration::from_secs(1));
+        while version(&t, "slop") != "slop 1.0.0\n" {
+            assert!(!back.is_finished());
+            second();
+        }
+        second();
+        drop(other);
+        let report = back.join().unwrap();
+        assert!(report.contains("unlink .local/bin/ikarus"), "{report}");
+    });
+    assert!(!t.home.join(LINK).is_symlink());
+}
+
+/// Session rules have the same check in slop-session. This one walks the rules of the home folder and of the bots.
+#[test]
+fn every_shipped_rule_has_both_names() {
+    let mut t = Setup::new();
+    t.cwd = t.root.join("checkout");
+    fs::create_dir(&t.cwd).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    copy(&source, &t.cwd);
+    t.ok(&["render"]);
+    let rule = regex::Regex::new(
+        r#"^\s*(?:"(?:Bash\(|command\()?|prefix_rule\(pattern=\[")(?:[^ "]*/)?(slop|ikarus)[ ")]"#,
+    )
+    .unwrap();
+    for file in [
+        "assets/home/codex/rules/default.rules",
+        "dist/agy/settings.json",
+        "dist/claude/settings.json",
+        "dist/claude/bots/bot-settings.json.tmpl",
+        "dist/claude/bots/lead/settings.json.tmpl",
+        "dist/codex/rules/permissions.rules",
+        "dist/opencode/permission.json",
+    ] {
+        let text = text(t.cwd.join(file));
+        let mut rules = ["slop", "ikarus"].map(|_| std::collections::BTreeSet::new());
+        for line in text.lines() {
+            let Some(name) = rule.captures(line).and_then(|c| c.get(1)) else {
+                continue;
+            };
+            let same = format!("{}NAME{}", &line[..name.start()], &line[name.end()..]);
+            rules[usize::from(name.as_str() == "ikarus")]
+                .insert(same.trim_end_matches(',').to_owned());
+        }
+        assert!(!rules[0].is_empty(), "{file}");
+        assert_eq!(rules[0], rules[1], "{file}");
+    }
+}
+
+#[test]
 fn another_program_with_the_second_name_stays() {
     let t = releases("old");
     let link = t.home.join(LINK);
@@ -111,6 +169,8 @@ fn doctor_warns_when_another_program_has_the_second_name() {
     };
     let tools = t.root.join("clients");
     assert!(row(&[&bin, &tools]).contains("run slop install"));
+    // Without our own link the folder does not help.
+    assert!(row(&[&other, &bin, &tools]).ends_with("first in PATH, use slop"));
     symlink(TARGET, bin.join("ikarus")).unwrap();
     assert_eq!(row(&[&bin, &other, &tools]), "command:ikarus: ok");
     let warning = row(&[&other, &bin, &tools]);
@@ -119,5 +179,6 @@ fn doctor_warns_when_another_program_has_the_second_name() {
         "{warning}"
     );
     assert!(warning.contains("other/ikarus"), "{warning}");
+    assert!(warning.contains("put ~/.local/bin before it"), "{warning}");
     assert!(row(&[&tools]).contains("add ~/.local/bin to PATH"));
 }
