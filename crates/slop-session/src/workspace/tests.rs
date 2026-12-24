@@ -227,7 +227,9 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
         .find(|s| s.starts_with("Declared weekly housekeeping session:"))
         .unwrap();
     assert!(
-        exception.contains("ikarus workspace remove") && exception.contains("ikarus slot down")
+        exception.contains("ikarus workspace remove")
+            && exception.contains("ikarus slot down")
+            && exception.contains("slop is the same program")
     );
     assert!(!exception.contains("task workspace:remove") && !exception.contains("task slot:down"));
 

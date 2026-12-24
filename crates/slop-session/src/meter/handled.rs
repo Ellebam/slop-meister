@@ -182,10 +182,23 @@ pub(super) fn cause(stdout: &[u8], stderr: &[u8]) -> String {
     crate::repository::sanitize(&short)
 }
 
+/// The reason for a manager that already runs and may know only the old command. Paths stay.
+pub(super) fn old_command(reason: &str) -> String {
+    format!(" {reason}").replace(" ikarus ", " slop ")[1..].to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_running_manager_reads_the_old_command() {
+        let reason = |word| {
+            format!("{word} launch failed. Run {word} workspace check /w/ikarus and /w/ikarus x")
+        };
+        assert_eq!(old_command(&reason("ikarus")), reason("slop"));
+    }
 
     fn worker(session: &str) -> Identity {
         serde_json::from_value(json!({"version":1,"state":"confirmed","workspace":"/w/demo","task":"demo","tool":"claude","session_id":session})).unwrap()

@@ -81,8 +81,9 @@ pub(super) const HOUSEKEEPING_EXCEPTION: &str = concat!(
     "the intent requirement it permits only ikarus workspace remove, with --force only after ",
     "the text's backups verified, and ikarus slot down of a retired workspace with saved ",
     "launcher state, git branch -d of a branch merged into the default branch, and this ",
-    "session's own vault commits. It permits no merge, force push, terminal input or secret ",
-    "read, and no answer to a native approval or tier-two question."
+    "session's own vault commits. The command slop is the same program as ikarus. It permits ",
+    "no merge, force push, terminal input or secret read, and no answer to a native approval ",
+    "or tier-two question."
 );
 pub(super) const DENY_COMMIT: &str = concat!(
     "Agent commit permission for this plot is deny. Commit only when the operator orders that ",
