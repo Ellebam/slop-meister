@@ -31,8 +31,8 @@ heads() {
         runs=$(api "actions/workflows/slop.yml/runs?head_sha=$sha&event=$event&per_page=100" --jq '.workflow_runs[] |
             select(.head_repository.id == .repository.id) |
             [.head_branch, .id, .status, .conclusion // "none"] | @tsv' --paginate) || return
-        # A draft, a fork or a hotfix can hold the same commit, so the branch must be the same too.
-        awk -F '\t' -v sha="$sha" -v branch="$branch" '$1 == branch {
+        # A draft, a fork or a hotfix can hold the same commit, so the branch must be the same too, as text.
+        awk -F '\t' -v sha="$sha" -v branch="$branch" '$1 "" == branch "" {
             if ($3 == "completed" && $4 == "failure") print sha, $2
             exit }' <<< "$runs"
     done <<< "$list" | awk '!seen[$1]++'
@@ -139,8 +139,8 @@ run() {
         git clone -q --no-checkout git work
         git -C work checkout -q --detach "${before%% *}"
         git -C work -c user.name=mac-local -c user.email=mac-local@localhost merge -q --no-ff --no-edit "$sha"
+        commit=$(git -C work rev-parse --short=8 HEAD)
     } 9>&-
-    commit=$(git -C work rev-parse --short=8 HEAD)
     # The job gets its own process group, so the end of this shell can end all of it.
     set -m
     # Any other computer than a Mac ends red here. The program that keeps the computer keeps the lock too,
@@ -158,7 +158,7 @@ run() {
     }
     job=
     # A part of the job runs with the Git of the system.
-    versions=$({ git version; PATH=/usr/bin:/bin git version; } | cut -d ' ' -f 3 | sort -u | paste -sd / -)
+    versions=$({ git version; PATH=/usr/bin:/bin git version; } 9>&- | cut -d ' ' -f 3 | sort -u | paste -sd / -)
     versions="macOS $(sw_vers -productVersion), Git $versions, $(date -u '+%F %H:%M') UTC"
     # GitHub takes no status that depends on its state, so nothing stands between this check and the status.
     after=$(snapshot "$sha" 9>&-) || after=

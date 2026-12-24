@@ -49,6 +49,11 @@ echo "$answer" | jq --arg sha "$sha" --arg event "$event" "$wanted" | jq "$pages
         w.program("fake/sw_vers", "echo 15.7");
         w.program("fake/uname", "echo Darwin");
         w.program(
+            "fake/git",
+            r#"if { true >&9; } 2> /dev/null; then echo "$*" >> "$HOME/git-has-lock"; fi
+PATH=${PATH#*:} exec git "$@""#,
+        );
+        w.program(
             "free",
             r#"[ ! -e "$HOME/busy" ] || exit 75
 if [ "$1" = true ] && { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi
@@ -272,6 +277,7 @@ fn dropped_job_is_replaced_once_for_the_exact_head() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(!w.home.join("git-has-lock").exists());
     let called = fs::read_to_string(w.home.join("called")).unwrap();
     assert_eq!(called, format!("{sha}\n"));
     let ran = fs::read_to_string(w.home.join("ran")).unwrap();
@@ -322,7 +328,11 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
             v["workflow_runs"][100][key] = value.clone()
         })
     };
-    let cases: [(&str, &dyn Fn()); 13] = [
+    let cases: [(&str, &dyn Fn()); 14] = [
+        ("a branch whose name is the same number", &|| {
+            pulls(&|p| p["head"]["ref"] = "01".into());
+            runs("head_branch", "1".into())
+        }),
         ("a fork with the same commit and branch name", &|| {
             runs("head_repository", json!({"id": 2}))
         }),
