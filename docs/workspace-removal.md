@@ -80,7 +80,7 @@ To clear Orca's entry, `forget` places an empty detached checkout back at the re
 
 ## A worker removes its own worktree
 
-For finished or handed-back work, [dock](../assets/skills/dock/SKILL.md) runs `cd <main-checkout> && ikarus workspace remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace.
+For finished work, [dock](../assets/skills/dock/SKILL.md) runs `cd <main-checkout> && ikarus workspace remove --self -- <absolute-worktree>`. Handed-back or unfinished work keeps its worktree and uses [`--stop-only`](#stop-an-unfinished-session). Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace.
 
 Finished and unfinished dockings require a nonempty UTF-8 report on standard input. Use a quoted here-document, as below, with a delimiter absent from the report. The parent writes the report to the private 0600 result log and flushes it to standard output before forking. The report counts as delivered in that log. The client may close before showing the output. A manager, dispatcher or proof owner that sent docking reads the complete report from the exact result log on the worker host and passes it on. Confirm shutdown separately from report delivery. Input must close within five seconds and fit in 65,536 bytes. Terminal control characters other than newline and tab are refused. Missing, blank, unreadable or oversized input and failed report delivery refuse shutdown. Ordinary removal without `--self` reads no report. No removal command reads a session transcript.
 
