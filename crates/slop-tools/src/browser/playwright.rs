@@ -121,14 +121,18 @@ impl Browser {
             }
             _ => None,
         };
+        // The keeper's folder outlives its Chrome, so an earlier start left both generated files.
+        let earlier = |path: &Path| match path.symlink_metadata() {
+            Ok(meta) if keeper && (!meta.is_file() || !own(&meta) || meta.nlink() != 1) => {
+                let why = "expected a regular file of this user with one link";
+                Err(refuse(path, why))
+            }
+            found => Ok(keeper && found.is_ok()),
+        };
         if let Some((name, source)) = hook {
             let script = work.join(name);
-            // The keeper's folder outlives its Chrome, so an earlier start left this file.
-            if keeper
-                && let Err(e) = fs::remove_file(&script)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(refuse(&script, e));
+            if earlier(&script)? {
+                fs::remove_file(&script).map_err(|e| refuse(&script, e))?;
             }
             fs::OpenOptions::new()
                 .create_new(true)
@@ -142,11 +146,7 @@ impl Browser {
         let path = work.join(".playwright/cli.config.json");
         // An older release wrote this generated file under the host umask. Replace it
         // under the profile lock without reading it. A rename never follows a link.
-        if keeper && let Ok(meta) = path.symlink_metadata() {
-            if !meta.is_file() || !own(&meta) || meta.nlink() != 1 {
-                let why = "expected a regular file of this user with one link";
-                return Err(refuse(&path, why));
-            }
+        if earlier(&path)? {
             let dir = tempfile::tempdir_in(&work).map_err(|e| refuse(&work, e))?;
             let fresh = dir.path().join("cli.config.json");
             state::save(&fresh, &config).map_err(|e| refuse(&fresh, e))?;
@@ -462,44 +462,54 @@ impl Browser {
     // the profile lock.
     fn sweep(&self) -> Result<()> {
         let keeper = self.runtime()?.join("keeper");
-        let raw = fs::read_dir(keeper.join("tmp")).into_iter().flatten();
-        let raw = raw.filter_map(|e| Some(e.ok()?.path())).filter(|p| {
-            p.file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s.starts_with("playwright-artifacts-"))
-        });
-        for folder in std::iter::once(keeper.join(".playwright-cli")).chain(raw) {
-            if let Err(e) = empty(&folder)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
+        let tmp = keeper.join("tmp");
+        let warn = |folder: &Path, e: std::io::Error| {
+            if e.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("Playwright files are left in {folder:?}: {e}");
+            }
+        };
+        let mut folders = vec![keeper.join(".playwright-cli")];
+        match fs::read_dir(&tmp).and_then(Iterator::collect::<std::io::Result<Vec<_>>>) {
+            Ok(entries) => folders.extend(entries.iter().map(fs::DirEntry::path).filter(|p| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.starts_with("playwright-artifacts-"))
+            })),
+            Err(e) => warn(&tmp, e),
+        }
+        for folder in folders {
+            if let Err(e) = empty(&folder) {
+                warn(&folder, e);
             }
         }
         Ok(())
     }
 }
 
-// Only regular files of this user go. A link, a linked folder and a subfolder stay untouched.
+// Only regular files of this user go. A link, a linked folder and a subfolder stay untouched. All
+// steps use the opened folder, so a link that takes its place later changes nothing.
 fn empty(folder: &Path) -> std::io::Result<()> {
-    let meta = folder.symlink_metadata()?;
-    if !meta.is_dir() || !own(&meta) {
+    use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat};
+    let user = rustix::process::getuid().as_raw();
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let dir = openat(CWD, folder, flags, Mode::empty())?;
+    if fstat(&dir)?.st_uid != user {
         return Err(std::io::Error::other("not a folder of this user"));
     }
     let mut result = Ok(());
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        // The metadata of an entry never follows a link.
-        let removed = entry.metadata().and_then(|meta| {
-            if meta.is_file() && own(&meta) {
-                fs::remove_file(entry.path())
-            } else {
-                Ok(())
+    for entry in Dir::read_from(&dir)? {
+        let removed = entry.and_then(|entry| {
+            let meta = statat(&dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile && meta.st_uid == user
+            {
+                return unlinkat(&dir, entry.file_name(), AtFlags::empty());
             }
+            Ok(())
         });
         if let Err(e) = removed
-            && e.kind() != std::io::ErrorKind::NotFound
+            && e != rustix::io::Errno::NOENT
         {
-            result = Err(e);
+            result = Err(e.into());
         }
     }
     result

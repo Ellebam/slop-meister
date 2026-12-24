@@ -22,12 +22,13 @@ async function watch(context) {
 }
 
 // Chrome keeps its own file of a download until the profile's last session ends. The library deletes
-// it as soon as the page tool's own copy is complete. This listener runs before the page tool's own.
+// it as soon as the page tool's own copy is complete, before the download counts as finished, and
+// also when that copy fails. This listener runs before the page tool's own.
 function single(download) {
   const {saveAs} = download;
   download.saveAs = async path => {
-    await saveAs.call(download, path);
-    download.delete().catch(() => {});
+    try { await saveAs.call(download, path); }
+    finally { await download.delete().catch(() => {}); }
   };
 }
 

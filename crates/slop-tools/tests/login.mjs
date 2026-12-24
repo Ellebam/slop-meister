@@ -142,13 +142,14 @@ function leave(runtime) {
     fs.writeFileSync(folder+'/canary-name','canary')
     fs.mkdirSync(folder+'/folder')
     fs.writeFileSync(folder+'/folder/file','canary')
+    fs.linkSync(target+'/file',folder+'/canary-second-name')
     fs.symlinkSync(target+'/file',folder+'/link')
     fs.symlinkSync(target,folder+'/linked-folder')
   }
   return swept => {
     for (const folder of folders) {
       assert.deepEqual(fs.readdirSync(folder).sort(),
-        [...swept ? [] : ['canary-name'],'folder','link','linked-folder'])
+        [...swept ? [] : ['canary-name','canary-second-name'],'folder','link','linked-folder'])
       assert.equal(fs.readFileSync(folder+'/folder/file','utf8'),'canary')
     }
     assert.equal(fs.readFileSync(target+'/file','utf8'),'canary')
@@ -271,15 +272,18 @@ async function test(binary, home, state, runtime, server, s) {
   fs.rmSync(config,{force:true})
   const linkTarget = runtime+'/linkTarget'
   fs.writeFileSync(linkTarget,'canary')
+  for (const generated of [config,runtime+'/keeper/keeper.cjs'])
   for (const [link,mode] of [[fs.symlinkSync,0o644],[fs.linkSync,0o644],[fs.linkSync,0o600]]) {
     fs.chmodSync(linkTarget,mode)
-    link(linkTarget,config)
+    fs.rmSync(generated,{force:true})
+    link(linkTarget,generated)
     const refused = await invoke(start)
     assert.equal(JSON.parse(refused.stdout).reason,'BROWSER_STATE_REFUSED')
-    assert.match(refused.stderr,/cli\.config\.json.*link/)
+    assert.match(refused.stderr,/link/)
+    assert.ok(refused.stderr.includes(generated),refused.stderr)
     assert.equal(fs.statSync(linkTarget).mode & 0o777,mode)
     assert.equal(fs.readFileSync(linkTarget,'utf8'),'canary')
-    fs.unlinkSync(config)
+    fs.unlinkSync(generated)
   }
   fs.writeFileSync(config,'canary')
   fs.chmodSync(config,0o666)
