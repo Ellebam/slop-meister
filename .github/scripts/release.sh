@@ -139,7 +139,7 @@ else
             select(.name == "dependencies" or .name == "build") | .conclusion] | join(" ")') == 'success success' ]] ||
             stop "The jobs dependencies and build of run $3 are not both green."
         gh run download "$3" --repo "$repo" --name "binary-${linux#slop-}" --dir "$scratch/files"
-        git clone -q --branch "$tag" "$PWD" "$scratch/src"
+        git -c advice.detachedHead=false clone -q --branch "$tag" "$PWD" "$scratch/src"
         [[ $(git -C "$scratch/src" rev-parse HEAD) == "$revision" ]] || stop 'The clone has another commit.'
         # The same conditions as in mac-local.sh. The own Cargo folder keeps the home path out of the file.
         (umask 022 && cd "$scratch/src" && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
