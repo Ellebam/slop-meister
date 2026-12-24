@@ -345,21 +345,21 @@ async function test(binary, home, state, runtime, server, s) {
     fs.rmSync(home+'/idle',{force:true})
   }
   // A linked folder is never opened. What stays behind stops no start, and no name of a page is shown.
-  const copies = runtime+'/keeper/.playwright-cli'
   fs.unlinkSync(home+'/peer')
   for (const linked of [true,false]) {
     leave(runtime)
+    const folder = runtime+'/keeper/'+(linked ? '.playwright-cli' : ARTIFACTS)
     if (linked) {
-      fs.rmSync(copies,{recursive:true})
-      fs.symlinkSync(runtime+'/target',copies)
-    } else fs.chmodSync(copies,0o500)
+      fs.rmSync(folder,{recursive:true})
+      fs.symlinkSync(runtime+'/target',folder)
+    } else fs.chmodSync(folder,0o500)
     const {stdout,stderr} = await invoke(start)
+    if (linked) fs.unlinkSync(folder)
+    else fs.chmodSync(folder,0o700)
     assert.equal(JSON.parse(stdout).reason,'BROWSER_PAGE_NOT_REACHED')
-    assert.match(stderr,/files are left in .*\.playwright-cli/)
+    assert.ok(stderr.includes(`files are left in "${folder}"`),stderr)
     assert.doesNotMatch(stderr,/canary/)
     assert.equal(fs.readFileSync(runtime+'/target/file','utf8'),'canary')
-    if (linked) fs.unlinkSync(copies)
-    else fs.chmodSync(copies,0o700)
   }
   // A killed keeper leaves this socket file, and the new browser listens beside it.
   assert.ok(fs.existsSync(socket))

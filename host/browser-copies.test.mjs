@@ -38,7 +38,8 @@ async function profile(name, source) {
   const tool = (work, args, scripts, own = '') => new Promise((resolve, reject) => {
     fs.mkdirSync(work + '/tmp', {recursive: true});
     fs.mkdirSync(work + '/.playwright', {recursive: true});
-    const browser = {launchOptions: {executablePath: chromium.executablePath()}};
+    // Like chromium.launch in the other tests: Ubuntu gives this Chromium no sandbox.
+    const browser = {launchOptions: {executablePath: chromium.executablePath(), chromiumSandbox: false}};
     if (scripts) {
       fs.writeFileSync(work + '/hook.cjs', scripts);
       browser.initPage = [work + '/hook.cjs'];
@@ -126,7 +127,7 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
   });
 
   // This also shows that the check above finds a copy.
-  for (const [name, part] of [['b', 'page.context()'], ['c', 'page.removeAllListeners(']]) await t.test(`a keeper script that fails at ${part} stops neither the page nor the download`, async () => {
+  for (const [name, part] of [['b', 'page.context('], ['c', 'page.removeAllListeners(']]) await t.test(`a keeper script that fails at ${part} stops neither the page nor the download`, async () => {
     const broken = script('keeper.cjs').replace(part, 'page.missing(');
     assert.notEqual(broken, script('keeper.cjs'));
     const shared = await profile(name, broken);
