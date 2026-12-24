@@ -21,7 +21,7 @@ Four words come up everywhere. A **bot** talks to you and starts agents. A **wor
 
 The short way is [Try it](../README.md#try-it). Its last command starts the [setup procedure](../assets/skills/workstation/SKILL.md). It works only after `slop render`. These guides explain the parts.
 
-The older `slop` command still does the same as `ikarus` in these guides, and any version already installed and not updated knows only `slop`.
+The older `slop` command still does the same as `ikarus` in these guides, and a version from before the command `ikarus` knows only `slop`.
 
 | I want to… | Guide |
 |---|---|
