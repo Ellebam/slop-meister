@@ -285,7 +285,9 @@ type Case<'a> = (&'a str, &'a str, &'a dyn Fn(&World));
 #[test]
 fn a_release_is_built_signed_and_published_in_three_parts() {
     let w = World::new();
-    w.put("job", "extra=\"$extra QuietFox/toolQuietFox/tool\"\n");
+    w.put("job", "extra=\"$extra QuietFox/toolQuietFox/tool macos\"\n");
+    // A Mac without a fixed name is no leak.
+    w.program("fake/hostname", "echo Mac");
     w.passes("build");
     assert_eq!(
         fs::read_to_string(w.home.join("ran")).unwrap(),
@@ -384,7 +386,7 @@ case "$*" in "$HOME"*/v9.9.9) kill -TERM "$PPID"; sleep 1 ;; esac"#,
 
 #[test]
 fn wrong_builds_leave_nothing_to_sign() {
-    let cases: [Case; 28] = [
+    let cases: [Case; 31] = [
         ("a tag that is not on main", "not on main", &|w| {
             w.answer(
                 &format!("compare_{}...main", w.sha()),
@@ -492,6 +494,27 @@ fn wrong_builds_leave_nothing_to_sign() {
                 w.put("job", "extra='on GRüNE LÄMPE'\n")
             },
         ),
+        (
+            "a computer name with mac in it",
+            "contains the home path",
+            &|w| {
+                w.program("fake/hostname", "echo mac-studio-7");
+                w.put("job", "extra='on mac-studio-7'\n")
+            },
+        ),
+        (
+            "a user name on a Mac without a name",
+            "contains the home path",
+            &|w| {
+                w.program("fake/hostname", "echo Mac");
+                w.put("job", "extra=/tmp/QuietFox\n")
+            },
+        ),
+        ("a computer without any name", "tells no name", &|w| {
+            w.program("fake/id", "echo mac");
+            w.program("fake/hostname", "echo localhost");
+            w.program("fake/scutil", "echo Mac")
+        }),
         ("a tag that moves during the test", "another commit", &|w| {
             w.put("job", &moved())
         }),
