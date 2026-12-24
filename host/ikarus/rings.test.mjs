@@ -137,6 +137,13 @@ test('a computer is up only with fresh numbers, zero is a number, and a silent o
   W.link = false; assert.equal(W.health(at('maple')), 'unknown'); W.setPlatform({sampledAt: example.sampledAt}); W.setMachines(HOSTS, W.computers); assert.equal(W.machines.length, 6, 'a state without the block must keep the computers');
 });
 
+test('a block with broken fields never throws, and a broken job list is unknown and not idle', () => {
+  const trap = {toString: 1, valueOf: 1}, state = copy(example), {W} = platformWorld(state), before = W.pending.length; const bad = copy(example);
+  bad.platform.computers[0].sampledAt = trap; bad.platform.services[0].sampledAt = trap; bad.platform.events = [{id: 'a', kind: trap, at: example.sampledAt}, {id: 'b', kind: 'push', at: trap}]; bad.platform.ci.jobs = 'none';
+  W.setPlatform(bad); assert.equal(W.load({id: bad.platform.computers[0].id}).up, false); assert.equal(W.pending.length, before); assert.equal(W.ciJobs({id: W.ciHost}), 'unknown');
+  W.setPlatform({...bad, sampledAt: trap}); assert.equal(W.health(W.hubs.github), 'unknown');
+});
+
 test('a service and the CI jobs are unknown after two minutes, and only the computer that runs them shows the jobs', () => {
   const {W, wait, at} = platformWorld(); assert.equal(W.health(W.hubs.github), 'up'); assert.equal(W.health(W.hubs.web), '', 'nobody measures the web');
   assert.deepEqual(W.ciJobs(at('willow')), ['passed', 'failed', 'running', 'queued']); assert.equal(W.ciJobs(at('pine')), null);
