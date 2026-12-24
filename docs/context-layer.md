@@ -1,6 +1,6 @@
 # Find the project's knowledge
 
-A plot tells the worker where to look. The vault holds what it needs to know about the project.
+The vault holds your project memory in a folder of Markdown notes on your computer. A plot, the set of rules for one project, tells each agent where to look. An agent reads its project's notes before it works. When a task closes, the agent updates and commits the notes the task touched, so the next agent starts with more.
 
 [Overview](../README.md) · [All documentation](README.md) · [Plot composition](plot-shape.md)
 
@@ -62,12 +62,12 @@ A folder is not an exact pointer. Empty cells leave the reader guessing. Reposit
 
 ## Onboard a project
 
-1. Your own projects stay in your private overlay, never in the public checkout. Declare one there. The command asks for the task source and whether the project has a repository, then for the commit permission. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used.
+1. Your own projects stay in your private overlay, never in the public checkout. Declare one there. The command asks for the task source and whether the project has a repository, then for the commit permission. Review the exact TOML and type literal `yes` to write it.
 
    ```sh
    (umask 077; mkdir -p ~/.config/slop/overlay/plots)
    cd ~/.config/slop/overlay
-   slop plots declare my-app
+   ikarus plots declare my-app
    ```
 
 2. Write `plots/my-app/target.md`. A declared plot needs no other fragment. Name the project and where its knowledge is, for example "The project of this session is `my-app`. Read the README of its repository first." With a vault, name its context note as the [example](../assets/plots/example-app/target.md) does. More options are in the [plot shape](plot-shape.md).
@@ -76,19 +76,19 @@ A folder is not an exact pointer. Empty cells leave the reader guessing. Reposit
 5. For a customer, add an owning note for accounts, access routes and open questions under the vault's documentation conventions. Credentials stay in the password manager.
 6. Add the field's row to the vault's field index at `fields/_INDEX.md`.
 7. When the field has its own task list, create `To-Do/<name>.md` with a `## Active` and a `## Done` section and add its row to `To-Do/README.md`. The file name is the key the `vault-todos` helper accepts, and no code changes.
-8. Check it from your home folder with `cd ~ && slop plots show my-app`, which prints `inject` for a repository plot. This needs the [installed program](releases.md#install-or-update-from-a-release), as does a launch. `slop plots list` there shows shipped and own projects together.
+8. Check it from your home folder with `cd ~ && ikarus plots show my-app`, which prints `inject` for a repository plot. This needs the [installed program](releases.md#install-or-update-from-a-release), as does a launch. `ikarus plots list` there shows shipped and own projects together.
 
 The [launcher procedure](../assets/skills/plot-session/SKILL.md) covers the first launch. New tickets and projects inside a plot's area use its vault skeleton and current context.
 
 ## Private identifier patterns
 
-`slop quality` can reject local private identifiers before they enter a commit. Keep the patterns outside the repository in an owner-only regular file. The file must belong to the current user, be readable by that user and grant no group or other access. A symlink or a file inside the repository is refused.
+`ikarus quality` can reject local private identifiers before they enter a commit. Keep the patterns outside the repository in an owner-only regular file. The file must belong to the current user, be readable by that user and grant no group or other access. A symlink or a file inside the repository is refused.
 
 Set `SLOPMEISTER_PRIVATE_PATTERNS` to select the file. Without that variable the checker uses `~/.config/slopmeister/private-patterns`. A missing, unreadable, unsafe or invalid file fails the quality check.
 
 Write one regular expression per line. Matching is case-insensitive. Blank lines and lines beginning with `#` are ignored. Supply at least one valid pattern. Keep actual names and patterns out of repository files, tests and shared logs.
 
-The checker scans file names, tracked and non-ignored untracked content, the Git index and outgoing history from the merge base with `origin/HEAD`. Use a complete clone and scan pull request text with `slop quality --pr-text <file>`. The identifier scan is separate from build checks. Stop if the private file cannot be verified.
+The checker scans file names, tracked and non-ignored untracked content, the Git index and outgoing history from the merge base with `origin/HEAD`. Use a complete clone and scan pull request text with `ikarus quality --pr-text <file>`. The identifier scan is separate from build checks. Stop if the private file cannot be verified.
 
 ## Offboard a project
 

@@ -26,7 +26,7 @@ The worker checks GitHub main before building and again before asking for approv
 
 ### The trial key
 
-Trials and releases have different keys. `slop update --signed` checks a release only with [`release.pub`](../crates/slop-setup/src/update/release.pub) and a trial only with [`trial.pub`](../crates/slop-setup/src/update/trial.pub). Neither key can sign for the other purpose. While `trial.pub` is empty, every trial is refused and releases work as usual.
+Trials and releases have different keys. `ikarus update --signed` checks a release only with [`release.pub`](../crates/slop-setup/src/update/release.pub) and a trial only with [`trial.pub`](../crates/slop-setup/src/update/trial.pub). Neither key can sign for the other purpose. While `trial.pub` is empty, every trial is refused and releases work as usual.
 
 The owner creates the trial key once, in their own terminal on the Mac. The private key stays in 1Password.
 
@@ -101,9 +101,9 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Timing the loop
 
-On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch. The installed Mac preview stopped at an unknown plot, so the old complete workstation loop has no successful time.
+On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch.
 
-In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. A 20× result would require 28.45 seconds. Clean builds and transfer alone took almost that long. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
+In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
 
 ## Install or update from a release
 
@@ -155,7 +155,7 @@ export PATH="$HOME/.local/bin:$PATH"
 grep -qs 'HOME/.local/bin:' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 ```
 
-For a first look, go back to your `slop-meister` folder now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
+For a first look, go back to your `slop-meister` folder now and continue with `ikarus render` in [Try it](../README.md#try-it). Your agent offers the home files later.
 
 **Home files.** Do this after an update, or after a first install without an agent. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices. A clone that is newer than your program can show other changes there, so compare from this folder.
 

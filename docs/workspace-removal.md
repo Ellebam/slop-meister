@@ -3,19 +3,19 @@
 Use one command from outside the selected workspace:
 
 ```sh
-slop workspace remove /absolute/repo/.worktrees/session
+ikarus workspace remove /absolute/repo/.worktrees/session
 ```
 
 The Task interface is `task workspace:remove -- <path> [--force] [--self] [--stop-only]`. In another repository, use the absolute Slopmeister entry. This removes one directory and its abandoned check runs. Branches stay. Delete a merged local branch separately with `git branch -d <branch>`.
 
 ## Session endings
 
-Claude Code, Codex, `agy`, and OpenCode share these paths on macOS and Linux. Slots add resource release, and companions go before the primary. Directory sessions use both `--self` entries with their own path.
+All supported tools share these paths on macOS and Linux. Slots add resource release, and companions go before the primary. Directory sessions use both `--self` entries with their own path.
 
 | Entry and state | Result |
 |---|---|
-| Finished harvest: `slop workspace remove --self -- <primary>` | Persist report, detach, stop caller and descendants, verify terminal closure, recheck ownership, remove the saved set and slot. |
-| Retained worktree: `slop workspace remove --self --stop-only -- <primary>` | Persist report and stop caller. Keep work, notes, registration, slot and claim. |
+| Finished harvest: `ikarus workspace remove --self -- <primary>` | Persist report, detach, stop caller and descendants, verify terminal closure, recheck ownership, remove the saved set and slot. |
+| Retained worktree: `ikarus workspace remove --self --stop-only -- <primary>` | Persist report and stop caller. Keep work, notes, registration, slot and claim. |
 | Directory session that does not act on its inbox | Stop through `--directory --abandon --handoff <notes>`. Remove separately with `task workspace:remove -- <directory>` when ordered. |
 | Pause at a question, gate or context limit | Keep worker and recovery notes available. |
 | `task plot-session -- ... --redispatch` | Validate the saved set, close the predecessor, start one replacement. Keep configuration and work. |
@@ -64,7 +64,7 @@ Git removes the worktree, then the command deletes the rest. The launch files `<
 
 ## Recover a forgotten worktree
 
-A worktree whose Git link is missing or leads nowhere refuses, also with `--force`. While Git still lists it, run `git -C <repo> worktree repair <path>` and retry. Never prune claim or lock metadata to bypass a refusal. When Git no longer lists it, nobody can tell whether unshipped work is lost. Inspect the folder, delete it by hand after accepting the loss and run `slop workspace forget <path>`. A slot workspace has its own route in [Finish a stopped release](slot-release.md#finish-a-stopped-release).
+A worktree whose Git link is missing or leads nowhere refuses, also with `--force`. While Git still lists it, run `git -C <repo> worktree repair <path>` and retry. Never prune claim or lock metadata to bypass a refusal. When Git no longer lists it, nobody can tell whether unshipped work is lost. Inspect the folder, delete it by hand after accepting the loss and run `ikarus workspace forget <path>`. A slot workspace has its own route in [Finish a stopped release](slot-release.md#finish-a-stopped-release).
 
 The only sweep is the [weekly housekeeping](weekly-sessions.md). Orca trash containers and entries are refused because their placement is not established by this command. An operator can inspect a retired entry and move it to an unused direct child of its repository's `.worktrees/`, then remove it by the same steps. Do not move a live workspace.
 
@@ -74,13 +74,13 @@ Orca keeps a worktree record after its directory is gone when a tab, saved layou
 
 Slopmeister therefore puts an empty detached checkout back at the removed path with `git worktree add --detach --no-checkout`, waits until Orca sees it and removes it through `orca worktree rm --worktree id:<repo id>::<path> --force`. Git refuses a path that exists or that it still lists, so a live worktree is never touched. A detached checkout has no branch, so Orca deletes no branch. Orca's CLI removal runs no `orca.yaml` archive hook without `--run-hooks`. Orca also drops its saved tabs and layout for that worktree, and it removes a `pr-*` fork remote that Orca itself created once no workspace uses it. It never removes `origin` or `upstream`.
 
-`slop workspace remove`, harvest, `slot:down` and a failed slot launch's rollback make Orca forget the worktree or session folder they removed. Removal still succeeds when Orca is closed or refuses, and prints `stays in Orca's sidebar` and the next step.
+`ikarus workspace remove`, harvest, `slot:down` and a failed slot launch's rollback make Orca forget the worktree or session folder they removed. Removal still succeeds when Orca is closed or refuses, and prints `stays in Orca's sidebar` and the next step.
 
-Run `slop workspace forget` with Orca open to forget every removed local worktree Orca still shows, on each workstation. It reads Orca's `profile-state.db` read-only, from `~/Library/Application Support/orca/profiles/local-default/` on the Mac and `~/.config/orca/profiles/local-default/` on Linux. It prints each forgotten path and exits 1 when Git still lists a missing path or Orca refuses. A missing store or a changed store format refuses and names this page. Only direct children of a repository's `.worktrees/` are forgotten.
+Run `ikarus workspace forget` with Orca open to forget every removed local worktree Orca still shows, on each workstation. It reads Orca's `profile-state.db` read-only, from `~/Library/Application Support/orca/profiles/local-default/` on the Mac and `~/.config/orca/profiles/local-default/` on Linux. It prints each forgotten path and exits 1 when Git still lists a missing path or Orca refuses. A missing store or a changed store format refuses and names this page. Only direct children of a repository's `.worktrees/` are forgotten.
 
 ## A worker removes its own worktree
 
-For finished or handed-back work, [harvest](../assets/skills/harvest/SKILL.md) runs `cd <main-checkout> && slop workspace remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace.
+For finished or handed-back work, [harvest](../assets/skills/harvest/SKILL.md) runs `cd <main-checkout> && ikarus workspace remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace.
 
 Finished and unfinished harvests require a nonempty UTF-8 report on standard input. Use a quoted here-document, as below, with a delimiter absent from the report. The parent writes the report to the private 0600 result log and flushes it to standard output before forking. The report counts as delivered in that log. The client may close before showing the output. A manager, dispatcher or proof owner that sent harvest reads the complete report from the exact result log on the worker host and passes it on. Confirm shutdown separately from report delivery. Input must close within five seconds and fit in 65,536 bytes. Terminal control characters other than newline and tab are refused. Missing, blank, unreadable or oversized input and failed report delivery refuse shutdown. Ordinary removal without `--self` reads no report. No removal command reads a session transcript.
 
@@ -93,7 +93,7 @@ The command returns a pending line with that private result log under Slopmeiste
 When harvest keeps a worktree, save its recovery notes and include the full report in the shutdown call:
 
 ```sh
-slop workspace remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
+ikarus workspace remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
 <full report naming the unfinished state, retained work and next action>
 HARVEST_REPORT
 ```
@@ -102,4 +102,4 @@ Run outside the tool's sandbox. The delivered permission binds the saved executa
 
 The sole calling worker is identified before detachment and checked again by process ID and birth identity before shutdown. A different caller, a nested reviewer, another occupant, a replacement worker or failed inspection refuses the stop. The existing shutdown closes that worker and its recorded descendants. Finished worktree and slot self-cleanup use the same identity check.
 
-Stop-only preserves the worktree, registration, branch, tracked and untracked work, locks, slot and claim. It skips deletion guards and resource release. The unique result log must contain `session stopped; workspace kept:`. A pending line proves neither shutdown nor removal. A refusal preserves the workspace. Resume through redispatch. A pending harvest question remains a pause.
+Stop-only preserves the worktree, registration, branch, tracked and untracked work, locks, slot and claim. It skips deletion guards and resource release. The unique result log must contain `session stopped, workspace kept:`. A pending line proves neither shutdown nor removal. A refusal preserves the workspace. Resume through redispatch. A pending harvest question remains a pause.

@@ -9,11 +9,11 @@ Agents use `glab` for GitLab as they use `gh` for GitHub, including self-managed
 3. Store the token and bare host name, without `https://`, in your own 1Password item. Copy [the neutral reference example](../examples/glab.env.example) to `~/.config/slopmeister/glab.env`, outside the checkout, and set mode `0600`. Set `SLOPMEISTER_GLAB_TOKEN` and `SLOPMEISTER_GLAB_HOST` to your `op://` references. Keep actual values and account-specific references out of this repository.
 4. Sign in through the operator's approved `glab auth login` flow. Use the host's secure credential store. Keep the token out of command arguments, output and version control. Verify the selected host with `glab auth status` in the operator terminal before using the integration.
 
-Run `slop doctor` to check tool availability.
+Run `ikarus doctor` to check tool availability.
 
 ## Read
 
-Name projects with `-R <host>/<group>/<project>`. Group reads use `GITLAB_HOST=<host>` and `--group <group>`. Add `-F json` to `issue` and `mr` for JSON. Use these named reads when they provide the requested result. Write an API-only repository or tracker read inside the project's checkout as `glab api -X GET <endpoint>` with the query in the URL. Claude reviews the request under the [permission rules](permissions.md). GitLab API credential routes are denied, also with full permission. A read from another host, or from outside a checkout of that host, is written as `glab api --method GET --hostname <host> <endpoint>` and runs by the same rule. In ask-first mode a typed field (`-F`) asks the operator. A known credential endpoint is denied. The read request supplies task authority without a separate write order. GET alone does not make an endpoint safe. [`glab api`](https://docs.gitlab.com/cli/api/) has no `--jq`, so pipe its JSON to `jq`.
+Name projects with `-R <host>/<group>/<project>`. Group reads use `GITLAB_HOST=<host>` and `--group <group>`. Add `-F json` to `issue` and `mr` for JSON. Use these named reads when they provide the requested result. Write an API-only repository or tracker read inside the project's checkout as `glab api -X GET <endpoint>` with the query in the URL. The agent's tool checks the request under the [permission rules](permissions.md). GitLab API credential routes are denied, also with full permission. A read from another host, or from outside a checkout of that host, is written as `glab api --method GET --hostname <host> <endpoint>` and runs by the same rule. In ask-first mode a typed field (`-F`) asks the operator. A known credential endpoint is denied. The read request supplies task authority without a separate write order. GET alone does not make an endpoint safe. [`glab api`](https://docs.gitlab.com/cli/api/) has no `--jq`, so pipe its JSON to `jq`.
 
 | Command | Expected output, exit 0 |
 |---|---|
@@ -62,7 +62,7 @@ Check the returned ID and text against the approved action. For a thread reply, 
 
 ## In Orca
 
-Orca's Tasks view runs on `glab` and uses the same login. No second credential and no Orca setting is needed, because Orca lists GitLab among its task sources by default.
+Orca's Tasks view runs on `glab`, uses the same login and lists GitLab among its task sources by default.
 
 Orca finds GitLab work through a registered repository whose Git remote points at the host. No settings file can hold these steps.
 

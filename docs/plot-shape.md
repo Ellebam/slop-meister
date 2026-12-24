@@ -32,7 +32,7 @@ A middle plot keeps exactly the markers its `open-points` names and has no rende
 
 ## Declaration
 
-Each composing plot has exactly one plot.toml. A `[target]` table makes it launchable. The shipped inventory has nine directories: `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `home`, `inject`, `slopmeister` and `vault`. The five directories `code`, `freeform`, `home`, `inject` and `vault` are non-launchable. `slop plots list` includes all plot directories. A non-launchable directory has `template` in its second column and `-` in the remaining columns. The table name is only technical, it names no second concept beside the plot.
+Each composing plot has exactly one plot.toml. A `[target]` table makes it launchable. The shipped inventory has nine directories: `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `home`, `inject`, `slopmeister` and `vault`. The five directories `code`, `freeform`, `home`, `inject` and `vault` are non-launchable. `ikarus plots list` includes all plot directories. A non-launchable directory has `template` in its second column and `-` in the remaining columns. The table name is only technical, it names no second concept beside the plot.
 
 ```toml
 [plot]
@@ -66,11 +66,11 @@ none = true
 | `[hypergrowth] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when a Hypergrowth grant accepts this plot's work, see [Hypergrowth](../assets/skills/plot-session/hypergrowth.md#acceptance). Session rules name the value. |
 | `[plot] seed` | `true` records that outside configuration was reviewed into Slopmeister. It changes nothing at runtime. |
 
-The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `slop plots show <name>` reads one plot, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field. Use `slop plots list` for the source directory inventory as TSV. Template rows cannot launch a session.
+The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `ikarus plots show <name>` reads one plot, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field. Use `ikarus plots list` for the source directory inventory as TSV. Template rows cannot launch a session.
 
-`slop plots list`, `slop plots show` and `slop slot status` without a repository use `PLOT_DECLARATIONS` when set, then local `plots/`, then the checkout’s `assets/plots/`. Outside a source tree they use the installed release and merged overlay that launch reads first. This can populate the private render cache. For `slop slot status --host <alias>` the lookup and cache are on the selected host. If a launch or render holds the lock, retry when it finishes.
+`ikarus plots list`, `ikarus plots show` and `ikarus slot status` without a repository use `PLOT_DECLARATIONS` when set, then local `plots/`, then the checkout’s `assets/plots/`. Outside a source tree they use the installed release and merged overlay that launch reads first. This can populate the private render cache. For `ikarus slot status --host <alias>` the lookup and cache are on the selected host. If a launch or render holds the lock, retry when it finishes.
 
-The installed overlay entry may link to a trusted checkout. Its `plots/` directory, plot directories and declaration files must be regular entries. A broken or unsafe source reports an error. `slop plots declare` writes only to the selected source directory, never to the installed cache. For your own project run it [in the private overlay](context-layer.md#onboard-a-project).
+The installed overlay entry may link to a trusted checkout. Its `plots/` directory, plot directories and declaration files must be regular entries. A broken or unsafe source reports an error. `ikarus plots declare` writes only to the selected source directory, never to the installed cache. For your own project run it [in the private overlay](context-layer.md#onboard-a-project).
 
 ## The rendered shape
 
@@ -116,7 +116,7 @@ The base owns each heading and a generic lead sentence, and an empty fragment le
 
 ## What fails the render
 
-The [renderer](../crates/slop-setup/src/render/mod.rs) reads only repository sources and is deterministic, two renders are byte-identical. `slop render --check` compares against the local `dist/`, and every failure names the file to fix.
+The [renderer](../crates/slop-setup/src/render/mod.rs) reads only repository sources and is deterministic, two renders are byte-identical. `ikarus render --check` compares against the local `dist/`, and every failure names the file to fix.
 
 | Area | Rejected input |
 |---|---|

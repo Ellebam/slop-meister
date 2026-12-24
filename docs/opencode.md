@@ -1,6 +1,6 @@
 # OpenCode
 
-OpenCode is an optional worker tool alongside Claude Code, Codex, and [Antigravity (`agy`)](agy.md). It runs as an interactive worker started by the launcher. Workstation preflight does not require it, so a machine without OpenCode stays healthy.
+OpenCode is one of the supported agent tools and lets a worker or bot run on the model provider you set up in it. Support for OpenCode is experimental, and it takes the worker role. The setup check treats OpenCode as optional, so a computer without it stays healthy.
 
 ## Setup
 
@@ -34,7 +34,7 @@ The occupant census counts an `opencode` process whose working directory is insi
 
 ## Recovery and rollback
 
-OpenCode has no hook for the end of a turn, so its worker runs `slop hook turn-end` by hand. That checks mail and notes. OpenCode records no compaction count, so the context part is left out.
+OpenCode has no hook for the end of a turn, so its worker runs `ikarus hook turn-end` by hand. That checks mail and notes. OpenCode records no compaction count, so the context part is left out.
 
 A launch that stops after the tab opened leaves the worker running. Inspect it with `cd <workspace> && opencode session list` and close the tab yourself, never relaunch over it. To end a worker, `--abandon --tool opencode --handoff <file>` stops it and releases its issue claim. Recovery refuses another tool's workspace or process. `--redispatch --tool opencode` stops the one OpenCode process in the workspace and starts a new session with the new kickoff and the saved model, so the running turn is lost and the task notes carry the work. Retained evidence from the retired tester stays where it was saved and is not automatically deleted.
 

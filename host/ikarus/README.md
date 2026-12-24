@@ -2,7 +2,7 @@
 
 Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
-The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
+In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
 ## Try the Rust viewer locally
 
@@ -16,7 +16,7 @@ target/debug/slop collect
 target/debug/slop serve ikarus --port 0
 ```
 
-Open the printed loopback address. Run `slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary for progress and recent completions. For offline replay, `slop collect --recording FILE` takes an absolute path to a JSON inventory with worktrees, runs, messages and optional bots and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
+Open the printed loopback address. Run `target/debug/slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary for progress and recent completions. For offline replay, `target/debug/slop collect --recording FILE` takes an absolute path to a JSON inventory with worktrees, runs, messages and optional bots and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
 
 For two machines, use `IKARUS_SEND_TARGET=user@host` with continuous collection, the existing sender identity and `IKARUS_KNOWN_HOSTS` pointing to the pinned host file. The forced command `slop receive DIRECTORY HOST` accepts `snapshot` or `snapshot-stream` from SSH. Give the viewer and receiver the same comma-separated `IKARUS_SENDERS`. The viewer listens on loopback port 8790 unless `--port` or `IKARUS_PORT` selects another port. Set `IKARUS_VIEWER_URL` on the receiver to its loopback HTTP address. Set `IKARUS_ORIGIN` for the private HTTPS site and `IKARUS_BOARD_ORIGIN` for Decisions. Change settings at startup without a rebuild.
 
@@ -30,7 +30,7 @@ The viewer checks its embedded files at startup. The doctor compares the served 
 
 Ikarus has three parts:
 
-- A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of Claude Code and Codex, then writes one small snapshot with only the facts that may leave the machine.
+- A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of the agents, then writes one small snapshot with only the facts that may leave the machine.
 - A **receiver** on the viewer's machine. A second machine sends its snapshots there over SSH with a key that can do nothing else.
 - A **viewer**, the web server that turns the snapshots into a live feed for the page. It listens on loopback, and Tailscale HTTPS (the private address that only your own devices can reach) puts it on port 8444.
 
@@ -112,15 +112,15 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 ## Where the facts come from
 
-**Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. A tool that fits no kind reads `tool`, and its name stays on the machine.
+**Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. OpenCode sessions give none yet. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
 **State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
-**Progress** uses checklists, the gates in the launcher state and timing from the session records. The furthest step counts. The Rust collector runs `slop spine-timing --since` with a UTC timestamp once a minute for the steps and the recent completions and joins them by session number. The Node collector here also runs `slop spine-timing --live` for estimates. The command reads local session records so that removing a finished workspace leaves its times available. Only spine tasks count as finished tasks, freeform sessions do not. A task also stays uncounted when its launch session ended before the asked time and the session after it has no launch text. When a session file could not be read in time or at all, `--since` ends with an error and the page keeps its last good reading for five minutes. It hides names when private rules are missing or invalid. The Node collector caches typical durations in the owner-only file `progress-medians.json`. A freeform session can show a bar without a tracked ticket. The page shows no estimates.
+**Progress** uses checklists, the gates in the launcher state and timing from the session records. The furthest step counts. The Rust collector runs `ikarus spine-timing --since` with a UTC timestamp once a minute for the steps and the recent completions and joins them by session number. The Node collector here also runs `ikarus spine-timing --live` for estimates. The command reads local session records so that removing a finished workspace leaves its times available. Only spine tasks count as finished tasks, freeform sessions do not. A task also stays uncounted when its launch session ended before the asked time and the session after it has no launch text. When a session file could not be read in time or at all, `--since` ends with an error and the page keeps its last good reading for five minutes. It hides names when private rules are missing or invalid. The Node collector caches typical durations in the owner-only file `progress-medians.json`. A freeform session can show a bar without a tracked ticket. The page shows no estimates.
 
-**Token use** on an agent card adds up the available counts for Claude Code, Codex and Antigravity. For a worker, totals cover sessions in its worktree, including earlier runs. For a bot, they cover its latest session. The collector reads live activity first, so counts can take time to catch up. Missing counts stay off the card.
+**Token use** on an agent card adds up the counts that the agent's tool provides. For a worker, totals cover sessions in its worktree, including earlier runs. For a bot, they cover its latest session. The collector reads live activity first, so counts can take time to catch up. Missing counts stay off the card.
 
 Whatever the collector cannot see stays unknown, such as the effect of a shell command or the target of an SSH command.
 

@@ -17,7 +17,7 @@ A local board refuses a question with actions unless its `actions` setting is on
 
 ## One more review
 
-When the last allowed review of a stage ends without a pass, `slop review run` posts one `review` question for the session's Run. Its target holds the `task`, the `stage` (`plan`, `diff` or `end`) and the number of `used` reviews. Ikarus shows it as one button on the card of the agent and leaves it out of the list and the count of open decisions. Without that agent in the scene it stays in the list. It does not hold back a redispatch, and a delivery takes it back.
+When the last allowed review of a stage ends without a pass, `ikarus review run` posts one `review` question for the session's Run. Its target holds the `task`, the `stage` (`plan`, `diff` or `end`) and the number of `used` reviews. Ikarus shows it as one button on the card of the agent and leaves it out of the list and the count of open decisions. Without that agent in the scene it stays in the list. It does not hold back a redispatch, and a delivery takes it back.
 
 The review result names the question in `one_more_review`, or says in one line that the board did not take it. The result stays valid either way. After the press the worker takes the answer with `pickup --once --expect` and repeats the review with `--allowed-by "Board question <number>, ..."`. The program accepts each number once per session, for any stage. A review that ends without a verdict leaves the number free.
 

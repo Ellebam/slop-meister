@@ -1,6 +1,8 @@
 # Run sessions beside each other
 
-A slot gives each worktree ports and optional Compose resources. Dispatch using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
+Many agents can work on one project at the same time, and each agent tests its own running copy of the app. A slot gives each worktree its own ports and, when the project needs them, its own Docker Compose services.
+
+Dispatch using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
 
 [Overview](../README.md) · [All documentation](README.md) · [Slot procedure](../assets/skills/slot/SKILL.md)
 
@@ -55,7 +57,7 @@ Read the project's compose files and environment examples first. Reuse its varia
 
 `task slot:status` reports permitted cross-plot overlap because plots may run separately. Allocation checks live listeners before using ports.
 
-Run `slop plots list` to validate and list every plot declaration. `task check` covers the command through the [layered slot tests](../crates/slop/tests/session_launch/clients.rs). The [shared validator](../crates/slop-session/src/plots/mod.rs) supplies normalised rows through `slop plots show <name>`. Resources are never rendered into session instructions.
+Run `ikarus plots list` to validate and list every plot declaration. `task check` covers the command through the [layered slot tests](../crates/slop/tests/session_launch/clients.rs). The [shared validator](../crates/slop-session/src/plots/mod.rs) supplies normalised rows through `ikarus plots show <name>`. Resources are never rendered into session instructions.
 
 ## Allocate a slot
 
@@ -72,9 +74,9 @@ The preparation record tracks the setup command's exit status. Check required ou
 
 If Compose or setup fails, the worker stays closed. Keep the worktree and slot. A nonzero setup exit reports the exit code and the path to `$SLOT_DATA/setup.log`. The latest failed run replaces this private file. It can contain sensitive output.
 
-Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports or Compose path before retrying. Restore changed setup arguments only while preparation is pending. Raising `max` does not invalidate the allocation.
+Fix the cause and run `ikarus launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports or Compose path before retrying. Restore changed setup arguments only while preparation is pending. Raising `max` does not invalidate the allocation.
 
-Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `slop slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `slop slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
+Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `ikarus slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `ikarus slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
 
 ## Worker readiness
 
@@ -115,7 +117,7 @@ After the test command ends and its cause is resolved, recover the exact worker 
 task slot:down -- <repo> <plot> <worker-name> --slot <n>
 ```
 
-Workspace removal and `slop install clean` keep a check run that a lease names, held or not, and print this command. When a check lease exists, this command restores the worker and releases only that lease. It does not release the worker slot. Recovery refuses a live review lock, changed ownership, remaining checker or failed restoration, including with `--force`. Legacy separate tester records are preserved for explicit repair, never interpreted as worker leases.
+Workspace removal and `ikarus install clean` keep a check run that a lease names, held or not, and print this command. When a check lease exists, this command restores the worker and releases only that lease. It does not release the worker slot. Recovery refuses a live review lock, changed ownership, remaining checker or failed restoration, including with `--force`. Legacy separate tester records are preserved for explicit repair, never interpreted as worker leases.
 
 ## Inspect live work
 
