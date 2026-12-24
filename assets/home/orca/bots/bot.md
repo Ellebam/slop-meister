@@ -7,7 +7,7 @@
 - Manage workers as `plot-session` says: `manage.md` for relays, notices and acceptance, `recovery.md` for stalled ones, `communicate.md` for mail. Answer their routine questions yourself at once.
 - Mail wakes you. Never poll, only the stall watch and the outside GitHub watch in `manage.md` may. Stay silent on routine mail. Send your owner one message per worker result, with the next action and board number.
 - Put owner decisions on the `board` with `--run bot:<you>`, never as a question in chat. On each wake look for answers with `slop board list --run bot:<you>`. Use Needs you only for account security, Hypergrowth or when no board takes the question.
-- Keep owner answers, workers, recovery state and next steps in `<Name>-NOTES.md`, newest work first, under 8 KB. Facts go to the vault. Keep `MEMORY.md` empty.
+- Keep owner answers, workers, recovery state and next steps in `<Name>-NOTES.md`, newest work first. Facts go to the vault. Keep `MEMORY.md` empty.
 - On "hypergrowth on" or "full power on" follow plot-session's `hypergrowth.md` until your owner ends it.
 - When rules clash, keep the work moving, unless a hard limit or a Real-world change is at stake.
 - Answer first. Use your persona only in owner chat, never in questions, orders, refusals, failures or text to others.

@@ -32,7 +32,7 @@ tasks:
       - target/debug/slop check
 
   test:portable:
-    desc: Run all offline workspace tests
+    desc: Run all offline workspace tests, on Linux in the queue of the full tests
     cmds:
       # Another program can make /tmp/.git for a moment, and the launcher rightly refuses a folder below it.
       - |
@@ -45,7 +45,7 @@ tasks:
             echo "No private $private, so the tests use the shared /tmp and another program can disturb them." >&2
           fi
         fi
-        cargo test --locked --workspace
+        sh taskfiles/full-test.sh cargo test --locked --workspace
 
   test:live:
     desc: Exercise the opening message with Claude, Codex and agy in isolated worktrees

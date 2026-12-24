@@ -65,8 +65,6 @@ fn roster(file: &str, host: &str, ws: &str, to: &str) -> Result<()> {
     Err("recipient --to does not belong to the rostered workspace")
 }
 
-const NOTE_LIMIT: usize = 8192;
-
 struct Note<'a> {
     path: &'a Path,
     before: Option<String>,
@@ -76,7 +74,7 @@ struct Note<'a> {
 fn read(path: &Path) -> Result<Option<String>> {
     use rustix::fs::OFlags;
     let bad = "invalid notes file";
-    let f = match std::fs::OpenOptions::new()
+    let mut f = match std::fs::OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
         .open(path)
@@ -90,12 +88,7 @@ fn read(path: &Path) -> Result<Option<String>> {
         return Err(bad);
     }
     let mut text = String::new();
-    f.take(NOTE_LIMIT as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|_| bad)?;
-    if text.len() > NOTE_LIMIT {
-        return Err("notes file already exceeds 8192 bytes; trim stale lines first");
-    }
+    f.read_to_string(&mut text).map_err(|_| bad)?;
     Ok(Some(text))
 }
 
@@ -141,9 +134,6 @@ impl<'a> Note<'a> {
         }
         if !seen {
             out.push_str(&entry)
-        }
-        if out.len() > NOTE_LIMIT {
-            return Err("notes file would exceed 8192 bytes; trim stale lines first");
         }
         Ok(out)
     }

@@ -43,7 +43,7 @@ pub struct Session {
     pub dir: PathBuf,
     pub launch: Launch,
     pub settings: Resolved,
-    _lock: Lock,
+    _lock: Option<Lock>,
 }
 pub fn digest_of(settings: &Resolved) -> Result<String> {
     let bytes = toml::to_string(settings).map_err(|e| e.to_string())?;
@@ -83,15 +83,33 @@ pub fn guard(path: &Path) -> Result<Lock> {
     })
 }
 
+fn workspace(repo: &Path) -> Result<PathBuf> {
+    let repo = repo.canonicalize().map_err(|e| e.to_string())?;
+    if repo != std::env::current_dir().map_err(|e| e.to_string())? {
+        return Err("operate from the session workspace".into());
+    }
+    Ok(repo)
+}
+
 impl Session {
     pub(crate) fn local(repo: &Path) -> Result<Self> {
-        let repo = repo.canonicalize().map_err(|e| e.to_string())?;
-        if repo != std::env::current_dir().map_err(|e| e.to_string())? {
-            return Err("operate from the session workspace".into());
-        }
-        Self::related(&repo, "spine.guard")
+        Self::related(&workspace(repo)?, "spine.guard")
+    }
+    /// For a command that only reads, so it answers while a gate, review or delivery runs. Each
+    /// record is replaced whole and the state names the digest of the profile, so a mixed pair
+    /// fails here. Then the lock decides, because a re-pin holds it.
+    pub(crate) fn reading(repo: &Path) -> Result<Self> {
+        let repo = workspace(repo)?;
+        Self::open(&repo, |dir| {
+            Lock::check(&dir.join("spine.guard")).map_err(|e| e.to_string())?;
+            Ok(None)
+        })
+        .or_else(|_| Self::related(&repo, "spine.guard"))
     }
     pub(crate) fn related(path: &Path, guard_name: &str) -> Result<Self> {
+        Self::open(path, |dir| guard(&dir.join(guard_name)).map(Some))
+    }
+    fn open(path: &Path, lock: impl Fn(&Path) -> Result<Option<Lock>>) -> Result<Self> {
         let repo = path.canonicalize().map_err(|e| e.to_string())?;
         if repo != path {
             return Err("noncanonical workspace".into());
@@ -115,7 +133,7 @@ impl Session {
         {
             return Err("unsafe session directory".into());
         }
-        let guard = guard(&dir.join(guard_name))?;
+        let guard = lock(&dir)?;
         let launch: Launch =
             state::load(&dir.join("state.json")).map_err(|_| "invalid session state")?;
         if !is_dir && (launch.ship_target.is_none() || launch.baseline.is_none()) {

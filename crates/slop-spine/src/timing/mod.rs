@@ -2,7 +2,7 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["spine", "timing"],
-    flags: &[("since", 1), ("table", 0), ("live", 0)],
+    flags: &[("cwd", 1), ("since", 1), ("table", 0), ("live", 0)],
 }];
 use crate::{Result, arg, lock::Session, stage::Stage};
 fn compute(stages: &[Stage], since: i64, live: bool, now: i64) -> Vec<serde_json::Value> {

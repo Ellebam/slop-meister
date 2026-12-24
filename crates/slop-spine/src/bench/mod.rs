@@ -2,7 +2,7 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["spine", "bench"],
-    flags: &[],
+    flags: &[("cwd", 1)],
 }];
 
 pub fn run(s: &crate::lock::Session) -> crate::Result<serde_json::Value> {

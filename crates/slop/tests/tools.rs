@@ -30,6 +30,9 @@ fn shots_escape_titles_and_reject_non_images_without_partial_output() {
 #[path = "tools/ci.rs"]
 mod ci;
 
+#[path = "tools/mac.rs"]
+mod mac;
+
 #[path = "tools/release.rs"]
 mod release;
 

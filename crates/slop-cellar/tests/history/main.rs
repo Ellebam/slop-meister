@@ -140,6 +140,37 @@ fn history_preserves_literal_names_and_unrelated_index_entries() {
 }
 
 #[test]
+fn log_takes_a_note_and_shows_a_deleted_one_too() {
+    let a = Home::new();
+    a.run(&["init"]);
+    a.commit("one.md", "one");
+    a.note("two.md", "two");
+    a.run(&["commit", "Other", "--", "two.md"]);
+    fs::remove_file(a.root().join("one.md")).unwrap();
+    a.run(&["commit", "Remove", "--", "one.md"]);
+    for args in [&["log", "one.md"][..], &["log", "--", "one.md"]] {
+        let rows = a.run(args);
+        assert!(
+            rows.contains(" Remove") && rows.contains(" Save note") && !rows.contains(" Other"),
+            "{rows}"
+        );
+    }
+    a.expect(&["log", "--", "never.md"], 1);
+    for refused in [
+        "../one.md",
+        "/one.md",
+        "_system",
+        "-5",
+        "--format=%an",
+        "-p",
+    ] {
+        a.expect(&["log", refused], 2);
+    }
+    a.expect(&["log", "one.md", "-p"], 2);
+    a.expect(&["log", "--"], 2);
+}
+
+#[test]
 fn shared_repository_requires_safe_permissions_before_commit() {
     let b = Home::new();
     b.run(&["init"]);

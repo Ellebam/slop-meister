@@ -384,7 +384,7 @@ pub(super) fn catch_signals() -> std::io::Result<()> {
 }
 
 // End a reviewer. It gets the time to end the commands it started in groups of their own.
-pub(super) fn stop(group: Pid, mut reap: impl FnMut()) {
+pub(crate) fn stop(group: Pid, mut reap: impl FnMut()) {
     for signal in [Signal::TERM, Signal::KILL] {
         let _ = kill_process_group(group, signal);
         let start = Instant::now();
@@ -401,6 +401,18 @@ pub(super) fn stop(group: Pid, mut reap: impl FnMut()) {
 /// A client that does not know an option ends with this line before it reads its input. Codex can
 /// print a warning about its folder first.
 const NO_EFFORT: &str = "error: unexpected argument '--effort' found";
+
+/// How long a reviewer may run. It is told the time, because a run that is ended has no verdict.
+const MINUTES: i64 = 30;
+
+fn time_left(now: i64) -> String {
+    let clock = |at: i64| format!("{:02}:{:02} UTC", at / 3600 % 24, at / 60 % 60);
+    format!(
+        "You have {MINUTES} minutes. At {} this run is ended, and without your report there is no verdict. Look at the clock between steps and report by {} with what you have.",
+        clock(now + MINUTES * 60),
+        clock(now + (MINUTES - 5) * 60)
+    )
+}
 
 pub fn execute(
     cwd: &Path,
@@ -457,12 +469,13 @@ fn attempt(
     let effort = &selection.effort;
     let mut input = tempfile::tempfile().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
     let role = if full {
-        "You may run commands, builds, single tests and the scenarios of the guide, if there is one, but not the full test suite or the full gate. Do not edit the reviewed files, publish or contact anyone."
+        "You may run commands, single tests and the scenarios of the guide, if there is one, but not the full test suite or the full gate. Use the finished programs that the request names and build nothing yourself. Report a scenario as could_not_run when its program is missing. End each test that you start after 5 minutes at the latest. Do not edit the reviewed files, publish or contact anyone."
     } else {
         "Review read-only."
     };
     let prompt = format!(
-        "{role}{place} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action), scenarios (unique id, status, reason) and guide_findings (scenario, problem). Put scratch guide wording and path notes in guide_findings, separate from product findings. Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
+        "{role}{place} {} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action), scenarios (unique id, status, reason) and guide_findings (scenario, problem). Put scratch guide wording and path notes in guide_findings, separate from product findings. Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}",
+        time_left(crate::now())
     );
     let message = json!({"role":"user","content":prompt});
     match selection.tool.as_str() {
@@ -727,7 +740,10 @@ fn attempt(
                     &mut diagnostics,
                 ));
             }
-            Ok(None) if start.elapsed() < Duration::from_secs(1800) && within_limits() => {
+            Ok(None)
+                if start.elapsed() < Duration::from_secs(60 * MINUTES as u64)
+                    && within_limits() =>
+            {
                 std::thread::sleep(Duration::from_millis(20))
             }
             _ => {
@@ -817,6 +833,13 @@ fn attempt(
             &mut diagnostics,
         )),
     }
+}
+
+#[test]
+fn a_reviewer_is_told_an_end_time_past_midnight() {
+    let told = time_left(((23 * 60) + 50) * 60);
+    assert!(told.contains("At 00:20 UTC this run is ended"), "{told}");
+    assert!(told.contains("report by 00:15 UTC"), "{told}");
 }
 
 #[test]
