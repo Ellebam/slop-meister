@@ -26,7 +26,7 @@ The worker checks GitHub main before building and again before asking for approv
 
 ### The trial key
 
-Trials and releases have different keys. `slop update --signed` checks a release only with [`release.pub`](../crates/slop-setup/src/update/release.pub) and a trial only with [`trial.pub`](../crates/slop-setup/src/update/trial.pub). Neither key can sign for the other purpose. While `trial.pub` is empty, every trial is refused and releases work as usual.
+Trials and releases have different keys. `ikarus update --signed` checks a release only with [`release.pub`](../crates/slop-setup/src/update/release.pub) and a trial only with [`trial.pub`](../crates/slop-setup/src/update/trial.pub). Neither key can sign for the other purpose. While `trial.pub` is empty, every trial is refused and releases work as usual.
 
 The owner creates the trial key once, in their own terminal on the Mac. The private key stays in 1Password.
 
@@ -95,9 +95,9 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Trust choices
 
-- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `~/.config/slop/config.toml`, omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
-- For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the embedded [release key](../crates/slop-setup/src/update/release.pub) or [trial key](#the-trial-key) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
-- For unsigned development in a trusted checkout, use `slop update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
+- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `~/.config/slop/config.toml`, omit `update.pr`, and run `ikarus update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
+- For a signed binary, keep `FILE.sig` beside `FILE` and run `ikarus update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the embedded [release key](../crates/slop-setup/src/update/release.pub) or [trial key](#the-trial-key) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
+- For unsigned development in a trusted checkout, use `ikarus update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
 
 ### Timing the loop
 
@@ -155,7 +155,7 @@ export PATH="$HOME/.local/bin:$PATH"
 grep -qs 'HOME/.local/bin:' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 ```
 
-For a first look, go back to your `slop-meister` folder now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
+For a first look, go back to your `slop-meister` folder now and continue with `ikarus render` in [Try it](../README.md#try-it). Your agent offers the home files later.
 
 **Home files.** Do this after an update, or after a first install without an agent. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices. A clone that is newer than your program can show other changes there, so compare from this folder.
 
