@@ -13,7 +13,7 @@
 [![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square&color=35654d)](https://github.com/Ellebam/slop-meister/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-9b6639?style=flat-square)](LICENSE)
 
-[Website](https://slopmeister.dev) · [Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
+[Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
 
 </div>
 
@@ -25,7 +25,7 @@ It is a terminal program, `slop`, with instructions for your agents. The chat an
 
 An agent on its own is the only one who checks its work. That is like asking the rabbit to count the carrots. Four things differ here.
 
-- **A plan first.** You see it and answer before anything is built.
+- **A plan first.** An agent writes a plan before it builds. It asks you only when a real choice is open, and otherwise builds without waiting for you. If you want to see every plan before the build, write that in your project rules.
 - **Room to grow.** Every task gets its own branch and copy of the project, so several can run side by side.
 - **A second look.** A fresh agent tests the result, then the other tool reviews it. When Claude builds, that is Codex. `slop` does not open the pull request after a failed test run. A review is advice.
 - **Your rules.** Every agent starts with the rules, permissions and test commands of your project.
@@ -60,12 +60,7 @@ For real work you need the installed program, Claude Code, [Codex](https://devel
 
 ## How one task grows
 
-<picture>
-  <source media="(max-width: 1099px)" srcset="assets/five-steps-phone.webp" width="420">
-  <img src="assets/five-steps.webp" width="838" alt="A task grows in five steps. 1 Plan: you say yes first. 2 Build: the small part first. 3 Test: it tries to break it. 4 Review: the other tool looks. 5 Harvest: you say merge.">
-</picture>
-
-1. **Plan.** The agent reads the issue and sends you a plan with any open questions. You answer.
+1. **Plan.** The agent reads the issue and writes a plan. It asks you only when a real choice is open. Otherwise it goes on without waiting for you.
 2. **Build.** The smallest part that works comes first, then the rest.
 3. **Test.** The agent uses the result like a user would and tries to break it. A fresh agent does the same.
 4. **Review.** The other tool looks at the change. Real mistakes are fixed and tested again. Then the pull request opens.
