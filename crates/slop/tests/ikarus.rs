@@ -161,6 +161,9 @@ fn every_harvest_counts_and_a_stop_does_not() {
         user("<command-message>harvest</command-message>\n<command-name>/harvest</command-name>");
     let mail = user("You have 1 orchestration message.");
     let skill = call("Skill", json!({"skill":"harvest"}));
+    let dock = user("<command-message>dock</command-message>\n<command-name>/dock</command-name>");
+    let asked = user("$dock");
+    let docking = call("Skill", json!({"skill":"dock"}));
     let removed = "workspace removed, branches kept:";
     let stopped = "session stopped, workspace kept:";
     for (id, start, last) in [
@@ -169,6 +172,9 @@ fn every_harvest_counts_and_a_stop_does_not() {
         (3, Some(skill), Some(removed)),
         (4, None, Some(stopped)),
         (5, None, None),
+        (6, Some(dock), Some(removed)),
+        (7, Some(asked), Some(removed)),
+        (8, Some(docking), Some(removed)),
     ] {
         let ws = home.join(format!("demo/.worktrees/task-{id}"));
         let mut rows = vec![json!({"type":"user","cwd":ws,"message":{"content":"Mode: spine"}})];
@@ -188,7 +194,7 @@ fn every_harvest_counts_and_a_stop_does_not() {
         }
         history(home, id, &rows);
     }
-    assert_eq!(finished(&sandbox), (true, String::new(), 3));
+    assert_eq!(finished(&sandbox), (true, String::new(), 6));
 }
 
 #[test]

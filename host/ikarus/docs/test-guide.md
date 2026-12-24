@@ -82,7 +82,7 @@ With three questions, two of them with a draft and one with four screenshots, sw
 
 The second command starts the real decision board from this checkout with disposable state. Check that pickup after **Super cryptic** returns the fixed note with both `choice` and `option` null. The local board serves both screenshots and clears them after the answer. Expect the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
 
-The OpenDIL test starts a disposable Rust board. Check that the local page shows the rating question and decodes its private PNG at desktop and phone widths. Set 7, press Send and expect the owner to pick up 7 once. In Decisions, press Undo after Send. The board must still show an open question and the draft and slider must both show 7. Move the slider to 8 and back to 7. Press the title to unlock Send and send again. Bloom uses the same document in Grove without a board request. Run `cargo test --locked -p slop --test serve` for invalid documents and pickup through the Rust client.
+The OpenDIL test starts a disposable Rust board. Check that the local page shows the rating question and decodes its private PNG at desktop and phone widths. Set 7, press Send and expect the owner to pick up 7 once. In Decisions, press Undo after Send. The board must still show an open question and the draft and slider must both show 7. Move the slider to 8 and back to 7. Press the title to unlock Send and send again. Hologram uses the same document in Grove without a board request. Run `cargo test --locked -p slop --test serve` for invalid documents and pickup through the Rust client.
 
 ### Bot images and colours
 
@@ -108,7 +108,7 @@ task host:test
 task check
 ```
 
-Expect both to pass. `task host:test` checks the syntax of every file of the Star Map and runs every test of the Star Map, so it covers the scenarios above in one go.
+Expect both to pass. `task host:test` checks the syntax of every file of the Star Map and runs every test of it, so it covers the scenarios above in one go.
 
 ## Checks on a real deployment
 

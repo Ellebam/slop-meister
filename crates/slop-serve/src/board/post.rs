@@ -102,7 +102,7 @@ fn details(q: &mut Question, plot: &str) -> Result<Value> {
     let mut d = json!({});
     if !plot.is_empty() {
         if !validate::is_slug(plot, usize::MAX) {
-            return Err("invalid plot".into());
+            return Err("invalid planet".into());
         }
         d["plot"] = json!(plot)
     }

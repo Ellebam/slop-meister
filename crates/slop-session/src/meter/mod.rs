@@ -124,7 +124,7 @@ fn arguments(i: &Identity, data: &Value) -> Result<Vec<String>, String> {
     } else {
         "--directory"
     };
-    let plot = data["plot"].as_str().ok_or("unknown plot")?;
+    let plot = data["plot"].as_str().ok_or("unknown planet")?;
     let args = [
         "launch",
         target,
@@ -190,7 +190,7 @@ fn start(
     handled: &mut Handled,
     file: &Path,
 ) -> Result<Value, String> {
-    let plot = data["plot"].as_str().ok_or("missing plot")?;
+    let plot = data["plot"].as_str().ok_or("missing planet")?;
     let Ok(owner) = crate::node::guard(plot, data["manager_run"].as_str()) else {
         return Ok(row(i, "owner-held"));
     };
@@ -215,12 +215,13 @@ fn start(
         } else {
             "The job does not try again."
         };
+        let shown = handled::old_command(&reason);
         let command: Vec<_> = arguments(i, data)?
             .iter()
             .map(|s| crate::clients::quote(s))
             .collect();
         let text = format!(
-            "The automatic restart of this worker did not succeed.\nReason: {reason}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf '{}Continue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
+            "The automatic restart of this worker did not succeed.\nReason: {shown}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf '{}Continue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
             opening.replace('\n', "\\n"),
             command.join(" ")
         );
@@ -339,7 +340,7 @@ fn evaluate(
     let Some(data) = saved(i) else {
         return skipped("session-state");
     };
-    let plot = data["plot"].as_str().ok_or("missing plot")?;
+    let plot = data["plot"].as_str().ok_or("missing planet")?;
     let binding = match verify(i, inventory, "") {
         Ok(v) => v,
         Err(s) => {

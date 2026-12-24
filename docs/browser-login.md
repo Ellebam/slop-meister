@@ -1,14 +1,14 @@
 # Browser login
 
-When Playwright startup fails, check stderr for the failed step and a safe diagnostic. Follow [browser recovery](../assets/skills/browser-login/recover.md#failures) for the JSON reason.
+An agent can sign in to a website for its task. It uses its own Chrome profile and fills in passwords from 1Password without seeing them. Codes and approvals follow fixed rules. Workers use the [browser-login skill](../assets/skills/browser-login/SKILL.md), which owns the steps, and the [secret-access contract](1password-access.md) owns the `op` routes. This guide covers setup and how it works inside.
 
-Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../assets/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
+When Playwright startup fails, check stderr for the failed step and a safe diagnostic. Follow [browser recovery](../assets/skills/browser-login/recover.md#failures) for the JSON reason.
 
 [Launcher](launcher.md) · [Agent machines](agent-hosts.md) · [Testing](testing.md)
 
 ## Rust browser commands
 
-`slop browser start --mode playwright --profile NAME URL` starts new profiles empty. Use `--private-display` for headless operation. Pass the returned state to `slop browser run STATE snapshot` and `slop browser close STATE`. Use the approved `op` route for fills and to supply `BROWSER_LOGIN_OTP` to `slop authenticator code STATE --account ACCOUNT`. Rust has no emulator code fallback. For a matching number request on this task's sign-in, follow the approval rules before `slop authenticator approve STATE --account ACCOUNT`. Verify the resulting page.
+`ikarus browser start --mode playwright --profile NAME URL` starts new profiles empty. Use `--private-display` for headless operation. Pass the returned state to `ikarus browser run STATE snapshot` and `ikarus browser close STATE`. Use the approved `op` route for fills and to supply `BROWSER_LOGIN_OTP` to `ikarus authenticator code STATE --account ACCOUNT`. For a matching number request on this task's sign-in, follow the approval rules before `ikarus authenticator approve STATE --account ACCOUNT`. Verify the resulting page.
 
 For non-sensitive pages, use `--mode orca` with an isolated profile ID. Set `mode = "orca"` under `[browser]` in `~/.config/ikarus/config.toml` to change the default. Flags take precedence. Switch at a verified checkpoint in a fresh session. Keep refusals in force.
 
@@ -33,7 +33,7 @@ Chrome asks a person to choose a client certificate, and no agent can answer tha
 
 Profiles live outside repositories and the vault in `~/.local/state/slopmeister/browsers/<name>`. Use at most 32 lowercase letters, digits or dashes. The parent and profiles are owner-only. `start` rejects links, foreign owners and shared permissions. On Mac, `tmutil addexclusion` excludes profiles from Time Machine.
 
-The skill defaults to the plot name. Use `--profile` to share a profile across plots. Sign-ins persist after Chrome closes.
+The skill defaults to the planet name. Use `--profile` to share a profile across planets. Sign-ins persist after Chrome closes.
 
 A new profile copies from the operator's `Default` Chrome profile the `Bookmarks` file, the `Extensions` folder and, of `Preferences` and `Secure Preferences`, only the settings keys for extensions, protection, the browser, the bookmark bar, the search provider, language and spelling. Account, sign-in, sync and Google keys stay behind, and so do cookies, passwords, history and extension storage. A copied password manager therefore starts signed out. A profile that exists is never copied again. With no operator profile, the new profile starts empty.
 
@@ -69,7 +69,7 @@ Some services put the login form in an embedded frame from another origin, so a 
 
 The helper has two more actions for a program that decides from its own code and not from a model. `look` reports the page's path and which of the named selectors are visible. `press` clicks the one visible match only on the exact page and only when its text is exactly the expected word. The `browser` entry offers neither.
 
-A step can take a code that arrives by mail while the `fill` is open. The approval route sets no time limit on an approved command, so the helper stops its own 55-second limit at that step and waits up to ten minutes. It listens on a socket in the owner-only state folder. `slop browser code STATE` reads the code from standard input and hands it over. The helper takes one fitting code, then starts a new 55-second limit and goes on. The wait ends early when the tab closes or the calling process stops. `run` and a second `fill` are refused from the start of such a `fill` until it ends, because a snapshot could hold the code. No command line, output or state file holds the code. The reply that carried it stays in the message store, where any process of the operator's user can read it. The code is valid once and for minutes, so nothing cleans it up. The mailbox is the second lock of such an account, so an agent with access to it holds that lock too. The [skill](../assets/skills/browser-login/login.md#mailed-codes) owns the limits.
+A step can take a code that arrives by mail while the `fill` is open. The approval route sets no time limit on an approved command, so the helper stops its own 55-second limit at that step and waits up to ten minutes. It listens on a socket in the owner-only state folder. `ikarus browser code STATE` reads the code from standard input and hands it over. The helper takes one fitting code, then starts a new 55-second limit and goes on. The wait ends early when the tab closes or the calling process stops. `run` and a second `fill` are refused from the start of such a `fill` until it ends, because a snapshot could hold the code. No command line, output or state file holds the code. The reply that carried it stays in the message store, where any process of the operator's user can read it. The code is valid once and for minutes, so nothing cleans it up. The mailbox is the second lock of such an account, so an agent with access to it holds that lock too. The [skill](../assets/skills/browser-login/login.md#mailed-codes) owns the limits.
 
 Snapshots show filled passwords. Guards check before (except alert answers) and after page actions because Chrome can reveal saved values. A filled password or code, or a frame that does not answer, blocks the action or withholds its output and deletes its snapshot. The helper clears passwords and codes after each step and usernames at the end of the fill, because a later step can need the username. Console capture is disabled because sites can log input. `run-code` would repeat its code and stays refused. Fill observes only bounded same-origin POST outcomes around a verified submit. See the [submit report](../assets/skills/browser-login/login.md#submit-report) for its fields and limits.
 

@@ -1,5 +1,5 @@
 # Single source of truth for daily workstation tools, apps, plugins and sign-ins.
-# Both `slop doctor` and the workstation onboarding skill read this file.
+# Both `ikarus doctor` and the workstation onboarding skill read this file.
 
 [[tool]]
 id = "git"
@@ -313,8 +313,8 @@ id = "grove"
 check = "external"
 doctor_check = "grove"
 platforms = ["darwin"]
-purpose = "SSH settings and remote host for publishing Bloom HTML pages"
-feature_off = "publishing Bloom HTML explainer pages to Grove"
+purpose = "SSH settings and remote host for publishing hologram HTML pages"
+feature_off = "publishing hologram HTML explainer pages to Grove"
 install_macos = "configure ~/.config/slopmeister/grove.json and SSH alias"
 install_linux = "host-side service on Linux, see docs/agent-hosts.md#grove"
 doc = "docs/agent-hosts.md"

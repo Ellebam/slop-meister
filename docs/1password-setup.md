@@ -11,7 +11,7 @@ Provision the existing private store through the operator's approved secret-mana
 - Keep `tier-one.token` and `tier-two.token` separate. List each permitted vault by name and ID under `tier-one` or `tier-two` in `tiers.json`.
 - For the existing managed Home Assistant service, `home-assistant.json` holds the private HTTPS `ask_url`, `answer_url` and separate answer `token`. Never use a Home Assistant login token. Follow the [approval guide](../host/approval.md).
 
-Enable `onepassword` and `home_assistant` under `[features]` in the private configuration. For fallback, check that the 1Password app and CLI are integrated on the workstation. Check `slop doctor` before using the route. Stop on missing enrollment or invalid access. Token creation and rotation require separate authorization.
+Enable `onepassword` and `home_assistant` under `[features]` in the private configuration. For fallback, check that the 1Password app and CLI are integrated on the workstation. Check `ikarus doctor` before using the route. Stop on missing enrollment or invalid access. Token creation and rotation require separate authorization.
 
 ## Prove the route
 

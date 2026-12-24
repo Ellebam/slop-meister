@@ -34,8 +34,8 @@ const RULES: &[(&str, &str, &str)] = &[
     ),
     (
         "close-out",
-        "close[- ]out at every|run (the |a )?close-out|harvest at every|run (the |a )?harvest",
-        "harvest, which the operator orders",
+        "close[- ]out at every|run (the |a )?close-out|\\b(harvest|dock) at every|run (the |a )?(harvest|`?[/$]dock[.,;:!`]*(\\s|$))",
+        "dock, which the operator orders",
     ),
     (
         "spine-run",
@@ -187,6 +187,43 @@ pub(crate) fn order(text: &str, order: &str) -> String {
     text.trim_end_matches('\n').into()
 }
 
+/// The ways a session can work. A kickoff names one in its first lines.
+const MODES: [&str; 2] = ["spine", "freeform"];
+/// The first lines of a kickoff can name the mode. Later ones can hold an example.
+const HEAD: usize = 3;
+
+pub(crate) fn spine(text: &str) -> bool {
+    text.lines()
+        .take(HEAD)
+        .any(|line| mode(line) == Some("spine"))
+}
+
+fn modes() -> String {
+    MODES.map(|m| format!("'Mode: {m}'")).join(" or ")
+}
+
+/// The mode that a line names. A note can stand behind it, as in `Mode: spine (ticket 5)`.
+fn mode(line: &str) -> Option<&str> {
+    let rest = line.trim().strip_prefix("Mode:")?;
+    let name = rest.split_whitespace().next().unwrap_or_default();
+    Some(name.trim_end_matches([',', '.', ';', ':']))
+}
+
+/// Refuses a mode that no session knows. A kickoff without the line is a freeform one.
+pub(crate) fn known(text: &str) -> Result<(), String> {
+    for line in text.lines().take(HEAD) {
+        if mode(line).is_some_and(|name| !MODES.contains(&name)) {
+            let mode = line.trim().trim_start_matches("Mode:").trim();
+            let mode: String = mode.escape_default().take(40).collect();
+            return Err(format!(
+                "unknown mode '{mode}' in the kickoff, use {}",
+                modes()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn check(name: &str, raw: &str) -> ResultData {
     let normalized = raw.replace('\r', "");
     let text = normalized.trim_end_matches('\n');
@@ -198,11 +235,13 @@ pub(crate) fn check(name: &str, raw: &str) -> ResultData {
     if !lines
         .iter()
         .take(3)
-        .any(|s| matches!(*s, "Mode: spine" | "Mode: freeform"))
+        .filter_map(|s| s.strip_prefix("Mode: "))
+        .any(|mode| MODES.contains(&mode))
     {
-        issues.push(
-            "line 1: no 'Mode: spine' or 'Mode: freeform' line within the first 3 lines".into(),
-        );
+        issues.push(format!(
+            "line 1: no {} line within the first 3 lines",
+            modes()
+        ));
     }
     let rules = RegexSetBuilder::new(RULES.iter().map(|row| row.1))
         .case_insensitive(true)
@@ -266,7 +305,7 @@ pub(crate) fn run(command: &str, args: &[&str]) -> ResultData {
                 std::fs::read(file).map_err(|_| (2, format!("kickoff not found: {file}")))?;
             check(file, &String::from_utf8_lossy(&bytes))
         }
-        _ => Err((2, "usage: slop kickoff check <file> | -".into())),
+        _ => Err((2, "usage: ikarus kickoff check <file> | -".into())),
     }
 }
 
@@ -284,6 +323,63 @@ fn empty_entry_points_to_the_item_after_continuations() {
             .unwrap()
             .ends_with("line 6: Goal block: an empty '- ' entry")
     );
+}
+
+#[test]
+fn an_order_to_dock_at_each_step_is_found_under_both_names() {
+    let found = |line: &str| {
+        let text = format!("Mode: freeform\n\n{line}");
+        format!("{:?}", check("k", &text)).contains("restates close-out")
+    };
+    for line in [
+        "Run harvest at the end.",
+        "Harvest at every step.",
+        "Run /dock.",
+        "Run the $dock now.",
+        "Dock at every step.",
+        "Run /dock: then report.",
+        "Run `/dock`.",
+    ] {
+        assert!(found(line), "{line}");
+    }
+    for line in [
+        "Run /dock-icon.svg through the check.",
+        "Run /dock.svg through the check.",
+        "Undock at every step.",
+        "Dock the panel left.",
+    ] {
+        assert!(!found(line), "{line}");
+    }
+}
+
+#[test]
+fn only_a_named_mode_that_nobody_knows_is_refused() {
+    for text in [
+        "Mode: spine\n\nGo.",
+        "Mode: freeform",
+        "/sow\nMode: spine (ticket 5)",
+        "Mode: spine, then report.",
+        "Check it.",
+        "One\nTwo\nThree\nMode: warp",
+        "The mode: warp is a word in a sentence.",
+    ] {
+        assert_eq!(known(text), Ok(()), "{text}");
+    }
+    assert!(spine("/sow\nMode: spine (ticket 5)"));
+    assert!(!spine("Mode: freeform\n\nAn example:\nMode: spine"));
+    for mode in [
+        "warp",
+        "Spine",
+        "autopilot",
+        "spine-warp",
+        "spine.warp",
+        "spine+x",
+        "",
+    ] {
+        let error = known(&format!("\nMode: {mode}\n\nGo.")).unwrap_err();
+        let wanted = "in the kickoff, use 'Mode: spine' or 'Mode: freeform'";
+        assert_eq!(error, format!("unknown mode '{mode}' {wanted}"));
+    }
 }
 
 #[test]

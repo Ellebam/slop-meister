@@ -284,7 +284,7 @@ fn has_context(cellar: &Path) -> bool {
 }
 
 // The agy guard refuses every command when it cannot read its settings or evaluate one rule,
-// and slop install refuses symlinked or non-directory settings folders.
+// and ikarus install refuses symlinked or non-directory settings folders.
 fn agy_settings(home: &Path) -> Option<String> {
     use slop_policy::hooks::{AGY_SETTINGS, agy_home_denies};
     for rel in [".gemini", ".gemini/antigravity-cli", ".gemini/config"] {
@@ -292,7 +292,7 @@ fn agy_settings(home: &Path) -> Option<String> {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => {
                 return Some(format!(
-                    "agy-settings: problem, ~/{rel} is not a real directory, slop install refuses it"
+                    "agy-settings: problem, ~/{rel} is not a real directory, ikarus install refuses it"
                 ));
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -372,7 +372,7 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
     rows.push(
         match source.as_ref().and_then(|s| s.preview(&home).ok()) {
             Some(diff) if diff == "no changes" => "home-install: ok",
-            _ => "home-install: problem, review slop install --diff",
+            _ => "home-install: problem, review ikarus install --diff",
         }
         .into(),
     );

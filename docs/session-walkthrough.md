@@ -28,7 +28,7 @@ The bot reads the issue, writes a short **kickoff** brief with a checkable `Goal
   <img src="../assets/task-starts.webp" width="838" alt="How a task starts, in three steps. 1 Ask the bot: launch the search box. 2 Workspace: the worker gets its own branch and its own copy. 3 The plan: open questions go to you.">
 </picture>
 
-The worker opens in its own Orca terminal and dedicated Git worktree. The launcher prints `plot-session: delivered` with the workspace path, process ID, client and Orca session IDs, and delivery evidence, then adds the `agent:claimed` label to the GitHub issue. [Issue ownership](issue-claims.md) covers claims, and the [launcher skill](../assets/skills/plot-session/SKILL.md) covers launch options and recovery.
+The worker opens in its own Orca terminal and dedicated Git worktree. The launcher prints `plot-session: delivered` with the workspace path, process ID, client and Orca session IDs, and delivery evidence, then adds the `agent:claimed` label to the GitHub issue. [Issue ownership](issue-claims.md) covers claims, and the [launcher skill](../assets/skills/launch-agent/SKILL.md) covers launch options and recovery.
 
 > [!NOTE]
 > A running process does not prove kickoff delivery. The launcher reports success only when it finds the exact kickoff inside the tool's own session record. If a launch fails, inspect the worker's terminal (a trust prompt is often waiting) before retrying.
@@ -47,7 +47,7 @@ Each task gets its own branch, its own Git worktree, and a fixed snapshot of its
 | Input | Claude Code | Codex | Antigravity (`agy`) |
 |---|---|---|---|
 | **Global rules** | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `~/.gemini/AGENTS.md` |
-| **Plot agreement** | Fixed `CLAUDE.md` copy | Fixed `AGENTS.md` copy | Fixed `AGENTS.md` copy (Codex rendering, [up to 36,000 bytes](agy.md#launching-an-agy-worker)) |
+| **Planet agreement** | Fixed `CLAUDE.md` copy | Fixed `AGENTS.md` copy | Fixed `AGENTS.md` copy (Codex rendering, [up to 36,000 bytes](agy.md#launching-an-agy-worker)) |
 | **Skills** | Fixed `.claude/skills/` | Fixed `.agents/skills/` | Fixed `.agents/skills/` (Codex rendering) |
 | **Permissions & trust** | Protected `.claude/settings.json` + access rules | `.codex/config.toml` + `.codex/rules/` | Inline `--settings` + `slopmeister-guard` hook (full permission only) |
 | **Task** | Kickoff as the opening prompt | Kickoff as the opening prompt | Kickoff via `-i` as the opening prompt |
@@ -66,24 +66,24 @@ At the end of the spine, the worker also runs the live check named in its plan (
 
 | # | Step | What the worker does | What you (or your bot) do |
 |---|---|---|---|
-| 1–2 | [sow](../assets/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and writes the plan in its notes. It sends you a question only when a real choice is open. Otherwise it goes on without waiting for you. | Answer only when a real choice is open. Reply once, or let a bot under [Hypergrowth](../assets/skills/plot-session/hypergrowth.md) settle routine plan choices. |
+| 1–2 | [flight-plan](../assets/skills/flight-plan/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and writes the plan in its notes. It sends you a question only when a real choice is open. Otherwise it goes on without waiting for you. | Answer only when a real choice is open. Reply once, or let a bot under [Autopilot](../assets/skills/launch-agent/hypergrowth.md) settle routine plan choices. |
 | 3 | [Plan check](../assets/skills/cross-tool-review/SKILL.md) | Always has support check the plan before implementation. | |
 | 4 | [implement](../assets/skills/implement/SKILL.md) | Builds the tracer bullet first, then the rest of the plan test-first inside `## Scope`. | |
 | 5 | [local-qa](../assets/skills/local-qa/SKILL.md) & [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives the change like a real user, tries counterexamples to break it, runs local gates (`task check`), writes a [test guide](../assets/skills/test-guide/SKILL.md), and freezes the candidate. | |
 | 6 | [Independent proof](../assets/skills/cross-tool-review/SKILL.md) | Runs the test gate. Support independently tests the same frozen change. Both report live results and unrun tests, even when final review is off. | |
-| 7 | [fix pass](../assets/skills/implement/SKILL.md) | Applies only the findings that survived `prune` and re-proves each fix. | |
+| 7 | [fix pass](../assets/skills/implement/SKILL.md) | Applies only the findings that survived `offload` and re-proves each fix. | |
 | 8 | [hand off](../assets/skills/execute-plan/SKILL.md) | Ships the branch and PR via [deliver](../assets/skills/deliver/SKILL.md) where allowed, and reports the result with the test guide. | |
 | 9 | Testing | Waits for acceptance. | Your manager bot checks the result and runs the Goal checks. You review the observed outcome (or run device-only checks) and accept. |
-| 10 | [harvest](../assets/skills/harvest/SKILL.md) | Grooms docs/vault, merges if ordered, closes the issue, reports, and removes the worktree. | Order the end in any words, or type `/harvest` or `$harvest`. |
+| 10 | [dock](../assets/skills/dock/SKILL.md) | Updates docs and vault, merges if ordered, closes the issue, reports, and removes the worktree. | Order the end in any words, or type `/dock` or `$dock`. |
 
 <picture>
   <source media="(max-width: 1099px)" srcset="../assets/task-ends-phone.webp" width="420">
-  <img src="../assets/task-ends.webp" width="838" alt="How a task ends, in three steps. 1 It works: a search for blue finds the blue mug. 2 Second test: another agent tries it. 3 You accept: then order harvest.">
+  <img src="../assets/task-ends.webp" width="838" alt="How a task ends, in three steps. 1 It works: a search for blue finds the blue mug. 2 Second test: another agent tries it. 3 You accept: then order docking.">
 </picture>
 
-On harvest the worker closes a finished GitHub issue or [hands it back](issue-claims.md) if the remaining work has no open pull request or unsaved changes. It runs its own cleanup.
+On docking the worker closes a finished GitHub issue or [hands it back](issue-claims.md) if the remaining work has no open pull request or unsaved changes. It runs its own cleanup.
 
-If the search box finds the wrong product, send feedback to your bot or worker. When everything checks out, accept testing and order harvest.
+If the search box finds the wrong product, send feedback to your bot or worker. When everything checks out, accept testing and order docking.
 
 [Independent testing](testing.md#the-diff-check-and-readable-handoff) explains how reviews and test guides run.
 
@@ -101,7 +101,7 @@ Use `--tool codex` or `--tool agy` to match the worker's tool. The launcher veri
 
 ## What remains afterwards
 
-| Kept | Removed on successful harvest |
+| Kept | Removed on successful docking |
 |---|---|
 | Pull request, issue, and closing comment | Task notes (only after proof and recovery records are saved) |
 | Proof and recovery logs saved outside the worktree | Task worktree (the local Git branch stays) |

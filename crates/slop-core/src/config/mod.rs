@@ -19,7 +19,7 @@ pub struct Config {
 }
 
 fn invalid() -> io::Error {
-    io::Error::new(ErrorKind::InvalidData, "invalid slop configuration")
+    io::Error::new(ErrorKind::InvalidData, "invalid ikarus configuration")
 }
 
 fn merge(

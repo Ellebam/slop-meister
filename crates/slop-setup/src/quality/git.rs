@@ -55,7 +55,7 @@ fn launcher(root: &Path) -> io::Result<Option<Launcher>> {
     }
     let bad = || {
         io::Error::other(
-            "unverified launcher copies, run slop workspace check --verify-only on --root",
+            "unverified launcher copies, run ikarus workspace check --verify-only on --root",
         )
     };
     let out = process::run(
