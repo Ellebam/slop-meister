@@ -68,8 +68,9 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         "1",
         "--baseline",
         "run",
+        // As long as the full test of this project may take.
         "--timeout",
-        "180",
+        "1800",
         "--build-timeout",
         "600",
         "--cargo-arg=--locked",
