@@ -327,7 +327,8 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
 
 #[test]
 fn doctor_separates_unused_features_from_broken_ones() {
-    let t = minimal();
+    let mut t = minimal();
+    t.release();
     let ask = |vault: Option<&str>| {
         let mut cmd = t.cmd(&t.slop);
         cmd.arg("doctor").env("PATH", t.root.join("clients"));

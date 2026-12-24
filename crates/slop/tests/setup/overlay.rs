@@ -164,7 +164,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
 #[test]
 fn installed_settings_bring_their_notes_hook_without_bots() {
     let mut t = Setup::new();
-    t.cwd = Path::new(&t.slop).parent().unwrap().into();
+    t.release();
     let own = t.home.join(".claude/settings.json");
     put(&own, "{}");
     mode(&own, 0o664);
