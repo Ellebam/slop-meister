@@ -144,13 +144,12 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     if (names.length) nameTag(names.length === 1 ? '1 repository' : names.length + ' repositories', x, y, 10, .66, 500, undefined, own); }
   const color = a => THEME.colors[THEME.state[stateKey(a)]];
   // In Boss mode, managers stay strictly below their node (with small lateral offset + leader tick if needed) so subordinates never climb onto a parent node; workers try below then right/left.
-  const agentTag = (a, p, alpha, weight) => besideAgent(a, p, alpha, weight) || W.mode !== 'boss' && attention(a) === 2 && !a.route && inCrowd(a, p, alpha, weight);
   // In a crowd the name of an agent that works may cover other agents and a planet, but never a block or another label. It takes the free place that is nearest to its agent. In Boss a name never covers an agent.
   function inCrowd(a, p, alpha, weight) { const t = short(a.name), r = a.drawn ? a.drawn.r : a.r * p.s, half = textWidth(weight + ' 10.5px ' + fam, t) / 2 + 10;
     for (let d = r; d < r + 60; d += 4) for (const [x, y] of [[0, d + 2], [0, -d - 16], [half + d + 4, -8], [-half - d - 4, -8], [half, d + 2], [-half, d + 2], [half, -d - 16], [-half, -d - 16]])
       if (nameTag(t, p.x + x, p.y + y, 10.5, alpha, weight, color(a), a, undefined, undefined, true)) return true;
     return false; }
-  function besideAgent(a, p, alpha, weight) {
+  function agentTag(a, p, alpha, weight) {
     const t = short(a.name), col = color(a), rad = a.drawn ? a.drawn.r : a.r * p.s * (W.mode === 'boss' ? 1.05 : 1.8);
     const d = a.drawn ? a.r * p.s * 2 + 5 : rad + 4;
     if (W.mode === 'boss') {
@@ -199,7 +198,8 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     for (const a of queue) if (a.state === 'wait') { const p = P(a); for (let k = 0; k < 2 * NEED_RINGS && !chip(short(a.name) + ' · ' + NEED_WORDS[a.why], p.x, p.y, a.r * p.s * 1.7 + 8 + RING * (k % NEED_RINGS), color(a), true, 1, a, a, k >= NEED_RINGS); k++); }
     if (W.sel && !stands(W.sel)) selected();
     if (ui.labels && !bossMode) places(['project']);
-    if (ui.labels) for (const a of queue) { if (a.state === 'wait' || attention(a) > 2) continue; agentTag(a, P(a), .9, 600); }
+    // Every name gets its own place first. Only then the names without one take what the crowd leaves, so none of them pushes another one out.
+    if (ui.labels) for (const a of queue.filter(a => a.state !== 'wait' && attention(a) <= 2 && !agentTag(a, P(a), .9, 600))) if (!bossMode && attention(a) === 2 && !a.route) inCrowd(a, P(a), .9, 600);
     if (!ui.labels) return; let budget = W.maxHero;
     if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && x.top) { const o = x.o, p = P(o, -1); if (p) chip(x.label, p.x, p.y, o.r * p.s * 2.3 + 8, THEME.colors[x.kc], true, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, o); }
     for (const f of (E.historyView || W).flights) if ((E.follow ? E.follow.flight === f && !f.back : f.hero) && budget > 0) { const k = easeIO(((E.historyView || W).t - f.t0) / f.dur); if (k < .05) continue; const q = E.pos(f, k), p = cam.project(q[0], q[1], q[2]); if (p && chip(f.label, p.x, p.y, 13, THEME.colors[f.kc], false, 1, f)) budget--; }

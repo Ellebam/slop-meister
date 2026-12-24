@@ -141,6 +141,7 @@ test('a block with broken fields never throws, and a broken job list is unknown 
   const trap = {toString: 1, valueOf: 1}, state = copy(example), {W} = platformWorld(state), before = W.pending.length; const bad = copy(example);
   bad.platform.computers[0].sampledAt = trap; bad.platform.services[0].sampledAt = trap; bad.platform.events = [{id: 'a', kind: trap, at: example.sampledAt}, {id: 'b', kind: 'push', at: trap}]; bad.platform.ci.jobs = 'none';
   W.setPlatform(bad); assert.equal(W.load({id: bad.platform.computers[0].id}).up, false); assert.equal(W.pending.length, before); assert.equal(W.ciJobs({id: W.ciHost}), 'unknown');
+  for (const [jobs, want] of [[[{state: 42}], 'unknown'], [[null], 'unknown'], ['', 'unknown'], [{length: 0}, 'unknown'], [[], []], [[{state: 42}, {state: 'failed'}], ['failed']]]) { bad.platform.ci.jobs = jobs; W.setPlatform(bad); assert.deepEqual(W.ciJobs({id: W.ciHost}), want, JSON.stringify(jobs)); }
   W.setPlatform({...bad, sampledAt: trap}); assert.equal(W.health(W.hubs.github), 'unknown');
 });
 

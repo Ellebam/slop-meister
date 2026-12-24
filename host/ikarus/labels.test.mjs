@@ -236,3 +236,15 @@ test('in a crowd two agents that need you at almost the same place and two that 
   const tags = ['w00 · approval', 'w01 · question', 'w05', 'w06'].map(text => E.placed.find(r => r[4] === text)); assert.ok(tags.every(Boolean), 'an agent that needs you or works has no name');
   tags.forEach((a, i) => { for (const b of tags.slice(i + 1)) assert.ok(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1], `${a[4]} and ${b[4]} cover each other`); });
 });
+
+test('a name that finds a place only in the crowd never takes the place of another name', () => {
+  Object.assign(globalThis, {innerWidth: 390, innerHeight: 844, getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}});
+  const g2 = new Proxy({measureText: txt => ({width: 6 * txt.length})}, {get: (t, k) => k in t ? t[k] : () => {}, set: () => true});
+  // Small idle agents stand on every place beside w01. The nearest place in the crowd is the one below w02.
+  const idle = [[185, 347], [270, 299], [130, 299], [200, 252], [200, 236], [200, 218], [200, 360], [200, 377]].map(([x, y], i) => boss('i' + i, x, y, {r: 1, state: 'idle'}));
+  const agents = [boss('w01', 200, 300, {r: 1.6, state: 'work'}), boss('w02', 215, 285, {r: 1.6, state: 'work'}), ...idle];
+  const E = {W: {mode: 'project', agents, projects: [], objs: agents, fx: [], flights: [], sel: null, maxHero: 2, t: 0}, cam: {up: [0, 1, 0], project: (x, y) => ({x, y, w: 1, s: 12})}, THEME: makeMix(), phone: true};
+  addLabels(E, g2, {cs: {m: {t: 80, b: 100, l: 12, r: 12}}, ui: {labels: true}, icons: () => {}}).draw();
+  const [first, second] = ['w01', 'w02'].map(text => E.placed.find(r => r[4] === text)); assert.ok(first && second, 'a working agent has no name');
+  assert.deepEqual([second[0], Math.round(second[1])], [196, 324], 'w02 lost its own place');
+});

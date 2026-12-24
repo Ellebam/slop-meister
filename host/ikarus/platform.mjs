@@ -22,7 +22,7 @@ export function addPlatform(W, clock, agentOf) {
     W.computers = list(block.computers, COMPUTERS, c => isHost(c.id)).map(c => ({id: c.id, label: c.label, ...reading(c), cpu: percent(c.cpu), memory: percent(c.memory)}));
     services = new Map(list(block.services, OUTSIDE.size, s => OUTSIDE.has(s.id)).map(s => [s.id, reading(s)]));
     ci = block.ci && typeof block.ci === 'object' ? {...reading(block.ci), jobs: list(block.ci.jobs, JOBS).map(j => j.state).filter(j => SIGNS.has(j))} : null;
-    if (ci && !Array.isArray(block.ci.jobs)) ci.up = false; // a broken list says nothing, so it is not an idle CI
+    if (ci && !ci.jobs.length && !(Array.isArray(block.ci.jobs) && !block.ci.jobs.length)) ci.up = false; // a list without a readable job says nothing, so only an empty one is an idle CI
     W.ciHost = ci && typeof block.ci.computer === 'string' ? block.ci.computer : null;
     if (W.ciHost !== runner && W.onAdd) W.onAdd(null); // the computer that runs our CI has its own place
     let wait = 0; for (const e of list(block.events, EVENTS)) { if (typeof e.id !== 'string' || e.id.length > ID || typeof e.kind !== 'string' || !Object.hasOwn(WORDS, e.kind) || seen.has(e.id)) continue;
