@@ -2,11 +2,12 @@
 // parts of the page tool that a new version can change, so a second copy must fail this test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {execFile, execFileSync, spawnSync} from 'node:child_process';
+import {execFile, spawn, spawnSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
 import {once} from 'node:events';
 import * as fs from 'node:fs';
 import {createServer} from 'node:http';
+import {text} from 'node:stream/consumers';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {chromium} from './node_modules/@playwright/test/index.mjs';
@@ -66,23 +67,25 @@ async function profile(name, source) {
   });
   const opened = await tool(keeper, ['-s=keep', 'open', '--persistent', `--profile=${run}/profile`, 'about:blank'], source);
   assert.match(opened, /about:blank/);
-  const helper = request => {
+  const helper = async request => {
     const [socket] = fs.readdirSync(run + '/sockets/browser').filter(file => file.endsWith('.sock'));
-    const out = spawnSync(process.execPath, [assets + 'browser/input.cjs'], {encoding: 'utf8', input: JSON.stringify(
-      {...request, socket: `${run}/sockets/browser/${socket}`, library: page + '/node_modules/playwright-core'})});
-    return JSON.parse(out.stdout);
+    // A blocking call would keep a stopped test from cleaning up.
+    const child = spawn(process.execPath, [assets + 'browser/input.cjs'], {stdio: ['pipe', 'pipe', 'inherit']});
+    child.stdin.end(JSON.stringify(
+      {...request, socket: `${run}/sockets/browser/${socket}`, library: page + '/node_modules/playwright-core'}));
+    return JSON.parse(await text(child.stdout));
   };
   return {
     // Both folders of the keeper: the page tool's own and the one that Chrome saves into.
     copies: () => copies(keeper),
     async job(id) {
-      const work = `${run}/${id}`, target = helper({action: 'open', viewport: {width: 800, height: 600}}).target;
+      const work = `${run}/${id}`, {target} = await helper({action: 'open', viewport: {width: 800, height: 600}});
       await tool(work, ['attach', 'keep', '--session=job'], script('own-tabs.cjs'), target);
       return {
         saved: () => copies(work + '/.playwright-cli').length,
         run: (...args) => tool(work, ['-s=job', ...args]),
         async close() {
-          assert.equal(helper({action: 'close', own: target}).result, 'CLOSED');
+          assert.equal((await helper({action: 'close', own: target})).result, 'CLOSED');
           await tool(work, ['-s=job', 'detach']);
         },
       };
@@ -118,7 +121,8 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
   });
   fs.mkdirSync(page);
   for (const name of ['package.json', 'package-lock.json']) fs.copyFileSync(`${assets}home/playwright/${name}`, `${page}/${name}`);
-  execFileSync('npm', ['ci', '--prefer-offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', page], {stdio: 'inherit'});
+  const install = spawn('npm', ['ci', '--prefer-offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', page], {stdio: 'inherit'});
+  assert.equal((await once(install, 'exit'))[0], 0);
   const complete = async (job, count = 1) => {
     await until(() => job.saved() >= count, `complete download ${count} of the job`);
     assert.equal(job.saved(), count);
