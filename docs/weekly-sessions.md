@@ -35,34 +35,43 @@ Read the JSON by plot under `local`, `peer` and `both`. Use sample counts ending
 - `pr_min` is median minutes from the first matching launch or log start to a PR opened in the interval. Match unique branch to workspace and repository to checkout name. The earliest host gets the match. Ties and ambiguous matches stay unattributed. `diff_per_pr` averages observed diff rounds over matched PRs with evidence. Count saved active and archived results or observed diff runs when results are gone. Treat this as a lower bound.
 - `merges_day` divides merged PRs by elapsed days. Host rows count attributed merges only. The combined count includes unmatched merges once, even for PRs opened before the interval. Compare like plots and intervals against about 70 minutes to PR and over 10 merges per day.
 
-## Rust plan for weekly improvements
+## One tested improvement a week
 
-The Rust `slop-session` crate will look for repeated problems each time [Glean](../assets/skills/glean/SKILL.md) runs, on request or on the weekly schedule. The existing recap will do this work without a new service.
+You get at most one tested change a week to one instruction or note. Many weeks have no repeated problem or clear gain. The [weekly report](../assets/skills/glean/SKILL.md) reads closing comments of finished tasks. When two or more name the same problem, it writes one small test case.
 
-Suppose agents keep asking how to run a project's checks. Glean could try linking the project index to the existing instructions. If ten verified runs need six questions now and ten matched trials need one, the expected saving is five questions per ten completions. You would see the link change and the results on the Board and could accept or reject it.
+In a measured example, a made-up shop's instructions pointed to an outdated note. The old text solved 0 of 8 tasks and the new text all 8. That round took about 380,000 tokens, mostly cached reading, and 72 seconds. Writing the case comes on top.
 
-### What counts as a gain
+### How trials run
 
-For each user and project, the loop will combine three kinds of evidence.
+`ikarus improve` copies a small made-up project. The same task runs 8 times with the old text and 8 with the new, using the same model and effort. Runs read and edit files in their copy, without a shell, network tools, or your rules, notes and connected services. They use your Claude Code login and the model set for workers.
 
-- Session usage, the census and stage timings show tokens and elapsed time per verified completion. Count all participants and attempts, including retries and failures.
-- Board questions and manual interventions show how often you had to help. Count required approvals and account steps separately.
-- Use test records for pass or failure. Record review advice separately. Check for later fixes or reverts within three days.
+Each case picks one number before the trial, solved tasks or new tokens without cached reading. Solved tasks count as a gain only in these results.
 
-Replay one change in an isolated copy with synthetic inputs and no live writes. Stay within the time and token limits you authorize. Use the [same workload](../fixtures/baseline/workloads.toml), input, machine image, resources, client, model, effort, policy and cache state for both runs. Missing data stays unknown. Skip the suggestion if the evidence is incomplete, the gain is unclear, safeguards weaken, data changes unexpectedly or error, timeout or follow-up fix rates rise.
+| Old solved (of 8) | New solved needed (of 8) |
+| --- | --- |
+| 0 | 4 or more |
+| 1 | 6 or more |
+| 2 | 7 or more |
+| 3 | 8 |
+| 4 | 8 |
+| 5 or more | The trial stops at once, because the case does not show the problem |
 
-Keep a rolling window of weekly totals, proposal hashes, decisions and outcomes in owner-only meter state under `~/.local/state/slop/`, separate for each user and project. Exclude prompts and transcripts. Only approved lessons belong in your configuration or cellar. Suppress repeat proposals until the evidence changes.
+New tokens must fall by 20 % or more, with under 5 % chance that luck explains it. For each change, text every agent loads at start may not grow. A note or skill page may grow up to 8 KB.
 
-### Who reviews the change
+Unclear gains, more failed runs, fewer solved tasks or a limit drop the change without asking. A finished trial uses up its evidence, so the same problem returns only with a new quote. A trial stopped early, because the case did not show the problem or a limit was reached, leaves its evidence usable.
 
-The Board will show the target, exact diff, sample sizes, baseline and trial results, expected saving per completion and safety checks. Rejection or silence leaves your setup intact. The loop will verify your answer against the exact action and use it only once. If the base or target changed, stop for fresh review.
+### How you answer
 
-- **Your configuration repository or fork.** Open a change for normal review. Render it, run `slop check` and preview the installation with `slop install --diff`. Commit only the reviewed change and apply only the installation you authorize.
-- **Your cellar.** Put project knowledge in the one note that owns it. Check its Git status first and stop if it has other edits. Check links and cited headings, run `slop cellar lint` and commit only the reviewed note with `slop cellar commit`.
-- **Product code or shared defaults.** Prepare a minimal example with synthetic data, the proposed fix and measured gain. Scan it for secrets and private identifiers. Keep it local unless the scan passes and you separately approve the exact report and destination on the Board. Send only that report to the developer for review.
+A clear gain puts one question on your decision board with the problem, quotes, file, both texts, both results, cost and task. Numbers come from made-up work, and the same session wrote the change and the task, so read both before you answer.
 
-### How the setup stays small
+A yes from your confirmed phone or computer without a note replaces that exact text in that one file if unchanged. A yes on a local board or with a note shows the change to put in yourself. A no or no answer leaves the file unchanged. No new trial starts while a question is open. After a yes, the next weekly session repeats the comparison once and asks to take it back if the gain is gone.
 
-Prefer an existing runtime flag or setting that needs no rebuild. Replace duplicate guidance with a link and verify that agents still find the answer. Reject changes that exceed byte or token budgets or add to the text loaded on every turn. Keep details in notes under 8 KB, read on demand. Never create a skill per lesson or automatically rewrite personas or rules.
+### Limits and switching off
 
-On the next matched sample, compare the actual gain with the estimate. If the gain disappears or quality falls, propose removing the override or reverting the commit through the same review. Never roll back silently.
+One trial stops at 1,500,000 tokens or 20 minutes. To change limits or switch everything off, create `~/.config/ikarus/improve.json`, writable only by you. If `~/.config/ikarus` does not exist, put it in `~/.config/slop`. All fields are optional.
+
+```json
+{"enabled": false, "max_tokens": 1500000, "max_minutes": 20}
+```
+
+`ikarus improve status` shows the switch, limits, settings file in use, open question and past rounds. `ikarus improve settle` takes up your answer at once without waiting for the next weekly session. The record in `~/.local/state/slop/improve/` is readable only by you, with no transcript.
