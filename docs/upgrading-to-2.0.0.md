@@ -51,6 +51,8 @@ A bot list takes both names of a skill. An older program refuses the new words i
 
 ## Update
 
+From 1.1.0, use the release file as the steps below show. `slop update --to` works from 1.2.0 on. Version 1.1.0 answers `attestation refused` to a new build and stays as it is.
+
 1. If you come from 1.1.0, first read "What you must do" under "Upgrading to 1.2.0" in [the notes for 1.2.0](releases.md). Those points apply to you too.
 
 2. Download and check the file as [the guide](releases.md#install-or-update-from-a-release) shows. Go on only when the check prints a line that starts with `Good "slop-release-`. A file with one changed byte fails with `incorrect signature`.
@@ -65,7 +67,7 @@ A bot list takes both names of a skill. An older program refuses the new words i
 
    This runs the new file. It installs itself beside your current version and keeps that version for the way back. It also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, it stays untouched. Then only `slop` starts this program, so check with `slop --version`.
 
-4. If you ran `slop update --signed` or `slop update --to` with your old version instead, the command `ikarus` is missing. Run `slop install .local/bin/ikarus`.
+4. If you ran `slop update --signed` with your old version instead, or `slop update --to` with 1.2.0, the command `ikarus` is missing. Run `slop install .local/bin/ikarus`.
 
 5. The update changes the program and refreshes the skill links and the version record in your bot folders. Your own settings, rules, old chats, notes and own skills stay as they are. You apply the new rules and settings for your home folder in a separate step that you control.
 
