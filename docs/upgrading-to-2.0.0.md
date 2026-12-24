@@ -11,7 +11,7 @@ Ikarus runs many coding agents in parallel across your projects and computers, w
 
 ## What changes
 
-Version 2.0.0 adds a new command name, `ikarus`. Both `ikarus` and `slop` start the same program with the same rules.
+The command is now `ikarus`. The project is now at <https://github.com/Ellebam/ikarus>, and links and Git addresses with the old project name lead there.
 
 Nine skills have new names. A skill is an instruction that your agent loads by name.
 
@@ -27,15 +27,23 @@ Nine skills have new names. A skill is an instruction that your agent loads by n
 | `offload` | `prune` |
 | `hologram` | `bloom` |
 
-A plot is the settings of one project. Texts and messages now call it a planet. Folders, files, settings and commands keep the word plot.
+Five more names changed.
 
-Hypergrowth is the permission that lets a bot decide routine questions for you. Version 2.0.0 calls this permission Autopilot. In `plot.toml`, the table `[autopilot]` is new.
+| New name | Old name | What it is |
+| --- | --- | --- |
+| `ikarus` | `slop` | The command |
+| Planet | Plot | The settings of one project |
+| Autopilot, `[autopilot]` in `plot.toml` | Hypergrowth, `[hypergrowth]` | The permission that lets a bot decide routine questions for you |
+| `override:` | `plow:` | The first word of an order that opens a hard limit |
+| Star Map | Ikarus | The live page of your agents. The page itself still shows the title Ikarus |
 
 ## What still works
 
-The command `slop` still works, in scripts too. The nine old skill names and `[hypergrowth]` still work. The program refuses a file with both tables.
+The old command, skill names, setting and order word still work. `slop` and `ikarus` start the same program with the same rules, in scripts too. In Claude Code, `/dock` and `/harvest` open the same skill. In Codex, `$dock` and `$harvest` do.
 
-Folders, settings, variables, release file names and the signature label keep their old names. Versions 1.1.0 and 1.2.0 can still check and find the files.
+Use one name in each place. The program refuses a `plot.toml` with both `[autopilot]` and `[hypergrowth]`. It also refuses private versions of one skill in two folders, such as `skills/dock/` and `skills/harvest/`. One private folder under either name still replaces the shared skill.
+
+Folders, files, settings, variables, release file names and the signature label keep their old names, and so do commands with the word plot. Versions 1.1.0 and 1.2.0 can still check and find the files.
 
 An older program refuses the new words in `plot.toml` and in a bot list. Update every computer first, then use the new words there.
 
@@ -50,10 +58,10 @@ An older program refuses the new words in `plot.toml` and in a bot list. Update 
    ```sh
    chmod 755 "$file" &&
        "./$file" update --signed "$file" --revision "$commit" &&
-       slop --version
+       ikarus --version
    ```
 
-   This runs the new file. It installs itself beside your current version and keeps that version for the way back. It also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, it stays untouched and only `slop` starts this program.
+   This runs the new file. It installs itself beside your current version and keeps that version for the way back. It also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, it stays untouched. Then only `slop` starts this program, so check with `slop --version`.
 
 4. If you ran `slop update --signed` or `slop update --to` with your old version instead, the command `ikarus` is missing. Run `slop install .local/bin/ikarus`.
 
