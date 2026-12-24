@@ -81,6 +81,12 @@ async function operatorProxy(t, remote) {
   return {origin: 'http://127.0.0.1:'+proxy.address().port, peer};
 }
 
+// On a busy computer Chromium takes no picture before the first drawn frame.
+async function picture(page) {
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  return (await page.screenshot()).toString('base64');
+}
+
 test('answers, slider notes, Mac remove, phone source and non-operator refusals work against the real decision board', {timeout: 240000}, async t => {
 
   const {ikarus,call,remote} = await startBoard(t,true);
@@ -162,7 +168,7 @@ test('Decisions answers a local board without Tailscale and the answer records t
   const images=[];
   for(const color of ['blue','red']){
     await drawing.setContent('<body style="background:'+color+'"></body>');
-    images.push((await drawing.screenshot()).toString('base64'));
+    images.push(await picture(drawing));
   }
   await browser.close();
   const {number}=call('post',{question:{title:'Which day?',options:['Tuesday','Thursday'],images}});
@@ -205,7 +211,7 @@ test('OpenDIL shows a private image and sends the selected number once through t
     <g fill="#126859" stroke="white" stroke-width="4"><circle cx="80" cy="174" r="13"/><circle cx="397" cy="64" r="13"/></g>
     <g font-family="sans-serif" font-weight="bold" font-size="24" fill="#133c35"><text x="44" y="218">Park</text><text x="350" y="35">Station</text></g>
   </svg>`);
-  const png = (await drawing.screenshot()).toString('base64');
+  const png = await picture(drawing);
   await drawing.close();
   const question = {title:'Rate the walking route', context:'#!opendil/v1\nChoose a rating\n\n<AsyncImage query="Map" attachment="1"/><slider aria-label="Rating" name="answer" min={1} max={10} value={3}/>',
     input:{type:'number',min:1,max:10}, images:[png]};

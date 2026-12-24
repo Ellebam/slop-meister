@@ -3,6 +3,7 @@
 Good that you are here. A garden needs more than one pair of hands, and small changes are welcome.
 
 - **Found a bug?** [Open an issue](https://github.com/Ellebam/slop-meister/issues/new?template=bug.yml). Say what you did, what you expected and what you got. Leave out passwords, private names and private paths.
+- **Found a security problem?** [Use the private report form](https://github.com/Ellebam/slop-meister/security/advisories/new). Do not open a public issue. See [SECURITY.md](SECURITY.md) for what to include.
 - **Have an idea?** [Open an issue too](https://github.com/Ellebam/slop-meister/issues/new?template=idea.yml) and tell us which problem it solves. Please do this before you write a lot of code.
 - **Want to fix a sentence?** Edit the file and open a pull request. For a text change you need no build.
 - **Want to change the program?** Follow the four steps below.
@@ -22,7 +23,22 @@ Good that you are here. A garden needs more than one pair of hands, and small ch
 
 ## Set up
 
-This is the full setup for all local checks. Use rustup, Git, Task, ShellCheck and Node from [the host version file](host/.node-version). On Linux install bubblewrap for sandbox checks. Set up [private patterns](docs/context-layer.md#private-identifier-patterns) outside the checkout. Install the locked browser dependencies and Chromium before running the full checks.
+This is the full setup for all local checks. Use rustup, Git, Task, ShellCheck, jq and Node from [the host version file](host/.node-version). On Linux install bubblewrap for sandbox checks. Install the locked browser dependencies and Chromium before running the full checks.
+
+`task check` stops without a file with private patterns. That file lists words that must never appear in the project, such as the name of your computer, using the rules in [Private patterns](docs/context-layer.md#private-identifier-patterns). If you have no such words, the lines below create a file with one made-up pattern and leave an existing file alone.
+
+```sh
+(
+    umask 077
+    set -C
+    mkdir -p ~/.config/slopmeister
+    cd ~/.config/slopmeister || exit
+    [ -e private-patterns ] ||
+        { echo '[m]ade-up-private-name' > private-patterns && chmod 600 private-patterns; }
+)
+```
+
+Then run the checks.
 
 ```sh
 npm --prefix host ci --ignore-scripts
