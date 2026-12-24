@@ -286,11 +286,9 @@ pub(super) fn produce_at(
         "permissions.toml".into(),
         (fs::read(root.join("src/permissions.toml"))?, 0o600),
     );
-    if bots.is_some() {
-        for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
-            let path = Path::new("plots/home/claude").join(hook);
-            rendered.insert(path.clone(), (fs::read(root.join(path))?, 0o600));
-        }
+    for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
+        let path = Path::new("plots/home/claude").join(hook);
+        rendered.insert(path.clone(), (fs::read(root.join(path))?, 0o600));
     }
     let plots = root.join("plots");
     for name in sources::dirs(&plots)? {

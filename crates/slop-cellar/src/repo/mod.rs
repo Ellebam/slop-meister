@@ -220,6 +220,7 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
     let mut r = Repo::load(&Paths::new(Path::new(
         &env::var_os("HOME").ok_or_else(usage)?,
     ))?)?;
+    let saved = r.root.clone();
     let mut bundle = None;
     if cmd == "init" {
         let rest = if let ["--from-bundle", file, rest @ ..] = args {
@@ -243,11 +244,26 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
     if dir.starts_with(&root) || root.starts_with(&dir) || r.dir.is_symlink() {
         return Err(fail("Git directory must be separate"));
     }
+    // These two create the folder themselves.
+    if cmd != "init" && cmd != "drive-sync" && !root.try_exists()? {
+        return Err(fail(&format!(
+            "no vault at {}, set paths.cellar in ~/.config/slop/config.toml",
+            r.root.display()
+        )));
+    }
     crate::lint::tell_copies(&r.root);
     match (cmd, args) {
         ("init", _) => {
             crate::lease::install()?;
-            return r.init(bundle);
+            let ready = r.init(bundle)?;
+            if resolved(&saved)? == resolved(&r.root)? {
+                return Ok(ready);
+            }
+            return Ok(format!(
+                "{ready}Now set paths.cellar to {} in ~/.config/slop/config.toml. The other commands use {}\n",
+                r.root.display(),
+                saved.display()
+            ));
         }
         ("status", [] | ["--porcelain"] | ["--", ..] | ["--porcelain", "--", ..]) => {
             return r.git(&[&["status"][..], args].concat());

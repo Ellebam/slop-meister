@@ -72,8 +72,8 @@ doc = "README.md"
 
 [[tool]]
 id = "op"
-required = true
 linux_root = true
+feature_off = "1Password secret references, approvals and service actions"
 purpose = "1Password CLI behind Slopmeister's masked two-tier op wrapper"
 install_macos = "install 1Password and brew install --cask 1password-cli"
 install_linux = "install 1password-cli from 1Password's signed apt archive"
@@ -83,9 +83,9 @@ doc = "docs/1password-setup.md"
 
 [[tool]]
 id = "zsh"
-required = true
 linux_root = true
-purpose = "Login shell used by the launcher to start every agent session"
+feature_off = "the two dispatcher Quick Commands in Orca and publishing to Grove"
+purpose = "Orca Quick Commands and Grove publishing"
 install_macos = "built into macOS"
 install_linux = "sudo apt-get install zsh"
 doc = "README.md"
@@ -101,8 +101,8 @@ doc = "docs/slots.md"
 
 [[tool]]
 id = "shellcheck"
-required = true
 linux_root = true
+feature_off = "task lint and task check, needed only to change Slopmeister itself"
 purpose = "Lint shell scripts in task lint and task check"
 install_macos = "brew install shellcheck"
 install_linux = "sudo apt-get install shellcheck"
@@ -114,7 +114,7 @@ required = true
 linux_root = true
 purpose = "Run the Context Meter reader and browser-login runtime"
 install_macos = "brew install node@24"
-install_linux = "install Node.js 20 or newer"
+install_linux = "install Node.js 20 or newer from nodejs.org, includes npm"
 doc = "README.md"
 
 [[tool]]
@@ -136,7 +136,7 @@ linux_root = true
 commands = ["orca-ide"]
 purpose = "Agent terminal host, bots, peer messaging and desktop control"
 install_macos = "install Orca from onorca.dev"
-install_linux = "install the orca-ide package from onorca.dev"
+install_linux = "install the orca-ide .deb or .rpm from github.com/stablyai/orca/releases, not the AppImage"
 doc = "docs/orca.md"
 
 [[tool]]

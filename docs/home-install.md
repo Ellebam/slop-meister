@@ -1,5 +1,9 @@
 # Install the chosen home entries
 
+These files give every agent on this computer the Slopmeister rules, permissions and hooks. `~/.local/bin/slop --version` must work first, because the hooks call that program and Codex can refuse commands without it. After a source build, do the [First install](releases.md#install-or-update-from-a-release) with your own file.
+
+Run the commands from `~/.local/share/slop/current`, or from a rendered checkout of the same version. In another folder the preview can miss files. On a first install the preview often offers a merge for `.claude/settings.json`, because Claude Code has already written that file. That is normal, and your own settings stay. Use the `--adopt` command from the preview. A plain install skips that file. If the preview asks for `chmod go-w`, run it on the named file in your home folder, for example `chmod go-w ~/.claude/settings.json`. On Ubuntu your group can change new files, and the install refuses that.
+
 Use the [two-host trial](releases.md#try-a-fix-before-release) for binary fixes. Merge and validate each fix on both hosts before publishing a batch. Binary rollback leaves home entries alone. Preview them again before restoring any settings.
 
 Use a verified release. Check the target home and review the intended files before installing.

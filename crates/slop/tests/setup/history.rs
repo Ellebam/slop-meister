@@ -324,3 +324,58 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
     let mac = cfg!(target_os = "macos");
     assert_eq!(history(), if mac { "cellar-history: ok" } else { unset });
 }
+
+#[test]
+fn doctor_separates_unused_features_from_broken_ones() {
+    let mut t = minimal();
+    t.release();
+    let ask = |vault: Option<&str>| {
+        let mut cmd = t.cmd(&t.slop);
+        cmd.arg("doctor").env("PATH", t.root.join("clients"));
+        if let Some(vault) = vault {
+            cmd.env("SLOPMEISTER_VAULT", vault);
+        }
+        t.run(cmd, "", "")
+    };
+    let report = || ask(None);
+    let apt = t.root.join("clients/apt-get");
+    put(&apt, "#!/bin/sh\n");
+    mode(&apt, 0o755);
+    let fresh = report();
+    for row in ["tool:op: optional", "cellar: ok, not configured"] {
+        assert!(fresh.contains(row), "{fresh}");
+    }
+    assert!(!fresh.contains("service-actions: problem"), "{fresh}");
+    assert!(
+        fresh.lines().any(|row| {
+            row.starts_with("tool:jq: problem, install this tool: ") && row.contains("install jq")
+        }),
+        "{fresh}"
+    );
+    assert!(ask(Some("/gone")).contains("cellar: problem, check paths.cellar"));
+    fs::remove_file(apt).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(report().contains("tool:jq: problem, install this tool: use your package manager"));
+    }
+
+    fs::create_dir_all(t.home.join(".config/slopmeister/access")).unwrap();
+    fs::create_dir_all(t.home.join(".slopmeister")).unwrap();
+    symlink("gone", t.home.join(".slopmeister/vault")).unwrap();
+    // The hooks call ~/.local/bin/slop, so a stored release alone is not enough.
+    put(t.home.join(".local/share/slop/current/slop"), "");
+    let _ = fs::remove_file(t.home.join(".local/bin/slop"));
+    symlink(&t.slop, t.root.join("clients/op")).unwrap();
+    let node = t.root.join("clients/node");
+    let _ = fs::remove_file(&node);
+    put(&node, "#!/bin/sh\necho v18.19.1\n");
+    mode(&node, 0o755);
+    let broken = report();
+    for row in [
+        "tool:op: problem",
+        "cellar: problem, check paths.cellar",
+        "checkout: problem",
+        "tool:node: problem, install this tool: ",
+    ] {
+        assert!(broken.contains(row), "{broken}");
+    }
+}

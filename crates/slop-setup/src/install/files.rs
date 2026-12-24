@@ -75,11 +75,11 @@ pub(crate) fn atomic(path: &Path, data: &[u8], before: Option<&[u8]>) -> io::Res
     fs::File::open(parent)?.sync_all()
 }
 
-const PRESERVE_UNSAFE: &str = "preserve file with unsafe mode";
+const PRESERVE_UNSAFE: &str = "preserve file with unsafe mode, first run chmod go-w on";
 
 fn unsafe_mode(relative: &Path) -> io::Error {
     io::Error::other(format!(
-        "unsafe install file mode for {}",
+        "unsafe install file mode, first run chmod go-w on {}",
         relative.to_string_lossy().escape_default()
     ))
 }

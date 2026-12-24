@@ -1,6 +1,6 @@
 # Agent machines
 
-Slopmeister runs on **macOS** and **Ubuntu**. A single workstation is enough to get started. The optional Linux host layer (Home Assistant approvals, Grove page hosting, and the decision board) requires Linux, and Grove's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
+Slopmeister runs on **macOS** and **Linux**. Ubuntu is the tested system. The setup up to the first sign-in was also tried on Debian and Fedora. Install commands in the tool list are for Ubuntu and Debian, so use the same tools from your own package manager elsewhere. On Linux an administrator must install Orca (the `.deb` or `.rpm` from its [releases](https://github.com/stablyai/orca/releases/latest)), `lsof` and the build tools. Without administrator rights, unpack [`gh`](https://github.com/cli/cli/releases/latest), [`rg`](https://github.com/BurntSushi/ripgrep/releases/latest), [`jq`](https://github.com/jqlang/jq/releases/latest) and [Node.js](https://nodejs.org/en/download) below `~/.local` and link their programs, also `npm`, in `~/.local/bin`. A single workstation is enough to get started. The optional Linux host layer (Home Assistant approvals, Grove page hosting, and the decision board) requires Linux, and Grove's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
 
 [Overview](../README.md) · [All documentation](README.md) · [Remote dispatch](remote-dispatch.md)
 
@@ -10,7 +10,7 @@ A setup can use one machine or several. Each machine runs its own Orca app, loca
 
 ## Set the machine alias
 
-Before installing managed Orca or vault entries, give each machine a short, unique alias in `~/.config/slopmeister/host` (one line, lowercase letters, digits, and hyphens, starting with a letter or digit, up to 32 characters).
+Before installing managed Orca or vault entries, give each machine a short, unique alias in `~/.config/slop/host` (mode 0600, one line, lowercase letters, digits, and hyphens, starting with a letter or digit, up to 32 characters). Vault sync through Drive takes `cellar.alias` from `~/.config/slop/config.toml` instead.
 
 Slopmeister uses this alias to match the machine against [the hosts file](#the-hosts-file), to name macOS vault history bundles, and to name optional standalone dispatchers. When the alias matches a service's host, clients talk to it locally. Otherwise they reach it through the matching `Host <alias>` block in `~/.ssh/slopmeister-remote.conf` ([Remote dispatch](remote-dispatch.md)).
 

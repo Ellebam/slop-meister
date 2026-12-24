@@ -69,9 +69,9 @@ const HOME: &str = "slopt-";
 /// The file in a test home that holds the name of its folder.
 const MARK: &str = ".slopt-home";
 
-/// A private folder directly in `/tmp`, because a launcher TMPDIR can exceed the Unix socket path
-/// limit. A killed test cannot remove its folder, so the next test does. The lock on the folder
-/// ends with the test process and tells whether it still runs.
+/// A private folder directly in `SLOP_TEST_ROOT` or `/tmp`, because a launcher TMPDIR can exceed the
+/// Unix socket path limit. A killed test cannot remove its folder, so the next test does. The lock
+/// on the folder ends with the test process and tells whether it still runs.
 pub struct TestHome {
     // Fields drop in this order, so the folder goes while its lock still holds.
     dir: tempfile::TempDir,
@@ -81,7 +81,8 @@ pub struct TestHome {
 impl TestHome {
     pub fn new() -> io::Result<Self> {
         // Install refuses symlinked parents, and macOS /tmp links to /private/tmp.
-        let root = Path::new("/tmp").canonicalize()?;
+        let root = std::env::var_os("SLOP_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
+        let root = Path::new(&root).canonicalize()?;
         let dir = tempfile::Builder::new()
             .prefix(HOME)
             .permissions(fs::Permissions::from_mode(0o700))
