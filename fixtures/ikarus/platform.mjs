@@ -126,6 +126,10 @@ try {
   const before = snapshot().sequence;
   await until('the pass goes on beside a hanging gateway', () => snapshot().sequence > before + 1);
 
+  // It asks for all three numbers of these computers and of no other.
+  const about = '{host=~"pine|oak|elm|birch|willow|fern"';
+  for (const metric of ['system_uptime', 'cpu_usage_idle', 'mem_used_percent']) assert(asked[0].includes(metric + about), asked[0]);
+
   // A wrong password, broken text and an answer without data leave everything unknown.
   for (const answer of ['refuse', '{"status":"success"', '{"status":"success","data":{}}', '{"status":"error","data":{"result":[]}}']) {
     metrics = answer; for (const res of held.splice(0)) res.destroy();

@@ -329,6 +329,43 @@ fn a_job_goes_from_queued_to_finished_also_the_last_one() {
         0,
         "a finished job stays ten minutes"
     );
+    assert!(github.runs.is_empty(), "nothing is kept for ever");
+}
+
+#[test]
+fn each_repository_follows_its_own_runs() {
+    let (mut github, mut fake) = (github(&["a/a", "a/b"]), Fake::new());
+    let jobs =
+        |id: u64, status: &str, end: Value| json!({"jobs":[work(id, status, end, START, "own")]});
+    fake.set(
+        "a/a/actions/runs?",
+        json!({"workflow_runs":[run(1, "in_progress", Value::Null, START),
+            run(3, "completed", json!("success"), START)]}),
+    );
+    let mut second = vec![run(2, "in_progress", Value::Null, START)];
+    fake.set("a/b/actions/runs?", json!({"workflow_runs":second}));
+    // For a moment every job has ended while the run goes on.
+    fake.set("runs/1/jobs", jobs(11, "completed", json!("success")));
+    fake.set("runs/2/jobs", jobs(21, "queued", Value::Null));
+    let block = step(&mut github, &mut fake);
+    assert_eq!(states(&block), ["21 queued", "11 passed"]);
+    let first = fake.now;
+    fake.set("runs/1/jobs", jobs(12, "in_progress", Value::Null));
+    // The jobs of a new run cannot be read yet. Until the last reading the list was whole.
+    second.push(run(4, "queued", Value::Null, START));
+    fake.set("a/b/actions/runs?", json!({"workflow_runs":second}));
+    fake.set("runs/4/jobs", json!({"message":"broken"}));
+    let block = step(&mut github, &mut fake);
+    assert_eq!(states(&block), ["12 running", "21 queued"]);
+    let sampled = millis(&block["ci"]["sampledAt"]);
+    assert!(sampled.is_some_and(|t| t <= first), "{sampled:?}");
+    assert_eq!(fake.count("a/a/actions/runs/1/jobs"), 2);
+    assert_eq!(fake.count("a/b/actions/runs/2/jobs"), 2);
+    assert_eq!(
+        fake.count("runs/3/jobs"),
+        0,
+        "it had ended before the first reading"
+    );
 }
 
 #[test]

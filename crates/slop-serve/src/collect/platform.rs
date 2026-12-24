@@ -265,3 +265,45 @@ impl Metrics {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    /// A password that others can read, or a file that is something else, is not sent anywhere.
+    #[test]
+    fn only_a_private_and_plain_file_is_a_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CREDENTIAL);
+        let read = |bytes: &[u8], mode| {
+            let _ = fs::remove_file(&path);
+            fs::write(&path, bytes).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            metrics(path.clone()).password().ok()
+        };
+        for mode in [0o400, 0o440] {
+            assert_eq!(read(b"invented\n", mode).as_deref(), Some("invented"));
+        }
+        assert!(read(&[b'a'; 1024], 0o400).is_some());
+        assert_eq!(read(b"invented", 0o404), None);
+        for bytes in [&[b'a'; 1025][..], b"", b"\n", b"one\ntwo", b"\xff"] {
+            assert_eq!(read(bytes, 0o400), None);
+        }
+        read(b"invented", 0o400);
+        let link = dir.path().join("link");
+        symlink(&path, &link).unwrap();
+        for other in [link, dir.path().into(), dir.path().join("missing")] {
+            assert!(metrics(other).password().is_err());
+        }
+    }
+
+    fn metrics(password: PathBuf) -> Metrics {
+        Metrics {
+            address: ([127, 0, 0, 1], 1).into(),
+            user: "reader".into(),
+            names: vec!["pine".into()],
+            password: Some(password),
+        }
+    }
+}
