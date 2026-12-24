@@ -44,6 +44,9 @@ fn send(ws: Option<&Path>, params: &str, code: i32, count: usize) -> Value {
                 "{calls}"
             );
         }
+        if params.contains("--wait-ms 110000") {
+            assert!(calls.contains("--timeout-ms 30000 "), "{calls}");
+        }
         if params.contains("req_1") {
             assert!(calls.contains("req_1"), "{calls}");
         }
@@ -363,4 +366,28 @@ fn refused_mail_names_the_reason_and_the_long_bot_address() {
         assert_eq!(error.contains("<host>:bot:Sample"), long, "{error}");
         assert!(!error.contains("--private") && !error.contains("orca-down"));
     }
+}
+
+#[test]
+fn a_long_wait_is_cut_and_the_reply_says_so() {
+    let sent = send(
+        None,
+        "send --subject test --body ping --wait-ms 110000",
+        0,
+        3,
+    );
+    let limit = sent["wait_limit"].as_str().unwrap();
+    assert!(
+        limit.contains("30000") && limit.contains("110000"),
+        "{sent}"
+    );
+    let (short, calls, _) = settle("test", &["--to", "bot:Demo"], 0);
+    assert!(short["wait_limit"].is_null() && calls.len() == 1, "{short}");
+    let w = World::new();
+    let mut cmd = w.slop(&["mail", "send", "--to", "bot:Demo", "--subject", "test"]);
+    cmd.args(["--body", "ping", "--wait-ms", "soon"])
+        .env("ORCA_TERMINAL_HANDLE", "term_test");
+    let refused = result(&mut cmd, 1);
+    assert!(refused["error"].as_str().unwrap().contains("--wait-ms"));
+    assert!(!w.home.join("calls").exists());
 }
