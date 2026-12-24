@@ -62,7 +62,28 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
 
-The wide picture in the [project README](../../README.md) is Demo with `?demo#hq` in a window of 2560 x 1080 at scale 2, with panels and labels hidden. Turn Auto off and set `yaw` 2.62, `pitch` 0.18, `dist` 60, `tx` 0, `ty` -2, `tz` -6 and `fov` 34 degrees in radians on `window.__ikarus.cam`. Then set `l`, `r`, `t` and `b` on `window.__ikarus.cs.m` to 0, so that the hidden panels leave no margin. The phone picture uses a window of 1080 x 1080 with `yaw` 2.86, `pitch` 0.40, `dist` 58, `tx` 1.5, `ty` -3.5, `tz` -10 and `fov` 42 degrees. The lights differ each time.
+The picture in the [project README](../../README.md) shows more than the plain demo. It has more light, larger projects and agents, longer trails and extra demo actions, so the demo you open looks calmer and darker. To make the picture again, open `?demo#hq` in a window of 2560 x 1440 at scale 2, run this in the browser console, wait a few seconds and take a screenshot. Then scale it down once to 3840 x 2160. The lights differ each time, so take several.
+
+```js
+const E = window.__ikarus, W = E.W, look = E.THEME.look, trail = E.trail;
+document.head.append(Object.assign(document.createElement('style'), {textContent: '#top,#bottom,#card,#board,#dz,#ov{display:none!important}'}));
+E.ui.labels = false;
+Object.assign(look, {expo: 2.1, bloom: 1.3, bg0: [.11, .066, .209], bg1: [.0176, .0088, .044]});
+for (const o of W.objs) o.r *= 1.55;
+for (const a of W.agents) a.rate *= 2;
+W.maxHero = 30;
+E.trail = (f, k, len, n, w, ...rest) => trail(f, k, Math.min(.75, len * 2), Math.round(n * 2.2), w * 1.15, ...rest);
+const hubs = Object.values(W.hubs), kinds = ['files', 'run', 'model', 'talk', 'world', 'you'];
+let i = 0;
+setInterval(() => {
+  const live = W.agents.filter(a => a.vis > .8 && a.phase !== 'dying'), at = n => live[n % live.length];
+  if (live.length) W.launch(at(i * 5), i % 2 ? hubs[i * 3 % hubs.length] : at(i * 5 + 7), kinds[i % 6], '', {hero: true});
+  i++;
+  Object.assign(E.cs.m, {l: 0, r: 0, t: 0, b: 0});
+}, 170);
+Object.assign(E.cs, {auto: false, home: false, manual: true, free: true, userUntil: 1e9, flyDist: 0, vy: 0, vp: 0});
+Object.assign(E.cam, {yaw: 2.32, pitch: .76, dist: 60.4, tx: 3.8, ty: -6.8, tz: -5.4, fov: 52 * Math.PI / 180});
+```
 
 ### What each state means
 
