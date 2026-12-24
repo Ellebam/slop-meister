@@ -53,6 +53,8 @@ writeFileSync(join(bin, 'gh'), `#!${process.execPath}
 const {readFileSync} = require('node:fs'), args = process.argv.slice(2);
 const head = args.indexOf('-H') < 0 ? '' : args[args.indexOf('-H') + 1].replace('If-None-Match: ', '');
 if (args[0] !== 'api' || !args.includes('-i') || args[args.indexOf('--method') + 1] !== 'GET') process.exit(2);
+// The way to the metrics password is not for this program.
+if ('CREDENTIALS_DIRECTORY' in process.env) process.exit(3);
 fetch('${address}/github', {headers: {'x-path': args.at(-1), 'x-etag': head, authorization: readFileSync('${home}/login', 'utf8')}}).then(async r => {
   process.stdout.write('HTTP/2.0 ' + r.status + ' X\\r\\n' + [...r.headers].map(([k, v]) => k + ': ' + v + '\\r\\n').join('') + '\\r\\n' + await r.text());
   process.stderr.write('login ' + readFileSync('${home}/login', 'utf8'));

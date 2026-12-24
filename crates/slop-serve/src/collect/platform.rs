@@ -166,14 +166,15 @@ impl Metrics {
 
     /// systemd lets the service read a file of root through an access list, so the owner can be root.
     fn password(&self) -> Result<String> {
-        let path = self.password.as_ref().ok_or("credential")?;
+        let path = self.password.as_ref().filter(|p| p.is_absolute());
+        let path = path.ok_or("credential")?;
         let file = fs::OpenOptions::new()
             .read(true)
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
             .open(path)?;
         let meta = file.metadata()?;
         let owner = [0, rustix::process::getuid().as_raw()].contains(&meta.uid());
-        if !meta.is_file() || !owner || meta.mode() & 0o007 != 0 || meta.len() > 1024 {
+        if !meta.is_file() || !owner || meta.mode() & 0o027 != 0 || meta.len() > 1024 {
             return Err("credential".into());
         }
         let mut text = String::new();
@@ -286,11 +287,18 @@ mod tests {
             assert_eq!(read(b"invented\n", mode).as_deref(), Some("invented"));
         }
         assert!(read(&[b'a'; 1024], 0o400).is_some());
-        assert_eq!(read(b"invented", 0o404), None);
+        for mode in [0o404, 0o420, 0o460] {
+            assert_eq!(read(b"invented", mode), None);
+        }
         for bytes in [&[b'a'; 1025][..], b"", b"\n", b"one\ntwo", b"\xff"] {
             assert_eq!(read(bytes, 0o400), None);
         }
         read(b"invented", 0o400);
+        // The same good file by a relative path, as with an empty setting.
+        let up = "../".repeat(env::current_dir().unwrap().components().count());
+        let relative = PathBuf::from(up).join(path.strip_prefix("/").unwrap());
+        assert!(relative.is_file());
+        assert!(metrics(relative).password().is_err());
         let link = dir.path().join("link");
         symlink(&path, &link).unwrap();
         for other in [link, dir.path().into(), dir.path().join("missing")] {

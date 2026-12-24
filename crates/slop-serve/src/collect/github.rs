@@ -65,7 +65,13 @@ impl Source for Gh {
         if !etag.is_empty() {
             command.args(["-H", &format!("If-None-Match: {etag}")]);
         }
-        for name in ["GH_DEBUG", "DEBUG", "GH_REPO", "GH_FORCE_TTY"] {
+        for name in [
+            "GH_DEBUG",
+            "DEBUG",
+            "GH_REPO",
+            "GH_FORCE_TTY",
+            "CREDENTIALS_DIRECTORY",
+        ] {
             command.env_remove(name);
         }
         command
@@ -141,7 +147,9 @@ impl Budget {
         etag: &str,
     ) -> std::result::Result<Reply, Miss> {
         let at = source.now();
-        let paused = &mut self.paused[usize::from(!path.contains("/actions/"))];
+        // repos/OWNER/NAME/actions, and a repository can have the name "actions" too.
+        let runs = path.split('/').nth(3) == Some("actions");
+        let paused = &mut self.paused[usize::from(!runs)];
         while self.calls.front().is_some_and(|t| *t <= at - HOUR) {
             self.calls.pop_front();
         }
@@ -504,6 +512,11 @@ impl Github {
                 }
                 // A deleted run has no jobs.
                 (404, _) => {
+                    self.runs.remove(&id);
+                    continue;
+                }
+                // Nobody can say any more what became of a run that is off the list and unreadable.
+                _ if !run.listed && run.known.is_none_or(|t| at - t > FINISHED) => {
                     self.runs.remove(&id);
                     continue;
                 }

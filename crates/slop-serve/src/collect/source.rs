@@ -65,7 +65,8 @@ pub(super) fn orca(args: &[&str], timeout: Duration) -> Result<Value> {
             .args(args)
             .arg("--json")
             .env_remove("ORCA_PAIRING_CODE")
-            .env_remove("ORCA_ENVIRONMENT"),
+            .env_remove("ORCA_ENVIRONMENT")
+            .env_remove("CREDENTIALS_DIRECTORY"),
         timeout,
         8 * 1024 * 1024,
     )?;
@@ -119,7 +120,9 @@ pub(super) struct Inventory {
 fn timing(program: &OsStr, at: i64) -> Value {
     let since = iso(at - 7 * 86400000).unwrap_or_default();
     let Ok(out) = process::run(
-        Command::new(program).args(["spine-timing", "--since", &since]),
+        Command::new(program)
+            .args(["spine-timing", "--since", &since])
+            .env_remove("CREDENTIALS_DIRECTORY"),
         Duration::from_secs(20),
         1024 * 1024,
     ) else {

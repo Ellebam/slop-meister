@@ -70,7 +70,7 @@ impl Source for Fake {
                 _ => 200,
             }),
             etag: tag,
-            left: Some(self.left[usize::from(!path.contains("/actions/"))]),
+            left: Some(self.left[usize::from(!path.contains("/actions/runs"))]),
             reset: self.reset,
             body: if same { Value::Null } else { body },
         })
@@ -420,6 +420,46 @@ fn an_unchanged_deleted_or_stuck_run_does_not_stop_the_list() {
     let calls = fake.count("runs/1/jobs");
     assert_eq!(states(&step(&mut github, &mut fake)).len(), 0);
     assert_eq!(fake.count("runs/1/jobs"), calls);
+}
+
+#[test]
+fn a_repository_named_actions_keeps_both_counters_apart() {
+    let (mut github, mut fake) = (github(&["a/actions"]), Fake::new());
+    fake.left[0] = RESERVE - 1;
+    for _ in 0..3 {
+        step(&mut github, &mut fake);
+    }
+    assert_eq!(fake.count("/actions/runs"), 1);
+    assert_eq!(fake.count("/pulls"), 3);
+    assert_eq!(fake.count("/activity"), 3);
+}
+
+#[test]
+fn an_unreadable_run_off_the_list_ends_and_a_running_one_stays() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    let open = |id| run(id, "in_progress", Value::Null, START);
+    fake.runs(json!([open(1), open(2)]));
+    for (path, id) in [("runs/1/jobs", 11), ("runs/2/jobs", 21)] {
+        fake.set(
+            path,
+            json!({"jobs":[work(id, "in_progress", Value::Null, 0, "own")]}),
+        );
+    }
+    step(&mut github, &mut fake);
+    // Newer runs push both off the list. One is still running, the other has only broken answers.
+    fake.runs(json!([]));
+    fake.set("runs/2/jobs", json!({"jobs":"broken"}));
+    let off = fake.now;
+    while fake.now < off + FINISHED - 60_000 {
+        step(&mut github, &mut fake);
+    }
+    assert_eq!(github.runs.len(), 2);
+    for _ in 0..4 {
+        step(&mut github, &mut fake);
+    }
+    let block = step(&mut github, &mut fake);
+    assert_eq!(states(&block), ["11 running"]);
+    assert_eq!(github.runs.len(), 1);
 }
 
 #[test]
