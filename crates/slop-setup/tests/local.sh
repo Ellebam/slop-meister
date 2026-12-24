@@ -36,7 +36,7 @@ chmod 755 "$prior"
 ln -s "releases/$original" "$data/current"
 ln -s ../share/slop/current/slop "$slop"
 original_version=$("$slop" --version)
-[[ $original_version =~ ^slop\ 1\.1\.0\ \(([0-9a-f]{7}(-dirty)?|unknown)\)$ ]]
+[[ $original_version =~ ^slop\ 1\.2\.0\ \(([0-9a-f]{7}(-dirty)?|unknown)\)$ ]]
 refuse "no previous release" --rollback
 refuse "select one" --local "$checkout" --rollback
 refuse "unsigned builds require" --local "$scratch"
