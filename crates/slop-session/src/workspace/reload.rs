@@ -143,6 +143,29 @@ pub(super) fn swap(members: Vec<(PathBuf, Value, payload::Files)>) -> Result<(),
     publish(changes)
 }
 
+/// Refuses when the plot names another acceptance than the agreement of a member. `verify` has
+/// checked that agreement, and it names the value in workspaces of older programs, too.
+pub(crate) fn same_acceptance(
+    ws: &Path,
+    s: &Value,
+    plot: &toml::Table,
+    next: &str,
+) -> Result<(), String> {
+    let new = payload::acceptance(plot);
+    for path in repository::worktrees(ws, s)? {
+        let text = String::from_utf8(read(&path.join("AGENTS.md"))?)
+            .map_err(|_| "invalid agent instructions")?;
+        let old = payload::delivered_acceptance(&text).unwrap_or("unknown");
+        if old != new {
+            return Err(format!(
+                "saved acceptance disagrees with launch. The worker has {old} in {}, the plot now says {new}. Nothing was changed. To work with {new}, start a new worker with {next}",
+                repository::sanitize(&path.to_string_lossy())
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn reload(
     ws: &Path,
     s: &Value,

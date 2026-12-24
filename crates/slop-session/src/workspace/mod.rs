@@ -202,7 +202,7 @@ mod shipping;
 pub(crate) use shipping::{allow_shipping, allowed, plot_shipping};
 #[cfg(test)]
 pub(crate) mod tests;
-pub(crate) use reload::{reload, upgrade};
+pub(crate) use reload::{reload, same_acceptance, upgrade};
 mod remove;
 pub(crate) use remove::{clear, forget, remains, remove, take_back, undo, unused};
 

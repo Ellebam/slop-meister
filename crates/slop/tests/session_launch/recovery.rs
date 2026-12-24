@@ -2301,3 +2301,92 @@ fn an_account_switch_restarts_once_on_the_active_account() {
     assert!(command.contains(&format!("CLAUDE_CONFIG_DIR={} ", path(&new))));
     assert!(new.join(".claude.json").is_file());
 }
+
+/// A reload may not change who accepts the work of a running worker, in neither direction.
+#[test]
+fn a_reload_refuses_a_changed_acceptance() {
+    let plot = |t: &World, acceptance: &str| {
+        let table = match acceptance {
+            "" => String::new(),
+            value => format!("\n[hypergrowth]\nacceptance = \"{value}\"\n"),
+        };
+        put(
+            t.home
+                .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+            format!("{PLOT}{table}"),
+        );
+    };
+    let line = |value: &str| format!("\nHypergrowth acceptance for this plot is {value}.\n");
+    let refused = |t: &World, trees: &[PathBuf], old: &str, new: &str| {
+        let files = || -> Vec<_> {
+            let file = |tree: &PathBuf| {
+                let state = t.config(tree).join("state.json");
+                [state, tree.join("AGENTS.md"), tree.join("CLAUDE.md")].map(|f| {
+                    let meta = f.metadata().unwrap();
+                    (meta.ino(), text(f))
+                })
+            };
+            trees.iter().map(file).collect()
+        };
+        let before = files();
+        let reply = t.launch(&["--reload"]);
+        let error = reply["error"].as_str().unwrap_or_default().to_owned();
+        let want = [format!("has {old} in"), format!("now says {new}.")];
+        assert!(want.iter().all(|w| error.contains(w)), "{reply}");
+        assert_eq!(files(), before);
+        error
+    };
+    // The last plot has no value, which means `proof`.
+    for (old, new) in [("operator", "live"), ("live", "operator"), ("by-risk", "")] {
+        let mut t = World::new("slopmeister-acceptance");
+        t.env.insert("TEST_TOOL", "codex".into());
+        t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+        let second = t.target("second");
+        plot(&t, old);
+        let first = t.launch(&["--tool", "codex", "--repository", path(&second)]);
+        assert_eq!(first["ok"], true, "{first}");
+        let trees = [t.ws.clone(), t.ws.join(".slopmeister-repos/second")];
+        assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
+        plot(&t, new);
+        let named = if new.is_empty() { "proof" } else { new };
+        let error = refused(&t, &trees, old, named);
+
+        // The command in the message starts a worker with the new value.
+        let command = error.split_once("start a new worker with slop ").unwrap().1;
+        let command = command.strip_suffix(" < <kickoff-file>").unwrap();
+        let command = command.replace("<new-name>", "slopmeister-next");
+        fs::remove_file(t.state.join("live")).unwrap();
+        let next = t.repo.join(".worktrees/slopmeister-next");
+        t.env.insert("TEST_WS", path(&next).into());
+        let args: Vec<_> = command.split_whitespace().collect();
+        t.ok(&t.home, &args);
+        for file in ["AGENTS.md", "CLAUDE.md"] {
+            assert!(text(next.join(file)).contains(&line(named)));
+            assert!(text(trees[0].join(file)).contains(&line(old)));
+        }
+
+        // With the old value a reload works again.
+        plot(&t, old);
+        assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
+        for tree in &trees {
+            let agreement = tree.join("AGENTS.md");
+            let delivered = text(&agreement);
+            let state = t.config(tree).join("state.json");
+            let saved = text(&state);
+            // One member has another value, or its program was too old to name one.
+            for (value, shown) in [(line("proof"), "proof"), ("\n".into(), "unknown")] {
+                let changed = delivered.replace(&line(old), &value);
+                assert_ne!(changed, delivered);
+                fs::write(&agreement, &changed).unwrap();
+                let mut row = read(&state);
+                row["files"]["AGENTS.md"][0] = sha256(&changed).into();
+                fs::write(&state, row.to_string()).unwrap();
+                let error = refused(&t, &trees, shown, old);
+                assert!(error.contains(path(tree)), "{error}");
+            }
+            fs::write(&agreement, delivered).unwrap();
+            fs::write(&state, saved).unwrap();
+        }
+        assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
+    }
+}

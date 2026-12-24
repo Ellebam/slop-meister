@@ -448,6 +448,15 @@ fn steps(
                 return Err(format!("saved {field} disagrees with launch"));
             }
         }
+        // A restart keeps the agreement. Only a reload writes the value of the plot into it.
+        if o.has("reload") {
+            workspace::same_acceptance(
+                &ws,
+                &saved,
+                &plot,
+                &clients::new_worker(o, repo.as_deref()),
+            )?;
+        }
         for field in [
             "task",
             "run",

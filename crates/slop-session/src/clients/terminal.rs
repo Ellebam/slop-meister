@@ -355,6 +355,19 @@ pub(crate) fn retry_command(
     parts.join(" ")
 }
 
+/// The command that starts another worker for the same plot.
+pub(crate) fn new_worker(o: &Options, repo: Option<&Path>) -> String {
+    let (repo, directory) = match repo {
+        Some(repo) => (format!("{} ", safe_arg(&repo.to_string_lossy())), ""),
+        None => (String::new(), " --directory"),
+    };
+    format!(
+        "slop launch {repo}{} <new-name>{directory} --tool {} < <kickoff-file>",
+        safe_arg(&o.plot),
+        safe_arg(o.tool())
+    )
+}
+
 pub(crate) fn describe_existing(ws: &Path, terminal_note: &str) -> String {
     let mut items = Vec::new();
     if ws.exists() {

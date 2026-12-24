@@ -76,6 +76,25 @@ pub(super) fn continuation(body: &str) -> Option<String> {
     Some(format!("# Agreement (continued)\n{}", &body[start..]))
 }
 
+const ACCEPTANCE: &str = "Hypergrowth acceptance for this plot is ";
+
+/// Who may accept finished work, as the plot says it now.
+pub(super) fn acceptance(plot: &toml::Table) -> &str {
+    plot.get("hypergrowth")
+        .and_then(|v| v.get("acceptance"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("proof")
+}
+
+/// The same as a delivered agreement says it. The plot text stands before that line, so the last
+/// one counts.
+pub(super) fn delivered_acceptance(text: &str) -> Option<&str> {
+    text.lines()
+        .rfind(|l| l.starts_with(ACCEPTANCE))?
+        .strip_prefix(ACCEPTANCE)?
+        .strip_suffix('.')
+}
+
 fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
     let commit = if s["directory"] == true {
         DIRECTORY_COMMIT
@@ -85,13 +104,9 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
         DENY_COMMIT
     };
     let ship = shipping(s);
-    let acceptance = plot
-        .get("hypergrowth")
-        .and_then(|v| v.get("acceptance"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("proof");
+    let acceptance = acceptance(plot);
     text.truncate(text.trim_end_matches('\n').len());
-    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with slop cellar commit, also when this plot denies commits.\nHypergrowth acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
+    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with slop cellar commit, also when this plot denies commits.\n{ACCEPTANCE}{acceptance}.\n{TERMINAL_INPUT}\n"));
     text.push_str(if s["unattended"] == true {
         BYPASS
     } else {
