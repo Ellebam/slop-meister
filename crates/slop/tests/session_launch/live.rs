@@ -236,6 +236,20 @@ fn codex_opening_with_stats(events: &[u8]) -> Opening {
     select_opening(stream, false)
 }
 
+// A goal that is active at the opening starts another turn before the operator answers.
+fn one_codex_turn(events: &[u8]) -> Result<(), String> {
+    let turns = events
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .filter(|row| row["type"] == "turn.started")
+        .count();
+    if turns == 1 {
+        Ok(())
+    } else {
+        Err(format!("expected one Codex turn, got {turns}"))
+    }
+}
+
 fn codex_opening(events: &[u8]) -> Option<String> {
     codex_opening_with_stats(events).reply
 }
@@ -627,6 +641,9 @@ fn run(tool: &str) {
     if let Err(err) = check_opening(&t, &private, tool, &reply) {
         panic!("{tool} opening check failed: {err} ({stats})");
     }
+    if tool == "codex" {
+        one_codex_turn(&out.stdout).unwrap_or_else(|err| panic!("{err} ({stats})"));
+    }
 }
 
 fn outside_repo(dir: &Path) -> bool {
@@ -844,6 +861,12 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
             "chosen_index=0 tools_after_chosen=[command_execution,file_change] tool_items=3 timeline=[tool,{reply_words},tool,tool,8] chosen_words={reply_words} last_message_words=8"
         )
     );
+    let turn = r#"{"type":"turn.started"}"#;
+    let one = format!("{turn}\n{opening_before_trailing_tool}");
+    one_codex_turn(one.as_bytes()).unwrap();
+    for stream in [&opening_before_trailing_tool, &format!("{one}{turn}\n")] {
+        assert!(one_codex_turn(stream.as_bytes()).is_err());
+    }
     // A split opening across two neighbouring messages with disjoint headings is joined.
     let (part1, part2) = reply.split_once("\n**New**").unwrap();
     let split_stream = format!(
