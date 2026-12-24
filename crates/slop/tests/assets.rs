@@ -160,6 +160,11 @@ const KEEP: &[(&str, &str, &str)] = &[
     ),
     ("crates/slop-session/src/meter/mod.rs", "| slop {}", RUNNING),
     (
+        "crates/slop-policy/src/hooks/mod.rs",
+        "the slop program is missing",
+        HOOK,
+    ),
+    (
         "crates/slop-serve/src/board/actions.rs",
         "slop deliver --push-only",
         BOARD,
@@ -244,13 +249,14 @@ fn texts_show_the_new_command() {
         .collect();
     assert!(names.iter().any(|name| name == "launch"), "{names:?}");
     let old = regex::Regex::new(&format!(
-        r#"\bslop\b"?(?:\.to_owned\(\)|\.into\(\))?(?:[^A-Za-z0-9/.\n-]{{1,12}}(?:--[a-z]|(?:{})\b)| \{{)"#,
+        r#"\bslop\b"?(?:\.to_owned\(\)|\.into\(\))?(?:[^A-Za-z0-9/.\n-]{{1,12}}(?:--[a-z]|(?:{}|program)\b)| \{{)"#,
         names.join("|")
     ))
     .unwrap();
     for text in [
         "run slop install",
         "`slop --version`",
+        "the slop program is missing",
         "vec![\"slop\".to_owned(), \"launch\"]",
     ] {
         assert!(old.is_match(text), "{text}");
