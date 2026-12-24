@@ -400,6 +400,11 @@ fn old_names(path: &str, text: &str, list: &[Kept]) -> Vec<String> {
 #[test]
 fn old_name_stands_only_in_the_keep_list() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // The build copy of cargo-mutants has no repository, so Git names no file there.
+    if !root.join(".git").exists() {
+        eprintln!("not checked: this copy has no Git repository");
+        return;
+    }
     let source = fs::read_to_string(root.join("fixtures/old-name.toml")).unwrap();
     let list = keep_list(&source);
     let out = Command::new("git")
