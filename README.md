@@ -19,7 +19,7 @@ This is the optional [live view](host/ikarus/README.md) with invented demo data.
 
 ## What you get
 
-- **Own worktree.** Each task gets its own branch and Git worktree. Several tasks can run at the same time.
+- **Own worktree.** Each task gets its own branch and Git worktree. Several tasks can run at once.
 - **Plan first.** The agent writes a plan before changing code and asks when a decision is open. Otherwise it goes on without waiting.
 - **Test gate.** You set a test command for each project. `ikarus deliver` pushes the branch and opens the pull request, but refuses when that test did not run or failed.
 - **Second agent.** A second agent checks the plan and tests the change. Its opinion does not block the pull request, but the project test does.
@@ -100,7 +100,7 @@ The agent checks your computer, lists what is missing and asks before installing
 2. **Build.** The agent builds the smallest working part first, then the rest.
 3. **Test.** The agent uses the result like a user and runs the project test command.
 4. **Review.** A second agent tests the same version. The agent fixes what is broken and opens the pull request.
-5. **Merge.** You read the report and order the merge. Then the agent removes the worktree.
+5. **Merge.** By default, you read the report and order the merge. Then the agent removes the worktree.
 
 [One session, start to finish](docs/session-walkthrough.md) shows these steps with an example.
 
