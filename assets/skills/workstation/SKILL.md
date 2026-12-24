@@ -34,7 +34,7 @@ The `session-permissions` row shows effective Claude and Codex modes, denies and
 
 ## Secrets and optional Linux services
 
-Use the two-tier secret route on both supported workstations. Follow `docs/1password-access.md` for account rights, private reference files and operator-controlled setup and approval checks. Setup needs the operator's desktop 1Password login on each machine. It provides no unattended token transfer. Tier two follows the contract in that guide.
+Ask if the user wants 1Password and phone approvals. If not, skip this section. Otherwise follow `docs/1password-access.md` for account rights, private reference files and operator-controlled setup and approval checks. Setup needs the operator's desktop 1Password login on each machine. It provides no unattended token transfer. Tier two follows the contract in that guide.
 
 Follow `host/README.md` for the existing managed Home Assistant service and its narrow approval route. The operator enrolls the machines and phone in Tailscale, enables MagicDNS and HTTPS certificates, and merges the example's narrow policy grants. Preserve unrelated routes. Home Assistant receives request metadata and decisions, never the 1Password tokens or resolved values.
 
@@ -55,7 +55,7 @@ The decision board is optional. It holds the questions agents owe the operator, 
 For answers on this computer only, set up the local board on `127.0.0.1`.
 
 1. Run `slop board start`, then `slop board status`, which prints its address.
-2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with `slop board post --run bot:setup < <file>`. Give the operator the printed link. After the answer, `slop board pickup --run bot:setup --number <number> --board local` must print it.
+2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with `slop board post --board local --run bot:setup < <file>`. Give the operator the printed link. After the answer, `slop board pickup --run bot:setup --number <number> --board local` must print it.
 
 For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 
