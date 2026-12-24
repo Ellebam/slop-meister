@@ -1,0 +1,92 @@
+# Upgrading to 2.0.0
+
+Draft. Version 2.0.0 is not published yet.
+
+Ikarus runs many coding agents in parallel across your projects and computers, with bots that lead them and memory that grows with use. It works with Claude Code, Codex, agy and OpenCode. OpenCode is experimental and can build and run a bot.
+
+- Each task gets its own agent, branch and Git worktree, so tasks run side by side in a project or across projects. An option sends a task to another of your computers over SSH.
+- Each agent reads project notes from a Markdown folder on your computer and adds what it learned for the next agent. You set up this memory before use.
+- You chat with a bot that starts agents, watches for stuck agents, checks finished work and reports to you.
+- Agents work alone from plan to pull request and ask you when a real decision is open. You choose the tool and model for builder, checker and final reviewer roles. You can change them for the next task anytime.
+
+## What changes
+
+Version 2.0.0 adds a new command name, `ikarus`. Both `ikarus` and `slop` start the same program with the same rules.
+
+Nine skills have new names. A skill is an instruction that your agent loads by name.
+
+| New name | Old name |
+| --- | --- |
+| `flight-plan` | `sow` |
+| `launch-agent` | `plot-session` |
+| `dock` | `harvest` |
+| `probe` | `ripe` |
+| `starlog` | `glean` |
+| `recalibrate` | `groom` |
+| `filter` | `rinse` |
+| `offload` | `prune` |
+| `hologram` | `bloom` |
+
+A plot is the settings of one project. Texts and messages now call it a planet. Folders, files, settings and commands keep the word plot.
+
+Hypergrowth is the permission that lets a bot decide routine questions for you. Version 2.0.0 calls this permission Autopilot. In `plot.toml`, the table `[autopilot]` is new.
+
+## What still works
+
+The command `slop` still works, in scripts too. The nine old skill names and `[hypergrowth]` still work. The program refuses a file with both tables.
+
+Folders, settings, variables, release file names and the signature label keep their old names. Versions 1.1.0 and 1.2.0 can still check and find the files.
+
+An older program refuses the new words in `plot.toml` and in a bot list. Update every computer first, then use the new words there.
+
+## Update
+
+1. If you come from 1.1.0, first read "What you must do" under "Upgrading to 1.2.0" in [the notes for 1.2.0](releases.md). Those points apply to you too.
+
+2. Download and check the file as [the guide](releases.md#install-or-update-from-a-release) shows. Go on only when the check prints a line that starts with `Good "slop-release-`. A file with one changed byte fails with `incorrect signature`.
+
+3. Continue in the same terminal.
+
+   ```sh
+   chmod 755 "$file" &&
+       "./$file" update --signed "$file" --revision "$commit" &&
+       slop --version
+   ```
+
+   This runs the new file. It installs itself beside your current version and keeps that version for the way back. It also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, it stays untouched and only `slop` starts this program.
+
+4. If you ran `slop update --signed` or `slop update --to` with your old version instead, the command `ikarus` is missing. Run `slop install .local/bin/ikarus`.
+
+5. The update changes the program and refreshes the skill links and the version record in your bot folders. Your own settings, rules, old chats, notes and own skills stay as they are. You apply the new rules and settings for your home folder in a separate step that you control.
+
+   ```sh
+   cd ~/.local/share/slop/current
+   ./slop install --diff
+   ./slop install
+   ```
+
+   The preview (`--diff`) changes no installed file. The plain install skips each file marked `review` or `preserve`, because it holds your own changes. Your own entries stay in the files it changes. To take the `review` changes too, run the preview again and use the `--adopt` command with the value it prints. The program refuses a value from an earlier preview after files change. Taking a `review replacement` replaces your edited file with the new one, so copy your own lines first.
+
+## Sessions that run during the update
+
+A running session keeps the version it started with, also after a normal restart. You do not have to stop it before the update.
+
+To move a session to the new version, [switch the worker build](launcher-recovery.md#switch-the-worker-build) by repeating its launch command with `--redispatch --upgrade`.
+
+## Go back
+
+Before you go back, change `[autopilot]` in `plot.toml` to `[hypergrowth]` and change the new skill names in a bot list to the old ones. The older version refuses them. Use `slop` again in your own scripts.
+
+Switch back with this command.
+
+```sh
+slop update --rollback
+```
+
+It selects the version you had before. It removes the command `ikarus` because the older version does not know it. Running it a second time returns to 2.0.0. Then `slop install .local/bin/ikarus` brings the command back.
+
+The rules and settings in your home folder go back in a separate step. Run the preview and install of step 5 again.
+
+If you go back to 1.1.0 and use agy, remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json`. Version 1.1.0 does not know this check, so agy would get the message "The turn end check did not run" at the end of a turn. The end of [the notes for 1.2.0](releases.md) names one more leftover.
+
+A session that you moved to 2.0.0 keeps 2.0.0 until you restart it with `--redispatch --upgrade`.
