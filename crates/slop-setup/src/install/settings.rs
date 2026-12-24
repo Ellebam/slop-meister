@@ -214,6 +214,18 @@ fn codex(old: &[u8], source: &[u8]) -> io::Result<Vec<u8>> {
         {
             continue;
         }
+        // The same rule from before the new name gives way in its place, any other line stays.
+        let before = line.replace("Ikarus", "Slopmeister");
+        if text.lines().any(|held| held.trim() == before) {
+            text = text
+                .split_inclusive('\n')
+                .map(|held| match held.trim() == before {
+                    true => format!("{line}\n"),
+                    false => held.to_owned(),
+                })
+                .collect();
+            continue;
+        }
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
