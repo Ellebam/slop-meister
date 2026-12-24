@@ -183,6 +183,6 @@ pub(super) fn run(home: &Path, args: &clap::ArgMatches) -> io::Result<String> {
         install::atomic(&file, &data, before.as_deref())?;
     }
     Ok(format!(
-        "{review}\nConfiguration saved. Review slop install --diff next."
+        "{review}\nConfiguration saved. Review ikarus install --diff next."
     ))
 }

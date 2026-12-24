@@ -1,6 +1,8 @@
 # Run sessions beside each other
 
-A slot gives each worktree ports and optional Compose resources. Dispatch using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
+Many agents can work on one project at the same time, and each agent tests its own running copy of the app. A slot gives each worktree its own ports and, when the project needs them, its own Docker Compose services.
+
+Dispatch using [Choose the worker command](../assets/skills/launch-agent/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
 
 [Overview](../README.md) · [All documentation](README.md) · [Slot procedure](../assets/skills/slot/SKILL.md)
 
@@ -14,7 +16,7 @@ task slot:down -- <repo> <plot> <name> [--force] [--slot <n>]
 
 A same-plot session can pass repeated `--repository <checkout>` launcher arguments. The primary holds the one session allocation. Companion source repositories do not each consume a slot. The combined acceptance command uses that allocation, and teardown checks and removes the recorded companions before the primary. A task needing another resource policy follows the existing scope decision.
 
-Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them near twenty characters. `slot:up` checks the full plot prefix before claiming resources. `slot:down` keeps accepting existing names. Recover a saved slot through [launcher redispatch](../assets/skills/plot-session/SKILL.md) with its exact name.
+Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them near twenty characters. `slot:up` checks the full planet prefix before claiming resources. `slot:down` keeps accepting existing names. Recover a saved slot through [launcher redispatch](../assets/skills/launch-agent/SKILL.md) with its exact name.
 
 > [!IMPORTANT]
 > Every slot hands off to the same launcher preparation, with the kickoff and launcher arguments. The declaration independently selects agent commit permission.
@@ -23,7 +25,7 @@ Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them nea
 
 ## The definition
 
-Each repository plot declares its resources in `[slots]` inside plot.toml. A plot without a repository has no slots table. A repository without resources declares only `none = true`.
+Each repository planet declares its resources in `[slots]` inside plot.toml. A planet without a repository has no slots table. A repository without resources declares only `none = true`.
 
 ```toml
 [target.readiness]
@@ -53,9 +55,9 @@ Read the project's compose files and environment examples first. Reuse its varia
 | `setup` | Optional nonempty argument array, executed directly after worker stack readiness with the slot environment. No shell parsing. |
 | Compose path | A nonempty relative path with no `..` segment or control character. Spaces are literal. It must name a readable file at allocation time. Its resolved path must remain inside the checkout, including through symlinks. |
 
-`task slot:status` reports permitted cross-plot overlap because plots may run separately. Allocation checks live listeners before using ports.
+`task slot:status` reports permitted cross-planet overlap because planets may run separately. Allocation checks live listeners before using ports.
 
-Run `slop plots list` to validate and list every plot declaration. `task check` covers the command through the [layered slot tests](../crates/slop/tests/session_launch/clients.rs). The [shared validator](../crates/slop-session/src/plots/mod.rs) supplies normalised rows through `slop plots show <name>`. Resources are never rendered into session instructions.
+Run `ikarus plots list` to validate and list every planet declaration. `task check` covers the command through the [layered slot tests](../crates/slop/tests/session_launch/clients.rs). The [shared validator](../crates/slop-session/src/plots/mod.rs) supplies normalised rows through `ikarus plots show <name>`. Resources are never rendered into session instructions.
 
 ## Allocate a slot
 
@@ -72,13 +74,13 @@ The preparation record tracks the setup command's exit status. Check required ou
 
 If Compose or setup fails, the worker stays closed. Keep the worktree and slot. A nonzero setup exit reports the exit code and the path to `$SLOT_DATA/setup.log`. The latest failed run replaces this private file. It can contain sensitive output.
 
-Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports or Compose path before retrying. Restore changed setup arguments only while preparation is pending. Raising `max` does not invalidate the allocation.
+Fix the cause and run `ikarus launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports or Compose path before retrying. Restore changed setup arguments only while preparation is pending. Raising `max` does not invalidate the allocation.
 
-Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `slop slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `slop slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
+Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `ikarus slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `ikarus slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
 
 ## Worker readiness
 
-Each plot can list what it needs in the optional `[target.readiness]` table. Use up to 32 unique entries per list. Leave out unused lists.
+Each planet can list what it needs in the optional `[target.readiness]` table. Use up to 32 unique entries per list. Leave out unused lists.
 
 - `tools` names programs on PATH. Use `gnu-tar` for GNU tar, or pin a numeric version prefix for node, npm, python3, rustc or cargo. Prefix setup-built executables with `./`.
 - `files` names nonempty readable setup outputs relative to the workspace. Files and local executables must be regular files without symlinks. The check never reads their contents.
@@ -115,13 +117,13 @@ After the test command ends and its cause is resolved, recover the exact worker 
 task slot:down -- <repo> <plot> <worker-name> --slot <n>
 ```
 
-Workspace removal and `slop install clean` keep a check run that a lease names, held or not, and print this command. When a check lease exists, this command restores the worker and releases only that lease. It does not release the worker slot. Recovery refuses a live review lock, changed ownership, remaining checker or failed restoration, including with `--force`. Legacy separate tester records are preserved for explicit repair, never interpreted as worker leases.
+Workspace removal and `ikarus install clean` keep a check run that a lease names, held or not, and print this command. When a check lease exists, this command restores the worker and releases only that lease. It does not release the worker slot. Recovery refuses a live review lock, changed ownership, remaining checker or failed restoration, including with `--force`. Legacy separate tester records are preserved for explicit repair, never interpreted as worker leases.
 
 ## Inspect live work
 
 | Command | Shows |
 |---|---|
-| `task slot:status` | Definitions expanded for every slot and ports shared by plots. |
+| `task slot:status` | Definitions expanded for every slot and ports shared by planets. |
 | `task slot:status -- <repo>` | Live slots with number and name, and leftovers of a stopped removal with the command that [releases them](slot-release.md#finish-a-stopped-release). |
 
 Status runs on demand, never in a loop.

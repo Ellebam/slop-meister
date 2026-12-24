@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 
-const NOTICE: &str = "\n\nLauncher notice: this session's task inbox could not be set up. Set it up through the plot-session skill's communicate.md, then report the failure with task status.";
+const NOTICE: &str = "\n\nLauncher notice: this session's task inbox could not be set up. Set it up through the launch-agent skill's communicate.md, then report the failure with task status.";
 
 fn evidence(path: &Path) -> Result<fs::File, String> {
     use std::os::unix::fs::MetadataExt;

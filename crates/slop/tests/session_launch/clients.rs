@@ -87,7 +87,7 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
         fs::remove_file(t.ws.join(file)).unwrap();
     }
     fs::remove_dir_all(t.ws.join(".agents")).unwrap();
-    let command = format!("slop slot down {} --slot 1", args[2..].join(" "));
+    let command = format!("ikarus slot down {} --slot 1", args[2..].join(" "));
     assert!(status(&t).ends_with(&command), "{}", status(&t));
     let taken = t.error(
         &t.home,
@@ -154,7 +154,7 @@ fn slot_release_finishes_a_removal_that_stopped_halfway() {
         let force = ["--slot", "2", "--force"];
         // Each message names the command that `force` runs below, and says what can be lost.
         let command = format!(
-            "inspect it first, then release with: slop {} --slot 2 --force",
+            "inspect it first, then release with: ikarus {} --slot 2 --force",
             args.join(" ")
         );
         assert!(status(&t).ends_with(&command), "{}", status(&t));
@@ -269,12 +269,12 @@ fn a_stopped_slot_release_names_the_command_that_finishes_it() {
         } else {
             " --force can lose unsaved work."
         };
-        let command = format!(".{lost} Finish with: slop {}", finish.join(" "));
+        let command = format!(".{lost} Finish with: ikarus {}", finish.join(" "));
         let stopped = t.error(&t.home, &[&args[..], given].concat(), &command);
         assert!(stopped["error"].as_str().unwrap().ends_with(&command));
         assert!(data.is_dir() && t.ws.is_dir());
         if given.is_empty() {
-            let line = format!("release with: slop {}", finish.join(" "));
+            let line = format!("release with: ikarus {}", finish.join(" "));
             t.error(&t.home, &args, &line);
             for action in ["remove", "forget"] {
                 t.error(&t.home, &["workspace", action, path(&t.ws)], &line);
@@ -1466,7 +1466,7 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
     t.error(&t.home, &retry, "invalid slot preparation record");
     assert!(live.exists(), "linked record stopped the worker");
     fs::remove_file(marker).unwrap();
-    t.error(&t.home, &retry, "slop slot up");
+    t.error(&t.home, &retry, "ikarus slot up");
     assert!(live.exists(), "legacy slot stopped the worker");
     assert_eq!(text(t.ws.join("attempts")), format!("{port}\n").repeat(3));
     assert_eq!(

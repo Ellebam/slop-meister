@@ -66,7 +66,7 @@ pub(crate) fn installed() -> Result<Option<Value>> {
             .as_str()
     {
         return Err(
-            "unverified bot profile: roster changed. Review slop install --diff and refresh the bot profiles with slop install",
+            "unverified bot profile: roster changed. Review ikarus install --diff and refresh the bot profiles with ikarus install",
         );
     }
     let file = fs::OpenOptions::new()

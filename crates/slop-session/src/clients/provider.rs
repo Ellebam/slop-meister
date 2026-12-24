@@ -122,7 +122,7 @@ pub(crate) fn start(args: &[&str], restore: bool) -> Result<serde_json::Value, S
     } else {
         let wanted = required(&home)?;
         if !wanted.is_empty() {
-            let slop = env::current_exe().map_err(|_| "cannot locate slop")?;
+            let slop = env::current_exe().map_err(|_| "cannot locate ikarus")?;
             cmd = Command::new(&slop);
             cmd.args(["op", "run", "--"])
                 .arg(slop)

@@ -2,7 +2,7 @@
 
 The operator decides which review inputs may be sent to which providers. The policy below is an example for recording that decision. It grants no consent until the operator adopts it. For an authorized review, carry the actual inputs, destination and existing consent into its execution justification.
 
-Whenever Antigravity (`agy`) is installed, [council](../assets/skills/council/SKILL.md) includes it automatically across every plot (as long as `useG1Credits` stays off), and on-request `agy` reviews also send inputs to Google. Treat Google through `agy` as a covered review destination before installing `agy`. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
+Whenever Antigravity (`agy`) is installed, [council](../assets/skills/council/SKILL.md) includes it automatically across every planet (as long as `useG1Credits` stays off), and on-request `agy` reviews also send inputs to Google. Treat Google through `agy` as a covered review destination before installing `agy`. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
 
 [Overview](../README.md) · [Review procedure](../assets/skills/cross-tool-review/SKILL.md)
 
@@ -14,7 +14,7 @@ Codex reads local reviewer instructions from the top-level `[auto_review].policy
 
 The example policy records approval for requested Ikarus and vault reviews through OpenAI Codex and Anthropic Claude Code. It preserves every other approval requirement and reviewer safeguard. The requested diff check includes execution of its guide in the isolated checkout. This grants no implementation, unrelated send or additional destination authority.
 
-The [global agreement](../assets/home/global.md#real-world-changes) owns current operator orders and marked relays. The [board skill](../assets/skills/board/SKILL.md) owns verified answers. [Permission input](../assets/skills/plot-session/manage.md#permission-input) covers an actual client prompt to a managed worker.
+The [global agreement](../assets/home/global.md#real-world-changes) owns current operator orders and marked relays. The [board skill](../assets/skills/board/SKILL.md) owns verified answers. [Permission input](../assets/skills/launch-agent/manage.md#permission-input) covers an actual client prompt to a managed worker.
 
 ## Apply the policy once
 
@@ -31,7 +31,7 @@ The operator has approved sending required Ikarus and vault review inputs, inclu
 
 This consent covers only those reviews and destinations. Keep the no-change instruction, secret filtering, output redaction, mutation checks and all other approval requirements.
 
-An operator-ordered Ikarus procedure, such as harvest or merge, authorizes the commands its delivered instructions prescribe for the current task, including the merge, the remote task-branch deletion, the issue close, the claim hand-back and the closing comment. A later operator message that names an action, or approves the exact action the session just showed, authorizes that action.
+An operator-ordered Ikarus procedure, such as docking or merge, authorizes the commands its delivered instructions prescribe for the current task, including the merge, the remote task-branch deletion, the issue close, the claim hand-back and the closing comment. A later operator message that names an action, or approves the exact action the session just showed, authorizes that action.
 """
 ```
 

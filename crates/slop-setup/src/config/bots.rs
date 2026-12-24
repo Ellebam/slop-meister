@@ -1,4 +1,8 @@
-use crate::{install::parents, quality::read, render::safe_name};
+use crate::{
+    install::parents,
+    quality::read,
+    render::{safe_name, workspace},
+};
 use serde::Deserialize;
 use slop_core::{hosts, paths::Paths};
 use std::{
@@ -96,9 +100,7 @@ fn resolve(overlay: &Path, root: &Path, file: &Path) -> io::Result<String> {
         return Err(io::Error::other("unsafe source path"));
     }
     match source(&overlay.join(file)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            source(&crate::render::workspace::source(root, file))
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => source(&workspace::source(root, file)),
         result => result,
     }
 }
@@ -151,8 +153,7 @@ pub(crate) fn parse(
             return Err(error(field.span().start, why));
         }
         if path == Path::new("plots/home/orca/bots/bot.md")
-            && !crate::render::workspace::source(root, Path::new("plots/home/orca/bots"))
-                .try_exists()?
+            && !workspace::source(root, Path::new("plots/home/orca/bots")).try_exists()?
             && !overlay.join(path).try_exists()?
         {
             return Ok(include_str!("../../../../assets/home/orca/bots/bot.md").to_string());
@@ -162,7 +163,15 @@ pub(crate) fn parse(
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| error(field.span().start, why))
     };
-    manifest.rules = markdown(&manifest.global, "missing or unsafe global rules")?;
+    // A start of a worker refuses two folders of one skill, whether a bot selects it or not.
+    for (old, new) in workspace::former() {
+        let skills = overlay.join("skills");
+        if skills.join(old).try_exists()? && skills.join(new).try_exists()? {
+            return Err(workspace::twice(new, old));
+        }
+    }
+    let rules = markdown(&manifest.global, "missing or unsafe global rules")?;
+    manifest.rules = workspace::relink(&rules, false);
     let shared = markdown(&manifest.shared, "missing or unsafe shared rules")?;
     let mut names = BTreeSet::new();
     let mut owners = BTreeSet::new();
@@ -192,7 +201,7 @@ pub(crate) fn parse(
         }
         for plot in &bot.plots {
             let id = plot.get_ref();
-            let missing = || error(plot.span().start, "unknown plot");
+            let missing = || error(plot.span().start, "unknown planet");
             if !safe_name(id) {
                 return Err(missing());
             }
@@ -207,11 +216,11 @@ pub(crate) fn parse(
             {
                 return Err(error(
                     plot.span().start,
-                    "template plot, choose a launchable plot",
+                    "template planet, choose a launchable planet",
                 ));
             }
             if !owners.insert(id.clone()) {
-                return Err(error(plot.span().start, "duplicate plot owner"));
+                return Err(error(plot.span().start, "duplicate planet owner"));
             }
             if let Some(actions) = spec
                 .get("target")
@@ -234,13 +243,18 @@ pub(crate) fn parse(
         }
         for skill in &bot.skills {
             let id = skill.get_ref();
-            if !safe_name(id)
-                || resolve(
+            let folder = workspace::folder(id);
+            let known = |id: &str| {
+                resolve(
                     &overlay.join("skills"),
-                    &crate::render::workspace::source(root, Path::new("src/skills")),
+                    &workspace::source(root, Path::new("src/skills")),
                     &Path::new(id).join("SKILL.md"),
                 )
-                .is_err()
+                .is_ok()
+            };
+            // Both names of a renamed skill are good, also when only a private version is here.
+            if !safe_name(id)
+                || !(known(id) || known(folder) || workspace::old_name(folder).is_some_and(known))
             {
                 return Err(error(skill.span().start, "unknown skill"));
             }
@@ -257,7 +271,7 @@ pub(crate) fn parse(
         } else {
             &job
         };
-        bot.soul = format!("{body}\n{shared}");
+        bot.soul = workspace::relink(&format!("{body}\n{shared}"), false);
     }
     manifest.path = manifest_path;
     manifest.digest = slop_core::api::hex::sha256(text);

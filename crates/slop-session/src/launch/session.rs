@@ -100,7 +100,7 @@ fn steps(
         plots::load(&plot_root)?
             .remove(&o.plot)
             .filter(|v| v.contains_key("target"))
-            .ok_or("unknown launch plot")?
+            .ok_or("unknown launch planet")?
     } else {
         plots::get(&o.plot)?
     };
@@ -122,7 +122,7 @@ fn steps(
         .transpose()?;
     let directory = repo.is_none();
     if !directory && policy.is_none() {
-        return Err("plot does not allow repositories".into());
+        return Err("planet does not allow repositories".into());
     }
     if o.slot && directory {
         return Err("slots require a repository".into());
@@ -130,7 +130,7 @@ fn steps(
     if (o.has("issue-id") || o.has("issue"))
         && (directory || target["tasks"].as_str() != Some("github"))
     {
-        return Err("issue requires a GitHub plot and repository".into());
+        return Err("issue requires a GitHub planet and repository".into());
     }
     if o.has("note") && target["tasks"].as_str() != Some("vault") {
         return Err("note requires vault tasks".into());
@@ -584,10 +584,10 @@ fn steps(
         && !o.slot
         && !directory
         && plot.get("slots").is_some_and(|s| s.get("ports").is_some())
-        && kickoff.lines().any(|l| l.trim() == "Mode: spine")
+        && crate::kickoff::spine(&kickoff)
     {
         return Err(format!(
-            "resource plot needs slot up {} {} with the same repository, options and kickoff",
+            "resource planet needs slot up {} {} with the same repository, options and kickoff",
             o.plot, o.name
         ));
     }
@@ -886,7 +886,7 @@ fn steps(
         .unwrap_or_else(|| "terminal confirmed".into());
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
-            "Proof session started, but its registration failed ({e}). Do not launch it again. Its slop spine receipt tester command registers it."
+            "Proof session started, but its registration failed ({e}). Do not launch it again. Its ikarus spine receipt tester command registers it."
         ))?;
     }
     if let Some(session) = o.get("resume") {

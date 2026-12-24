@@ -56,7 +56,7 @@ pub fn unusable(denies: &[String]) -> Option<usize> {
 
 fn settings(home: &Path) -> Result<Vec<String>, String> {
     rules::settings(&home.join(SETTINGS), slop_core::api::paths::OWN_GROUP).ok_or_else(|| {
-        format!("~/{SETTINGS} is missing, not valid agy settings or writable by others, fix it or run slop install")
+        format!("~/{SETTINGS} is missing, not valid agy settings or writable by others, fix it or run ikarus install")
     })
 }
 

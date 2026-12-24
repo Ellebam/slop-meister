@@ -20,7 +20,7 @@ if (args[0] === 'session') {
   assert.equal(args.at(-1),text)
   for (const tree of ['.agents','.claude']) {
     const skill = tree+'/skills/ci-rerun/'
-    assert.ok(fs.readFileSync(skill+'SKILL.md','utf8').includes('slop ci rerun --run'))
+    assert.ok(fs.readFileSync(skill+'SKILL.md','utf8').includes('ikarus ci rerun --run'))
     assert.ok(!fs.existsSync(skill+'scripts'))
   }
   const ships = process.env.TEST_SHIPS === '1'
