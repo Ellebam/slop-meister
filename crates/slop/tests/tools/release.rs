@@ -60,6 +60,7 @@ impl World {
             "work/.github/scripts/mac-job.sh",
             r#"set -e
 printf '%s\n' "$TARGET $GIT_CONFIG_GLOBAL $(umask) ${GH_TOKEN-none} ${OP_SERVICE_ACCOUNT_TOKEN-none} ${SSH_AUTH_SOCK-none}" > "$HOME/ran"
+printf '%s\n' "$CARGO_ENCODED_RUSTFLAGS" >> "$HOME/ran"
 git rev-parse HEAD >> "$HOME/ran"
 version="slop 9.9.9 ($(git rev-parse --short=7 HEAD))"
 # The user has the name of the GitHub owner. A public address is no leak.
@@ -128,6 +129,7 @@ if [ "${3-}" = --jq ]; then jq -r "$4" "$file"; else cat "$file"; fi"#,
             r#"cat > "$HOME/sent.tar"; echo 'install linux' >> "$HOME/log""#,
         );
         self.program("fake/cargo", r#"echo "$*" >> "$HOME/log""#);
+        self.program("fake/rustc", r#"echo "$HOME/rust""#);
         self.program(
             "fake/op",
             r#"echo sign >> "$HOME/log"
@@ -237,9 +239,12 @@ ln -sfn "releases/$(shasum -a 256 "$3" | cut -d ' ' -f 1)" "$HOME/.local/share/s
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // A part that stops early reads no answer.
-        let _ = writeln!(child.stdin.take().unwrap(), "{answer}");
-        child.wait_with_output().unwrap()
+        // A part that stops early reads no answer. With a closed input `script` then waits two seconds.
+        let mut keys = child.stdin.take().unwrap();
+        let _ = writeln!(keys, "{answer}");
+        let out = child.wait_with_output().unwrap();
+        drop(keys);
+        out
     }
     /// The owner signs. A launched worker does the rest.
     fn usual(&self, part: &str) -> Output {
@@ -274,7 +279,8 @@ fn a_release_is_built_signed_and_published_in_three_parts() {
     assert_eq!(
         fs::read_to_string(w.home.join("ran")).unwrap(),
         format!(
-            "aarch64-apple-darwin /dev/null 0022 none none none\n{}\n",
+            "aarch64-apple-darwin /dev/null 0022 none none none\n--remap-path-prefix={}/rust=/rust\n{}\n",
+            w.home.display(),
             w.sha()
         )
     );

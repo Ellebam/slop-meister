@@ -141,10 +141,13 @@ else
         gh run download "$3" --repo "$repo" --name "binary-${linux#slop-}" --dir "$scratch/files"
         git -c advice.detachedHead=false clone -q --branch "$tag" "$PWD" "$scratch/src"
         [[ $(git -C "$scratch/src" rev-parse HEAD) == "$revision" ]] || stop 'The clone has another commit.'
-        # The same conditions as in mac-local.sh. The own Cargo folder keeps the home path out of the file.
+        # The same conditions as in mac-local.sh, but the home path must stay out of the file. So Cargo gets
+        # its own folder, and the sources of the standard library, if installed, get another name.
+        rust=$(cd "$scratch/src" && rustc --print sysroot) && [[ $rust == /* ]] || stop 'Expected rustc on PATH.'
         (umask 022 && cd "$scratch/src" && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
             -u OP_SERVICE_ACCOUNT_TOKEN -u OP_CONNECT_HOST -u OP_CONNECT_TOKEN -u CARGO_TARGET_DIR \
-            -u SLOP_BUILD_COMMIT -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS GIT_CONFIG_GLOBAL=/dev/null CARGO_HOME="$scratch/cargo" \
+            -u SLOP_BUILD_COMMIT -u RUSTFLAGS GIT_CONFIG_GLOBAL=/dev/null CARGO_HOME="$scratch/cargo" \
+            CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$rust=/rust" \
             TARGET="${mac#slop-}" CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 bash .github/scripts/mac-job.sh) \
             < /dev/null || stop 'The Mac test is red.'
         [[ -f $scratch/src/$mac && ! -L $scratch/src/$mac ]] || stop 'The Mac test left no program.'
