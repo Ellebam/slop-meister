@@ -41,7 +41,7 @@ A reader ignores a field or an event kind that it does not know. The block holds
 
 ## Settings of the collector
 
-The collector starts with `slop collect --continuous` and reads these settings from its environment. Without them it leaves out the `platform` block while everything else works the same. A wrong or half-filled group of settings stops the start.
+The collector starts with `ikarus collect --continuous` and reads these settings from its environment. Without them it leaves out the `platform` block while everything else works the same. A wrong or half-filled group of settings stops the start.
 
 | Setting | What it holds |
 |---|---|

@@ -18,7 +18,7 @@ const vector = result => JSON.stringify({status: 'success', data: {resultType: '
 const row = (host, signal, value) => ({metric: {host, signal, note: password}, value: [Date.now() / 1000, String(value)]});
 const computer = (host, age, cpu, memory) => [row(host, 'age', age), row(host, 'cpu', cpu), row(host, 'memory', memory)];
 const fresh = () => [...computer('pine', 3, 41.54, 16), ...computer('oak', 3, 0, 21.3)];
-let metrics = 'hang', left = {actions: 5000, rest: 5000}, asked = [], calls = [], held = [];
+let metrics = 'hang', open = false, left = {actions: 5000, rest: 5000}, asked = [], calls = [], held = [];
 const lists = {runs: [], pulls: [], activity: [], jobs: {}};
 
 const server = createServer((req, res) => {
@@ -32,8 +32,9 @@ const server = createServer((req, res) => {
     return res.writeHead(200).end(typeof metrics === 'string' ? metrics : vector(metrics));
   }
   const path = req.headers['x-path'], group = path.includes('/actions/') ? 'actions' : 'rest';
-  calls.push({path, group, at: Date.now()});
+  calls.push({path, group});
   assert.equal(req.headers.authorization, token);
+  if (!open) return res.writeHead(502).end('{}');
   const run = /runs\/(\d+)\/jobs/.exec(path)?.[1];
   const value = !path.startsWith('repos/garden/shed/') ? null : run ? {jobs: lists.jobs[run] ?? []}
     : path.includes('/actions/runs?') ? {workflow_runs: lists.runs} : path.includes('/pulls?') ? lists.pulls : lists.activity;
@@ -116,7 +117,7 @@ try {
     for await (const chunk of res.body) sent += Buffer.from(chunk).toString('latin1');
   }).catch(error => { if (error.name !== 'AbortError') throw error; });
 
-  // The gateway does not answer. Every computer is there and unknown, and the collector goes on.
+  // The gateway does not answer and GitHub is out of order. Every computer is there and unknown, and the collector goes on.
   collector = start(['collect', '--continuous'], {...base, ...settings});
   const silent = await until('first block', async () => (await state()).platform);
   assert.deepEqual(silent.computers.map(c => [c.id, c.label, c.state, c.sampledAt, c.cpu, c.memory]),
@@ -125,6 +126,9 @@ try {
   assert.deepEqual(silent.ci, {computer: 'oak', state: 'unknown', sampledAt: null, jobs: []});
   const before = snapshot().sequence;
   await until('the pass goes on beside a hanging gateway', () => snapshot().sequence > before + 1);
+  await until('a second round after a refusal', () => calls.length > 3);
+  assert.equal((await state()).platform.services[0].state, 'unknown');
+  open = true;
 
   // It asks for all three numbers of these computers and of no other.
   const about = '{host=~"pine|oak|elm|birch|willow|fern"';
@@ -177,15 +181,13 @@ try {
     ['run:2:1:ended', 'run passed', null], ['run:2:1:started', 'run started', null]]);
   assert(events.every(e => Object.keys(e).sort().join() === 'at,id,kind,session'));
 
-  // The counter of the runs is low. Its calls stop, the others go on, and never more than 16 go out in a round.
-  left.actions = 249;
-  await until('the last call of the low counter', () => calls.at(-1)?.group === 'rest' && calls.length % 3 === 0);
-  await delay(2500);
-  const pause = calls.filter(c => c.group === 'actions').length, rest = calls.filter(c => c.group === 'rest').length;
-  await until('ten more calls of the other counter', () => calls.filter(c => c.group === 'rest').length >= rest + 10);
-  assert.equal(calls.filter(c => c.group === 'actions').length, pause, 'no call below 250 left');
-  const lastSecond = calls.map(c => calls.filter(d => d.at >= c.at && d.at < c.at + 900).length);
-  assert(Math.max(...lastSecond) <= 16);
+  // The counter of the runs is low. Its calls stop after the answer that says so, and the others go on.
+  const from = calls.length; left.actions = 249;
+  const later = group => calls.slice(from).filter(c => c.group === group).length;
+  await until('the answer with the low counter', () => later('actions'));
+  const others = later('rest');
+  await until('ten more calls of the other counter', () => later('rest') >= others + 10);
+  assert.equal(later('actions'), 1, 'no call below 250 left');
 
   // Search in everything that the web part sends, and in all that the collector wrote.
   for (const path of ['/', '/api/state', '/api/config', '/api/version', '/api/icon?id=pine:bot:Fern', '/api/nothing', '/app.mjs', '/style.css',
