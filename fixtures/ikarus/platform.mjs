@@ -7,7 +7,7 @@ import {dirname, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [binary, directory] = process.argv.slice(2);
-const home = process.env.HOME, bin = join(home, 'bin'), credentials = join(home, 'credentials');
+const home = process.env.HOME, bin = join(home, 'tools'), credentials = join(home, 'credentials');
 const password = 'invented+reader/7Qx', token = 'gho_inventedLoginOfNobody42', user = 'reader';
 for (const path of [bin, credentials, directory]) mkdirSync(path, {recursive: true, mode: 0o750});
 writeFileSync(join(credentials, 'ikarus-metrics'), password + '\n', {mode: 0o400});
@@ -46,6 +46,7 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = `http://127.0.0.1:${server.address().port}`;
 
+// The sandbox has links to the tested program in its own `bin`, so this one gets another folder.
 // It takes the arguments of the real program, holds the login itself and ends with 1 for an unchanged list, as the real one does.
 writeFileSync(join(bin, 'gh'), `#!${process.execPath}
 const {readFileSync} = require('node:fs'), args = process.argv.slice(2);
@@ -56,7 +57,7 @@ fetch('${address}/github', {headers: {'x-path': args.at(-1), 'x-etag': head, aut
   process.stderr.write('login ' + readFileSync('${home}/login', 'utf8'));
   process.exitCode = r.status === 200 ? 0 : 1;
 });
-`, {mode: 0o755});
+`, {mode: 0o755, flag: 'wx'});
 
 const base = {HOME: home, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, IKARUS_HOST: 'pine', IKARUS_PUBLISH_DIR: directory};
 const settings = {IKARUS_METRICS_URL: address, IKARUS_METRICS_USER: user, IKARUS_METRICS_COMPUTERS: 'pine,oak,elm,birch,willow,fern',
@@ -189,6 +190,17 @@ try {
     sent += [...res.headers].flat().join('\n') + Buffer.from(await res.arrayBuffer()).toString('latin1');
   }
   stream.abort(); await frames;
+  // The page takes a time after that of its state for broken and never draws such an event. It places the computers in the order of the list.
+  const states = [...sent.matchAll(/^event: state\ndata: (.*)$/gm)].map(m => JSON.parse(m[1])).filter(s => s.platform);
+  for (const {sampledAt, platform: p} of states) {
+    const times = [...p.computers, ...p.services, p.ci].map(v => v.sampledAt).concat(p.events.map(e => e.at)).filter(Boolean);
+    assert(times.every(t => t <= sampledAt), JSON.stringify([sampledAt, times]));
+    assert.deepEqual(p.computers.map(c => c.id), ['pine', 'oak', 'elm', 'birch', 'willow', 'fern']);
+  }
+  // An open page gets every change by itself.
+  const pine = states.map(s => seen(s.platform, 'pine').state).filter((s, i, all) => s !== all[i - 1]);
+  assert.deepEqual(pine.slice(0, 4), ['unknown', 'up', 'unknown', 'up']);
+  assert(states.some(s => s.platform.ci.jobs.some(j => j.state === 'running')) && states.some(s => s.platform.ci.jobs.some(j => j.state === 'failed')));
   const forms = [password, token].flatMap(s => [s, encodeURIComponent(s), Buffer.from(s).toString('base64').replace(/=+$/, ''), Buffer.from(s).toString('hex')])
     .concat(Buffer.from(`${user}:${password}`).toString('base64'));
   const leaks = body => forms.filter(form => body.includes(form));

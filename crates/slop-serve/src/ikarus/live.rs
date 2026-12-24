@@ -141,8 +141,9 @@ impl Live {
                 changed |= before != events.len()
             }
         }
-        // A sample can get too old while nothing new arrives.
-        let platform = self.platform(cfg, t);
+        // A sample can get too old while nothing new arrives. The files above can be younger than `t`.
+        let at = now();
+        let platform = self.platform(cfg, at);
         changed |= platform.as_ref() != self.state.get("platform");
         if !changed {
             return false;
@@ -185,7 +186,7 @@ impl Live {
             .flatten()
             .collect();
         self.state = json!({"hosts":hosts,"contexts":contexts,"sessions":sessions,"events":events,"aliases":aliases,
-            "gap":gap,"sequence":self.sequence,"canShow":can_show,"sampledAt":iso(t)});
+            "gap":gap,"sequence":self.sequence,"canShow":can_show,"sampledAt":iso(at)});
         if let Some(block) = platform {
             self.state["platform"] = block
         }

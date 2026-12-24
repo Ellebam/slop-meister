@@ -11,8 +11,6 @@ const COMPUTER: i64 = 60_000;
 const SERVICE: i64 = 120_000;
 /// How long an event stays in the block.
 pub(crate) const EVENT: i64 = 180_000;
-/// Two readings of one clock can be this far apart the wrong way round.
-const SKEW: i64 = 1000;
 
 pub(crate) const COMPUTERS: usize = 32;
 pub(crate) const JOBS: usize = 50;
@@ -81,10 +79,11 @@ pub(super) fn clean(block: &Value) -> Option<Value> {
 }
 
 /// Says for the moment `at` what is up and what is unknown. An unknown thing keeps its name and loses its values.
+/// A time after `at` is broken, for the page too. So the caller reads the clock after the block.
 pub(crate) fn aged(block: &mut Value, at: i64) {
     let age = |v: &Value| millis(v).map(|t| at - t);
     let state = |up| if up { "up" } else { "unknown" };
-    let recent = |v: &Value, limit| age(v).is_some_and(|age| (-SKEW..=limit).contains(&age));
+    let recent = |v: &Value, limit| age(v).is_some_and(|age| (0..=limit).contains(&age));
     for c in block["computers"].as_array_mut().into_iter().flatten() {
         let up =
             recent(&c["sampledAt"], COMPUTER) && c["cpu"].is_number() && c["memory"].is_number();
@@ -149,7 +148,7 @@ mod tests {
         assert_eq!((&up["state"], &up["cpu"]), (&json!("up"), &json!(0)));
         for (sampled, cpu, memory) in [
             (json!(time(at - 60_001)), json!(1), json!(1)),
-            (json!(time(at + 5000)), json!(1), json!(1)),
+            (json!(time(at + 1)), json!(1), json!(1)),
             (json!("yesterday"), json!(1), json!(1)),
             (Value::Null, json!(1), json!(1)),
             (json!(time(at)), Value::Null, json!(1)),

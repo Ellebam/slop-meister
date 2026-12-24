@@ -211,7 +211,7 @@ fn sample(
         &Value::Null,
     )?;
     if let Some(block) = snapshot.get_mut("platform") {
-        aged(block, at)
+        aged(block, now())
     }
     while serde_json::to_vec(&snapshot)?.len() > receive::LIMIT - 32 {
         snapshot["host"]["truncated"] = true.into();
