@@ -183,6 +183,9 @@ fn a_killed_gate_blocks_nobody_and_its_test_ends_before_the_next_one_starts() {
     });
     let left = group(&a, "a");
     assert!(running(left));
+    let record: Value = serde_json::from_slice(&fs::read(&place).unwrap()).unwrap();
+    let session = rustix::process::getsid(Some(left)).unwrap();
+    assert_eq!(record["session"], session.as_raw_nonzero().get());
     for gate in [&mut second, &mut first] {
         kill_process(Pid::from_child(gate), Signal::KILL).unwrap();
         gate.wait().unwrap();
@@ -229,6 +232,41 @@ fn only_the_leftover_of_an_ended_gate_is_ended() {
     let next = gate(&w, "a");
     assert!(!test.wait().unwrap().success());
     passes(&w, "a", next);
+}
+
+#[test]
+fn a_leftover_whose_first_process_is_gone_is_ended_too() {
+    let w = repository("a", BOTH, 601, None);
+    let place = w.home.join(".local/state/slop/full-test-1.lock");
+    fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let mut test = Command::new("sh")
+        .args(["-c", "sleep 300 >/dev/null 2>&1 & echo $!; wait"])
+        .stdout(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(test.stdout.take().unwrap()),
+        &mut line,
+    )
+    .unwrap();
+    let id = test.id();
+    let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap();
+    let fields: Vec<_> = stat.rsplit_once(") ").unwrap().1.split(' ').collect();
+    let (session, start): (i32, _) = (fields[3].parse().unwrap(), fields[19]);
+    kill_process(Pid::from_child(&test), Signal::KILL).unwrap();
+    test.wait().unwrap();
+    let left = Pid::from_raw(id.try_into().unwrap()).unwrap();
+    // The number could belong to a later group of another session, and an older gate records no session.
+    for session in [json!(session + 1), Value::Null, json!(session)] {
+        assert!(running(left), "{session}");
+        let row = json!({"test":"x","gate":[std::process::id(), "1"],"group":[id, start],"session":session});
+        fs::write(&place, row.to_string()).unwrap();
+        fs::set_permissions(&place, fs::Permissions::from_mode(0o600)).unwrap();
+        w.slop(&["spine", "gate"]);
+    }
+    assert!(!running(left), "{line} still runs");
 }
 
 #[test]
