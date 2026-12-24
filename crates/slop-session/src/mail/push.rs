@@ -51,7 +51,7 @@ fn reason(text: &str) -> String {
 // The place of a match can hold the value too, for example in a file name, so it stays on the worker.
 fn placeless(message: &str) -> &str {
     if message.ends_with(": private identifier or secret") {
-        "private identifier or secret found, run slop quality --inventory --root <workspace> on the worker to see where"
+        "private identifier or secret found, run ikarus quality --inventory --root <workspace> on the worker to see where"
     } else {
         message
     }
@@ -62,17 +62,18 @@ fn scan(ws: &str) -> std::result::Result<(), String> {
     if !std::path::Path::new(ws).join(".git").exists() {
         return Err("--workspace is not the root of a Git checkout".into());
     }
-    let bin = std::env::current_exe().map_err(|e| format!("cannot find the slop program: {e}"))?;
+    let bin =
+        std::env::current_exe().map_err(|e| format!("cannot find the ikarus program: {e}"))?;
     let out = process::run(
         Command::new(bin).args(["quality", "--inventory", "--root", ws]),
         SCAN_LIMIT,
         1024 * 1024,
     )
-    .map_err(|e| format!("slop quality did not run: {e}"))?;
+    .map_err(|e| format!("ikarus quality did not run: {e}"))?;
     // The process helper gives this code to a command it had to stop.
     if out.code == 124 {
         return Err(format!(
-            "slop quality did not end within {} s",
+            "ikarus quality did not end within {} s",
             SCAN_LIMIT.as_secs()
         ));
     }
@@ -87,7 +88,7 @@ fn scan(ws: &str) -> std::result::Result<(), String> {
         let message = text.iter().find(|v| !v.is_empty());
         let message = message.map_or("no message", |v| placeless(v));
         return Err(reason(&format!(
-            "{message} (slop quality exit code {})",
+            "{message} (ikarus quality exit code {})",
             out.code
         )));
     }
@@ -210,7 +211,7 @@ pub(super) fn check(
     if probe.check_leak {
         required.push((
             "leak_scan",
-            "--check-leak failed, run slop quality --inventory --root <workspace> on the worker",
+            "--check-leak failed, run ikarus quality --inventory --root <workspace> on the worker",
         ));
     }
     let failure = verdict(&mut checks, required)?;

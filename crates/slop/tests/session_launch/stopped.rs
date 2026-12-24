@@ -473,7 +473,7 @@ fn failed_restart(name: &str, extra: &[&str]) {
     let parts = [
         "unsafe state directory",
         "previous worker stopped, no terminal started",
-        "retry: slop launch",
+        "retry: ikarus launch",
         "--redispatch",
     ];
     for part in parts.iter().chain(extra) {
@@ -513,7 +513,7 @@ fn a_restart_that_cannot_confirm_the_closed_terminal_names_the_stop() {
     let error = failed["error"].as_str().unwrap_or_default();
     for part in [
         "previous worker stopped, no terminal started",
-        "retry: slop launch",
+        "retry: ikarus launch",
         &push.join(" ")[13..],
         "--redispatch",
     ] {
@@ -676,7 +676,7 @@ fn a_restart_names_the_agent_that_still_runs() {
     assert!(begin.elapsed().as_secs() >= 9);
     let failed = t.launch(&args);
     let error = failed["error"].as_str().unwrap_or_default();
-    let step = format!("slop workspace occupants {}", path(&t.ws));
+    let step = format!("ikarus workspace occupants {}", path(&t.ws));
     assert!(error.contains(&step), "{failed}");
     assert!(!error.contains("worker stopped"), "{failed}");
     t.env.remove("TEST_AGENT_LEFT");

@@ -281,7 +281,7 @@ fn remote_questions_must_be_checked_before_redispatch() {
     if let Ok(case) = std::env::var("BOARD_CLEAR_CHILD") {
         let error = clear("run_abcdef").unwrap_err();
         if case == "legacy" {
-            assert!(error.contains("slop onboard --adopt-existing"));
+            assert!(error.contains("ikarus onboard --adopt-existing"));
         }
         return;
     }

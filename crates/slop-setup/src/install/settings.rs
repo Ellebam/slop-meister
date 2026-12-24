@@ -150,7 +150,7 @@ fn agy(home: &Path, host: &mut Value, mut source: Value) -> io::Result<()> {
         let build = rules["deny"].as_array().filter(|_| rule > held);
         if let Some(n) = build.and_then(|own| own.iter().position(|own| *own == denies[rule - 1])) {
             return Err(io::Error::other(format!(
-                "dist/agy/settings.json of this build has invalid deny rule #{}. In a checkout run slop render again, or run the command in ~/.local/share/slop/current",
+                "dist/agy/settings.json of this build has invalid deny rule #{}. In a checkout run ikarus render again, or run the command in ~/.local/share/slop/current",
                 n + 1
             )));
         }

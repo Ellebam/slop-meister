@@ -177,7 +177,7 @@ impl Repo {
 
     pub fn backlog(&self, plot: &str) -> Result<Value, String> {
         if plots::get(plot)?["target"]["tasks"].as_str() != Some("github") {
-            return Err("requires GitHub plot".into());
+            return Err("requires GitHub planet".into());
         }
         let records = self.records()?;
         let mut issues = Vec::new();

@@ -4,11 +4,11 @@ use super::*;
 fn explain_outside_session_suggests_resolve() {
     let t = World::new("slopmeister-preview");
     for dir in [&t.home, &t.repo] {
-        let explain = t.error(dir, &["spine", "explain"], "slop spine resolve --plot");
+        let explain = t.error(dir, &["spine", "explain"], "ikarus spine resolve --plot");
         let gate = t.reply(dir, &["spine", "gate"]);
         assert_eq!(gate["ok"], false);
         let reason = gate["error"].as_str().unwrap();
-        assert!(!reason.contains("slop spine resolve"));
+        assert!(!reason.contains("ikarus spine resolve"));
         assert!(explain["error"].as_str().unwrap().starts_with(reason));
     }
 }
@@ -131,7 +131,6 @@ fs.writeFileSync(path.join(os.homedir(), 'observed'), JSON.stringify([
 fn gate_prepares_slot_and_workspace_dependencies() {
     let name = "slopmeister-deps";
     let mut t = World::new(name);
-    t.kickoff = "Mode: spine\n\nCheck the workspace.";
     t.env.insert("TEST_TOOL", "codex".into());
     t.env
         .insert("SLOT_STATE_DIR", path(&t.home.join("slots")).into());
@@ -151,6 +150,15 @@ fn gate_prepares_slot_and_workspace_dependencies() {
         "[plot.slopmeister.gate]\nsetup=['node','prepare.cjs']\ncommand=['node','check.cjs']\ntimeout_s=8\n",
     );
     t.origin(&t.repo);
+    for kickoff in [
+        "Mode: spine (ticket 5)\n\nCheck the workspace.",
+        "Mode: spine\n\nCheck the workspace.",
+    ] {
+        t.kickoff = kickoff;
+        let refused = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("needs slot up"), "{kickoff}: {error}");
+    }
     t.ok(
         &t.home,
         &[
@@ -567,7 +575,7 @@ fn delivery(high: bool) {
     let gate = ["spine", "gate"];
     let failure = t.error(ws, &gate, "failed gate record");
     let message = failure["error"].as_str().unwrap();
-    assert!(message.contains("exit 1") && message.contains("slop spine explain"));
+    assert!(message.contains("exit 1") && message.contains("ikarus spine explain"));
     let first = freeze(&t, ws, "one");
     let mut other = freeze(&t, &companion, if high { "broken" } else { "two" });
     assert_eq!(
@@ -669,7 +677,7 @@ fn delivery(high: bool) {
     fs::set_permissions(&evidence, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(
         send(&first, "pass", "tester")["next"],
-        "slop spine receipt tester --run run_proof"
+        "ikarus spine receipt tester --run run_proof"
     );
     t.error(
         ws,

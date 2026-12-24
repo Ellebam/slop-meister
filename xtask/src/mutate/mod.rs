@@ -53,14 +53,24 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     let scratch = tempfile::tempdir_in(fs::canonicalize("target")?)?;
     let mut run = tool();
     run.env("TMPDIR", scratch.path());
+    // The copy has no repository, so the program cannot read its commit there.
+    let head = Command::new("git").args(["rev-parse", "HEAD"]).output()?;
+    if !head.status.success() {
+        return Err("expected a Git checkout".into());
+    }
+    run.env(
+        "SLOP_BUILD_COMMIT",
+        String::from_utf8(head.stdout)?.trim_ascii(),
+    );
     // --test-package skips CLI tests in the baseline. Pass the same packages to both builds.
     run.args([
         "--jobs",
         "1",
         "--baseline",
         "run",
+        // As long as the full test of this project may take.
         "--timeout",
-        "180",
+        "1800",
         "--build-timeout",
         "600",
         "--cargo-arg=--locked",

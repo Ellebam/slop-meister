@@ -1,11 +1,128 @@
 use super::*;
 use crate::config::bots::{self as manifest, Manifest};
+use regex::Regex;
 use sha2::{Digest as _, Sha256};
 use slop_core::api::{lock::Lock, paths::Paths, release::Digest};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 const PUBLIC: &[(&str, &[u8], u32)] = include!(concat!(env!("OUT_DIR"), "/public.rs"));
+
+/// The folder of each shared skill by its older name, which its `name:` line keeps.
+pub(crate) fn former() -> &'static BTreeMap<&'static str, &'static str> {
+    static FORMER: LazyLock<BTreeMap<&str, &str>> = LazyLock::new(|| {
+        let skill = |(name, bytes, _): &(&'static str, &'static [u8], u32)| {
+            let folder = name
+                .strip_prefix("src/skills/")?
+                .strip_suffix("/SKILL.md")?;
+            let old = sources::field(std::str::from_utf8(bytes).ok()?, "name")?;
+            (old != folder).then_some((old, folder))
+        };
+        PUBLIC.iter().filter_map(skill).collect()
+    });
+    &FORMER
+}
+
+/// The folder of a skill, which its older name also finds.
+pub(crate) fn folder(id: &str) -> &str {
+    former().get(id).copied().unwrap_or(id)
+}
+
+/// The older name of the shared skill in this folder.
+pub(crate) fn old_name(folder: &str) -> Option<&'static str> {
+    let mut all = former().iter();
+    all.find_map(|(old, new)| (*new == folder).then_some(*old))
+}
+
+pub(crate) fn twice(first: &str, second: &str) -> io::Error {
+    io::Error::other(format!(
+        "{first} and {second} are two names of one skill, keep one folder"
+    ))
+}
+
+/// Leads the links of a private text to the present folders.
+pub(crate) fn relink(text: &str, skill: bool) -> String {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| {
+        let old: Vec<_> = former().keys().map(|v| regex::escape(v)).collect();
+        // Another folder or a web address before `skills/` or `../` is not a skill of this program.
+        let root = r"(?:(?:\.\.?|~|\.claude|\.agents|src|assets)/)*skills/|\.\./";
+        let start = r#"^|[\s(<\[`"']"#;
+        Regex::new(&format!(r"({start})({root})({})/", old.join("|"))).unwrap()
+    });
+    LINK.replace_all(text, |c: &regex::Captures| {
+        // Outside a skill, `../` leads to a folder of the project.
+        if skill || &c[2] != "../" {
+            format!("{}{}{}/", &c[1], &c[2], folder(&c[3]))
+        } else {
+            c[0].to_owned()
+        }
+    })
+    .into_owned()
+}
+
+/// Keeps the older name in the header, so that both words still reach a private version.
+fn keep_name(text: &str, old: &str) -> String {
+    let Some((header, body)) = text
+        .strip_prefix("---\n")
+        .and_then(|s| s.split_once("\n---\n"))
+    else {
+        return text.into();
+    };
+    let rest = header.lines().filter(|l| !l.starts_with("name:"));
+    let header: Vec<_> = std::iter::once(format!("name: {old}"))
+        .chain(rest.map(str::to_owned))
+        .collect();
+    format!("---\n{}\n---\n{body}", header.join("\n"))
+}
+
+/// Moves private skills from their older folder names to the present ones.
+fn modern(files: Tree) -> io::Result<Tree> {
+    let at = |path: &Path| {
+        let parts: Vec<_> = path.iter().filter_map(|c| c.to_str()).collect();
+        match parts[..] {
+            ["src", "skills", _, _, ..] => Some(2),
+            ["plots", _, "skills", _, _, ..] => Some(3),
+            _ => None,
+        }
+    };
+    let part = |path: &Path, i: usize| {
+        path.iter()
+            .nth(i)
+            .and_then(|c| c.to_str())
+            .map(String::from)
+    };
+    let mut out = Tree::new();
+    let mut seen = BTreeMap::new();
+    for (path, (mut bytes, mode)) in files {
+        let mut target = path.clone();
+        if let Some((i, id)) = at(&path).and_then(|i| Some((i, part(&path, i)?))) {
+            let parent: PathBuf = path.iter().take(i).collect();
+            target = parent
+                .join(folder(&id))
+                .join(path.iter().skip(i + 1).collect::<PathBuf>());
+            let first = seen
+                .entry(parent.join(folder(&id)))
+                .or_insert_with(|| id.clone());
+            if *first != id {
+                return Err(twice(first, &id));
+            }
+            if target.iter().skip(i + 1).eq(["SKILL.md"])
+                && let Some(old) = old_name(folder(&id))
+                && let Ok(text) = std::str::from_utf8(&bytes)
+            {
+                bytes = keep_name(text, old).into_bytes();
+            }
+        }
+        if path.extension().is_some_and(|e| e == "md")
+            && let Ok(text) = std::str::from_utf8(&bytes)
+        {
+            bytes = relink(text, at(&path).is_some()).into_bytes();
+        }
+        out.insert(target, (bytes, mode));
+    }
+    Ok(out)
+}
 
 fn write(root: &Path, name: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let path = root.join(name);
@@ -73,7 +190,7 @@ fn inputs(paths: &Paths, overlay: &Path) -> io::Result<Tree> {
             }
         }
     }
-    Ok(inputs)
+    modern(inputs)
 }
 
 fn render(root: &Path, manifest: Option<&Manifest>) -> io::Result<Tree> {
@@ -316,4 +433,42 @@ pub(super) fn checksum(tree: &Tree) -> Vec<u8> {
         hash.update(Sha256::digest(bytes));
     }
     hash.finalize().to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_private_skill_and_its_links_take_the_present_names() {
+        let link = "[a](../harvest/x) [b](skills/harvest/SKILL.md)";
+        let other = "docs/skills/harvest/a.md https://example.test/skills/harvest/?a=../harvest/";
+        let head = "---\nname: other\n---\n";
+        let rows = [
+            ("src/skills/harvest/SKILL.md", head),
+            ("src/skills/harvest/sub/SKILL.md", head),
+            ("src/skills/harvest/more.md", link),
+            ("plots/example/project.md", link),
+            ("plots/example/target.md", other),
+        ];
+        let files = rows.map(|(path, text)| (PathBuf::from(path), (text.into(), 0o600)));
+        let out = modern(files.into_iter().collect()).unwrap();
+        for (path, text) in [
+            ("src/skills/dock/SKILL.md", "---\nname: harvest\n---\n"),
+            ("src/skills/dock/sub/SKILL.md", head),
+            (
+                "src/skills/dock/more.md",
+                "[a](../dock/x) [b](skills/dock/SKILL.md)",
+            ),
+            (
+                "plots/example/project.md",
+                "[a](../harvest/x) [b](skills/dock/SKILL.md)",
+            ),
+            ("plots/example/target.md", other),
+        ] {
+            let (bytes, _) = &out[Path::new(path)];
+            assert_eq!(std::str::from_utf8(bytes).unwrap(), text, "{path}");
+        }
+        assert_eq!(out.len(), 5);
+    }
 }

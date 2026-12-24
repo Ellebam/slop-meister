@@ -138,7 +138,7 @@ impl Options {
             || self.name.len() > 64
             || !self.name.starts_with(&format!("{}-", self.plot))
         {
-            return Err("session name must begin with the plot and a dash".into());
+            return Err("session name must begin with the planet and a dash".into());
         }
         if self.has("upgrade") && !self.has("redispatch") {
             return Err("--upgrade requires --redispatch".into());

@@ -389,6 +389,12 @@ fn public_skill_links_resolve_in_both_installed_trees() {
     let root =
         crate::render::workspace::produce(&paths, &Digest::try_from("0".repeat(64)).unwrap())
             .unwrap();
+    let manifest = std::fs::read_to_string(root.join("manifest.tsv")).unwrap();
+    let aliases: Vec<_> = manifest
+        .lines()
+        .filter_map(|l| Some(l.strip_prefix("alias\t")?.split('\t').next()?.to_owned()))
+        .collect();
+    assert_eq!(aliases.len(), 9);
     for client in ["claude", "codex"] {
         let bundle = root.join(client).join("skills");
         let mut todo = vec![bundle.clone()];
@@ -404,6 +410,13 @@ fn public_skill_links_resolve_in_both_installed_trees() {
         // Procedures can point back to their callers. Only lean rule ownership is acyclic.
         links(&bundle, &docs).unwrap();
         for (path, doc) in docs {
+            // The older name of a skill has no source. Its one link leads to the skill itself.
+            let folder = path.strip_prefix(&bundle).unwrap().iter().next().unwrap();
+            if aliases.iter().any(|name| folder == name.as_str()) {
+                assert_eq!(client, "codex", "{}", path.display());
+                assert_eq!(doc.blocks.len(), 1, "{}", path.display());
+                continue;
+            }
             let source = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../assets/skills")
                 .join(path.strip_prefix(&bundle).unwrap());

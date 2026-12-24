@@ -231,7 +231,12 @@ fn reset_preserves_owner_settings_and_does_not_register_hooks() {
     let home = temp.path().canonicalize().unwrap();
     let dist = home.join("dist");
     let source = dist.join("codex/config.toml");
-    atomic(&source, b"[features]\nmemories=false", None).unwrap();
+    atomic(
+        &source,
+        b"[features]\nmemories=false\nomit_skill_descriptions=false",
+        None,
+    )
+    .unwrap();
     let name = ".codex/config.toml";
     let config = home.join(name);
     let initial = b"model='custom'\n[features]\nother=true\nmemories = true # keep note";
@@ -246,6 +251,10 @@ fn reset_preserves_owner_settings_and_does_not_register_hooks() {
     assert_eq!(after["model"].as_str(), Some("custom"));
     assert_eq!(after["features"]["other"].as_bool(), Some(true));
     assert_eq!(after["features"]["memories"].as_bool(), Some(false));
+    assert_eq!(
+        after["features"]["omit_skill_descriptions"].as_bool(),
+        Some(false)
+    );
     assert!(!home.join(".codex/hooks.json").exists());
     install(&home, &dist, false, None, Some(name)).unwrap();
     assert_eq!(fs::read(&config).unwrap(), initial);
@@ -303,7 +312,7 @@ fn empty_home_matches_shipped_jobs_and_settings() {
             )
             .unwrap()
         );
-        assert!(dir.join("skills/plot-session/SKILL.md").is_file());
+        assert!(dir.join("skills/launch-agent/SKILL.md").is_file());
     }
     for file in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
         let hook = home.join(".claude").join(file);
@@ -547,7 +556,7 @@ fn agy_merge_refuses_a_deny_the_guard_cannot_evaluate() {
     let error = super::settings::merge(home, path, build, Some(held)).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "dist/agy/settings.json of this build has invalid deny rule #2. In a checkout run slop render again, or run the command in ~/.local/share/slop/current"
+        "dist/agy/settings.json of this build has invalid deny rule #2. In a checkout run ikarus render again, or run the command in ~/.local/share/slop/current"
     );
 }
 
