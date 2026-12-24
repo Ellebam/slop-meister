@@ -176,8 +176,45 @@ fn slots(data: &Table) -> Result<(), String> {
     Ok(())
 }
 
+/// Both names of the one permission that lets a bot merge without asking.
+const GRANT: [&str; 2] = ["autopilot", "hypergrowth"];
+
+/// When that permission accepts the work of this plot. Every reader asks here, because a reader
+/// that knows only one name takes a strict plot for one without the setting.
+pub(crate) fn acceptance(data: &Table) -> Result<&str, String> {
+    let mut names = GRANT.into_iter().filter(|name| data.contains_key(*name));
+    let Some(name) = names.next() else {
+        return Ok("proof");
+    };
+    if names.next().is_some() {
+        return Err(
+            "autopilot: [hypergrowth] is the old name of the same permission, keep one table"
+                .into(),
+        );
+    }
+    let grant = table(data, name, name)?;
+    keys(grant, &format!("{name}."), &["acceptance"])?;
+    let path = format!("{name}.acceptance");
+    choice(
+        grant,
+        "acceptance",
+        &path,
+        &["proof", "live", "by-risk", "operator"],
+    )?;
+    if !data.contains_key("target") {
+        return Err(format!("{name}: requires target"));
+    }
+    grant["acceptance"]
+        .as_str()
+        .ok_or_else(|| format!("{path}: required string"))
+}
+
 pub(super) fn validate(data: &Table) -> Result<(), String> {
-    keys(data, "", &["plot", "target", "slots", "hypergrowth"])?;
+    keys(
+        data,
+        "",
+        &["plot", "target", "slots", "autopilot", "hypergrowth"],
+    )?;
     let plot = table(data, "plot", "plot")?;
     keys(plot, "plot.", &["base", "open-points", "seed"])?;
     let base = plot
@@ -198,16 +235,7 @@ pub(super) fn validate(data: &Table) -> Result<(), String> {
                 .into(),
         );
     }
-    if data.contains_key("hypergrowth") {
-        let h = table(data, "hypergrowth", "hypergrowth")?;
-        keys(h, "hypergrowth.", &["acceptance"])?;
-        choice(
-            h,
-            "acceptance",
-            "hypergrowth.acceptance",
-            &["proof", "live", "by-risk", "operator"],
-        )?;
-    }
+    acceptance(data)?;
     let no_slots = || {
         if data.contains_key("slots") {
             Err("slots: requires target.repository".to_string())
@@ -216,11 +244,7 @@ pub(super) fn validate(data: &Table) -> Result<(), String> {
         }
     };
     if !data.contains_key("target") {
-        no_slots()?;
-        if data.contains_key("hypergrowth") {
-            return Err("hypergrowth: requires target".into());
-        }
-        return Ok(());
+        return no_slots();
     }
     let t = table(data, "target", "target")?;
     keys(
@@ -295,7 +319,7 @@ pub(super) fn validate(data: &Table) -> Result<(), String> {
     choice(t, "tasks", "target.tasks", &["github", "vault", "manual"])?;
     if t.contains_key("night_mode") {
         return Err(
-            "target.night_mode: retired, Hypergrowth on a bot is the only unattended grant".into(),
+            "target.night_mode: retired, Autopilot on a bot is the only unattended grant".into(),
         );
     }
     if t.contains_key("cheap_tier") {
@@ -348,4 +372,68 @@ pub(super) fn validate(data: &Table) -> Result<(), String> {
         return Err("target.repository.default: expected safe absolute or ~/ path".into());
     }
     slots(data)
+}
+
+#[test]
+fn both_names_of_the_merge_permission_are_equally_strict() {
+    let check = |tail: &str| {
+        let text = format!("[plot]\nbase = \"freeform\"\n[target]\ntasks = \"manual\"\n{tail}");
+        let data: Table = text.parse().unwrap();
+        validate(&data)?;
+        acceptance(&data).map(String::from)
+    };
+    assert_eq!(check("").unwrap(), "proof");
+    for name in GRANT {
+        for value in ["proof", "live", "by-risk", "operator"] {
+            let table = format!("[{name}]\nacceptance = \"{value}\"\n");
+            assert_eq!(check(&table).unwrap(), value, "{name}");
+        }
+        for (table, why) in [
+            (
+                "acceptance = \"none\"",
+                "expected proof, live, by-risk, operator",
+            ),
+            (
+                "acceptance = \"Operator\"",
+                "expected proof, live, by-risk, operator",
+            ),
+            (
+                "acceptance = true",
+                "expected proof, live, by-risk, operator",
+            ),
+            ("", "expected proof, live, by-risk, operator"),
+            ("acceptance = \"operator\"\nextra = 1", "extra: unknown key"),
+        ] {
+            let e = check(&format!("[{name}]\n{table}\n")).unwrap_err();
+            assert!(e.starts_with(name) && e.ends_with(why), "{e}");
+        }
+        let bare: Table = format!("{name} = \"operator\"\n[plot]\nbase = \"freeform\"")
+            .parse()
+            .unwrap();
+        assert_eq!(
+            validate(&bare).unwrap_err(),
+            format!("{name}: expected a table")
+        );
+        let loose: Table = format!("[plot]\nbase = \"freeform\"\n[{name}]\nacceptance = \"live\"")
+            .parse()
+            .unwrap();
+        assert_eq!(
+            validate(&loose).unwrap_err(),
+            format!("{name}: requires target")
+        );
+    }
+    // One strict and one loose table, in both directions, and also when both say the same.
+    for (new, old) in [
+        ("operator", "live"),
+        ("live", "operator"),
+        ("proof", "proof"),
+    ] {
+        let both =
+            format!("[autopilot]\nacceptance = \"{new}\"\n[hypergrowth]\nacceptance = \"{old}\"\n");
+        assert!(check(&both).unwrap_err().ends_with("keep one table"));
+    }
+    for name in ["Autopilot", "auto-pilot", "hyper-growth"] {
+        let table = format!("[{name}]\nacceptance = \"operator\"\n");
+        assert_eq!(check(&table).unwrap_err(), format!("{name}: unknown key"));
+    }
 }

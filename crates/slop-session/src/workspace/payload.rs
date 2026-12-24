@@ -76,7 +76,7 @@ pub(super) fn continuation(body: &str) -> Option<String> {
     Some(format!("# Agreement (continued)\n{}", &body[start..]))
 }
 
-fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
+fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> Result<String, String> {
     let commit = if s["directory"] == true {
         DIRECTORY_COMMIT
     } else if s["commit"] == "allow" {
@@ -85,13 +85,9 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
         DENY_COMMIT
     };
     let ship = shipping(s);
-    let acceptance = plot
-        .get("hypergrowth")
-        .and_then(|v| v.get("acceptance"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("proof");
+    let acceptance = crate::plots::acceptance(plot)?;
     text.truncate(text.trim_end_matches('\n').len());
-    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with slop cellar commit, also when this plot denies commits.\nHypergrowth acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
+    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with slop cellar commit, also when this plot denies commits.\nAutopilot (old name Hypergrowth) acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
     text.push_str(if s["unattended"] == true {
         BYPASS
     } else {
@@ -111,7 +107,7 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
         }
     }
     text.push('\n');
-    text
+    Ok(text)
 }
 
 pub(super) fn agreements(
@@ -160,7 +156,7 @@ pub(super) fn agreements(
         add(
             &mut files,
             entry,
-            agreement(read(&format!("{tool}/plots/{key}.md"))?, s, plot),
+            agreement(read(&format!("{tool}/plots/{key}.md"))?, s, plot)?,
         );
         for name in &names {
             let mut root = dist.join(tool);

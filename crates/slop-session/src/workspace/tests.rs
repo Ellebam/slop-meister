@@ -431,3 +431,48 @@ fn failing_ps_guest() {
     let err = super::collect_occupants(&ws, &live_rows).unwrap_err();
     assert!(err.contains("ps failed (1)"), "{err}");
 }
+
+#[test]
+fn delivered_rules_carry_the_merge_permission_under_both_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let ws = home.join("work");
+    let dist = distribution(&ws);
+    let state = json!({"plot":"slopmeister","worktree":ws,"task":"slopmeister-unit","directory":false,"commit":"allow","shipping":"allow","grants":[],"service_actions":[]});
+    let rules = |tables: &[(&str, &str)]| {
+        let mut plot: toml::Table = include_str!("../../../../assets/plots/slopmeister/plot.toml")
+            .parse()
+            .unwrap();
+        for (name, value) in tables {
+            let table = toml::Table::from_iter([("acceptance".into(), (*value).into())]);
+            plot.insert((*name).into(), table.into());
+        }
+        build(&dist, &ws.join("slop"), &ws, &state, &plot, &home)
+    };
+    let line = |value: &str| {
+        format!("\nAutopilot (old name Hypergrowth) acceptance for this plot is {value}.\n")
+    };
+    for (tables, value) in [
+        (vec![], "proof"),
+        (vec![("autopilot", "operator")], "operator"),
+        (vec![("hypergrowth", "operator")], "operator"),
+        (vec![("autopilot", "by-risk")], "by-risk"),
+        (vec![("hypergrowth", "live")], "live"),
+    ] {
+        let files = rules(&tables).unwrap();
+        for file in ["AGENTS.md", "CLAUDE.md"] {
+            let text = std::str::from_utf8(&files[file].0).unwrap();
+            assert!(text.contains(&line(value)), "{tables:?} {file}");
+            assert_eq!(text.matches("acceptance for this plot is").count(), 1);
+        }
+    }
+    // The delivery refuses by itself, so a caller without the check cannot loosen a plot.
+    for tables in [
+        vec![("autopilot", "live"), ("hypergrowth", "operator")],
+        vec![("autopilot", "operator"), ("hypergrowth", "live")],
+        vec![("autopilot", "anything")],
+        vec![("hypergrowth", "anything")],
+    ] {
+        assert!(rules(&tables).is_err(), "{tables:?}");
+    }
+}

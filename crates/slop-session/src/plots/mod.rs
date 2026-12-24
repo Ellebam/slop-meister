@@ -24,8 +24,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use toml::{Table, Value};
-pub(crate) use validate::name;
 use validate::validate;
+pub(crate) use validate::{acceptance, name};
 
 pub(crate) fn root() -> PathBuf {
     let local = Path::new("plots");
