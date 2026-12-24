@@ -82,18 +82,34 @@ fn verify(i: &Identity, inventory: &Value, orca: &str) -> Result<(String, String
         .ok_or("unknown-agent")?;
     Ok((session.to_owned(), i.checked_run()?))
 }
+const UNNAMED: &str = "The first kickoff had no mode line. Your rules for that case apply to it and not to this text.\n\n";
+
 pub(crate) fn mode(task: &str) -> Option<&'static str> {
+    Some(opening(task)?.strip_prefix("Mode: ")?.trim_end())
+}
+
+/// The first lines of the restart text. The start accepts a kickoff without a mode, so the restart
+/// does too and leaves the choice to the worker's rules. A wrong or late mode gives nothing.
+fn opening(task: &str) -> Option<&'static str> {
     let path = records().ok()?.join(format!("{task}.md"));
     let bytes = board::transport::read(&path, 65536, true).ok()?;
-    std::str::from_utf8(&bytes)
-        .ok()?
-        .lines()
+    let text = std::str::from_utf8(&bytes).ok()?;
+    // Any spelling counts, such as `1. **Mode** : spine`.
+    let named = |s: &str| {
+        let s = s.trim_start_matches(|c: char| !c.is_alphabetic());
+        s.get(..4).is_some_and(|m| m.eq_ignore_ascii_case("mode"))
+            && s[4..]
+                .trim_start_matches(|c: char| c != ':' && !c.is_alphanumeric())
+                .starts_with(':')
+    };
+    text.lines()
         .take(5)
         .find_map(|s| match s {
-            "Mode: spine" => Some("spine"),
-            "Mode: freeform" => Some("freeform"),
+            "Mode: spine" => Some("Mode: spine\n\n"),
+            "Mode: freeform" => Some("Mode: freeform\n\n"),
             _ => None,
         })
+        .or_else(|| (!text.lines().any(named)).then_some(UNNAMED))
 }
 
 fn arguments(i: &Identity, data: &Value) -> Result<Vec<String>, String> {
@@ -122,7 +138,7 @@ fn arguments(i: &Identity, data: &Value) -> Result<Vec<String>, String> {
 }
 
 /// Start the worker. The second value is the reason when no start is confirmed.
-fn launch(i: &Identity, data: &Value, mode: &str) -> Result<(&'static str, String), String> {
+fn launch(i: &Identity, data: &Value, opening: &str) -> Result<(&'static str, String), String> {
     let digest = Digest::try_from(
         data["release"]
             .as_str()
@@ -132,7 +148,7 @@ fn launch(i: &Identity, data: &Value, mode: &str) -> Result<(&'static str, Strin
     let mut cmd = process::Command::new(workspace::pinned(&digest)?);
     cmd.arg("--json").args(arguments(i, data)?);
     let kickoff = format!(
-        "Mode: {mode}\n\nContinue from your task notes at {}/{}-NOTES.md. Your previous native session ({}) reached the compaction limit.\nDispatcher: bot:Dispatcher\nSole recovery owner: host:local\n",
+        "{opening}Continue from your task notes at {}/{}-NOTES.md. Your previous native session ({}) reached the compaction limit.\nDispatcher: bot:Dispatcher\nSole recovery owner: host:local\n",
         i.workspace.display(),
         i.task,
         i.session_id
@@ -170,7 +186,7 @@ fn row(i: &Identity, action: &str) -> Value {
 fn start(
     i: &Identity,
     data: &Value,
-    mode: &str,
+    opening: &str,
     handled: &mut Handled,
     file: &Path,
 ) -> Result<Value, String> {
@@ -182,7 +198,7 @@ fn start(
     handled.save(file)?;
     // The launcher takes the roster lock again before starting the worker.
     drop(owner);
-    let (action, reason) = launch(i, data, mode)
+    let (action, reason) = launch(i, data, opening)
         .unwrap_or_else(|e| ("launch-failed", handled::cause(b"", e.as_bytes())));
     let mut out = row(i, action);
     if action != "launch-failed" {
@@ -204,7 +220,8 @@ fn start(
             .map(|s| crate::clients::quote(s))
             .collect();
         let text = format!(
-            "The automatic restart of this worker did not succeed.\nReason: {reason}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf 'Mode: {mode}\\n\\nContinue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
+            "The automatic restart of this worker did not succeed.\nReason: {reason}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf '{}Continue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
+            opening.replace('\n', "\\n"),
             command.join(" ")
         );
         if tell(i, &mut out, "Automatic restart failed", &text) {
@@ -282,9 +299,9 @@ fn recover(
         v["reason"] = "workspace-not-empty".into();
         Some(v)
     } else {
-        match (saved(old), mode(&old.task)) {
+        match (saved(old), opening(&old.task)) {
             _ if dry => return Ok(Some(row(old, "would-redispatch"))),
-            (Some(data), Some(mode)) => Some(start(old, &data, mode, handled, file)?),
+            (Some(data), Some(opening)) => Some(start(old, &data, opening, handled, file)?),
             (None, _) => Some(row(old, "session-state")),
             (_, None) => Some(row(old, "unknown-mode")),
         }
@@ -342,7 +359,7 @@ fn evaluate(
         };
         return Ok(Some(row(i, action)));
     }
-    let Some(mode) = mode(&i.task) else {
+    let Some(opening) = opening(&i.task) else {
         return Ok(Some(row(i, "unknown-mode")));
     };
     let fresh = worker::inventory("local")?;
@@ -355,7 +372,7 @@ fn evaluate(
     {
         return Ok(Some(row(i, "state-changed")));
     }
-    start(i, &data, mode, handled, file).map(Some)
+    start(i, &data, opening, handled, file).map(Some)
 }
 
 /// Results that end by themselves, that somebody ordered or that `start` has reported.

@@ -225,6 +225,74 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
 }
 
 #[test]
+fn a_restart_accepts_a_kickoff_without_a_mode_line() {
+    const SAVES: &[u8] = br#"#!/bin/sh
+cat >"$HOME/kickoff"
+printf '{"ok":true,"result":{"workspace":"%s/demo","confirmed":true}}\n' "$HOME"
+"#;
+    let next = "Continue from your task notes at ";
+    let freeform = format!("Mode: freeform\n\n{next}");
+    let unnamed = format!(
+        "The first kickoff had no mode line. Your rules for that case apply to it and not to this text.\n\n{next}"
+    );
+    for (kickoff, action, start) in [
+        ("demo\n\nMode: freeform\n", "redispatched", &*freeform),
+        ("Read the ticket.\n", "redispatched", &*unnamed),
+        // The next restart reads this text again.
+        (&*unnamed, "redispatched", &*unnamed),
+        ("Mode: sometimes\n\nRead.\n", "unknown-mode", ""),
+        ("- mode: spine\n\nRead.\n", "unknown-mode", ""),
+        ("1. **Mode** : spine\n\nRead.\n", "unknown-mode", ""),
+        ("1\n2\n3\n4\n5\nMode: spine\n", "unknown-mode", ""),
+        // Bytes that are no text.
+        ("", "unknown-mode", ""),
+    ] {
+        let w = World::new();
+        let ws = w.home.join("demo");
+        private_dir(&ws);
+        identity(&ws, "codex", SESSION);
+        prepare(&w, &ws, SAVES);
+        let saved = w.home.join("installed/tmp/plot-session/demo.md");
+        let bytes = if kickoff.is_empty() {
+            &b"\xff"[..]
+        } else {
+            kickoff.as_bytes()
+        };
+        write_file(&saved, bytes, 0o600);
+        fs::write(
+            ws.join("demo-NOTES.md"),
+            format!("Context redispatch request: {SESSION}\nContext recovery owner: host:local\n"),
+        )
+        .unwrap();
+        let usage = json!({"input_tokens":42,"output_tokens":1,"total_tokens":43});
+        let compact = json!({"type":"compacted"});
+        let rows = [
+            json!({"type":"session_meta","payload":{"id":SESSION,"cwd":ws}}),
+            json!({"type":"turn_context","payload":{"model":"sample"}}),
+            compact.clone(),
+            compact.clone(),
+            compact,
+            json!({"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":1000,"last_token_usage":usage}}}),
+        ]
+        .map(|r| format!("{r}\n"))
+        .concat();
+        let log = format!(".codex/sessions/rollout-demo-{SESSION}.jsonl");
+        write_file(&w.home.join(log), rows, 0o600);
+        let agent = json!({"state":"done","agentWait":null,"agentType":"codex","hasLivePty":true,"orcaSessionId":"live","updatedAt":10});
+        let status =
+            json!({"truncated":false,"worktrees":[{"path":ws,"hostId":"local","agents":[agent]}]});
+        let mut cmd = w.slop(&["meter", "run"]);
+        cmd.env_remove("XDG_STATE_HOME")
+            .env("TEST_WORKERS", status.to_string());
+        let row = result(&mut cmd, 0)["actions"][0].clone();
+        assert_eq!(row["action"], action, "{kickoff}: {row}");
+        let sent = fs::read_to_string(w.home.join("kickoff")).unwrap_or_default();
+        assert_eq!(sent.is_empty(), start.is_empty(), "{kickoff}: {sent}");
+        assert!(sent.starts_with(start), "{kickoff}: {sent}");
+    }
+}
+
+#[test]
 fn a_restart_that_waits_or_fails_keeps_the_worker_and_mails_once() {
     const STARTS: &[u8] = br#"#!/bin/sh
 cat >/dev/null

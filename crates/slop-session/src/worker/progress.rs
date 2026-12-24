@@ -11,6 +11,7 @@ use std::{
     sync::LazyLock,
 };
 const STALL: u64 = 15 * MINUTE;
+const ENDED: u64 = 5 * MINUTE;
 const COMMAND_LIMIT: u64 = 20 * MINUTE;
 const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
@@ -592,6 +593,7 @@ impl Progress {
         } else {
             self.latest
         };
+        let ended = lost && r["waiting"] == false && r["ended"] == true;
         let (deadline, action) = if self.notices == 1 || (!done && pending_nudge) {
             (
                 self.last_notice
@@ -601,12 +603,12 @@ impl Progress {
                 "still-stalled",
             )
         } else {
-            (
-                start
-                    .max(self.restart)
-                    .saturating_add(if done { IDLE } else { STALL }),
-                "nudge",
-            )
+            let window = match (ended, done) {
+                (true, _) => ENDED,
+                (_, true) => IDLE,
+                _ => STALL,
+            };
+            (start.max(self.restart).saturating_add(window), "nudge")
         };
         if deadline > t || cmd_active {
             return None;
