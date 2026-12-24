@@ -63,7 +63,12 @@ impl Source for Fake {
         );
         let same = tag == etag;
         Some(Reply {
-            status: self.refuse.unwrap_or(if same { 304 } else { 200 }),
+            // An invented answer without a body stands for something that was deleted.
+            status: self.refuse.unwrap_or(match &body {
+                Value::Null => 404,
+                _ if same => 304,
+                _ => 200,
+            }),
             etag: tag,
             left: Some(self.left[usize::from(!path.contains("/actions/"))]),
             reset: self.reset,
@@ -309,11 +314,11 @@ fn a_job_goes_from_queued_to_finished_also_the_last_one() {
     // This run started and ended between two readings.
     fake.set(
         "runs/2/jobs",
-        json!({"jobs":[work(21, "completed", json!("success"), end, "own")]}),
+        json!({"jobs":[work(21, "completed", json!("success"), end + 1000, "own")]}),
     );
     assert_eq!(
         states(&step(&mut github, &mut fake)),
-        ["12 failed", "11 passed", "21 passed"]
+        ["12 failed", "21 passed", "11 passed"]
     );
     let calls = fake.count("/jobs?");
     step(&mut github, &mut fake);
@@ -366,6 +371,55 @@ fn each_repository_follows_its_own_runs() {
         0,
         "it had ended before the first reading"
     );
+}
+
+#[test]
+fn an_unchanged_deleted_or_stuck_run_does_not_stop_the_list() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    let up = |block: &Value, at: i64| {
+        let mut block = block.clone();
+        crate::receive::platform::aged(&mut block, at);
+        block["ci"]["state"] == "up"
+    };
+    let open = |id| run(id, "in_progress", Value::Null, START);
+    let running = |id| json!({"jobs":[work(id, "in_progress", Value::Null, 0, "own")]});
+    fake.runs(json!([open(1), open(2)]));
+    fake.set("runs/1/jobs", running(11));
+    fake.set("runs/2/jobs", running(21));
+    for _ in 0..10 {
+        step(&mut github, &mut fake);
+    }
+    let block = github.block(fake.now);
+    assert!(
+        up(&block, fake.now),
+        "an unchanged list is a reading like any other"
+    );
+    assert_eq!(states(&block), ["11 running", "21 running"]);
+    // Somebody deletes the second run.
+    fake.runs(json!([open(1)]));
+    fake.set("runs/2/jobs", Value::Null);
+    for _ in 0..10 {
+        step(&mut github, &mut fake);
+    }
+    let block = github.block(fake.now);
+    assert!(up(&block, fake.now));
+    assert_eq!(states(&block), ["11 running"]);
+    // The first run ends, and GitHub never ends its job. After ten minutes nobody asks any more.
+    fake.runs(json!([run(1, "completed", json!("failure"), fake.now)]));
+    step(&mut github, &mut fake);
+    let ended = fake.now;
+    while fake.now < ended + FINISHED - 60_000 {
+        step(&mut github, &mut fake);
+    }
+    let calls = fake.count("runs/1/jobs");
+    assert_eq!(states(&step(&mut github, &mut fake)), ["11 running"]);
+    assert_eq!(fake.count("runs/1/jobs"), calls + 1);
+    for _ in 0..3 {
+        step(&mut github, &mut fake);
+    }
+    let calls = fake.count("runs/1/jobs");
+    assert_eq!(states(&step(&mut github, &mut fake)).len(), 0);
+    assert_eq!(fake.count("runs/1/jobs"), calls);
 }
 
 #[test]

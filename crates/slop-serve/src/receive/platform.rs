@@ -134,6 +134,20 @@ mod tests {
     }
 
     #[test]
+    fn a_row_without_a_known_word_or_id_is_dropped() {
+        let at = "2026-01-05T12:00:00.000Z";
+        let block = clean(&json!({
+            "ci":{"computer":"oak","jobs":[{"id":"1","state":"passed"},{"id":"","state":"passed"},{"id":"2","state":"fine"}]},
+            "events":[{"id":"push:1","kind":"push","at":at},{"id":"<b>","kind":"push","at":at},{"id":"push:2","kind":"party","at":at}]}))
+        .unwrap();
+        assert_eq!(block["ci"]["jobs"], json!([{"id":"1","state":"passed"}]));
+        assert_eq!(
+            block["events"],
+            json!([{"id":"push:1","kind":"push","at":at,"branch":""}])
+        );
+    }
+
+    #[test]
     fn only_a_young_and_whole_sample_is_up() {
         let time = |t: i64| crate::receive::snapshot::iso(t);
         let at = 1_800_000_000_000;
