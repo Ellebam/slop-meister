@@ -30,12 +30,12 @@ elif [[ ! -t 0 || -n ${SLOPMEISTER_SECRET_BROKER+x}${SLOPMEISTER_SESSION_WORKSPA
     echo 'Use an operator terminal or a launched worker on the Mac.' >&2
     exit 1
 fi
-mac=slop-aarch64-apple-darwin
-linux=slop-x86_64-unknown-linux-musl
+mac=ikarus-aarch64-apple-darwin
+linux=ikarus-x86_64-unknown-linux-musl
 # A worker's TMPDIR is in the home folder, and the program keeps the paths of its build.
 scratch=/tmp
 [[ $1 == --build ]] || scratch=${TMPDIR:-/tmp}
-scratch=$(mktemp -d "${scratch%/}/slop-release.XXXXXXXX")
+scratch=$(mktemp -d "${scratch%/}/ikarus-release.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 route="$HOME/.ssh/slopmeister-remote.conf"
 [[ $1 == --build || $1 == --sign ]] || awk -v host="$host" '
@@ -50,7 +50,7 @@ digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 trial=
 if [[ $1 == --try ]]; then
     trial=--trial
-    linux=slop-x86_64-unknown-linux-gnu
+    linux=ikarus-x86_64-unknown-linux-gnu
     if [[ $worker ]]; then
         revision=$2
     elif [[ $2 == main ]]; then
@@ -75,7 +75,7 @@ if [[ $1 == --try ]]; then
     remote_env="SLOP_BUILD_COMMIT=$revision"
     remote_build='set -eu
         umask 077
-        dir=$(mktemp -d "$HOME/.slop-build.XXXXXXXX")
+        dir=$(mktemp -d "$HOME/.ikarus-build.XXXXXXXX")
         trap '\''rm -rf "$dir"'\'' EXIT
         cd "$dir"
         tar -xf -
@@ -121,7 +121,7 @@ else
     }
     check_tag
     # The three parts share this folder. The record names what was tested and both files.
-    stage="$HOME/.local/state/slop/release/$tag"
+    stage="$HOME/.local/state/ikarus/release/$tag"
     record() {
         printf 'version %s\ncommit %s\nmac test passed\n' "${tag#v}" "$revision"
         (cd "$1" && shasum -a 256 "$mac" "$linux")
@@ -143,7 +143,7 @@ else
         [[ $(gh api "repos/$repo/actions/runs/$3/jobs?per_page=100" --jq '[.jobs[] |
             select(.name == "dependencies" or .name == "build") | .conclusion] | join(" ")') == 'success success' ]] ||
             stop "The jobs dependencies and build of run $3 are not both green."
-        gh run download "$3" --repo "$repo" --name "binary-${linux#slop-}" --dir "$scratch/files"
+        gh run download "$3" --repo "$repo" --name "binary-${linux#ikarus-}" --dir "$scratch/files"
         git -c advice.detachedHead=false clone -q --branch "$tag" "$PWD" "$scratch/src"
         [[ $(git -C "$scratch/src" rev-parse HEAD) == "$revision" ]] || stop 'The clone has another commit.'
         # The same conditions as in mac-local.sh, but the home path must stay out of the file. So Cargo gets
@@ -153,7 +153,7 @@ else
             -u OP_SERVICE_ACCOUNT_TOKEN -u OP_CONNECT_HOST -u OP_CONNECT_TOKEN -u CARGO_TARGET_DIR \
             -u SLOP_BUILD_COMMIT -u RUSTFLAGS -u GH_HOST GIT_CONFIG_GLOBAL=/dev/null CARGO_HOME="$scratch/cargo" \
             CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$rust=/rust" \
-            TARGET="${mac#slop-}" CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 bash .github/scripts/mac-job.sh) \
+            TARGET="${mac#ikarus-}" CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 bash .github/scripts/mac-job.sh) \
             < /dev/null || stop 'The Mac test is red.'
         [[ -f $scratch/src/$mac && ! -L $scratch/src/$mac ]] || stop 'The Mac test left no program.'
         [[ -f $scratch/files/$linux && ! -L $scratch/files/$linux ]] || stop "Run $3 left no Linux program."
@@ -222,7 +222,7 @@ else
     check_record "$scratch"
     printf 'slop %s\n' "$(cat crates/slop-setup/src/update/release.pub)" > "$scratch/signers"
     for file in "$mac" "$linux"; do
-        ssh-keygen -Y verify -q -f "$scratch/signers" -I slop -n "slop-release-${file#slop-}-$revision" \
+        ssh-keygen -Y verify -q -f "$scratch/signers" -I slop -n "slop-release-${file#ikarus-}-$revision" \
             -s "$scratch/$file.sig" < "$scratch/$file" || stop "The signature of $file is wrong."
     done
     (cd "$scratch" && shasum -a 256 "$mac" "$mac.sig" "$linux" "$linux.sig" > checksums)

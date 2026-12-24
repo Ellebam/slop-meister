@@ -19,5 +19,5 @@ env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" RUSTC="$rustc" RUSTDOC="$r
 
 # Build and start the program
 cargo build --locked --release --target "$TARGET" -p slop
-cp "target/$TARGET/release/slop" "slop-$TARGET"
-"./slop-$TARGET" --version
+cp "target/$TARGET/release/slop" "ikarus-$TARGET"
+"./ikarus-$TARGET" --version
