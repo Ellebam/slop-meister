@@ -27,7 +27,7 @@ Nine skills have new names. A skill is an instruction that your agent loads by n
 | `offload` | `prune` |
 | `hologram` | `bloom` |
 
-Six more names changed.
+Five more names changed.
 
 | New name | Old name | What it is |
 | --- | --- | --- |
@@ -35,18 +35,19 @@ Six more names changed.
 | `ikarus` | `slop` | The command |
 | Planet | Plot | The settings of one project |
 | Autopilot, `[autopilot]` in `plot.toml` | Hypergrowth, `[hypergrowth]` | The permission that lets a bot decide routine questions for you |
-| `override:` | `plow:` | The first word of an order that opens a hard limit |
 | Star Map | Ikarus | The live page of your agents. The page still shows Ikarus |
+
+An order that opens a hard limit starts with `override:` or, as before, with `plow:`.
 
 ## What still works
 
-The old command, skill names, setting and order word still work. `slop` and `ikarus` start the same program with the same rules, in scripts too. In Claude Code, `/dock` and `/harvest` open the same skill. In Codex, `$dock` and `$harvest` do.
+The old command and `[hypergrowth]` still work. The old skill names stay valid for good. `slop` and `ikarus` start the same program with the same rules, in scripts too. In Claude Code, `/dock` and `/harvest` open the same skill. In Codex, `$dock` and `$harvest` do.
 
 Use one name in each place. The program refuses a `plot.toml` with both `[autopilot]` and `[hypergrowth]`. It also refuses private versions of one skill in two folders, such as `skills/dock/` and `skills/harvest/`. One private folder under either name still replaces the shared skill.
 
 Folders, files, settings, variables, release file names and the signature label keep their old names, and so do commands with the word plot. Versions 1.1.0 and 1.2.0 can still check and find the files.
 
-An older program refuses the new words in `plot.toml` and in a bot list. Update every computer first, then use the new words there.
+A bot list takes both names of a skill. An older program refuses the new words in a bot list and in `plot.toml`. Update every computer first, then use the new words there.
 
 ## Update
 
