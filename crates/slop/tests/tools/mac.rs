@@ -510,9 +510,13 @@ fn one_dropped_job_is_enough() {
     let sha = w.sha("change");
     w.jobs(vec![w.mac(1, 11)]);
     assert_eq!(w.look(), format!("run {sha}\n"));
+    // The test ends only when the process that it leaves behind ignores the usual signal.
     w.put(
         "during",
-        "(trap '' TERM; exec sleep 300) &\necho $! > \"$HOME/pid\"\n",
+        r#"(trap '' TERM; : > "$HOME/ready"; exec sleep 300) &
+echo $! > "$HOME/pid"
+while [ ! -e "$HOME/ready" ]; do sleep 0.05; done
+"#,
     );
     let out = w.script(&["run", &sha]);
     assert!(out.status.success(), "{out:?}");
