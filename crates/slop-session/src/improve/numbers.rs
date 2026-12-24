@@ -212,6 +212,8 @@ mod tests {
         assert_eq!(why(&good), None);
         let short = judge(Number::Tokens, &old[..7], &good[..7]).dropped;
         assert!(short.unwrap().contains("limit"));
+        let uneven = judge(Number::Tokens, &runs(7, [100; RUNS]), &good[..7]);
+        assert!(!uneven.judged && uneven.dropped.unwrap().contains("limit"));
         assert!(why(&runs(7, [10; RUNS])).unwrap().contains("fewer"));
         let mut failed = good.clone();
         failed[0].error = true;
@@ -219,5 +221,18 @@ mod tests {
         let mut silent = good.clone();
         silent[0].fresh = None;
         assert!(why(&silent).unwrap().contains("no numbers"));
+    }
+    #[test]
+    fn a_side_shows_its_medians_and_equal_values_share_their_rank() {
+        let shown = |runs: &[Run]| {
+            let side = side(runs);
+            (side["runs"].clone(), side["new_tokens"].clone())
+        };
+        let runs = runs(3, [80, 10, 30, 20, 50, 40, 70, 60]);
+        assert_eq!(shown(&runs), (json!(8), json!(45)));
+        assert_eq!(shown(&runs[..3]), (json!(3), json!(30)));
+        assert_eq!(shown(&[]), (json!(0), json!(0)));
+        // Four of the six ways to pick two values are at least as good as two shared middle ranks.
+        assert!((chance(&[1, 3], &[2, 2]) - 4.0 / 6.0).abs() < 1e-9);
     }
 }

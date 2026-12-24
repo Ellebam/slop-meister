@@ -60,14 +60,9 @@ fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| "missing home".into())
 }
 
-/// The new settings folder when it exists, otherwise the old one.
 fn settings(home: &Path) -> Result<PathBuf, String> {
-    let new = home.join(".config/ikarus");
-    if new.is_dir() {
-        return Ok(new.join(FILE));
-    }
-    let old = paths::Paths::new(home).map_err(|e| e.to_string())?;
-    Ok(old.config().join(FILE))
+    let paths = paths::Paths::new(home).map_err(|e| e.to_string())?;
+    Ok(paths.config().join(FILE))
 }
 
 fn limits(file: &Path) -> Result<Limits, String> {
