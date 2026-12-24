@@ -44,6 +44,7 @@ use std::{
 pub(crate) use watch::ensure;
 
 const ORPHAN: &str = "no-orca-agent";
+const SIGNED_OUT: &str = "claude-login";
 const LIMIT: usize = 100;
 const MINUTE: u64 = 60000;
 
@@ -253,10 +254,11 @@ fn local_with(
                 load_agy,
                 load_occupants,
             ) {
-                Ok((m, incomplete)) => {
+                Ok((mut m, incomplete)) => {
                     if incomplete {
                         out[*ws]["incomplete"] = true.into();
                     }
+                    out[*ws]["login"] = m["login"].take();
                     let client = m["tool"].as_str().unwrap();
                     out[*ws]["meter"][client] = m["count"].clone();
                     if client == "agy" {
@@ -352,6 +354,9 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
             rows.push(r)
         }
     }
+    let proofs = proof.as_object().into_iter().flatten();
+    let answered = proofs.filter_map(|(_, v)| stamp(&v["login"]["answered"], t));
+    let answered = answered.max();
     for r in &mut rows {
         if r["retired"] == true {
             continue;
@@ -378,6 +383,14 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
                 .filter(|s| crate::plots::name(s))
                 .into();
             r["runningCommand"] = running_command(&data["runningCommand"]);
+            // An older paired host sends no `login`. An answer of any worker shows a new sign-in.
+            r["answered"] = answered.into();
+            r["signedOut"] = stamp(&data["login"]["signedOut"], t)
+                .filter(|at| Some(*at) > answered)
+                .into();
+            if r["live"] == true && !r["signedOut"].is_null() {
+                r["wait"] = SIGNED_OUT.into()
+            }
         } else {
             r["runningCommand"] = Value::Null;
         }
@@ -505,10 +518,13 @@ fn measure_id(
     } else {
         false
     };
-    let count = id.count_with(store, load_agy);
+    let mut login = crate::meter::identity::Login::default();
+    let count = id.count_with(store, load_agy, &mut login);
+    let at = |time: Option<String>| ci::parse_rfc3339_ms(&json!(time));
     let incomplete = id.tool == "agy" && count == Err("unavailable-meter");
     Ok((
-        json!({"tool":id.tool,"session":id.session_id,"count":count.ok(),"live":live}),
+        json!({"tool":id.tool,"session":id.session_id,"count":count.ok(),"live":live,
+            "login":{"answered":at(login.0),"signedOut":at(login.1)}}),
         incomplete,
     ))
 }

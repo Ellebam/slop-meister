@@ -40,6 +40,9 @@ fn add(
         ("slop", "deliver") => Some(
             "Use --check for readiness across all members. Push the current member with --push-only or supply --title and --body-file for a PR.",
         ),
+        ("meter", "census") => Some(
+            "Count requests, prompts, usage limits and vault calls from --since to --until (exclusive). The stops field counts refused actions by cause and covers Claude only.",
+        ),
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),
         ("serve", "board-notify") => Some("Deliver pending Board notices"),
