@@ -1,6 +1,6 @@
-# Ikarus
+# Star Map
 
-Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
+Star Map shows your agents as a small space scene in the browser. The page itself still has the title "Ikarus" for now, and so do the commands and settings below. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. It is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
 The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
@@ -62,7 +62,7 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
 
-The picture in the [project README](../../README.md) is Demo with `?demo#hq` in a window of 2560 x 1080 at scale 2, with panels and labels hidden. Turn Auto off and set `yaw` 2.62, `pitch` 0.18, `dist` 60, `tx` 0, `ty` -2, `tz` -6 and `fov` 34 degrees in radians on `window.__ikarus.cam`. Then set `l`, `r`, `t` and `b` on `window.__ikarus.cs.m` to 0, so that the hidden panels leave no margin. The lights differ each time.
+The wide picture in the [project README](../../README.md) is Demo with `?demo#hq` in a window of 2560 x 1080 at scale 2, with panels and labels hidden. Turn Auto off and set `yaw` 2.62, `pitch` 0.18, `dist` 60, `tx` 0, `ty` -2, `tz` -6 and `fov` 34 degrees in radians on `window.__ikarus.cam`. Then set `l`, `r`, `t` and `b` on `window.__ikarus.cs.m` to 0, so that the hidden panels leave no margin. The phone picture uses a window of 1080 x 1080 with `yaw` 2.86, `pitch` 0.40, `dist` 58, `tx` 1.5, `ty` -3.5, `tz` -10 and `fov` 42 degrees. The lights differ each time.
 
 ### What each state means
 
