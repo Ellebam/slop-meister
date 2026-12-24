@@ -7,7 +7,7 @@
 name = "Old release notes"
 reason = "They describe versions that were released under the old name."
 files = '^docs/releases\.md$'
-from = "## Upgrading to 1.1.0"
+from = "## Upgrading to 1.2.0"
 to = "## Publishing"
 texts = ['Slopmeister|slop-?meister']
 
