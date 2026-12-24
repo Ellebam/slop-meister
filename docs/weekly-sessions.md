@@ -64,7 +64,7 @@ Unclear gains, more failed runs, fewer solved tasks or a limit drop the change w
 
 A clear gain puts one question on your decision board with the problem, quotes, file, both texts, both results, cost and task. Numbers come from made-up work, and the same session wrote the change and the task, so read both before you answer.
 
-A yes from your confirmed phone or computer without a note replaces that exact text in that one file if unchanged. A yes on a local board or with a note shows the change to put in yourself. A no or no answer leaves the file unchanged. No new trial starts while a question is open. After a yes, the next weekly session repeats the comparison once and asks to take it back if the gain is gone.
+A yes from your confirmed phone or computer without a note replaces that exact text in that one file. If the file was changed or moved since the question, nothing is written and the round ends. A yes on a local board or with a note shows the change to put in yourself. A no or no answer leaves the file unchanged. No new trial starts while a question is open. The weekly session that finds your yes puts the change in and stops there. The weekly session after that one repeats the comparison once. It asks to take the change back if the gain is gone.
 
 ### Limits and switching off
 
