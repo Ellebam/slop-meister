@@ -8,13 +8,13 @@
 [![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square&color=35654d)](https://github.com/Ellebam/slop-meister/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-9b6639?style=flat-square)](LICENSE)
 
-[Website](https://slopmeister.dev) · [Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
+[Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
 
 </div>
 
 Ikarus, formerly Slopmeister, is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
 
-It is a terminal program with instructions for your agents. In version 1.2.0, the command is still `slop`. Folders and settings keep the old name for now. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
+It is a terminal program with instructions for your agents. For now, the command is still `slop`, and folders and settings keep the old name. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
 
 ## Why not just one agent?
 
