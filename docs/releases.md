@@ -429,16 +429,13 @@ Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main histor
 
 GitHub is the normal way. A tag like v1.2.0 starts a GitHub workflow for slop. That workflow tests and builds the Linux file and the Mac file. It also attests where it built both. When all tests are green, the `sign` job waits for the owner to approve it in the `release-signing` environment. The owner approves it on GitHub only for a version they want to release. The job then signs both files on a separate machine without running them. It keeps them as `signed-binaries` for seven days.
 
-The `release.sh` script in this version publishes only files that our own Mac built. Use the script from commit `bcc2d269` to publish files that GitHub signed. It is older than the file names with `ikarus`, so the command below puts them in. A launched Mac worker or the owner runs it after the owner says yes for this version and the whole workflow run is green. It needs a clean checkout at the tag on the Mac, Rust, `jq` and an authenticated GitHub CLI. `RUN_ID` is the number of the tag's workflow run. `HOST` is the same SSH alias as for a trial.
+After the owner's yes for this version, a launched Mac worker or the owner publishes these files. This needs a clean checkout at the tag on the Mac, Rust and a signed-in GitHub CLI. `RUN_ID` is the number of the tag's workflow run, and the whole run must be green. `HOST` is the same SSH alias as for a trial.
 
 ```sh
-old=$(mktemp) &&
-    git show bcc2d269:.github/scripts/release.sh | sed 's/=slop-/=ikarus-/' > "$old" &&
-    grep -q '^linux=ikarus-' "$old" &&
-    bash "$old" "$TAG" "$RUN_ID" "$HOST"
+bash .github/scripts/release.sh --publish "$TAG" "$HOST" "$RUN_ID"
 ```
 
-The script checks the tag and the run and installs both signed files on both hosts. Next, it requires a real first reply from Claude, Codex and agy on both hosts. A missing check or a failed reply stops publication. After that, it checks the tag and the files again. Then it publishes the binaries, signatures, checksums and notes for this version. If the script stops, inspect the installed version on both hosts and roll back if needed. Look at the release on GitHub before you run it again.
+The command first checks the tag, the run, the files and both signatures. If one of them is wrong, it stops with a reason and installs nothing. Then it installs the files on both hosts. Next, it requires a real first reply from Claude, Codex and agy on both hosts. A missing check or a failed reply stops publication. After that, it checks the tag and the files again and publishes the binaries, signatures, checksums and notes of this version. If it stops, inspect the installed version on both hosts and roll back if needed. Look at the release on GitHub before you run it again.
 
 ### The spare way over our own Mac
 
@@ -462,7 +459,7 @@ The command has three parts. Each part needs a clean checkout at the tag on the 
 
    Compare the version, the commit and both hashes with the ones the worker reported. Type `sign`, then approve the release key in 1Password with Touch ID. Refuse any other request for this key. Close the window afterwards, because 1Password can keep it unlocked for some minutes. A file that changed since the build or a wrong key leaves no signature for this release.
 
-3. **Publish.** After the owner's yes for this version, a launched Mac worker or the owner runs this. `HOST` is the same SSH alias as for a trial.
+3. **Publish.** After the owner's yes for this version, a launched Mac worker or the owner runs this. `HOST` is the same SSH alias as for a trial. Without `RUN_ID` the command takes the files of our own Mac.
 
    ```sh
    bash .github/scripts/release.sh --publish "$TAG" "$HOST"
