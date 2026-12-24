@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 # macOS Bash 3.2 can continue after a failed [[ ... ]] under set -e.
-export COPYFILE_DISABLE=1 LC_ALL=C
+export COPYFILE_DISABLE=1 LC_ALL=C GH_HOST=github.com
 case "${1-} $#" in
     '--try 3' | '--publish 3') host=$3 ;;
     '--build 3' | '--sign 2') host=none ;;
@@ -33,7 +33,9 @@ fi
 mac=slop-aarch64-apple-darwin
 linux=slop-x86_64-unknown-linux-musl
 # A worker's TMPDIR is in the home folder, and the program keeps the paths of its build.
-if [[ $1 == --build ]]; then scratch=$(mktemp -d /tmp/slop-release.XXXXXXXX); else scratch=$(mktemp -d); fi
+scratch=/tmp
+[[ $1 == --build ]] || scratch=${TMPDIR:-/tmp}
+scratch=$(mktemp -d "${scratch%/}/slop-release.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 route="$HOME/.ssh/slopmeister-remote.conf"
 [[ $1 == --build || $1 == --sign ]] || awk -v host="$host" '
@@ -100,19 +102,21 @@ else
     stop() { echo "$1" >&2; exit 1; }
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop 'Expected a tag like v1.2.3.'
     revision=$(git rev-parse -q --verify "refs/tags/$tag^{commit}") || stop "This checkout has no tag $tag."
-    [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || stop "Use a clean checkout at $tag."
+    changes=$(git status --porcelain) && [[ -z $changes && $(git rev-parse HEAD) == "$revision" ]] ||
+        stop "Use a clean checkout at $tag."
     [[ $1 == --sign ]] || command -v cargo >/dev/null || stop 'Expected cargo on PATH.'
     awk -v head="## Upgrading to ${tag#v}" '/^## /{on=($0==head);next} on' docs/releases.md > "$scratch/notes.md"
     grep -q '[^[:space:]]' "$scratch/notes.md" || stop "docs/releases.md has no notes for $tag."
     # After a rename GitHub forwards reads from the old name. Create the release under the current one.
     repo=$(gh api "repos/$repo" --jq .full_name)
     check_tag() {
+        local red
         [[ $(gh api "repos/$repo/commits/tags/$tag" --jq .sha) == "$revision" ]] || stop "$tag names another commit on GitHub."
         gh api "repos/$repo/compare/$revision...main" --jq .status | grep -qEx 'ahead|identical' || stop "$tag is not on main."
         # A green test here would hide a fault that GitHub found. A dropped job is only cancelled.
-        [[ $(gh api "repos/$repo/commits/$revision/check-runs?check_name=mac&filter=all&per_page=100" --jq \
-            'any(.check_runs[]; .conclusion == "failure" or .conclusion == "timed_out")') == false ]] ||
-            stop 'A mac job of this commit failed on GitHub.'
+        red=$(gh api "repos/$repo/commits/$revision/check-runs?check_name=mac&filter=all&per_page=100" --jq \
+            'any(.check_runs[]; .conclusion == "failure" or .conclusion == "timed_out")' --paginate) &&
+            [[ $red == *false* && $red != *true* ]] || stop 'A mac job of this commit failed on GitHub.'
     }
     check_tag
     # The three parts share this folder. The record names what was tested and both files.
@@ -122,11 +126,11 @@ else
         (cd "$1" && shasum -a 256 "$mac" "$linux")
     }
     check_record() {
-        local file
+        local file now
         for file in record "$mac" "$linux"; do
             [[ -f $1/$file && ! -L $1/$file ]] || stop "$file of $tag is missing or is a link."
         done
-        [[ $(record "$1") == "$(cat "$1/record")" ]] ||
+        now=$(record "$1") && [[ $now == "$(cat "$1/record")" ]] ||
             stop "The files in $stage are not the tested ones of $revision."
     }
     if [[ $1 == --build ]]; then
@@ -146,7 +150,7 @@ else
         rust=$(cd "$scratch/src" && rustc --print sysroot) && [[ $rust == /* ]] || stop 'Expected rustc on PATH.'
         (umask 022 && cd "$scratch/src" && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
             -u OP_SERVICE_ACCOUNT_TOKEN -u OP_CONNECT_HOST -u OP_CONNECT_TOKEN -u CARGO_TARGET_DIR \
-            -u SLOP_BUILD_COMMIT -u RUSTFLAGS GIT_CONFIG_GLOBAL=/dev/null CARGO_HOME="$scratch/cargo" \
+            -u SLOP_BUILD_COMMIT -u RUSTFLAGS -u GH_HOST GIT_CONFIG_GLOBAL=/dev/null CARGO_HOME="$scratch/cargo" \
             CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$rust=/rust" \
             TARGET="${mac#slop-}" CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 bash .github/scripts/mac-job.sh) \
             < /dev/null || stop 'The Mac test is red.'
@@ -154,13 +158,20 @@ else
         [[ -f $scratch/files/$linux && ! -L $scratch/files/$linux ]] || stop "Run $3 left no Linux program."
         cp "$scratch/src/$mac" "$scratch/files/$mac"
         record "$scratch/files" > "$scratch/files/record"
+        # grep -i knows no capitals outside ASCII here.
         printf '%s\n' "$(id -un)" "$(id -F 2>/dev/null)" "$(hostname -s)" \
             "$(scutil --get LocalHostName 2>/dev/null)" "$(scutil --get ComputerName 2>/dev/null)" |
-            grep . | sort -u > "$scratch/names"
+            grep . | perl -CS -ne 'print $_, lc, uc' | sort -u > "$scratch/names"
         # A user can have the name of the GitHub owner. Its public forms, such as owner/tool, are no leak.
+        # One without its host counts only when no other address or path stands before it.
         user=$(id -un) version=${tag#v}
-        { git grep -hIoiE "${user//./\\.}[/.][[:alnum:]_.-]+" "$revision" || (($? == 1)); } | sort -ur |
-            sed 's/\./\\./g; s|.*|s#&##g|' > "$scratch/public.sed"
+        { git grep -hIoiE "([[:alnum:]_.:-]*/)*${user//./\\.}[/.][[:alnum:]_.-]+" "$revision" || (($? == 1)); } |
+            sort -ur | awk -v user="$user" '{
+                bare = index(tolower($0), tolower(user)) == 1
+                gsub(/\./, "[.]")
+                if (bare) print "s#^" $0 "##;s#\\([^/]\\)" $0 "#\\1#g"
+                else print "s#" $0 "##g"
+            }' > "$scratch/public.sed"
         for file in "$mac" "$linux"; do
             grep -aqE "(^|[^0-9.])${version//./\\.} \(${revision:0:7}\)" "$scratch/files/$file" || stop "$file is no build of $tag."
             sed -f "$scratch/public.sed" "$scratch/files/$file" > "$scratch/rest"
@@ -176,10 +187,12 @@ else
         mkdir -p "${stage%/*}"
         # Only one of two builds at the same time gets the folder.
         mkdir "$stage" || stop "$stage exists. Delete it to build again."
+        trap 'rm -rf "$scratch" "$stage"' EXIT
         mv "$scratch/files"/* "$stage"
         check_record "$stage"
+        trap 'rm -rf "$scratch"' EXIT
         cat "$stage/record"
-        echo "Built in ${SECONDS}s. Now the owner runs: cd '$PWD' && bash .github/scripts/release.sh --sign $tag"
+        echo "Built in ${SECONDS}s. Now the owner runs: cd $(printf %q "$PWD") && bash .github/scripts/release.sh --sign $tag"
         exit 0
     fi
     check_record "$stage"
@@ -193,6 +206,7 @@ else
         [[ $answer == sign ]] || exit 1
         bash .github/scripts/sign.sh release "$revision" "$scratch" || stop 'Nothing is signed.'
         check_record "$scratch"
+        check_tag
         mv "$scratch/$mac.sig" "$scratch/$linux.sig" "$stage"
         echo "Signed. Close this terminal. A worker can publish $tag now."
         exit 0
@@ -225,6 +239,9 @@ if [[ -z $trial ]]; then
     SLOP_LINUX_HOST="$host" cargo run --locked -p xtask -- live-starts "$mac_sha" "$linux_sha"
     check_tag
     (cd "$scratch" && shasum -a 256 -c checksums)
+    # A stop here would leave gh running and hide what it did.
+    echo "Publishing $tag. This step ignores a stop."
+    trap '' HUP INT TERM
     gh release create "$tag" --verify-tag --repo "$repo" --notes-file "$scratch/notes.md" \
         "$scratch/$mac" "$scratch/$mac.sig" "$scratch/$linux" "$scratch/$linux.sig" "$scratch/checksums"
 fi

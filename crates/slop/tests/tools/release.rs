@@ -59,12 +59,12 @@ impl World {
         w.put(
             "work/.github/scripts/mac-job.sh",
             r#"set -e
-printf '%s\n' "$TARGET $GIT_CONFIG_GLOBAL $(umask) ${GH_TOKEN-none} ${OP_SERVICE_ACCOUNT_TOKEN-none} ${SSH_AUTH_SOCK-none}" > "$HOME/ran"
+printf '%s\n' "$TARGET $GIT_CONFIG_GLOBAL $(umask) ${GH_TOKEN-none} ${OP_SERVICE_ACCOUNT_TOKEN-none} ${SSH_AUTH_SOCK-none} ${GH_HOST-none}" > "$HOME/ran"
 printf '%s\n' "$CARGO_ENCODED_RUSTFLAGS" >> "$HOME/ran"
 git rev-parse HEAD >> "$HOME/ran"
 version="slop 9.9.9 ($(git rev-parse --short=7 HEAD))"
 # The user has the name of the GitHub owner. A public address is no leak.
-extra=https://github.com/QuietFox/tool
+extra="https://github.com/QuietFox/tool of QuietFox/tool"
 [ ! -e "$HOME/job" ] || . "$HOME/job"
 printf '#!/bin/sh\necho "%s"\n# %s\n' "$version" "$extra" > "slop-$TARGET"
 chmod 755 "slop-$TARGET"
@@ -77,7 +77,7 @@ chmod 755 "slop-$TARGET"
         .unwrap();
         w.put(
             "work/docs/releases.md",
-            "The source is at QuietFox/tool.\n\n## Upgrading to 9.9.9\n\nNew things.\n\n## Upgrading to 9.9.8\n",
+            "The source is QuietFox/tool on GitHub.\n\n## Upgrading to 9.9.9\n\nNew things.\n\n## Upgrading to 9.9.8\n",
         );
         w.git(&["init", "-q", "-b", "main"]);
         w.git(&["add", "-A"]);
@@ -110,19 +110,25 @@ chmod 755 "slop-$TARGET"
         self.program("fake/scutil", "echo 'Fox’s Blue Lamp'");
         self.program(
             "fake/gh",
-            r#"case "$1 $2" in
+            r#"[ "$GH_HOST" = github.com ] || exit 1
+case "$1 $2" in
 'run download')
     [ "$3 $6 $7" = "7 --name binary-x86_64-unknown-linux-musl" ] || exit 1
     mkdir -p "$9"
     printf 'slop 9.9.9 (%.7s)\0' "$(git rev-parse HEAD)" > "$9/slop-x86_64-unknown-linux-musl"
     [ ! -e "$HOME/linux" ] || cp "$HOME/linux" "$9/slop-x86_64-unknown-linux-musl"
     exit ;;
-'release create') echo "publish $*" >> "$HOME/log"; exit ;;
+'release create')
+    [ ! -e "$HOME/publishing" ] || . "$HOME/publishing"
+    echo "publish $*" >> "$HOME/log"; exit ;;
 esac
 path=$(echo "$2" | cut -d / -f 4-)
 file="$HOME/api/$(echo "$path" | cut -d '?' -f 1 | tr / _).json"
 [ -e "$file" ] || { echo "no answer for $path" >&2; exit 1; }
-if [ "${3-}" = --jq ]; then jq -r "$4" "$file"; else cat "$file"; fi"#,
+# Each line is one page.
+pages=1
+[ "${5-}" != --paginate ] || pages='$'
+if [ "${3-}" = --jq ]; then sed -n "1,${pages}p" "$file" | jq -r "$4"; else cat "$file"; fi"#,
         );
         self.program(
             "fake/ssh",
@@ -224,6 +230,7 @@ ln -sfn "releases/$(shasum -a 256 "$3" | cut -d ' ' -f 1)" "$HOME/.local/share/s
             .env("SHELL", "/bin/sh")
             .env("PATH", std::env::join_paths(path).unwrap())
             .env("GH_TOKEN", "a login")
+            .env("GH_HOST", "mirror.example.test")
             .env("OP_SERVICE_ACCOUNT_TOKEN", "a login");
         for name in [
             "SLOPMEISTER_SECRET_BROKER",
@@ -279,7 +286,7 @@ fn a_release_is_built_signed_and_published_in_three_parts() {
     assert_eq!(
         fs::read_to_string(w.home.join("ran")).unwrap(),
         format!(
-            "aarch64-apple-darwin /dev/null 0022 none none none\n--remap-path-prefix={}/rust=/rust\n{}\n",
+            "aarch64-apple-darwin /dev/null 0022 none none none none\n--remap-path-prefix={}/rust=/rust\n{}\n",
             w.home.display(),
             w.sha()
         )
@@ -326,13 +333,31 @@ fn a_release_is_built_signed_and_published_in_three_parts() {
     assert_eq!(fs::read_dir(w.home.join("tmp")).unwrap().count(), 0);
 }
 
-#[test]
-fn wrong_builds_leave_nothing_to_sign() {
-    let moved = format!(
+/// The tag names another commit at GitHub from now on.
+fn moved() -> String {
+    format!(
         "echo '{{\"sha\":\"{}\"}}' > \"$HOME/api/commits_tags_v9.9.9.json\"\n",
         "b".repeat(40)
-    );
-    let cases: [Case; 23] = [
+    )
+}
+
+#[test]
+fn a_stop_leaves_no_half_build_and_no_hidden_publication() {
+    let w = World::new();
+    w.program("fake/mv", r#"kill -TERM "$PPID"; sleep 1"#);
+    w.stops("a stop while the build is saved", "build", "");
+    assert!(!w.stage().exists());
+    fs::remove_file(w.home.join("fake/mv")).unwrap();
+    w.passes("build");
+    w.passes("sign");
+    w.put("publishing", "kill -TERM \"$PPID\"; sleep 1\n");
+    w.passes("publish");
+    assert!(w.log().contains("publish release create"), "{}", w.log());
+}
+
+#[test]
+fn wrong_builds_leave_nothing_to_sign() {
+    let cases: [Case; 26] = [
         ("a tag that is not on main", "not on main", &|w| {
             w.answer(
                 &format!("compare_{}...main", w.sha()),
@@ -358,6 +383,18 @@ fn wrong_builds_leave_nothing_to_sign() {
         ("a red Mac test at GitHub", "failed on GitHub", &|w| {
             w.mac_checks(&["failure", "cancelled", "success"])
         }),
+        (
+            "a red Mac test on the second page",
+            "failed on GitHub",
+            &|w| {
+                let file = format!("api/commits_{}_check-runs.json", w.sha());
+                let page = |c| json!({"check_runs": [{"conclusion": c}]});
+                w.put(
+                    &file,
+                    &format!("{}\n{}\n", page("success"), page("failure")),
+                );
+            },
+        ),
         ("a hanging Mac test at GitHub", "failed on GitHub", &|w| {
             w.mac_checks(&["timed_out"])
         }),
@@ -407,8 +444,21 @@ fn wrong_builds_leave_nothing_to_sign() {
         ("a computer name", "contains the home path", &|w| {
             w.put("job", "extra='on Fox’s Blue Lamp'\n")
         }),
+        (
+            "a user name at another host",
+            "contains the home path",
+            &|w| w.put("job", "extra=https://files.example.test/QuietFox/tool\n"),
+        ),
+        (
+            "a computer name in capitals",
+            "contains the home path",
+            &|w| {
+                w.program("fake/scutil", "echo 'Grüne Lampe'");
+                w.put("job", "extra='on GRÜNE LAMPE'\n")
+            },
+        ),
         ("a tag that moves during the test", "another commit", &|w| {
-            w.put("job", &moved)
+            w.put("job", &moved())
         }),
         ("a second build", "exists", &|w| {
             fs::create_dir_all(w.stage()).unwrap()
@@ -440,7 +490,7 @@ fn a_change_between_the_parts_stops_the_release() {
         bytes.push(b'x');
         fs::write(file, bytes).unwrap();
     };
-    let cases: [Case; 7] = [
+    let cases: [Case; 9] = [
         ("a changed Mac file", "not the tested ones", &|w| {
             change(w, MAC)
         }),
@@ -465,6 +515,17 @@ fn a_change_between_the_parts_stops_the_release() {
             let record = fs::read_to_string(&file).unwrap();
             fs::write(file, record.replace(&w.sha(), &"b".repeat(40))).unwrap();
         }),
+        ("a hash that fails", "not the tested ones", &|w| {
+            let file = w.stage().join("record");
+            let record = fs::read_to_string(&file).unwrap();
+            let head: Vec<_> = record.lines().take(3).collect();
+            fs::write(file, head.join("\n")).unwrap();
+            change(w, MAC);
+            w.program("fake/shasum", "exit 1");
+        }),
+        ("a checkout that Git cannot read", "clean checkout", &|w| {
+            w.put("work/.git/index", "x")
+        }),
         ("a Mac job that turned red", "failed on GitHub", &|w| {
             w.mac_checks(&["failure"])
         }),
@@ -487,6 +548,11 @@ fn a_change_between_the_parts_stops_the_release() {
             "a change while the owner approves",
             "not the tested ones",
             format!("echo x >> {MAC}\n"),
+        ),
+        (
+            "a tag that moves while the owner approves",
+            "another commit",
+            moved(),
         ),
         ("a wrong key", "Nothing is signed", "KEY=other\n".to_owned()),
     ] {
