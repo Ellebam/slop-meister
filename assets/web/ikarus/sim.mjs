@@ -1,25 +1,25 @@
 // Ikarus page, part 2: the world. Objects, layouts, flights and the life-cycle pictures.
 // It holds no data source. world.mjs feeds it from the live state, demo.mjs from invented data.
-import {TAU, sin, cos, min, max, floor, PI, hypot, clamp, mulberry} from './gl.mjs';
+import {TAU, sin, cos, min, max, floor, PI, hypot, clamp, lerp, sstep, mulberry} from './gl.mjs';
+import {distances, sizeOf, turnAt} from './rings.mjs';
 
 // The state of an agent as one key for its colour: a wait for a refused action or a failure is red, any other wait is amber.
 export const stateKey = a => a.state === 'wait' ? (['failed', 'approval'].includes(a.why) ? 'fail' : 'need') : a.state;
 // What claims the operator's eye first: red waits, other waits, work, done, idle, gone. The Board and the labels sort by it.
 export const attention = a => ({fail: 0, need: 1, work: 2, think: 2, done: 3, harvest: 3, idle: 4, gone: 6})[stateKey(a)] ?? 5;
 export const NEED_WORDS = {question: 'question', approval: 'approval', stuck: 'stuck', failed: 'failed', plan: 'plan answer', accept: 'acceptance'};
+// Every computer and every service is the same block in the same size.
+const BLOCK = 1.8;
 export function createWorld(opts) {
   const rnd = mulberry(opts.seed || 11);
-  const W = {t: 0, epoch: 0, rnd, objs: [], agents: [], projects: [], hubs: {}, machines: [], flights: [], wakes: [], fx: [], pending: [], stamps: [], mode: 'project', portrait: false, lastNeed: -9, maxHero: opts.maxHero || 4, sel: null};
+  const W = {t: 0, epoch: 0, rnd, objs: [], agents: [], projects: [], hubs: {}, machines: [], flights: [], wakes: [], fx: [], pending: [], stamps: [], mode: 'project', shape: {wide: 1, small: 0}, clock: 0, lastNeed: -9, maxHero: opts.maxHero || 4, sel: null};
   const add = o => { Object.assign(o, {x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, vis: 1, tvis: 1, kick: 0, seed: rnd(), hits: 0}); W.objs.push(o); if (W.onAdd) W.onAdd(o); return o; };
   // Fixed objects take IDs with #, which no host, project name or snapshot ID contains, so a host named web or you keeps its own card.
-  W.core = add({id: '#core', type: 'core', name: 'Fleet heart', sub: 'all agents together', r: 4.6});
+  W.core = add({id: '#core', type: 'core', name: 'Fleet heart', sub: 'all agents together', r: 3.6});
   const hub = (key, name, sub, r) => W.hubs[key] = add({id: '#' + key, key, type: 'hub', name, sub, r});
-  hub('claude', 'Claude', 'model', 2.1); hub('gpt', 'GPT', 'model', 2.0); hub('vault', 'Vault', 'notes', 1.7); hub('github', 'GitHub', 'code host', 1.7); hub('web', 'Web', 'search', 1.5); hub('you', 'You', 'operator', 1.9); hub('gemini', 'Gemini', 'model', 2.0);
-  const HUBS = ['claude', 'gpt', 'vault', 'github', 'web', 'you', 'gemini'].map(k => W.hubs[k]);
-  // Model hub Gemini sits between Claude and GPT on the model side so the original six hub slots keep their spacing.
-  const HUB_SLOTS = [0, 1, 2, 3, 4, 5, .5];
-  // A machine is the viewer, the host that runs the service, or a sender. Its role gives its tone and size, and the service gives the name a person reads.
-  W.addMachine = ({id, label = id, role = 'sender'}) => W.machines.push(add({id, type: 'machine', name: label, sub: 'machine', r: role === 'viewer' ? 2.3 : 3, tone: role === 'viewer' ? 'viewer' : 'sender'}));
+  hub('claude', 'Claude', 'model', BLOCK); hub('gpt', 'GPT', 'model', BLOCK); hub('gemini', 'Gemini', 'model', BLOCK); hub('github', 'GitHub', 'code host', BLOCK); hub('web', 'Web', 'search', BLOCK); hub('vault', 'Vault', 'notes', BLOCK); hub('you', 'You', 'operator', 1.9);
+  // A machine is a computer: the viewer, which is the host that runs the service, a sender, or one that sends only metrics. The service gives the name a person reads.
+  W.addMachine = ({id, label = id, role = ''}) => W.machines.push(add({id, type: 'machine', name: label, sub: 'computer', r: BLOCK, tone: role}));
   // total and done are the cells of the project bar. tick counts the names of invented agents.
   W.addProject = s => { const p = add({id: s.id, type: 'project', name: s.name, sub: 'project', r: 2.2, total: s.total || 1, done: s.done || 0, tick: s.tick || 0, idx: W.projects.length}); W.projects.push(p); return p; };
   W.addAgent = s => { const lead = !!s.lead, a = add({id: s.id, type: 'agent', name: s.name, project: s.project, machine: s.machine, tool: s.tool, lead, r: lead ? 1.6 : 1.35, boss: null,
@@ -33,22 +33,26 @@ export function createWorld(opts) {
   W.remove = o => { const out = x => x !== o, off = f => f.from !== o && f.to !== o;
     W.objs = W.objs.filter(out); W.agents = W.agents.filter(out); W.machines = W.machines.filter(out); W.projects = W.projects.filter(out); W.projects.forEach((p, i) => p.idx = i);
     W.flights = W.flights.filter(off); W.wakes = W.wakes.filter(w => off(w.f)); W.fx = W.fx.filter(x => x.o !== o); if (W.sel === o) W.sel = null; W.relink(); if (W.onAdd) W.onAdd(null); };
-  // Every host the viewer lists gets a machine, silent ones included, and a host it no longer lists leaves. A host that changes its role comes back in the new one.
-  // The name rule is the one of snapshot.mjs, which the page cannot load.
-  W.setMachines = hosts => { const list = [], ids = [];
-    for (const h of hosts) if (typeof h?.id === 'string' && /^[a-z][a-z0-9-]{0,30}$/.test(h.id) && h.id !== 'cursor' && !ids.includes(h.id)) {
-      ids.push(h.id); list.push({id: h.id, label: typeof h.label === 'string' && h.label ? h.label.slice(0, 40) : h.id, role: h.role === 'viewer' ? 'viewer' : 'sender'}); }
-    W.machines.filter(m => !list.some(h => h.id === m.id && h.role === m.tone)).forEach(m => W.remove(m));
-    for (const h of list) { const m = W.machines.find(x => x.id === h.id); if (m) m.name = h.label; else W.addMachine(h); }
-    W.machines.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); };
-  W.relink();
+  // Every host the viewer lists and every computer with metrics gets one block, silent ones included. One that neither names any more leaves.
+  // The name rule is the one of snapshot.mjs, which the page cannot load. The metrics give the order, then come the hosts without metrics, so the order of arrival never counts.
+  W.setMachines = (hosts, computers = []) => { const list = new Map(), role = h => h.role === 'viewer' ? 'viewer' : 'sender';
+    for (const [from, senders] of [[computers, false], [hosts, true]]) for (const h of from) { if (typeof h?.id !== 'string' || !/^[a-z][a-z0-9-]{0,30}$/.test(h.id) || h.id === 'cursor') continue;
+      const old = list.get(h.id); if (old) { if (senders && !old.role) old.role = role(h); continue; }
+      list.set(h.id, {id: h.id, label: typeof h.label === 'string' && h.label ? h.label.slice(0, 40) : h.id, role: senders ? role(h) : ''}); }
+    W.machines.filter(m => !list.has(m.id)).forEach(m => W.remove(m));
+    for (const h of list.values()) { const m = W.machines.find(x => x.id === h.id); if (m) { m.name = h.label; m.tone = h.role; } else W.addMachine(h); }
+    const ids = [...list.keys()], order = W.machines.map(m => m.id).join(); W.machines.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    if (W.machines.map(m => m.id).join() !== order && W.onAdd) W.onAdd(null);
+    W.hosts = W.machines.filter(m => m.tone); }; // the computers that send agents
+  W.hosts = []; W.relink();
   const workersOf = l => W.agents.filter(x => x.boss === l);
 
   // The orbit of one agent comes from its id alone, so a reload or another join order gives the same one. The planes differ in tilt and in turn about the vertical axis.
   // A plot with more than about eight agents, four on a phone, widens its orbits by the root of the count, up to GROW times. CALM is the fastest orbit in units a second before the theme's orbit factor.
-  const GROW = 1.6, CALM = .3;
+  const GROW = 1.6, CALM = .3, ORBIT = .7;
   // The plots a bot oversees stand side by side in the ring, and the bot circles the point between their cores whenever both are shown. A bot also manages workers it did not launch, so its crew alone cannot tell this.
-  const between = (p, q) => { const o = {mid: true, name: `${p.name} and ${q.name}`}; for (const k of ['x', 'y', 'z', 'tx', 'ty', 'tz']) Object.defineProperty(o, k, {get: () => (p[k] + q[k]) / 2}); return o; };
+  const between = (p, q) => { const o = {mid: true, turn: p.turn, name: `${p.name} and ${q.name}`}, at = () => (p.turn.a + q.turn.a) / 2 + W.clock, x = () => p.turn.rx * cos(at()), z = () => p.turn.rz * sin(at());
+    for (const [k, get] of [['x', x], ['tx', x], ['y', () => 0], ['ty', () => 0], ['z', z], ['tz', z]]) Object.defineProperty(o, k, {get}); return o; };
   const orbitOf = id => { let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); const r = mulberry(h >>> 0);
     return {frac: r(), tilt: (r() * 2 - 1) * 1.2, node: r() * TAU, ang: r() * TAU, pace: .8 + r() * .4}; };
   // A bot sits with the plot where most of its own workers sit (the bots it manages do not count). With none outside its own plot it stays in the bot corner. A bot that manages bots, the dispatcher, always stays there, whatever workers it launched itself.
@@ -57,61 +61,97 @@ export function createWorld(opts) {
     let best = a.project, top = 0; for (const [p, k] of count) if (k > top || (k === top && p.name < best.name)) { best = p; top = k; }
     return best; };
 
-  // ---- layouts. u is the long axis, v the short one, h the height. Portrait puts u on the screen's vertical; phone spacing follows phone width (W.phone ?? W.portrait).
+  // ---- layouts
+  // The one place that says where an object stands: x to the right, z towards the reader, y up. An own offset of an object belongs here.
+  const stand = (o, x, y, z) => { o.tx = x; o.ty = y; o.tz = z; };
+  // Ours, in the order round the heart. The computer that runs our CI stands beside the Vault, where its signs have room below it.
+  const ours = () => { const ci = m => m.id === W.ciHost, list = W.machines.filter(m => !ci(m)); list.splice(Math.ceil(W.machines.length / 2), 0, ...W.machines.filter(ci)); return list; };
+  const OUTER = ['claude', 'gpt', 'gemini', 'github', 'web'].map(k => W.hubs[k]);
+  // Many computers share one ring, so they all get smaller together once two of them come closer than `room`.
+  function sizeOurs(room) { let gap = 1e9; const list = [W.hubs.vault, ...W.machines]; if (W.mode === 'project') list.push(W.hubs.you);
+    list.forEach((a, i) => { for (const b of list.slice(i + 1)) gap = min(gap, hypot(a.tx - b.tx, a.tz - b.tz)); });
+    for (const m of W.machines) m.r = BLOCK * sizeOf(W.shape.small) * clamp((gap - 2.2) / (room - 2.2), .4, 1); }
+  // Everything follows from W.shape, and the page glides its two numbers. So there is no switch between a phone and a computer.
   W.layout = function (mode) {
-    W.mode = mode; const pt = W.portrait, ph = W.phone ?? pt;
-    const P = (o, u, v, h) => { if (pt) { o.tx = v; o.tz = u; } else { o.tx = u; o.tz = v; } o.ty = h; };
-    W.machines.forEach(m => m.tvis = mode === 'machine' ? 1 : 0); W.projects.forEach(p => p.tvis = mode === 'machine' ? 0 : 1);
-    for (const a of W.agents) a.anchor = null;
-    const hubRing = (cu, ru, rv, hs) => HUBS.forEach((h, i) => { const a = HUB_SLOTS[i] / 6 * TAU + .5; P(h, cu + ru * cos(a), rv * sin(a), hs[i % hs.length]); });
-    if (mode === 'project') {
-      P(W.core, 0, 0, 0); hubRing(0, pt ? 12.5 : 11.5, pt ? 9.6 : 11.5 * (W.vs || 1), [3, -2.5, 2, -3, 2.5, -1, 1.5]);
-      const ru = pt ? 41 : 36, rv = pt ? 20 : 25.5 * (W.vs || 1), os = ph ? .8 : 1;
-      for (const a of W.agents) a.seat = seatOf(a);
-      // A plot that holds agents, none of them seated there (the emptied bot corner), is left out of the ring. Each plot keeps its own slot, so the others stay where they are.
-      const shown = W.projects.filter(p => !W.agents.some(x => x.project === p) || W.agents.some(x => x.seat === p));
-      for (const p of W.projects) if (!shown.includes(p)) p.tvis = 0;
-      // The ring keeps one slot per plot, hidden or shown. The plots of one bot go together at the slot of the first of them.
-      const ring = [...W.projects];
-      for (const names of Object.values(OVERSEES)) { const group = names.map(n => ring.find(p => p.name === n)).filter(Boolean); if (group.length < 2) continue;
-        const at = min(...group.map(p => ring.indexOf(p))); for (const p of group) ring.splice(ring.indexOf(p), 1); ring.splice(at, 0, ...group); }
-      shown.forEach(p => { const i = ring.indexOf(p), a = i / ring.length * TAU - PI / 2 + .2; P(p, ru * cos(a), rv * sin(a), [1.5, -2, 2.5, -1, -2.5][i % 5]);
-        const crew = W.agents.filter(x => x.seat === p), grow = clamp(Math.sqrt(crew.length / (ph ? 4 : 8)), 1, GROW);
-        for (const x of crew) { const o = orbitOf(x.id); x.anchor = p; x.orad = (x.lead ? 4.4 + o.frac * 1.2 : 6.4 + o.frac * 2.4) * os * grow; x.oang = o.ang; x.otilt = o.tilt; x.onode = o.node;
-          // The angular speed follows the id only, never the role, the crew or the screen orientation, so a lead change, a crew change, a reload, a turn of the phone and a round trip through another layout never move the angle. The phone scale only changes the radius. The cap keeps the widest plot calm.
-          x.ospeed = min(.04 / Math.pow((6.4 + o.frac * 2.4) / 5, 1.5) * o.pace, CALM / ((6.4 + o.frac * 2.4) * GROW)); x.held = 0; } });
-      for (const a of W.agents) { const plots = a.bot && Object.hasOwn(OVERSEES, a.name) ? OVERSEES[a.name].map(n => shown.find(p => p.name === n)) : null; if (plots?.every(Boolean)) a.anchor = between(...plots); }
-    } else if (mode === 'machine') {
-      // Up to four senders stand side by side on the short axis, far enough apart that their orbits do not cross. Each further four stand in a row behind, so the machine view stays compact. One sender stands where it always stood.
-      const senders = W.machines.filter(m => m.tone === 'sender'), rows = Math.min(4, senders.length); senders.forEach((m, i) => P(m, -21 - Math.floor(i / 4) * 32, (i % 4 - (rows - 1) / 2) * 32, 0));
-      for (const m of W.machines) if (m.tone === 'viewer') P(m, 25, 0, 0); P(W.core, 5.5, 0, 0);
-      HUBS.forEach((h, i) => { const a = HUB_SLOTS[i] / 6 * TAU + .5; P(h, 5.5 + 3.4 * cos(a), (pt ? 8.6 : 12.5) * sin(a), 3 * cos(a * 2 + 1)); });
-      for (const m of W.machines) { const big = m.tone === 'sender', mine = W.agents.filter(a => a.machine === m);
-        mine.forEach((a, j) => { a.anchor = m; a.orad = ((big ? 9.6 : 6) + (a.lead ? -2.6 : 0) + (j % 2) * (big ? 3.2 : 1.9)) * (ph ? .82 : 1); a.oang = j / mine.length * TAU; a.ospeed = big ? .03 : .05; a.otilt = big ? .16 : -.24; a.onode = 0; a.held = 40; }); }
-    } else {
-      // The tree stands above the floor row (a portrait view stretches tiers along z), which holds the fleet heart, its hubs and the plots.
-      const you = W.hubs.you, su = ph ? 1.08 : 1, T = (o, r, t) => { o.tx = r; if (pt) { o.ty = 0; o.tz = -t * 2; } else { o.ty = t; o.tz = 0; } };
-      const {low, x0} = placeBoss(W, T, ph), base = low - 13, at = (o, r, dx, dz) => { T(o, r, base); o.tx += dx; o.tz += dz; };
-      T(you, x0, 14); at(W.core, 0, 0, 0);
-      const ring = HUBS.filter(h => h !== you); ring.forEach((h, i) => { const a = i / ring.length * TAU + .5; at(h, 0, 8.6 * cos(a) * su, 8.6 * sin(a) * (ph ? .85 : 1)); });
-      const meanX = p => { const xs = W.agents.filter(x => x.project === p).map(x => x.tx); return xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : 0; };
-      const sorted = [...W.projects].sort((p, q) => meanX(p) - meanX(q) || (p.name < q.name ? -1 : 1)), half = sorted.length >> 1, gap = ph ? 7 : 12;
-      // Narrow/phone views stand two plots a side in each row and put the next ones in a nearer row, so the floor is no wider than the screen.
-      const per = ph || pt ? 2 : 1e9, put = (p, k, s) => at(p, s * (11 + k % per * gap), 0, floor(k / per) * 7);
-      sorted.slice(0, half).reverse().forEach((p, k) => put(p, k, -1));
-      sorted.slice(half).forEach((p, k) => put(p, k, 1));
-    }
+    W.mode = mode; W.rings = null; for (const o of [...W.machines, ...W.projects]) { o.tvis = 1; o.turn = null; } for (const a of W.agents) a.anchor = null;
+    if (mode === 'project') { layoutRings(); sizeOurs(7.9); return; }
+    // The tree stands upright in a wide window and lies in a tall one, and a very flat window has width to spare. Between them every object stands in between.
+    const {wide} = W.shape, places = (tall, flat) => { layoutTree(tall, flat); return W.objs.map(o => [o.tx, o.ty, o.tz]); };
+    if (wide <= 0) layoutTree(true, false); else if (wide === 1) layoutTree(false, false); else if (wide >= 2) layoutTree(false, true);
+    else { const from = wide < 1 ? places(true, false) : places(false, false), to = wide < 1 ? places(false, false) : places(false, true), k = wide < 1 ? wide : sstep(wide - 1);
+      W.objs.forEach((o, i) => stand(o, ...from[i].map((v, n) => lerp(v, to[i][n], k)))); }
+    if (wide > 0 && wide < 1) OUTER.forEach((h, i) => stand(h, h.tx, h.ty, h.tz + PASS[i < 3 ? 0 : 1] * 4 * wide * (1 - wide)));
+    sizeOurs(6);
   };
-  W.fitSpheres = function () { const out = [];
-    for (const o of W.objs) { if (o.tvis < .5) continue; if (o.type === 'agent') { if (!o.anchor) out.push({x: o.tx, y: o.ty, z: o.tz, r: o.r * 2.1 + .4}); else if (o.anchor.mid) out.push({x: o.anchor.tx, y: o.anchor.ty, z: o.anchor.tz, r: o.orad + o.r * 2.1 + .4}); continue; }
-      let r = o.type === 'project' || o.type === 'machine' ? o.r * 2.3 + 1 : o.r + 1.5; for (const a of W.agents) if (a.anchor === o) r = max(r, a.orad + a.r * 2.1 + .4); out.push({x: o.tx, y: o.ty, z: o.tz, r}); }
+  // Between a tall and a wide window the outside services walk from the row in front to the two sides. Each side takes its own way in front of the Vault and the plots, so nothing meets.
+  const PASS = [9, 18];
+  function layoutRings() {
+    const {small} = W.shape, d = distances(W.shape.wide), inner = [d.ia, d.ib, d.ic], outer = [d.oa, d.ob, 0], rad = PI / 180;
+    // Inner ring: You on the far side, the Vault opposite, the computers between them. Neither this ring nor the outer one turns.
+    const list = ours(), half = Math.ceil(list.length / 2), near = [W.hubs.you, ...list.slice(0, half), W.hubs.vault, ...list.slice(half)];
+    stand(W.core, 0, 0, d.ic); near.forEach((o, i) => { const a = i / near.length * TAU; stand(o, d.ia * sin(a), 0, d.ic - d.ib * cos(a)); });
+    for (const h of OUTER) { const a = d[h.key] * rad, c = cos(a); stand(h, d.oa * sin(a), 0, -(d.ob - (c < 0 ? d.up : 0)) * c); }
+    W.rings = [inner, outer];
+    for (const a of W.agents) a.seat = seatOf(a);
+    // A plot that holds agents, none of them seated there (the emptied bot corner), is left out of the ring. Each plot keeps its own slot, so the others stay where they are.
+    const shown = W.projects.filter(p => !W.agents.some(x => x.project === p) || W.agents.some(x => x.seat === p));
+    for (const p of W.projects) if (!shown.includes(p)) p.tvis = 0;
+    // The ring keeps one slot per plot, hidden or shown, in the order of the names. The plots of one bot go together at the slot of the first of them.
+    const ring = [...W.projects].sort((p, q) => p.name < q.name ? -1 : 1);
+    for (const names of Object.values(OVERSEES)) { const group = names.map(n => ring.find(p => p.name === n)).filter(Boolean); if (group.length < 2) continue;
+      const at = min(...group.map(p => ring.indexOf(p))); for (const p of group) ring.splice(ring.indexOf(p), 1); ring.splice(at, 0, ...group); }
+    ring.forEach((p, i) => { p.turn = {a: i / ring.length * TAU - PI / 2 + .2, rx: d.rx, rz: d.rz}; });
+    turnPlots();
+    for (const p of shown) { const crew = W.agents.filter(x => x.seat === p), grow = clamp(Math.sqrt(crew.length / lerp(8, 4, small)), 1, GROW);
+      for (const x of crew) { const o = orbitOf(x.id); x.anchor = p; x.orad = (x.lead ? 4.4 + o.frac * 1.2 : 6.4 + o.frac * 2.4) * ORBIT * grow; x.oang = o.ang; x.otilt = o.tilt; x.onode = o.node;
+        // The angular speed follows the id only, never the role, the crew or the window, so a lead change, a crew change, a reload, a turn of the phone and a round trip through Boss never move the angle. The cap keeps the widest plot calm.
+        x.ospeed = min(.04 / Math.pow((6.4 + o.frac * 2.4) / 5, 1.5) * o.pace, CALM / ((6.4 + o.frac * 2.4) * GROW)); x.held = 0; } }
+    for (const a of W.agents) { const plots = a.bot && Object.hasOwn(OVERSEES, a.name) ? OVERSEES[a.name].map(n => shown.find(p => p.name === n)) : null; if (plots?.every(Boolean)) a.anchor = between(...plots); }
+  }
+  const turnPlots = () => { for (const p of W.projects) if (p.turn) { const a = p.turn.a + W.clock; stand(p, p.turn.rx * cos(a), 0, p.turn.rz * sin(a)); } };
+  // Boss: You and the tree of agents, and below it on the floor the order of the rings again: the heart, ours, the plots, not ours. Nothing turns, so the lines of the tree stay readable.
+  function layoutTree(tall, flat) {
+    const {you, vault} = W.hubs, su = tall ? 1.08 : 1, T = (o, r, t) => tall ? stand(o, r, 0, -t * 2) : stand(o, r, t, 0);
+    const {low, x0} = placeBoss(W, T, tall), base = low - 13, at = (o, dx, dz) => { T(o, 0, base); stand(o, o.tx + dx, o.ty, o.tz + dz); };
+    T(you, x0, 14); at(W.core, 0, 0);
+    let edge = tall ? 13.3 : 14.5;
+    const near = [vault, ...W.machines]; near.forEach((h, i) => { const a = i / near.length * TAU + PI / 2; at(h, (tall ? 6 : 7.4) * cos(a) * su, (tall ? 7.6 : 8.4) * sin(a)); });
+    // A very flat window shows the computers in one row beside the heart.
+    if (flat) { const row = [...W.machines].sort((p, q) => p.tx - q.tx), mid = row.length >> 1, side = (list, s) => list.forEach((h, i) => at(h, s * (10 + i * 9), 0));
+      side(row.slice(0, mid).reverse(), -1); side(row.slice(mid), 1); edge = 14 + (row.length - mid) * 9; }
+    const meanX = p => { const xs = W.agents.filter(x => x.project === p).map(x => x.tx); return xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : 0; };
+    const sorted = [...W.projects].sort((p, q) => meanX(p) - meanX(q) || (p.name < q.name ? -1 : 1)), half = sorted.length >> 1, gap = tall ? 7 : 10.5;
+    // A tall view stands two plots a side in each row and puts the next ones in a nearer row, so the floor is no wider than the screen.
+    const per = tall ? 2 : 1e9, put = (p, k, s) => at(p, s * (edge + k % per * gap), floor(k / per) * 7);
+    sorted.slice(0, half).reverse().forEach((p, k) => put(p, k, -1));
+    sorted.slice(half).forEach((p, k) => put(p, k, 1));
+    if (tall) { const front = 11 + floor((max(half, sorted.length - half) - 1) / per) * 7; OUTER.forEach((h, i) => at(h, (i - 2) * 9, front)); return; }
+    const end = n => edge + 7.5 + (max(1, n) - 1) * gap, side = (list, s, from) => list.forEach((h, i) => flat ? at(h, s * (from + 1 + i * 8), 0) : at(h, s * from, (i - (list.length - 1) / 2) * 10));
+    side(OUTER.slice(0, 3), 1, end(sorted.length - half)); side(OUTER.slice(3), -1, end(half));
+  }
+  // The window changed its shape: everything moves by exactly the change of its place, so nothing lags and nothing jumps.
+  W.reshape = function (wide, small, orbitK, still) {
+    const f = sizeOf(small) / sizeOf(W.shape.small), was = W.objs.map(o => [o.tx, o.ty, o.tz]); W.shape = {wide, small};
+    if (f !== 1) for (const o of W.objs) o.r *= f;
+    W.layout(W.mode); W.place(orbitK, still);
+    W.objs.forEach((o, i) => { if (o.route) return; o.x += o.tx - was[i][0]; o.y += o.ty - was[i][1]; o.z += o.tz - was[i][2]; });
+  };
+  W.fitSpheres = function () { const out = [], ring = W.projects.find(p => p.turn && p.tvis > .5)?.turn, own = a => a.orad + a.r * 2.1 + .4, floorGap = lerp(1.5, 2, clamp(W.shape.wide, 0, 1));
+    // The camera frames the whole way of the plots, not where they are now, so it stands still while they turn.
+    if (ring) { let r = 0; for (const a of W.agents) if (a.anchor?.turn) r = max(r, own(a));
+      for (let i = 0; i < 16; i++) { const a = i / 16 * TAU; out.push({x: ring.rx * cos(a), y: 0, z: ring.rz * sin(a), r: r || 6}); } }
+    for (const o of W.objs) { if (o.tvis < .5 || o.turn || o.anchor) continue; const r = o.type === 'agent' ? o.r * 2.1 + .4 : o.type === 'project' ? o.r * 2.3 + 1 : o.type === 'machine' ? o.r * 2.3 + floorGap : o.r + 1.5;
+      out.push({x: o.tx, y: o.ty, z: o.tz, r}); }
     return out; };
-  // The angle counts on the wall clock (epoch is the wall time at world time 0), so a reload or a late first snapshot puts every agent at the same place. `still` places every agent at its held time.
-  W.place = function (orbitK, still) { for (const a of W.agents) { const an = a.anchor; if (!an) continue; const g = a.oang + ((still ? a.held : W.epoch + W.t)) * a.ospeed * orbitK, dx = cos(g) * a.orad, dz = sin(g) * a.orad, z = dz * cos(a.otilt), c = cos(a.onode), n = sin(a.onode);
-    a.tx = an.x + dx * c + z * n; a.ty = an.y + dz * sin(a.otilt); a.tz = an.z - dx * n + z * c; } };
+  // Every angle counts on the wall clock (epoch is the wall time at world time 0), so a reload, another device or a late first snapshot puts everything at the same place. `still` holds every angle.
+  // After a rest in the background the plots and their agents stand at their new place at once, so none of them glides through the heart.
+  W.place = function (orbitK, still) { const time = W.epoch + W.t, clock = still ? 0 : turnAt(time), jump = cos(clock - W.clock) < .9995; W.clock = clock; turnPlots();
+    if (jump) for (const p of W.projects) if (p.turn && !p.route) { p.x = p.tx; p.y = p.ty; p.z = p.tz; }
+    for (const a of W.agents) { const an = a.anchor; if (!an) continue; const g = a.oang + (still ? a.held : time) * a.ospeed * orbitK, dx = cos(g) * a.orad, dz = sin(g) * a.orad, z = dz * cos(a.otilt), c = cos(a.onode), n = sin(a.onode);
+      a.tx = an.x + dx * c + z * n; a.ty = an.y + dz * sin(a.otilt); a.tz = an.z - dx * n + z * c; if (jump && !a.route) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } } };
 
   // ---- actions
-  const local = a => W.mode === 'machine' ? a.machine : W.mode === 'project' && a.bot && a.seat || a.project;
+  const local = a => W.mode === 'project' && a.bot && a.seat || a.project;
   W.local = local;
   function launch(from, to, kc, label, o) {
     o = o || {}; if (from.state === 'gone' || (to.state === 'gone' && !o.birth)) return null; const d = hypot(to.tx - from.tx, to.ty - from.ty, to.tz - from.tz);

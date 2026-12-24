@@ -50,7 +50,7 @@ export function addWorldText(W, {clock, getHostsLive}) {
   // A host without a fresh snapshot reads unknown, never as a host without work.
   W.hostText = m => !W.link || !m.feed || m.feed.status === 'unavailable' ? 'host unknown' : m.feed.status + ' · progress ' + (m.progress === 'kept' ? 'kept from the last reading' : m.progress);
   W.doneToday = () => { const midnight = new Date(clock()); midnight.setHours(0, 0, 0, 0);
-    const hosts = W.machines.map(m => ({m, status: !W.link || !m.feed || m.feed.status === 'unavailable' ? 'unknown' : m.finished?.status ?? 'unavailable'}));
+    const hosts = W.hosts.map(m => ({m, status: !W.link || !m.feed || m.feed.status === 'unavailable' ? 'unknown' : m.finished?.status ?? 'unavailable'}));
     const tasks = hosts.filter(h => h.status === 'read').flatMap(h => h.m.finished.tasks.filter(t => t.end * 1000 >= midnight.getTime() && t.end * 1000 <= clock()).map(t => ({...t, machine: h.m})))
       .sort((a, b) => a.end - b.end);
     return {hosts, tasks, complete: hosts.every(h => h.status === 'read')}; };
@@ -65,5 +65,5 @@ export function addWorldText(W, {clock, getHostsLive}) {
       stopped = workers.filter(a => a.status === 'connected' && a.live !== 'working' && (a.turn === 'ended' || a.turn === 'asks') && a.stage && open(a)).length;
     return [unknown && unknown + ' unknown', stopped && stopped + ' stopped before acceptance', lead.state === 'wait' && 'manager needs you'].filter(Boolean).join(' · '); };
   // Mode badge (#world) already displays Live / Reconnecting / Demo, so #tag omits the duplicate prefix.
-  W.tag = () => { if (W.full) return 'open on too many pages · tap to go on here'; if (!W.link) return 'no connection to the feed'; if (!W.hasState) return 'no host has sent yet'; const apm = W.apm(); return getHostsLive() + ' of ' + W.machines.length + ' hosts · ' + (apm === 0 ? 'quiet' : apm + ' / min'); };
+  W.tag = () => { if (W.full) return 'open on too many pages · tap to go on here'; if (!W.link) return 'no connection to the feed'; if (!W.hasState) return 'no host has sent yet'; const apm = W.apm(); return getHostsLive() + ' of ' + W.hosts.length + ' hosts · ' + (apm === 0 ? 'quiet' : apm + ' / min'); };
 }

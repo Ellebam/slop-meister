@@ -105,6 +105,15 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
     return (repos.length === 1 ? ' · repository ' : ' · repositories ') + repos.join(', ');
   };
 
+  const agentList = list => { const ul = el('ul');
+    for (const a of list) { const li = el('li'), tm = el('time', '', W.stateWord(a)); li.append(document.createTextNode(a.name), tm); ul.append(li); }
+    return ul; };
+  // What a computer says about itself. Without fresh data there is no number, only the word unknown.
+  const loadLines = m => { const load = W.load(m), jobs = W.ciJobs(m), count = new Map(), lines = [['State', W.health(m)]];
+    if (!load) lines.push(['This computer sends no CPU or memory data.']); else if (load.up) lines.push(['CPU', round(load.cpu) + ' %'], ['Memory', round(load.memory) + ' %']);
+    if (jobs) { if (jobs !== 'unknown') for (const j of jobs) count.set(j, (count.get(j) || 0) + 1); lines.push(['Own CI', jobs === 'unknown' ? jobs : [...count].map(([j, n]) => n + ' ' + j).join(', ') || 'no jobs']); }
+    return lines; };
+
   let lastCardKey = '';
   return function fillCard() {
     const o = W.sel; orcaLink(o); if (!o) { lastCardKey = ''; return; }
@@ -114,10 +123,10 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
       : o.type === 'project'
         ? [o.id, o.name, W.projText(o), round((W.projProgress(o) ?? -1) * 100), ...W.agents.filter(a => a.project === o && !a.faded).map(a => a.name + ':' + W.stateWord(a))].join('\0')
         : o.type === 'machine'
-          ? [o.id, o.name, o.feed?.status, o.feed?.sources?.terminals, o.feed?.sources?.runs, o.feed?.sources?.inbox, ...W.agents.filter(a => a.machine === o && !a.faded).map(a => a.state)].join('\0')
+          ? [o.id, o.name, ...loadLines(o).flat(), o.feed?.status, o.feed?.sources?.terminals, o.feed?.sources?.runs, o.feed?.sources?.inbox, ...W.agents.filter(a => a.machine === o && !a.faded).map(a => a.name + ':' + W.stateWord(a))].join('\0')
           : o.type === 'core'
             ? [o.id, W.hasState, W.apm(), W.busy(), W.agents.filter(a => !a.faded).length].join('\0')
-            : [o.id, o.hits].join('\0');
+            : [o.id, o.hits, W.health(o)].join('\0');
     if (sig === lastCardKey) return;
     lastCardKey = sig;
     const out = [];
@@ -169,21 +178,20 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
       out.push(el('p', 'sub', 'Plot · ' + mine.length + (mine.length === 1 ? ' agent' : ' agents')), kv('Work', W.projText(o)));
       if (typeof p === 'number') out.push(kv('Progress', pct(p)), pbar(p));
       if (mine.length) {
-        const ul = el('ul');
-        for (const a of mine) { const li = el('li'), tm = el('time', '', W.stateWord(a)); li.append(document.createTextNode(a.name), tm); ul.append(li); }
-        out.push(el('h3', '', 'Agents'), ul);
+        out.push(el('h3', '', 'Agents'), agentList(mine));
       }
     } else if (o.type === 'machine') {
       const mine = W.agents.filter(a => a.machine === o && !a.faded);
-      out.push(el('p', 'sub', 'Machine'), kv('Agents', String(mine.length)), kv('Busy now', String(mine.filter(a => a.state === 'work' || a.state === 'think').length)), kv('Need you', String(mine.filter(a => a.state === 'wait').length)));
+      out.push(el('p', 'sub', 'Computer'), ...loadLines(o).map(([k, v]) => v ? kv(k, v) : el('p', 'sub', k)), kv('Agents', String(mine.length)), kv('Busy now', String(mine.filter(a => a.state === 'work' || a.state === 'think').length)), kv('Need you', String(mine.filter(a => a.state === 'wait').length)));
       if (o.feed) {
         out.push(kv('Host feed', o.feed.status));
         for (const [key, label] of [['terminals', 'Orca terminals'], ['runs', 'Orca runs'], ['inbox', 'Orca inbox']]) out.push(kv(label, o.feed.sources[key] ? 'available' : 'unavailable'));
       }
+      if (mine.length) out.push(el('h3', '', 'Running here'), agentList(mine));
     } else if (o.type === 'core') {
       out.push(el('p', 'sub', 'All agents together. The cloud gets wilder when the fleet does more.'), kv('Actions per minute', W.hasState === false ? 'unknown' : String(W.apm())), kv('Working', W.hasState === false ? 'unknown' : W.busy() + ' of ' + W.agents.filter(a => !a.faded).length), el('p', 'sub', 'Working: Orca says that the agent is in a turn.'));
     } else {
-      out.push(el('p', 'sub', HUB_SUB[o.key] || ''), kv('Arrivals so far', String(o.hits)));
+      const health = W.health(o); out.push(el('p', 'sub', HUB_SUB[o.key] || ''), ...(health ? [kv('State', health)] : []), kv('Arrivals so far', String(o.hits)));
     }
     cardBody.replaceChildren(...out);
   };

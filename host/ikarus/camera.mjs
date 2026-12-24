@@ -1,25 +1,27 @@
 // Ikarus camera and layout transitions. Opening a side panel moves only the camera.
 import {TAU, sin, cos, abs, min, max, exp, PI, hypot, clamp} from './gl.mjs';
-import {planRoutes, stepRoute, stepSwap, smoother} from './routes.mjs';
+import {planRoutes, stepRoute, smoother} from './routes.mjs';
+import {shapeOf, pitchOf, spring} from './rings.mjs';
 
 const PANEL_RATE = 10, CAM_GLIDE = .9;
 
-export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, board, OK}) {
+export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, OK}) {
   const TV = Math.tan(cam.fov / 2), G = {yaw: 0, pitch: 0, dist: 0, tx: 0, ty: 0, tz: 0};
   cs.goal = G;
   let zmax = 340, zmaxAt = -9, glideUntil = 0, panelEaseUntil = 0, lastTree = '';
-  let winPt = innerHeight > innerWidth * 1.05, wasSide = false, panelSaved = null, panelGoal = null, camGlide = null;
-  let lastM = '';
-
-  const shiftOf = () => [(cs.m.l - cs.m.r) / max(1, cam.w), (cs.m.b - cs.m.t) / max(1, cam.h)];
+  let wasSide = false, panelSaved = null, panelGoal = null, camGlide = null;
+  let lastM = '', lastMargins = {...cs.m};
+  // While the window glides, `shown` holds the size and the margins that the picture still stands for.
+  let shown = null, shaping = false; const shownSpeed = {}, shapeSpeed = {};
+  const windowNow = () => { const v = shown || cs.m, {w, h} = shown || cam; return {w, h, l: v.l, r: v.r, t: v.t, b: v.b}; };
+  const shiftOf = () => { const v = windowNow(); return [(v.l - v.r) / max(1, v.w), (v.b - v.t) / max(1, v.h)]; };
   const sideOpen = () => (!dz.hidden && dz.dataset.full !== '1') || (!board.hidden && board.dataset.full !== '1');
   const snapCam = () => ({yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, tx: cam.tx, ty: cam.ty, tz: cam.tz});
-  const basePitch = () => W.portrait ? THEME.cam.pitchP : THEME.cam.pitch;
-  const baseYaw = () => W.mode === 'boss' ? 0 : THEME.cam.yaw || 0;
+  const basePitch = () => pitchOf(W.mode, W.shape.wide), baseYaw = () => 0;
   const treeKey = () => W.mode === 'boss' ? 'boss;' + W.agents.map(a => [a.id, a.boss?.id, a.tx, a.ty, a.tz].join(',')).join(';') : '';
 
   function fit(yaw, pitch) {
-    const cp = cos(pitch), sp = sin(pitch), sy = sin(yaw), cy = cos(yaw), S = W.fitSpheres(), w = cam.w, h = cam.h, m = cs.m;
+    const cp = cos(pitch), sp = sin(pitch), sy = sin(yaw), cy = cos(yaw), S = W.fitSpheres(), m = windowNow(), {w, h} = m;
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, zs = 0;
     for (const s of S) {
       s.xr = s.x * cy - s.z * sy; s.yu = -s.x * sy * sp + s.y * cp - s.z * cy * sp; s.zb = s.x * cp * sy + s.y * sp + s.z * cp * cy;
@@ -60,25 +62,23 @@ export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, b
   function relayout(mode) {
     const instant = E.reduce || E.drawnFrames === 0;
     const modeChanged = mode !== W.mode, before = new Map(), snapNow = new Set();
-    const plot = modeChanged && (mode === 'project' || W.mode === 'project');
     for (const o of W.objs) {
       if (o.fresh || o.vis <= .02) snapNow.add(o);
       else before.set(o, {x: o.x, y: o.y, z: o.z});
     }
     W.layout(mode);
-    for (const o of W.objs) if ((instant || snapNow.has(o)) && o.type !== 'agent') { o.x = o.tx; o.y = o.ty; o.z = o.tz; if (instant) { o.vis = o.tvis; o.route = null; o.swap = null; } }
+    for (const o of W.objs) if ((instant || snapNow.has(o)) && o.type !== 'agent') { o.x = o.tx; o.y = o.ty; o.z = o.tz; if (instant) { o.vis = o.tvis; o.route = null; } }
     W.place(OK, E.reduce);
-    for (const o of W.objs) if (instant || snapNow.has(o)) { o.x = o.tx; o.y = o.ty; o.z = o.tz; o.fresh = false; if (instant) { o.vis = o.tvis; o.route = null; o.swap = null; } }
+    for (const o of W.objs) if (instant || snapNow.has(o)) { o.x = o.tx; o.y = o.ty; o.z = o.tz; o.fresh = false; if (instant) { o.vis = o.tvis; o.route = null; } }
     if (instant) { zmaxAt = -9; return; }
-    let travel = plot ? 1 : 0;
-    const routes = planRoutes(before, W.objs, modeChanged, plot);
+    let travel = modeChanged ? 1 : 0;
+    const routes = planRoutes(before, W.objs, modeChanged);
     for (const o of W.objs) {
       const r = routes.get(o) || null;
-      if (plot && r) travel = max(travel, r.delay + r.dur);
-      if (r?.swap) { o.swap = r; o.route = null; }
-      else { o.route = r; o.swap = null; }
+      if (modeChanged && r) travel = max(travel, r.delay + r.dur);
+      o.route = r;
     }
-    if (modeChanged) glideUntil = E.now + (travel || 3.2);
+    if (modeChanged) glideUntil = E.now + travel;
     zmaxAt = -9;
     return travel;
   }
@@ -87,11 +87,6 @@ export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, b
     const kg = 1 - exp(-vdt * 2.4), ka = 1 - exp(-vdt * (E.now < glideUntil ? 2.4 : 9)), kd = exp(-vdt * 3);
     let moving = abs((W.mode === 'boss' ? 1 : 0) - E.bossK) > .01;
     for (const o of W.objs) {
-      if (o.swap) {
-        if (stepSwap(o, vdt)) moving = true;
-        o.kick *= kd;
-        continue;
-      }
       if (o.route) {
         if (o.route.alpha === undefined) o.vis += (o.tvis - o.vis) * kg;
         if (stepRoute(o, vdt, W.core)) moving = true;
@@ -110,7 +105,7 @@ export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, b
 
   function onMargins() {
     const key = `${cs.m.l},${cs.m.r},${cs.m.t},${cs.m.b}`;
-    const changed = key !== lastM; lastM = key;
+    const changed = key !== lastM; lastM = key; lastMargins = {...cs.m};
     const open = sideOpen(), cardActive = Boolean(W.sel && !cs.free);
     if (open && !wasSide) {
       wasSide = true; panelEaseUntil = E.now + .55;
@@ -133,15 +128,24 @@ export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, b
     zmaxAt = -9;
   }
 
+  // The shape of the window has a goal, and the rings glide to it. With reduced motion, and before the first picture, the new places are taken at once.
   function syncLayout() {
-    const nextWinPt = innerHeight > innerWidth * 1.05, rotated = nextWinPt !== winPt; winPt = nextWinPt;
-    const ph = isPhoneScene();
-    if (nextWinPt !== W.portrait || ph !== W.phone) {
-      const bossTurn = W.mode === 'boss' && (rotated || ph !== W.phone || !cs.manual);
-      W.portrait = nextWinPt; W.phone = ph; relayout(W.mode); glideUntil = E.now + 3;
-      if (bossTurn || (!cs.manual && !W.sel && !cs.drag && cs.auto && E.now >= cs.userUntil)) goHome();
-      lastTree = treeKey(); zmaxAt = -9;
-    }
+    W.portrait = innerHeight > innerWidth * 1.05; W.phone = isPhoneScene();
+    const goal = shapeOf(innerWidth, innerHeight); if (goal.wide === W.shape.wide && goal.small === W.shape.small) return;
+    if (!E.reduce && E.drawnFrames) { shaping = true; return; }
+    W.reshape(goal.wide, goal.small, OK, E.reduce); for (const o of W.objs) if (!o.route) { o.x = o.tx; o.y = o.ty; o.z = o.tz; }
+    lastTree = treeKey(); zmaxAt = -9; if (!cs.manual && !W.sel) goHome();
+  }
+  const gliding = () => { panelEaseUntil = max(panelEaseUntil, E.now + .55); zmaxAt = -9; };
+  // The window itself changed. The lens takes the change, so the first picture is the same as the last one. Then the window, the margins and the lens glide to their new values.
+  function onWindow(w0, h0) {
+    if (E.reduce || !E.drawnFrames || (w0 === innerWidth && h0 === innerHeight)) return;
+    shown ||= {w: w0, h: h0, ...lastMargins, lens: 0}; shown.lens += Math.log(innerHeight / h0); cam.fov = 2 * Math.atan(TV * exp(shown.lens));
+    cam.ox *= w0 / innerWidth; cam.oy *= h0 / innerHeight; cs.rest = false; gliding();
+  }
+  function stepShape(dt) {
+    if (shown) { const rest = spring(shown, shownSpeed, {w: cam.w, h: cam.h, ...cs.m, lens: 0}, dt); cam.fov = 2 * Math.atan(TV * exp(shown.lens)); if (rest) shown = null; cs.rest = false; gliding(); }
+    if (shaping) { const next = {...W.shape}; shaping = !spring(next, shapeSpeed, shapeOf(innerWidth, innerHeight), dt); W.reshape(next.wide, next.small, OK, E.reduce); lastTree = treeKey(); gliding(); }
   }
 
   function easeTo(target, rate, snap) {
@@ -225,8 +229,8 @@ export function createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, b
   }
 
   return {
-    TV, G, shiftOf, fit, basePitch, baseYaw, zoomMax, camStep, takeover, goHome, pan, syncLayout, onMargins, relayout, stepObjects, clearPanelSaved, treeKey,
-    isGliding: () => E.now < glideUntil || E.now < panelEaseUntil || Boolean(panelGoal),
+    TV, G, shiftOf, fit, basePitch, baseYaw, zoomMax, camStep, takeover, goHome, pan, syncLayout, stepShape, onWindow, onMargins, relayout, stepObjects, clearPanelSaved, treeKey,
+    isGliding: () => shaping || Boolean(shown) || E.now < glideUntil || E.now < panelEaseUntil || Boolean(panelGoal),
     checkTree: () => { const tree = treeKey(); if (tree && tree !== lastTree) goHome(); lastTree = tree; },
     syncTree: () => { lastTree = treeKey(); },
   };

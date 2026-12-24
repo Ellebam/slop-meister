@@ -10,6 +10,7 @@ import {makeCardFiller} from './card.mjs';
 import {attachSheet} from './sheets.mjs';
 import {pickAt} from './pick.mjs';
 import {createUiState} from './ui-state.mjs';
+import {shapeOf, sizeOf} from './rings.mjs';
 
 const KINDS = [['files', 'files'], ['run', 'commands'], ['model', 'model'], ['talk', 'messages'], ['world', 'web · GitHub'], ['you', 'you']];
 // `makeWorld` gets the world options and returns the world. `tag` gives the line under the title.
@@ -26,8 +27,7 @@ export function boot(THEME, makeWorld, tag) {
   document.body.classList.toggle('touch', matchMedia('(pointer:coarse)').matches);
   const cam = createCamera(), W = makeWorld({seed: THEME.seed, maxHero: isPhone() ? 2 : 3});
   if (THEME.path) W.path = THEME.path;
-  // a low camera squeezes the depth axis, so the layout stretches it to fill the screen
-  W.vs = clamp(.7 / sin(THEME.cam.pitch), 1, 1.45);
+  W.shape = shapeOf(innerWidth, innerHeight); // before the first margins, so the size of a phone counts once
   const C = {}, rs = document.documentElement.style;
   for (const k in THEME.colors) { C[k] = hex(THEME.colors[k]); rs.setProperty('--c-' + k, THEME.colors[k]); }
   for (const s in THEME.state) rs.setProperty('--s-' + s, THEME.colors[THEME.state[s]]);
@@ -53,7 +53,7 @@ export function boot(THEME, makeWorld, tag) {
 
   addDrawing(E); const icons = addIcons(E, g2);
   const OK = THEME.orbit === undefined ? 1 : THEME.orbit, ptrs = new Map();
-  const rig = createCameraRig({E, W, cam, cs, THEME, ptrs, isPhoneScene, dz, board, OK});
+  const rig = createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, OK});
   const {TV, G, shiftOf, fit, basePitch, baseYaw, zoomMax, camStep, takeover, goHome, pan, syncLayout} = rig;
   const playback = addPlayback(E, $, o => select(o, {openCard: false}));
   const fitAll = () => { select(null); goHome(); };
@@ -153,9 +153,9 @@ export function boot(THEME, makeWorld, tag) {
   let scale = 1, last = 0, acc = 0, nfr = 0, lastHud = 0, lastDrawMs = -1e9, calmDt = 0, lastCamKey = '', wasActive = true;
   function resize() { E.phone = isPhone(); W.maxHero = E.phone ? 2 : 3; sceneDirty = true;
     const dpr = min(devicePixelRatio || 1, 2), ow = round(innerWidth * dpr), oh = round(innerHeight * dpr); lb.scale(dpr);
-    R.resize(max(2, round(ow * scale)), max(2, round(oh * scale))); if (ov.width !== ow || ov.height !== oh) { ov.width = ow; ov.height = oh; } cam.update(innerWidth, innerHeight); margins(); }
+    R.resize(max(2, round(ow * scale)), max(2, round(oh * scale))); if (ov.width !== ow || ov.height !== oh) { ov.width = ow; ov.height = oh; } rig.onWindow(cam.w, cam.h); cam.update(innerWidth, innerHeight); margins(); }
   const N = THEME.cloudN[E.phone ? 1 : 0], crnd = mulberry(THEME.seed + 99);
-  const dress = o => { if (E.phone) o.r *= 1.2; if (o.type === 'agent') o.cloud = new Cloud(N, crnd, false); o.fresh = true; };
+  const dress = o => { o.r *= sizeOf(W.shape.small); if (o.type === 'agent') o.cloud = new Cloud(N, crnd, false); o.fresh = true; };
   let dirty = false; W.objs.forEach(dress); W.onAdd = o => { if (o) { dress(o); o.vis = 0; } dirty = true; };
   W.core.cloud = new Cloud(THEME.coreN[E.phone ? 1 : 0], crnd, true); const prewarm = () => R.prewarmClouds?.([N, THEME.coreN[E.phone ? 1 : 0]]); prewarm();
   W.portrait = innerHeight > innerWidth * 1.05; W.phone = isPhoneScene(); W.layout(saved.view.mode);
@@ -194,7 +194,7 @@ export function boot(THEME, makeWorld, tag) {
     woke = false;
     const gap = last ? (nowMs - last) / 1000 : 1 / 60, real = clamp(gap, .001, 1), dt = min(real, .1); last = nowMs; if (gap > 1) W.epoch += gap - 1; E.now = nowMs / 1000; E.dt = dt; E.frames++;
     for (let rest = real; rest > 1e-6; rest -= .1) { W.step(min(rest, .1)); playback.record(); }
-    E.t = W.t; E.ta = reduce ? 40 : W.t; if (dirty) settle(); W.place(OK, reduce);
+    E.t = W.t; E.ta = reduce ? 40 : W.t; if (dirty) { W.place(OK, reduce); settle(); } rig.stepShape(dt); W.place(OK, reduce);
     const vdt = !wasActive ? min(dt, 1 / 30) : dt, moving = rig.stepObjects(vdt);
     playback.update();
     camStep(vdt); cam.update(innerWidth, innerHeight);
