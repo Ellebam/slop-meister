@@ -126,10 +126,13 @@ snapshot() {
 
 run() {
     # The trap at the end runs after this function, so job is not local.
-    local sha=$1 before tests after commit versions code; job=
+    local sha=$1 missing before tests after commit versions code; job=
     [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "expected a full commit" >&2; return 2; }
     # The test of a killed run can still use the clone, and then the computer is not free.
-    if ! hold || ! "$free" true 9>&-; then echo "the computer is busy" >&2; return 75; fi
+    # A missing program is no red test, so it is named here. The free program can set another PATH for the job.
+    if ! hold || ! missing=$("$free" sh -c 'for p; do command -v "$p" > /dev/null || printf " %s" "$p"; done' \
+        sh cargo rustc rustdoc node npm 9>&-); then echo "the computer is busy" >&2; return 75; fi
+    [[ -z $missing ]] || { echo "nothing started, not in the PATH:$missing" >&2; return 69; }
     before=$(snapshot "$sha" 9>&-) || { echo "GitHub shows no dropped build for this head" >&2; return 1; }
     [[ $before == *' ready' ]] || { echo "refused: ${before##* }" >&2; return 1; }
     trap 'set +e; if [[ -n $job ]]; then kill -- "-$job"; wait "$job"; fi 2> /dev/null; rm -rf work' EXIT

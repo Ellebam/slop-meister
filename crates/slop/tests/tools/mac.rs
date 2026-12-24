@@ -11,6 +11,8 @@ use std::{
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/scripts");
 const DROPPED: &str =
     "The job was not acquired by Runner of type hosted even after multiple attempts";
+/// What mac-job.sh calls.
+const JOB_TOOLS: [&str; 5] = ["cargo", "rustc", "rustdoc", "node", "npm"];
 struct World {
     sandbox: Sandbox,
     home: PathBuf,
@@ -48,6 +50,9 @@ echo "$answer" | jq --arg sha "$sha" --arg event "$event" "$wanted" | jq "$pages
         );
         w.program("fake/sw_vers", "echo 15.7");
         w.program("fake/uname", "echo Darwin");
+        for tool in JOB_TOOLS {
+            w.program(&format!("fake/{tool}"), "");
+        }
         w.program(
             "fake/git",
             r#"if { true >&9; } 2> /dev/null; then echo "$*" >> "$HOME/git-has-lock"; fi
@@ -56,7 +61,7 @@ PATH=${PATH#*:} exec git "$@""#,
         w.program(
             "free",
             r#"[ ! -e "$HOME/busy" ] || exit 75
-if [ "$1" = true ] && { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi
+if [ "$1" != bash ] && { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi
 [ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
 # This program keeps the lock of the run as long as the test runs.
 [ "$1" != bash ] || { true >&9; } || exit 1
@@ -550,9 +555,48 @@ echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
             assert_eq!(w.look(), format!("wait {sha} busy\n"), "it is told later");
         }
         if why == "a red command" {
+            let red = format!("state/{}.red", w.sha("change"));
+            assert!(w.home.join(red).exists());
             assert_eq!(w.look(), "", "a red run does not come again");
         }
     }
+}
+
+#[test]
+fn missing_program_is_named_and_is_no_red_test() {
+    let w = World::plain();
+    let sha = w.sha("change");
+    // Only what this folder holds is in the PATH of the job, as with a timer that starts without a login.
+    w.put(
+        "free-hook",
+        r#"case $1 in sh|bash)
+    PATH=${PATH#*:}; rm -rf "$HOME/few"; mkdir "$HOME/few"
+    for p in sh bash git; do printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v $p)" > "$HOME/few/$p"; done
+    for p in cargo rustc rustdoc node npm; do [ "$p" = "$(cat "$HOME/missing")" ] || cp "$HOME/fake/$p" "$HOME/few/"; done
+    chmod 755 "$HOME/few/"*; PATH=$HOME/few ;;
+esac
+"#,
+    );
+    w.put("during", "cargo && rustc && rustdoc && node && npm\n");
+    for tool in JOB_TOOLS {
+        w.put("missing", tool);
+        let out = w.script(&["run", &sha]);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            error.ends_with(&format!("not in the PATH: {tool}\n")),
+            "{error}"
+        );
+        assert_eq!(out.status.code(), Some(69), "{error}");
+        for left in ["red", "log"] {
+            assert!(!w.home.join(format!("state/{sha}.{left}")).exists());
+        }
+        assert!(!w.home.join("state/work").exists() && !w.home.join("ran").exists());
+    }
+    assert_eq!(w.look(), format!("run {sha}\n"), "the head stays in sight");
+    w.put("missing", "");
+    let out = w.script(&["run", &sha]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(w.writes().lines().count(), 2);
 }
 
 #[test]
