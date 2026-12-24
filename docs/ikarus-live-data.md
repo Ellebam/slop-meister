@@ -36,5 +36,8 @@ Something is up only when the server and the page both say so. The page also cou
 - A service that is not in `services` is not measured, so the page says nothing about its health.
 - When the snapshot of the collector gets old, the server keeps sending the last block, with the values that are too old taken out. No computer vanishes. A state without `platform` also changes nothing on the page. A computer leaves when a new block no longer lists it.
 - The page draws an event once by its `id`, and not when it is older than 60 seconds.
+- The page knows the five services `claude`, `gpt`, `gemini`, `github` and `web`. It ignores any other `id`.
+- A sample from the future is broken, so it reads unknown. The page does not draw an event from the future.
+- The page strips control characters from a `label` and cuts it to 40 characters. The computers stand on their ring in the order of the list, so the server keeps that order the same in every state.
 
 A reader ignores a field or an event kind that it does not know. The block holds no address, repository name, job name or branch.

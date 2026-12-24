@@ -48,9 +48,12 @@ To follow one agent, open its card and choose **Focus**. Press its name at the b
 
 **Group** chooses how the scene is arranged:
 
-- **Plot** puts each agent on its own orbit around its plot. The orbit comes from the session id, so an agent keeps its place after a reload. A bot that manages workers sits with them in their plot. A bot without workers, and the dispatcher, stay in the bot corner.
-- **Machine** groups the agents by the machine they run on.
-- **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you.
+- **Plot** arranges the Star Map in three rings with the heart of the fleet in the middle. The inner ring holds your own things, which are you, the Vault and your computers. The next ring holds the plots, which turn together slowly once in 12 minutes. The outer ring holds the outside services Claude, GPT, Gemini, GitHub and Web. Only the plots turn. Each agent circles its plot on its own orbit. The session id picks that orbit, so the agent keeps its place after a reload. The clock sets the angle, so a reload or a second device shows the same picture. A bot that manages workers sits with them in their plot. A bot without workers and the dispatcher stay in the bot corner.
+- **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you. Below the tree, the floor repeats the order of the rings, from your own things through the plots to the outside services. Nothing turns there.
+
+Tap a computer to open its card. The card shows whether the computer is up, its CPU and memory use, the agents that run there and, on the computer that runs your own CI, the jobs by result. Under the name of that computer, each CI job has a small sign for queued, running, passed or failed. Each sign has its own form so you can read it without colour. A GitHub event, such as a push or a finished CI run, flies as a light from GitHub to the agent it belongs to. Without a matching agent, it appears as a short note at GitHub.
+
+Anything without fresh data appears as a dashed outline with the word unknown. It never looks healthy and never reads zero. A computer counts as fresh for 60 seconds. A service and the CI list count as fresh for 120 seconds. [Computers, CI and GitHub](../../docs/ikarus-live-data.md) describes the data format. With reduced motion, the plots stand still.
 
 **Agents** lists every agent as text, with its state, its progress bar and its time in the current step, the agents that need you first. The bar of a ticket is the share of the steps finished on the way to acceptance. The bar of a freeform session is the ticked share of its checklist. It ends with **Done today**, the tasks finished since your local midnight. On a phone the panels open as bottom sheets you can drag up. The counters at the top show the agents that need you, the share of known work done, the agents working now and the open Decisions.
 
@@ -150,6 +153,6 @@ The goal is that 95 percent of actions fly within five seconds. To measure it on
 task host:test
 ```
 
-This checks every Ikarus file's syntax, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+This checks every Ikarus file's syntax, verifies byte parity between the 28 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
 Use the [deployment checks](docs/test-guide.md#checks-on-a-real-deployment) to verify a running host.
