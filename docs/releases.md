@@ -107,7 +107,7 @@ In an isolated two-host drill with a disposable signing key, the Mac built in 25
 
 ## Install or update from a release
 
-Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. You need `git`, `curl` and `ssh-keygen` (package `openssh-client`, on Fedora `openssh-clients`), but no compiler. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, first look above it for `command not found` and install that program. Otherwise stop there. The commands below then install nothing.
+Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. You need `git`, `curl` and `ssh-keygen` (package `openssh-client`, on Fedora `openssh-clients`), but no compiler. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, first look above it for `command not found` and install that program. Otherwise stop there. The commands below then install nothing. The signature is the only proof of a release file, see [what it proves](#what-our-own-build-proves).
 
 ```sh
 version=1.1.0
@@ -351,16 +351,48 @@ Write the notes of a version in this file under `## Upgrading to X.Y.Z`. The rel
 4. **What you must do.** Numbered steps. Install commands stay [above](#install-or-update-from-a-release).
 5. **Known problems.** Open issues a user can meet, each with its link.
 
-The version comes from the workspace in [Cargo.toml](../Cargo.toml). Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux and macOS binaries, attests pushes to `main` and eligible pull requests, and on Linux verifies installation and digest, revision and ref refusals.
+The version comes from the workspace in [Cargo.toml](../Cargo.toml). The workflow, the contributor guide, the bug form and an install test repeat it. `git grep -nF` with the old version finds every place, and the Linux build of the tag stops when the workflow still names the old one. Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux and macOS binaries, attests pushes to `main` and eligible pull requests, and on Linux verifies installation and digest, revision and ref refusals.
 
-Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history builds and attests both assets. After owner approval the isolated `release-signing` job uses the environment’s 1Password token to sign the same binaries. It uploads `signed-binaries` for seven days. CI never starts clients or connects to the workstations.
+Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history starts the same workflow. Its jobs `dependencies` and `build` need no Mac. They check the tag on Linux and leave the tested Linux file for seven days.
 
-After the owner's yes for this version, the reviewer account of `release-signing` approves the signing job on GitHub. When the tag build is green, a launched Mac worker or the owner in an operator terminal publishes. Use a clean checkout at the tag on the Mac. Supply the successful tag workflow run ID and the same SSH alias. This requires `jq`, authenticated GitHub CLI and the local `xtask live-starts` check.
+### Build, sign and publish
 
-```sh
-bash .github/scripts/release.sh "$TAG" "$RUN_ID" "$HOST"
-```
+Our own Mac tests, builds and signs every release, so no release waits for a Mac at GitHub. The command has three parts. Each one needs a clean checkout at the tag on the Mac and an authenticated GitHub CLI. The build also needs Rust, Node.js and the network. Each one stops when the tag names another commit on GitHub, is not on `main` or has a `mac` job that ran and failed there.
 
-The command checks the tag and run, installs the signed assets and requires a real first reply from Claude, Codex and agy on both installed digests. A missing check or failed reply stops publication. Inspect both links and roll back switched hosts if needed. After six replies it checks the tag and files again and publishes the binaries, signatures, checksums and the notes of this version. Check GitHub before retrying an interrupted publication.
+1. **Build.** A launched Mac worker or the owner starts this when the jobs `dependencies` and `build` of the tag are green. `RUN_ID` is the number of that workflow run.
+
+   ```sh
+   bash .github/scripts/release.sh --build "$TAG" "$RUN_ID"
+   ```
+
+   It clones the tag, runs the commands of the `mac` job in [mac-job.sh](../.github/scripts/mac-job.sh) and takes the Linux file of the run. A red test, a missing file, a file of another commit or a file that contains the home path or the name of the user or computer stops it. A user name passes only inside a public address that the tag already contains, such as the one of this repository. It ends with a short record of the version, the commit, the passed test and both SHA-256 hashes, and with the command for the owner.
+
+2. **Sign.** Only the owner does this, in a new Terminal window outside Orca. It takes about a minute and starts no test and no build.
+
+   ```sh
+   bash .github/scripts/release.sh --sign "$TAG"
+   ```
+
+   Compare the version, the commit and both hashes with the ones the worker reported. Type `sign`, then approve the release key in 1Password with Touch ID. Refuse any other request for this key. Close the window afterwards, because 1Password can keep it unlocked for some minutes. A file that changed since the build or a wrong key leaves no signature for this release.
+
+3. **Publish.** After the owner's yes for this version, a launched Mac worker or the owner runs this. `HOST` is the same SSH alias as for a trial.
+
+   ```sh
+   bash .github/scripts/release.sh --publish "$TAG" "$HOST"
+   ```
+
+   It checks the record and both signatures again and installs the files on both hosts. Then it requires a real first reply from Claude, Codex and agy on both. A missing check or failed reply stops publication. Inspect both links and roll back switched hosts if needed. After six replies it checks the tag and files again and publishes the binaries, signatures, checksums and the notes of this version. If it stops, you can run it again without a new signature. Check GitHub before retrying an interrupted publication.
+
+The parts share the folder `~/.local/state/slop/release/<tag>`. Delete it to build again, or after the release.
+
+When GitHub has a Mac, its workflow also attests its own files, and its job `sign` waits for an approval in the environment `release-signing`. Nobody approves it. The job can only read the repository and store files with its own run, so it cannot change a release.
+
+### What our own build proves
+
+A release file has the signature of the release key for its exact target and commit. [Install or update](#install-or-update-from-a-release) shows how to check it, and `slop update --signed` checks it too. Three things are weaker than in a release that GitHub built and signed, such as 1.1.0.
+
+- **No proof of origin from GitHub.** `gh attestation verify` finds nothing for the Mac file. It works for the Linux file only when GitHub had a Mac for that tag. Nobody outside can check that the Mac file comes from the source of the tag. You trust the owner of the key for that.
+- **One Mac for test and signature.** GitHub signs on a separate machine. Here tests, build and signature run as the same user on one Mac. Harmful code in the tag or in a dependency could change the files and the record before the owner signs, or use the key while it is unlocked. Reading each change is the only protection from it.
+- **The checks of the command prevent mistakes, not an attack.** Any program of the same user can imitate a terminal. The real lock on the key is the approval in 1Password.
 
 A merge does not create a tag or release. Follow the [candidate verification procedure](../CONTRIBUTING.md#rust-candidate) and obtain explicit release authorization before publishing. The upgrade instructions above describe their named versions only.
