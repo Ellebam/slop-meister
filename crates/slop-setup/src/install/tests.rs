@@ -603,3 +603,33 @@ fn an_old_home_keeps_its_guarded_actions_under_the_new_name() {
         serde_json::json!(["Ikarus guarded actions: new"])
     );
 }
+
+#[test]
+fn an_old_home_shows_its_codex_rules_once_under_the_new_name() {
+    let rule = |words: &str, decision: &str, name: &str| {
+        format!(
+            "prefix_rule(pattern={words}, decision=\"{decision}\", justification=\"{name} baseline\")\n"
+        )
+    };
+    let read = r#"["op", "read"]"#;
+    let new = rule(read, "forbidden", "Ikarus");
+    let merge = |held: &str| {
+        let path = Path::new(".codex/rules/permissions.rules");
+        let old = Some(held.as_bytes());
+        let bytes = super::settings::merge(Path::new("/home/x"), path, new.as_bytes(), old);
+        String::from_utf8(bytes.unwrap()).unwrap()
+    };
+    let own = "# mine\n";
+    let held = format!("{own}{}{own}", rule(read, "forbidden", "Slopmeister"));
+    let renamed = format!("{own}{new}{own}");
+    assert_eq!(merge(&held), renamed);
+    assert_eq!(merge(&renamed), renamed);
+    // A rule that differs in more than the name is not ours to change.
+    for other in [
+        rule(read, "allow", "Slopmeister"),
+        rule(r#"["op"]"#, "forbidden", "Slopmeister"),
+        rule(read, "forbidden", "About Slopmeister"),
+    ] {
+        assert_eq!(merge(&other), format!("{other}{new}"));
+    }
+}

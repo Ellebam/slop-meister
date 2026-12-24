@@ -107,9 +107,9 @@ texts = ['"Slopmeister merge-tree"']
 
 [[keep]]
 name = "Rules in a home from before the new name"
-reason = "The installer finds an old rule by its first words and shows it under the new name. Without them the old rule would stay beside the new one."
+reason = "The installer finds an old rule by its old words and shows it under the new name. Without them the old rule would stay beside the new one."
 files = '^crates/slop-setup/src/install/(settings|tests)\.rs$'
-texts = ['"Slopmeister guarded actions[":]', '"about Slopmeister"']
+texts = ['"Slopmeister guarded actions[":]', '"(about |About )?Slopmeister"']
 
 [[keep]]
 name = "The test of this list"
