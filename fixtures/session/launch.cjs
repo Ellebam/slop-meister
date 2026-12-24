@@ -124,7 +124,9 @@ switch (key) {
   }
   default:
     if (key.startsWith('orchestration run-')) {
-      const caller = process.argv[process.argv.indexOf('--from')+1]
+      const asked = process.argv[process.argv.indexOf('--id')+1]
+      const caller = !key.endsWith('show') ? process.argv[process.argv.indexOf('--from')+1]
+        : asked === 'run_abcdef12' ? 'term_fixture' : asked.replace('run_','term_')
       const objective = owner && caller === 'term_fixture' ? path.basename(owner) : name
       const id = process.env.TEST_GROUP && caller === 'term_fixture' ? 'run_abcdef12' : caller.replace('term_','run_')
       const pending = key.endsWith('current') && !fs.existsSync(base+'/'+objective+'.run')

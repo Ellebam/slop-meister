@@ -149,6 +149,23 @@ fn install_agy_repin(
     Ok(())
 }
 
+/// Puts back the pinned profile that a stopped re-pin replaced, in the workspace and its companions.
+pub(super) fn settle(ws: &Path, state: &mut Value) -> Result<(), String> {
+    for path in repository::worktrees(ws, state)? {
+        let mut saved = workspace::restartable(&path)?;
+        if saved["spine_lock"].is_null() {
+            continue;
+        }
+        let dir = workspace::location(&path)?;
+        restore_lock(&dir, workspace::profile(&dir, &saved)?.as_bytes())?;
+        saved.as_object_mut().map(|row| row.remove("spine_lock"));
+        state::save(&dir.join("state.json"), &saved)
+            .map_err(|_| "cannot save the state, repeat the command")?;
+    }
+    state.as_object_mut().map(|row| row.remove("spine_lock"));
+    Ok(())
+}
+
 /// A worker that already stopped can move too.
 pub(super) fn ended(ws: &Path, tool: Option<&str>) -> Result<(), String> {
     let tool = tool.ok_or("missing saved tool")?;
@@ -175,11 +192,14 @@ pub(super) fn apply_repin(
     repin: &Repin,
     delivery: &repository::Delivery<'_>,
 ) -> Result<Value, String> {
+    let next_lock = slop_spine::lock::digest_of(settings)?;
     let mut backups = Vec::with_capacity(guard.paths.len());
     for (path, dir) in &guard.paths {
         let prior_state = workspace::verify(path)?;
-        let prior_lock = workspace::read(&dir.join("spine.lock.toml"))?;
-        backups.push((path.clone(), dir.clone(), prior_state, prior_lock));
+        let mut kept = prior_state.clone();
+        kept["spine_lock"] =
+            json!({"text":workspace::profile(dir, &prior_state)?,"next":next_lock});
+        backups.push((path.clone(), dir.clone(), prior_state, kept));
     }
     let entry = json!({
         "at": timestamp_utc(),
@@ -189,7 +209,7 @@ pub(super) fn apply_repin(
     let mut applied = Vec::new();
     let mut added: Vec<Vec<PathBuf>> = vec![Vec::new(); backups.len()];
     let update = (|| -> Result<(), String> {
-        for (index, (path, dir, prior_state, _)) in backups.iter().enumerate() {
+        for (index, (path, dir, prior_state, kept)) in backups.iter().enumerate() {
             let mut next = if index == 0 {
                 state.clone()
             } else {
@@ -203,6 +223,9 @@ pub(super) fn apply_repin(
             }
             applied.push(index);
             install_agy_repin(path, &mut next, delivery, &mut added[index])?;
+            // A stop before the last save leaves the next lock, and `settle` needs this one.
+            state::save(&dir.join("state.json"), kept)
+                .map_err(|_| "cannot save the pinned profile")?;
             let digest = slop_spine::lock::replace(dir, settings)?;
             next["spine_digest"] = json!(digest);
             if repin.changed {
@@ -219,7 +242,16 @@ pub(super) fn apply_repin(
     })();
     if let Err(err) = update {
         for index in applied.into_iter().rev() {
-            let (_, dir, prior_state, prior_lock) = &backups[index];
+            let (_, dir, prior_state, kept) = &backups[index];
+            let file = dir.join("state.json");
+            // The state goes first, so that a stop here finds the old lock, too. When it cannot be
+            // saved, a finished member keeps the next state and lock, which belong together.
+            let _ = state::save(&file, kept);
+            if !state::load::<Value>(&file)
+                .is_ok_and(|now| now["spine_digest"] == prior_state["spine_digest"])
+            {
+                continue;
+            }
             for path in added[index].iter().rev() {
                 if path.is_dir() {
                     let _ = std::fs::remove_dir_all(path);
@@ -227,8 +259,10 @@ pub(super) fn apply_repin(
                     let _ = std::fs::remove_file(path);
                 }
             }
-            let _ = restore_lock(dir, prior_lock);
-            let _ = state::save(&dir.join("state.json"), prior_state);
+            let text = kept["spine_lock"]["text"].as_str().unwrap_or_default();
+            if restore_lock(dir, text.as_bytes()).is_ok() {
+                let _ = state::save(&file, prior_state);
+            }
         }
         return Err(err);
     }

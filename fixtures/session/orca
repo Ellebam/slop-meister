@@ -31,12 +31,20 @@ case "$1 $2" in
         result='[{"handle":"term_demo","worktreePath":"'"$HOME"'/demo"}]'
         result='{"truncated":false,"terminals":'"${TEST_TERMINALS:-$result}"'}' ;;
     "orchestration run-current")
+        # As the real one: a chat cannot ask in the name of a terminal.
+        case "${ORCA_AGENT_SESSION_ID:+chat} $* " in
+            "chat "*" --from "*) echo '{"ok":false,"error":{"code":"consumer_fenced"}}'; exit 1 ;;
+        esac
         case " $* " in
             *" --full "*)
                 case " $* " in *" --from term_demo "*) ;; *) exit 2 ;; esac
                 result='{"run":{"id":"'"${TEST_RUN:-run_abcdef}"'","objective":"demo","coordinator_handle":"term_demo","legacy":0}}' ;;
             *) result='{"runId":"run_demo"}' ;;
         esac ;;
+    "orchestration run-show")
+        owner=null
+        [ "$4" != "${TEST_RUN:-run_abcdef}" ] || owner='"term_demo"'
+        result='{"run":{"id":"'"$4"'","objective":"demo","coordinator_handle":'"$owner"',"legacy":0}}' ;;
     "orchestration check")
         case "$* ${TEST_CHECK-}" in
             *" slow") echo $$ >"$TEST_CALLS.slow"; sleep 5 ;;

@@ -646,6 +646,11 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
             &json!({"owner":{"workspace":bot,"handle":"chat","run":"bot:Demo"},"workers":[member]}),
         )
         .unwrap();
+        // A warning about the session from before the restart.
+        let due = watch.join("due.json");
+        let warning =
+            json!({"host":"local","workspace":ws,"orcaSessionId":SESSION,"review":"over-limit"});
+        save(&due, &json!({"workers":[warning],"reminder":"wake"})).unwrap();
         let stalls = watch.join("stalls.json");
         if stalls.exists() {
             fs::remove_file(&stalls).unwrap();
@@ -657,14 +662,17 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
             let row = load::<Value>(&roster).unwrap()["workers"][0].clone();
             (row != member || stalls.exists()).then_some(row)
         });
+        let warnings = load::<Value>(&due).map_or(json!([]), |v| v["workers"].clone());
         result(&mut worker(&["watch", "--run", "bot:Demo"]), 0);
         assert!(timer.wait().unwrap().success());
         let current = current.expect("no watch decision");
         if manager == "bot:Demo" {
             assert_eq!(current["session"], next);
             assert_eq!(current["nudged"], 0);
+            assert_eq!(warnings, json!([]));
         } else {
             assert_eq!(current, member);
+            assert_eq!(warnings, json!([warning]));
         }
     }
 }

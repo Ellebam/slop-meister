@@ -554,6 +554,106 @@ fn a_failed_change_of_the_client_names_a_command_that_works() {
     assert_eq!(again["ok"], true, "{again}");
 }
 
+/// A re-pin replaces the lock and then the state. A stop between them leaves both of them different.
+#[test]
+fn a_stopped_repin_goes_on_with_a_restart() {
+    let (plain, launch) = folder("slopmeister-repin");
+    let launch: Vec<_> = launch.iter().map(String::as_str).collect();
+    plain.ok(&plain.home, &launch);
+    finish_repin(&plain, &launch, &[plain.ws.join(".slopmeister-config")]);
+
+    let t = world("slopmeister-repins");
+    let second = t.target("companion");
+    let first = t.launch(&[&TOOL[..], &["--repository", path(&second)]].concat());
+    assert_eq!(first["ok"], true, "{first}");
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    let launch = ["launch", path(&t.repo), "slopmeister", name];
+    let launch = [&launch[..], &["--confirm-timeout", "3"], &TOOL[..]].concat();
+    let members = [t.ws.clone(), t.ws.join(".slopmeister-repos/companion")];
+    let members = members.map(|ws| t.config(&ws));
+
+    // An error at the companion takes the finished workspace back.
+    let files = || {
+        members
+            .each_ref()
+            .map(|dir| ["state.json", "spine.lock.toml"].map(|f| text(dir.join(f))))
+    };
+    let (old, mode) = (files(), |n| fs::Permissions::from_mode(n));
+    put(members[1].join("spine.guard"), "");
+    fs::set_permissions(&members[1], mode(0o500)).unwrap();
+    let repin = ["--redispatch", "--repin", "--set", "security=high"];
+    t.error(
+        &t.home,
+        &[&launch[..], &repin].concat(),
+        "cannot save the pinned profile",
+    );
+    fs::set_permissions(&members[1], mode(0o700)).unwrap();
+    assert_eq!(files(), old);
+    finish_repin(&t, &launch, &members);
+}
+
+fn finish_repin(t: &World, launch: &[&str], members: &[PathBuf]) {
+    let restart = [launch, &["--redispatch"]].concat();
+    let repin = [&restart[..], &["--repin", "--set", "security=high"]].concat();
+    let files = |dir: &PathBuf| ["state.json", "spine.lock.toml"].map(|f| dir.join(f));
+    let copy = || members.iter().map(|dir| files(dir).map(text)).collect();
+    let old: Vec<[String; 2]> = copy();
+    t.ok(&t.home, &repin);
+    let new: Vec<[String; 2]> = copy();
+    let stop = |at: usize, lock: &str, kept: &str| {
+        for (n, dir) in members.iter().enumerate() {
+            let [state, pinned] = files(dir);
+            let [row, own] = if n < at { &new[n] } else { &old[n] };
+            put(&state, row);
+            put(&pinned, own);
+            if n == at {
+                let mut row = read(&state);
+                let next = sha256(&new[n][1]);
+                row["spine_lock"] = json!({"text":kept,"next":next});
+                put(&state, row.to_string());
+                put(&pinned, lock);
+            }
+        }
+    };
+    // An earlier release finishes the re-pin and keeps the key, so only the lock counts.
+    let mut row = read(&files(&members[0])[0]);
+    row["spine_lock"] = json!({"text":&old[0][1],"next":sha256(&new[0][1])});
+    put(&files(&members[0])[0], row.to_string());
+    t.ok(&t.home, &restart);
+    assert_eq!(text(&files(&members[0])[1]), new[0][1]);
+    assert!(!text(&files(&members[0])[0]).contains("spine_lock"));
+    for at in 0..members.len() {
+        // Only the text that the state names comes back, and only over the lock of the re-pin.
+        for (lock, kept) in [("edited", &*old[at][1]), (&*new[at][1], "other")] {
+            stop(at, lock, kept);
+            let refused = "invalid task or profile digest";
+            t.error(&t.home, &restart, refused);
+            assert_eq!(text(members[at].join("spine.lock.toml")), lock);
+        }
+        for lock in [&new[at][1], &old[at][1]] {
+            for command in [&restart, &repin] {
+                stop(at, lock, &old[at][1]);
+                if lock == &new[at][1] {
+                    let remove = ["workspace", "remove", path(&t.ws), "--force"];
+                    t.error(&t.home, &remove, "--redispatch");
+                }
+                t.ok(&t.home, command);
+                let want = if command == &repin || at > 0 {
+                    &new
+                } else {
+                    &old
+                };
+                let last = if command == &repin { &new } else { &old };
+                for (n, dir) in members.iter().enumerate() {
+                    let [state, pinned] = files(dir).map(text);
+                    assert_eq!(&pinned, if n < at { &want[n][1] } else { &last[n][1] });
+                    assert!(state.contains(&sha256(&pinned)) && !state.contains("spine_lock"));
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_restart_names_the_agent_that_still_runs() {
     let mut t = world("slopmeister-occupied");
@@ -617,6 +717,67 @@ fn a_launch_repeated_after_an_update_keeps_the_hook_trust() {
             "{again}"
         );
     }
+}
+
+/// The repeat stops too, after it deleted the state of the first launch.
+#[test]
+fn a_launch_stopped_twice_after_an_update_keeps_the_hook_trust() {
+    let fail = "TEST_ORCA_ADD_FAIL";
+    let mut t = world("slopmeister-twice");
+    t.env.insert(fail, "1".into());
+    assert_eq!(t.launch(&TOOL)["ok"], false);
+    t.env.remove(fail);
+    next(&t, "next");
+    let real = t.cmd(&t.home, "sh").args(["-c", "command -v git"]).output();
+    let real = String::from_utf8(real.unwrap().stdout).unwrap();
+    let git = format!(
+        "#!/bin/sh\ncase \"$*\" in *\"worktree add\"*) kill -9 $PPID; exit 1;; esac\nexec {} \"$@\"\n",
+        real.trim()
+    );
+    executable(t.tools.join("git"), git);
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    let args = ["launch", path(&t.repo), "slopmeister", name];
+    let mut cmd = t.cmd(&t.home, SLOP);
+    let killed = run_with_input(cmd.args(args).args(TOOL), t.kickoff);
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    assert!(!t.ws.exists());
+    fs::remove_file(t.tools.join("git")).unwrap();
+    // Another update comes before the third try.
+    next(&t, "newer");
+    let again = t.launch(&TOOL);
+    assert_eq!(again["ok"], true, "{again}");
+
+    let (mut t, args) = folder("slopmeister-double");
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let store = t.root.join("codex/config.toml");
+    t.env.insert(fail, "1".into());
+    t.error(&t.home, &args, "no terminal started");
+    let trusted = text(&store);
+    next(&t, "next");
+    // The second launch stops after it deleted the old state, so Codex still trusts the first hook.
+    let known = references(&t).remove(0);
+    let mut row = read(&known);
+    row["hooks"] = json!([row["release"]]);
+    put(&known, row.to_string());
+    fs::remove_dir_all(&t.ws).unwrap();
+    private_dir(&t.ws);
+    put(t.ws.join("slopmeister-double-NOTES.md"), "");
+    let failed = t.error(&t.home, &args, "no terminal started");
+    assert!(
+        !failed["error"].as_str().unwrap().contains("trust"),
+        "{failed}"
+    );
+    assert_ne!(text(&store), trusted);
+    // An earlier release refuses a reference with a further key.
+    let row = read(&references(&t)[0]);
+    let keys: Vec<_> = row.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["dev", "ino", "release", "version", "workspace"]);
+    // That launch saved its state and can stop before the trust moves. A new workspace at this path
+    // gets no trust from the old one.
+    put(&store, trusted);
+    next(&t, "newer");
+    fs::remove_dir_all(&t.ws).unwrap();
+    t.error(&t.home, &args, "conflicting Codex hook trust");
 }
 
 fn folder(name: &str) -> (World, Vec<String>) {
@@ -1376,4 +1537,66 @@ fn a_scratch_repository_with_work_out_of_sight_stays() {
     }
     t.ok(&t.home, &remove);
     assert!(!t.ws.exists());
+}
+
+/// The scratch repositories have the same check for a stopped operation.
+#[test]
+fn a_workspace_with_an_unfinished_merge_stays() {
+    let t = world("slopmeister-unfinished");
+    let started = t.launch(&TOOL);
+    assert_eq!(started["ok"], true, "{started}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    t.git(&t.repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    let merge = ["merge", "-q", "--no-ff", "--no-commit", "main"];
+    t.git(&t.ws, &merge);
+    assert_eq!(t.git(&t.ws, &["status", "--porcelain"]), "");
+    let remove = ["workspace", "remove", path(&t.ws)];
+    t.error(&t.home, &remove, "has not finished");
+    assert!(t.ws.exists());
+
+    t.git(&t.ws, &["commit", "-qm", "Take main"]);
+    let reply = t.reply(&t.home, &remove);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(!t.ws.exists());
+}
+
+/// Git's record of a workspace gets the same check when the folder is gone.
+#[test]
+fn a_lost_workspace_keeps_the_staged_files_of_its_record() {
+    let cases = [
+        ("slopmeister-staged", true),
+        ("slopmeister-module", true),
+        ("slopmeister-merging", false),
+    ];
+    for (name, staged) in cases {
+        let t = world(name);
+        let started = t.launch(&TOOL);
+        assert_eq!(started["ok"], true, "{started}");
+        fs::remove_file(t.state.join("live")).unwrap();
+        let why = if staged {
+            if name.ends_with("module") {
+                // This setting must not hide the staged commit of a submodule.
+                t.git(&t.repo, &["config", "diff.ignoreSubmodules", "all"]);
+                let entry = format!("160000,{},new", t.git(&t.ws, &["rev-parse", "HEAD"]));
+                t.git(&t.ws, &["update-index", "--add", "--cacheinfo", &entry]);
+            } else {
+                put(t.ws.join("new"), "work");
+                t.git(&t.ws, &["add", "new"]);
+            }
+            "holds staged files: new"
+        } else {
+            t.git(&t.repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+            t.git(&t.ws, &["merge", "-q", "--no-ff", "--no-commit", "main"]);
+            "has not finished"
+        };
+        let index = t.config(&t.ws).with_file_name("index");
+        fs::remove_dir_all(&t.ws).unwrap();
+        let remove = ["workspace", "remove", path(&t.ws)];
+        t.error(&t.home, &remove, why);
+        assert!(index.exists());
+
+        let reply = t.reply(&t.home, &[&remove[..], &["--force"]].concat());
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(!index.exists());
+    }
 }

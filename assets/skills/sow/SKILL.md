@@ -47,10 +47,6 @@ Under `## Plan`, give every acceptance check, Done when entries included, one `P
 
 End `## Plan` with one `Live check:` line, which `execute-plan` runs as the last step of the spine. It drives the change where it lives, the way its user meets it, not a test suite. A Done when entry that only a merge, install or deploy can prove names this line as its proof route.
 
-{{TOOL:codex}}
-Before the opening, call the native `create_goal` tool (Codex only, when available) with the Goal block as its objective, so the session keeps working toward it.
-{{/TOOL}}
-
 `## Scope` and `## Plan` are frozen headings. Tests and further files the fix needs are in scope, name them in the report. Every code claim carries a file and line. A project gate that needs registration, a lint budget, a baseline file, an allowlist, gets its own step.
 
 Select permanent tests by the shared [test-purpose rule](../implement/SKILL.md#test-purpose). Name the caller or input, observable consequence, coverage gap and ladder rung (`_system/guidelines/code-and-repos.md`) for each new check in the plan. Name each paid live check, its exact command and cost in sessions, plus access or operator-only install prerequisites before work starts. For an attended check, name the action only the operator can take, what work can proceed meanwhile and the first step that needs its result. Start it when its step comes. Use the existing authorized sign-in route for checks the worker can perform. Keep its secret and account approvals.
@@ -69,4 +65,8 @@ Only the operator decides whether to split a task, even under Hypergrowth. Under
 
 ## Before you build
 
+{{TOOL:codex}}
+Once no operator decision is open, call the native `create_goal` tool, if available, with the Goal block as objective. Never earlier, because an active goal starts the next turn before the answer.
+
+{{/TOOL}}
 Fold any feedback of the operator into `## Plan` in place, without a second question. Always run the step 3 plan check with `cross-tool-review` before implementation. Record any missing verdict and continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.

@@ -277,7 +277,7 @@ pub(crate) fn upgrade(
             hooks.retain(|id| *id != old && *id != state["release"]);
             hooks.push(old.clone());
             state["previous"] = json!({"release":old,"files":files,"hooks":hooks});
-            delivery.pin.record(path)?;
+            delivery.pin.record(path, &[])?;
             state::save(&location(path)?.join("state.json"), state)
                 .map_err(|_| "cannot save the upgrade, repeat the command")?;
             complete(path, state, delivery.home)?;

@@ -303,6 +303,19 @@ pub(crate) fn clean(ws: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The pinned profile that the state names. A re-pin that stopped halfway leaves the next one in the
+/// file, and then the state holds this text. No other content of the file counts.
+pub(crate) fn profile(dir: &Path, s: &Value) -> Result<String, String> {
+    let mut text = read(&dir.join("spine.lock.toml"))?;
+    if s["spine_digest"] != hash(&text) && s["spine_lock"]["next"] == hash(&text) {
+        text = s["spine_lock"]["text"].as_str().unwrap_or_default().into();
+    }
+    String::from_utf8(text)
+        .ok()
+        .filter(|text| s["spine_digest"] == hash(text.as_bytes()))
+        .ok_or_else(|| "invalid task or profile digest".into())
+}
+
 pub(crate) fn verify(ws: &Path) -> Result<Value, String> {
     check(ws, false, false).map(|v| v.0)
 }
@@ -389,12 +402,17 @@ fn check(ws: &Path, finish: bool, restart: bool) -> Result<(Value, BTreeSet<Stri
     if s.get("release").is_none() || s.get("helper_sha256").is_some() {
         legacy(&dir, &s)?;
     }
-    if s.get("release").is_some()
-        && (hash(&read(&dir.join("spine.lock.toml"))?) != s["spine_digest"]
-            || !s["task"].as_str().is_some_and(crate::plots::name)
-            || !s["run"].is_string())
-    {
-        return Err("invalid task or profile digest".into());
+    if s.get("release").is_some() {
+        let text = profile(&dir, &s)?;
+        if !s["task"].as_str().is_some_and(crate::plots::name) || !s["run"].is_string() {
+            return Err("invalid task or profile digest".into());
+        }
+        if !restart && read(&dir.join("spine.lock.toml"))? != text.as_bytes() {
+            return Err(
+                "a restart with --repin stopped halfway. Finish it with slop launch and --redispatch"
+                    .into(),
+            );
+        }
     }
     Ok((s, extra))
 }
