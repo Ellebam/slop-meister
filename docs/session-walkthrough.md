@@ -52,7 +52,7 @@ Each task gets its own branch, its own Git worktree, and a fixed snapshot of its
 | **Permissions & trust** | Protected `.claude/settings.json` + access rules | `.codex/config.toml` + `.codex/rules/` | Inline `--settings` + `slopmeister-guard` hook (full permission only) |
 | **Task** | Kickoff as the opening prompt | Kickoff as the opening prompt | Kickoff via `-i` as the opening prompt |
 
-When a vault is configured, the agreement sends the worker to `fields/<plot>/CONTEXT.md` first ([Context and ownership](context-layer.md)). Delivered instructions stay fixed for the session's life, even if Slopmeister changes on `main`, unless you explicitly order a [rule reload](launcher-recovery.md#reload-rules). [The launcher](launcher.md) covers file grants, Git permissions, and delivery hygiene.
+When a vault is configured, the agreement sends the worker to `fields/<plot>/CONTEXT.md` first ([Context and ownership](context-layer.md)). Delivered instructions stay fixed for the session's life, even if Ikarus changes on `main`, unless you explicitly order a [rule reload](launcher-recovery.md#reload-rules). [The launcher](launcher.md) covers file grants, Git permissions, and delivery hygiene.
 
 The worker tracks its decisions, current step, and evidence in an untracked `<TASK-ID>-NOTES.md` file at the root of its worktree.
 

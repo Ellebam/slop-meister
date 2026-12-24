@@ -578,3 +578,58 @@ fn agy_install_names_settings_file_on_malformed_deny_list_and_keeps_file_unchang
         assert_eq!(fs::read(&target).unwrap(), bad);
     }
 }
+
+#[test]
+fn an_old_home_keeps_its_guarded_actions_under_the_new_name() {
+    let merge = |held: Option<&[u8]>| -> serde_json::Value {
+        let source = br#"{"autoMode":{"soft_deny":["Ikarus guarded actions: new"]}}"#;
+        let path = Path::new(".claude/settings.json");
+        let bytes = super::settings::merge(Path::new("/home/x"), path, source, held).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["autoMode"]["soft_deny"]
+            .clone()
+    };
+    let held = br#"{"autoMode":{"soft_deny":["mine","Slopmeister guarded actions: older","Slopmeister guarded actions: new","about Slopmeister"]}}"#;
+    assert_eq!(
+        merge(Some(held)),
+        serde_json::json!([
+            "mine",
+            "Ikarus guarded actions: older",
+            "Ikarus guarded actions: new",
+            "about Slopmeister"
+        ])
+    );
+    assert_eq!(
+        merge(None),
+        serde_json::json!(["Ikarus guarded actions: new"])
+    );
+}
+
+#[test]
+fn an_old_home_shows_its_codex_rules_once_under_the_new_name() {
+    let rule = |words: &str, decision: &str, name: &str| {
+        format!(
+            "prefix_rule(pattern={words}, decision=\"{decision}\", justification=\"{name} baseline\")\n"
+        )
+    };
+    let read = r#"["op", "read"]"#;
+    let new = rule(read, "forbidden", "Ikarus");
+    let merge = |held: &str| {
+        let path = Path::new(".codex/rules/permissions.rules");
+        let old = Some(held.as_bytes());
+        let bytes = super::settings::merge(Path::new("/home/x"), path, new.as_bytes(), old);
+        String::from_utf8(bytes.unwrap()).unwrap()
+    };
+    let own = "# mine\n";
+    let held = format!("{own}{}{own}", rule(read, "forbidden", "Slopmeister"));
+    let renamed = format!("{own}{new}{own}");
+    assert_eq!(merge(&held), renamed);
+    assert_eq!(merge(&renamed), renamed);
+    // A rule that differs in more than the name is not ours to change.
+    for other in [
+        rule(read, "allow", "Slopmeister"),
+        rule(r#"["op"]"#, "forbidden", "Slopmeister"),
+        rule(read, "forbidden", "About Slopmeister"),
+    ] {
+        assert_eq!(merge(&other), format!("{other}{new}"));
+    }
+}

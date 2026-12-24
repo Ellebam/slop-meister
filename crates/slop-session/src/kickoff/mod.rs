@@ -55,12 +55,12 @@ const RULES: &[(&str, &str, &str)] = &[
     (
         "dist-generated",
         "dist/. is generated|edit(ed)? .?dist/?. by hand",
-        "the project rules of the slopmeister",
+        "the project rules of Ikarus",
     ),
     (
         "task-check",
         "task check. before",
-        "the project rules of the slopmeister",
+        "the project rules of Ikarus",
     ),
     (
         "debug-first",
@@ -266,7 +266,7 @@ pub(crate) fn run(command: &str, args: &[&str]) -> ResultData {
                 std::fs::read(file).map_err(|_| (2, format!("kickoff not found: {file}")))?;
             check(file, &String::from_utf8_lossy(&bytes))
         }
-        _ => Err((2, "usage: slopmeister kickoff <file> | - | --rules".into())),
+        _ => Err((2, "usage: ikarus kickoff check <file> | -".into())),
     }
 }
 

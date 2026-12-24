@@ -1,11 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(max-width: 1099px)" srcset="assets/slopmeister-hero-phone.webp" width="420">
-  <img src="assets/slopmeister-hero.webp" width="838" alt="Three small robots in a garden. An orange one digs: One builds. A blue one finds a bug with a magnifier: Another one checks. A third one in a straw hat holds out a finished box next to a cart with the sign main: You decide.">
-</picture>
-
-# Slopmeister
+# Ikarus, formerly Slopmeister
 
 **Your agent says it's done. Is it?**
 
@@ -13,13 +8,13 @@
 [![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square&color=35654d)](https://github.com/Ellebam/slop-meister/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-9b6639?style=flat-square)](LICENSE)
 
-[Website](https://slopmeister.dev) · [Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
+[Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
 
 </div>
 
-Slopmeister is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
+Ikarus, formerly Slopmeister, is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
 
-It is a terminal program, `slop`, with instructions for your agents. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
+It is a terminal program with instructions for your agents. For now, the command is still `slop`, and folders and settings keep the old name. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
 
 ## Why not just one agent?
 

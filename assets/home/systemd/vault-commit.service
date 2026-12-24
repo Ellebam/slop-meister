@@ -1,6 +1,6 @@
 # One run, started by vault-commit.timer. See docs/vault-history-scheduled.md, Scheduled history.
 [Unit]
-Description=Slopmeister scheduled vault commit
+Description=Ikarus scheduled vault commit
 
 [Service]
 Type=oneshot

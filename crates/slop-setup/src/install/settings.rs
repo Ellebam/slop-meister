@@ -90,7 +90,18 @@ fn claude(host: &mut Value, source: &Value) -> io::Result<()> {
                 .ok_or_else(invalid)?
                 .retain(|rule| rule != "$defaults");
         }
-        append(section(host, "autoMode")?, "soft_deny", &soft, false)?;
+        let auto = section(host, "autoMode")?;
+        // Homes set up before the new name keep each rule, but show it under the new name.
+        let held = auto.get_mut("soft_deny").and_then(Value::as_array_mut);
+        for rule in held.into_iter().flatten() {
+            if let Some(rest) = rule
+                .as_str()
+                .and_then(|s| s.strip_prefix("Slopmeister guarded actions"))
+            {
+                *rule = json!(format!("Ikarus guarded actions{rest}"));
+            }
+        }
+        append(auto, "soft_deny", &soft, false)?;
     }
     hooks::rewrite(host)?;
     if let Some(groups) = source.get("hooks") {
@@ -201,6 +212,18 @@ fn codex(old: &[u8], source: &[u8]) -> io::Result<Vec<u8>> {
                 .is_some_and(|why| serde_json::from_str::<String>(why).is_ok()))
             || text.lines().any(|existing| existing.trim() == line)
         {
+            continue;
+        }
+        // The same rule from before the new name gives way in its place, any other line stays.
+        let before = line.replace("Ikarus", "Slopmeister");
+        if text.lines().any(|held| held.trim() == before) {
+            text = text
+                .split_inclusive('\n')
+                .map(|held| match held.trim() == before {
+                    true => format!("{line}\n"),
+                    false => held.to_owned(),
+                })
+                .collect();
             continue;
         }
         if !text.is_empty() && !text.ends_with('\n') {
