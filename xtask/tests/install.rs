@@ -118,13 +118,34 @@ echo {id}
     assert_eq!(fs::read(root.join("current/slop")).unwrap(), b"second");
     assert_eq!(fs::read(root.join("previous/slop")).unwrap(), b"first");
 
-    // After the rename the name differs and the repository ID stays.
+    // After a rename the name differs and the repository ID stays.
     let third = stage(b"third");
-    write_cert("Ellebam/slopmeister", "1", "refs/heads/main");
-    let out = run(&third, &good, "main");
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("attestation refused"));
-    write_cert("Ellebam/slopmeister", "1413165074", "refs/heads/main");
-    assert!(run(&third, &good, "main").status.success());
-    assert_eq!(fs::read(root.join("current/slop")).unwrap(), b"third");
+    for (signer, id) in [
+        ("Ellebam/slopmeister", "1"),
+        ("Ellebam/ikarus", "1"),
+        ("stranger/ikarus", "1413165074"),
+        ("Ellebam/other", "1413165074"),
+    ] {
+        write_cert(signer, id, "refs/heads/main");
+        let out = run(&third, &good, "main");
+        assert!(!out.status.success(), "must refuse {signer} {id}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("attestation refused"));
+        assert_eq!(fs::read(root.join("current/slop")).unwrap(), b"second");
+    }
+    for (signer, body) in [
+        ("Ellebam/slopmeister", "third"),
+        ("Ellebam/ikarus", "fourth"),
+        ("Ellebam/slop-meister", "fifth"),
+    ] {
+        let hash = stage(body.as_bytes());
+        write_cert(signer, "1413165074", "refs/heads/main");
+        assert!(
+            run(&hash, &good, "main").status.success(),
+            "must accept {signer}"
+        );
+        assert_eq!(
+            fs::read(root.join("current/slop")).unwrap(),
+            body.as_bytes()
+        );
+    }
 }
