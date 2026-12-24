@@ -5,13 +5,13 @@
 Set up the target plot and repository first. Its contributing guide should describe the eligible dependency changes and their checks. From your Slopmeister checkout, use an unused session name and your repository path.
 
 ```sh
-slop launch /path/to/shop example-app shop-updates-20261116 --weekly-update --tool claude < assets/home/launchd/update-kickoff.md
+ikarus launch /path/to/shop example-app example-app-updates-20261116 --weekly-update --tool claude < assets/home/launchd/update-kickoff.md
 ```
 
 The worker prepares and tests one eligible batch under the plot’s normal permissions. Review its report before ordering publication or deployment. To run a recap manually, omit the update flag and supply the recap kickoff.
 
 ```sh
-slop launch /path/to/shop example-app shop-recap-20261116 < assets/home/launchd/glean-kickoff.md
+ikarus launch /path/to/shop example-app example-app-recap-20261116 < assets/home/launchd/glean-kickoff.md
 ```
 
 The recap compares the last complete week with its predecessor. Unread sources are labeled in the report. Set up a recurring run with the [optional weekly sessions](home-install.md#optional-weekly-sessions).
@@ -57,8 +57,8 @@ Keep a rolling window of weekly totals, proposal hashes, decisions and outcomes 
 
 The Board will show the target, exact diff, sample sizes, baseline and trial results, expected saving per completion and safety checks. Rejection or silence leaves your setup intact. The loop will verify your answer against the exact action and use it only once. If the base or target changed, stop for fresh review.
 
-- **Your configuration repository or fork.** Open a change for normal review. Render it, run `slop check` and preview the installation with `slop install --diff`. Commit only the reviewed change and apply only the installation you authorize.
-- **Your cellar.** Put project knowledge in the one note that owns it. Check its Git status first and stop if it has other edits. Check links and cited headings, run `slop cellar lint` and commit only the reviewed note with `slop cellar commit`.
+- **Your configuration repository or fork.** Open a change for normal review. Render it, run `ikarus check` and preview the installation with `ikarus install --diff`. Commit only the reviewed change and apply only the installation you authorize.
+- **Your cellar.** Put project knowledge in the one note that owns it. Check its Git status first and stop if it has other edits. Check links and cited headings, run `ikarus cellar lint` and commit only the reviewed note with `ikarus cellar commit`.
 - **Product code or shared defaults.** Prepare a minimal example with synthetic data, the proposed fix and measured gain. Scan it for secrets and private identifiers. Keep it local unless the scan passes and you separately approve the exact report and destination on the Board. Send only that report to the developer for review.
 
 ### How the setup stays small

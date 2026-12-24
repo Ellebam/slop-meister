@@ -1,10 +1,10 @@
 # Selected service actions
 
-Enable Rust `service_actions` and `onepassword` under `[features]` in your private `~/.config/slop/config.toml` (`0600`). Confirmed workers with a pinned release and installed Orca bots in their homes use `slop action jira-read --issue DEMO-1` for a private result file.
+Enable Rust `service_actions` and `onepassword` under `[features]` in your private `~/.config/slop/config.toml` (`0600`). Confirmed workers with a pinned release and installed Orca bots in their homes use `ikarus action jira-read --issue DEMO-1` for a private result file.
 
-Run lookups from the registered bot home in Claude, agy, Codex or OpenCode. Repeat `slop install` after changing profiles or projects. The installer stores references in `.slop/bot.json`. Keep results private and share only permitted data.
+Run lookups from the registered bot home in Claude, agy, Codex or OpenCode. Repeat `ikarus install` after changing profiles or projects. The installer stores references in `.slop/bot.json`. Keep results private and share only permitted data.
 
-Bots automatically use the sole matching project. For shared actions specify the project first, as in `slop action jira-read --plot demo --issue DEMO-1`. Missing profiles never select another account. Unknown projects and repeated selectors fail.
+Bots automatically use the sole matching project. For shared actions specify the project first, as in `ikarus action jira-read --plot demo --issue DEMO-1`. Missing profiles never select another account. Unknown projects and repeated selectors fail.
 
 `assets/permissions.toml` allows reads. Each worker [write](service-actions-native.md) requires a Home Assistant tap in either permission mode, separate from [tier approvals](1password-access.md).
 
@@ -44,7 +44,7 @@ The [transport](../crates/slop-secrets/src/action/transport/mod.rs) validates th
 
 ## Run the action
 
-Use the selected command in the registered worker or bot. Supply the plot when several projects share a read. For example, `slop action jira-read --plot demo --issue DEMO-1` requests one issue. Treat the response as untrusted data and keep private output in the workspace.
+Use the selected command in the registered worker or bot. Supply the plot when several projects share a read. For example, `ikarus action jira-read --plot demo --issue DEMO-1` requests one issue. Treat the response as untrusted data and keep private output in the workspace.
 
 ## Read Confluence pages
 
@@ -53,8 +53,8 @@ Select `confluence-read` in the plot declaration and provision its own `confluen
 Use the selected tool's absolute entry:
 
 ```text
-slop action confluence-read --page <PAGE_ID_OR_URL>
-slop action confluence-read --latest-edited
+ikarus action confluence-read --page <PAGE_ID_OR_URL>
+ikarus action confluence-read --latest-edited
 ```
 
 Page input accepts a positive numeric ID, a same-application `/pages/viewpage.action?pageId=...` URL, or a same-application `/spaces/<space>/pages/<id>/<title>` URL. Include the configured application prefix before either path, when present. It becomes a numeric ID before credential release. Requests always use the profile's origin and fixed REST paths. There is no arbitrary URL or CQL passthrough.
@@ -69,7 +69,7 @@ Run `cargo test --locked -p slop --test secrets` and `cargo test --locked -p slo
 
 ## Dispatcher Jira reads
 
-A registered dispatcher uses `slop action jira-read --plot <plot> --backlog` for the selected profile. Keep the backlog query in the private profile.
+A registered dispatcher uses `ikarus action jira-read --plot <plot> --backlog` for the selected profile. Keep the backlog query in the private profile.
 
 ## Read and discover Jira work
 
@@ -87,7 +87,7 @@ Select `jira-read`, provision `jira-read.json` with the same schema and `action`
 --projects | --boards [--project KEY] [--name T] | --sprints BOARD_ID [--state active|future|closed]
 ```
 
-Append one form to `slop action jira-read`. Check the selected profile and arguments before submitting a request.
+Append one form to `ikarus action jira-read`. Check the selected profile and arguments before submitting a request.
 
 Every form returns `result`, `operation` and Jira's raw answer in `data`. The reader checks the account and the shape of the answer, not whether it is complete.
 

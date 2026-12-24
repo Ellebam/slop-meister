@@ -21,6 +21,8 @@ Four words come up everywhere. A **bot** talks to you and starts agents. A **wor
 
 The short way is [Try it](../README.md#try-it). Its last command starts the [setup procedure](../assets/skills/workstation/SKILL.md). It works only after `slop render`. These guides explain the parts.
 
+The older `slop` command still does the same as `ikarus` in these guides, and any version already installed and not updated knows only `slop`.
+
 | I want to… | Guide |
 |---|---|
 | Install Slopmeister or update it | [Install or update from a release](releases.md#install-or-update-from-a-release) |
@@ -80,7 +82,7 @@ The short way is [Try it](../README.md#try-it). Its last command starts the [set
 
 ## Fix something that is stuck
 
-First ask your agent or run `slop doctor`. It lists what is missing or broken.
+First ask your agent or run `ikarus doctor`. It lists what is missing or broken.
 
 | What happens | Guide |
 |---|---|

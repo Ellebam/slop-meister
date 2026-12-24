@@ -9,7 +9,7 @@ Agents use `glab` for GitLab as they use `gh` for GitHub, including self-managed
 3. Store the token and bare host name, without `https://`, in your own 1Password item. Copy [the neutral reference example](../examples/glab.env.example) to `~/.config/slopmeister/glab.env`, outside the checkout, and set mode `0600`. Set `SLOPMEISTER_GLAB_TOKEN` and `SLOPMEISTER_GLAB_HOST` to your `op://` references. Keep actual values and account-specific references out of this repository.
 4. Sign in through the operator's approved `glab auth login` flow. Use the host's secure credential store. Keep the token out of command arguments, output and version control. Verify the selected host with `glab auth status` in the operator terminal before using the integration.
 
-Run `slop doctor` to check tool availability.
+Run `ikarus doctor` to check tool availability.
 
 ## Read
 

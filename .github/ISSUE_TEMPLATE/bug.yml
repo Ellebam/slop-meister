@@ -9,7 +9,7 @@ body:
     id: did
     attributes:
       label: What did you do?
-      placeholder: I ran `slop render` in a fresh copy of the project.
+      placeholder: I ran `ikarus render` in a fresh copy of the project.
     validations:
       required: true
   - type: textarea
@@ -23,5 +23,5 @@ body:
     id: version
     attributes:
       label: Which version and which computer?
-      description: The command `slop --version` shows the version.
-      placeholder: slop 1.1.0 on Ubuntu 26.04
+      description: The command `ikarus --version` shows the version.
+      placeholder: ikarus 1.1.0 on Ubuntu 26.04

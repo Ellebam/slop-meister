@@ -4,7 +4,7 @@
 
 ## Forms and results
 
-Run `slop action asc-read` with exactly one form.
+Run `ikarus action asc-read` with exactly one form.
 
 | Form | Reads | `related` holds |
 |---|---|---|

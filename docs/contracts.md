@@ -77,7 +77,7 @@ task kickoff:check -- - < kickoff.md
 > [!NOTE]
 > This is a pattern check. Paraphrases can pass, and a task about a rule can trigger that rule's pattern. Read the brief yourself. For a task-paragraph false positive, the launching bot or dispatcher may proceed after inspecting the named line.
 
-The [checker](../crates/slop-session/src/kickoff/mod.rs) accepts a file or stdin with `slop kickoff check -`. The [command tests](../crates/slop/tests/session.rs) verify valid briefs and diagnostics.
+The [checker](../crates/slop-session/src/kickoff/mod.rs) accepts a file or stdin with `ikarus kickoff check -`. The [command tests](../crates/slop/tests/session.rs) verify valid briefs and diagnostics.
 
 ## Finish or pause
 

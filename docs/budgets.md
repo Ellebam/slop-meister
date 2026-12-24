@@ -2,7 +2,7 @@
 
 ## Rust instruction limits
 
-`slop check` measures UTF-8 bytes in lean workspaces and in this repository’s public assets. A file at the limit passes. One extra byte fails the check. Lean workspaces also keep their configured token limits.
+`ikarus check` measures UTF-8 bytes in lean workspaces and in this repository’s public assets. A file at the limit passes. One extra byte fails the check. Lean workspaces also keep their configured token limits.
 
 | Instruction | Maximum bytes |
 |---|---:|

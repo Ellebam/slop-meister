@@ -16,7 +16,7 @@ Slopmeister uses this alias to match the machine against [the hosts file](#the-h
 
 ## The contract
 
-Run `slop doctor` anytime to verify local prerequisites without modifying files. Account logins, phone pairing, and live approval delivery still require your own checks during onboarding.
+Run `ikarus doctor` anytime to verify local prerequisites without modifying files. Account logins, phone pairing, and live approval delivery still require your own checks during onboarding.
 
 | Requirement | Why |
 |---|---|
@@ -43,7 +43,7 @@ You perform every account sign-in and credential install. Because the two local 
 
 ## Vault storage and history
 
-The vault is optional. Without one, `workstation doctor` reports `vault` as ok (not set up), just like optional commit signing, `op` tokens, the agent browser, Grove, and Context Meter. A plain local folder works on its own. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before agents edit notes.
+The vault is optional. Without one, `ikarus doctor` reports `cellar: ok, not configured`, just like optional commit signing, `op` tokens, the agent browser, Grove, and Context Meter. A plain local folder works on its own. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before agents edit notes.
 
 For multi-machine notes, Google Drive sync is optional and encouraged: use Google Drive for desktop (mirroring My Drive, since shared drives stay streamed) on macOS, and `rclone bisync` on Linux with its credentials in a protected file ([Drive sync on Linux](drive-access.md#sync-on-linux)). Both expose the vault at `~/.slopmeister/vault`.
 
@@ -71,8 +71,8 @@ Do this step during onboarding, so agents can use a browser before a task needs 
 
 ```bash
 task browser:install
-slop browser start --mode playwright --profile slopmeister https://example.com/
-slop browser close <state>
+ikarus browser start --mode playwright --profile agent https://example.com/
+ikarus browser close <state>
 ```
 
 `start` prints the `state` that `close` takes. On a Linux desktop with no monitor, add `--private-display` before the address. Agents need no Chrome extension for this route, so install none for them.
@@ -83,7 +83,7 @@ The doctor's `agent-browser` result is then `ok`. While the page tool and every 
 
 ## The hosts file
 
-Keep `~/.config/slop/hosts.json` and the machine alias in `~/.config/slop/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `slop onboard --adopt-existing` before using its routes.
+Keep `~/.config/slop/hosts.json` and the machine alias in `~/.config/slop/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `ikarus onboard --adopt-existing` before using its routes.
 
 ## Ikarus on one machine or two
 
@@ -95,13 +95,13 @@ Use [host setup](../host/README.md) to check the collector and receiver. On a sh
 
 Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes Bloom pages for all plots automatically. Machines without Grove settings keep pages as local worktree files.
 
-`/usr/local/bin/grove receive` reads bounded UTF-8 HTML on stdin and prints an HTTPS URL with a random 128-bit filename (called locally on Linux, or via `~/.ssh/slopmeister-remote.conf` from macOS). `grove cleanup` deletes pages older than 7 days and trims the oldest pages to stay within 64 MiB under the same lock, flagging any unknown files for manual inspection. See the [host guide](../host/README.md#grove-operation-and-recovery) for deployment, `host:grove:doctor`, and rollback.
+`/usr/local/bin/grove receive` reads bounded UTF-8 HTML on stdin and prints an HTTPS URL with a random 128-bit filename (called locally on Linux, or via `~/.ssh/slopmeister-remote.conf` from macOS). `grove cleanup` deletes pages older than 7 days and trims the oldest pages to stay within 64 MiB under the same lock, flagging any unknown files for manual inspection. See the [host guide](../host/README.md#grove-operation-and-recovery) for deployment and rollback.
 
 ### Rust shadow checks
 
-For G4, use disposable data and test ports. Set the Board and Grove units to read separate settings with `--config FILE`. Run `slop serve grove --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `slop bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
+For G4, use disposable data and test ports. Set the Board and Grove units to read separate settings with `--config FILE`. Run `slop serve grove --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `ikarus bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
 
-For Ikarus, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `slop collect` under the agent account, `slop receive DIRECTORY HOST` under the forced SSH command and `slop serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
+For Ikarus, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `ikarus collect` under the agent account, `slop receive DIRECTORY HOST` under the forced SSH command and `slop serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
 
 1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Grove and Ikarus.
 2. For C-serve-2, inspect each mount and network view. Record each denial when a role attempts to read files, connect to sockets, signal or trace either other role.

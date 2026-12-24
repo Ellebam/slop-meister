@@ -54,8 +54,8 @@ Only the saved manager can move its worker to another registered bot, and only a
 5. The old manager drops the worker from its stall watch only after the new one has confirmed.
 
 ```
-slop launch <repo> <plot> <name> --redispatch --managed-by bot:<new> < kickoff.md
-slop launch <repo> <plot> <name> --confirm --managed-by bot:<new>
+ikarus launch <repo> <plot> <name> --redispatch --managed-by bot:<new> < kickoff.md
+ikarus launch <repo> <plot> <name> --confirm --managed-by bot:<new>
 ```
 
 The launcher writes nothing when another bot runs the first command, the new bot is not registered, its host is not in the `bots` group of the `hosts.json` on the worker's host, the turn still runs or the [owner roster](host-meter.md#transfer-plot-ownership) gives the plot a fixed manager. `--preflight` makes the same checks.
@@ -71,37 +71,37 @@ If a restart comes between steps 3 and 4, the old stall watch no longer knows th
 When the operator asks for a take-over, a registered bot on the worker's host runs this command at once from its own chat. It does not ask in the chat too, so one press is all the operator does.
 
 ```
-slop launch <repo> <plot> <name> --redispatch --take-over --managed-by bot:<new> < kickoff.md
+ikarus launch <repo> <plot> <name> --redispatch --take-over --managed-by bot:<new> < kickoff.md
 ```
 
 1. The first run checks the worker and posts the question on the remote decision board. It changes nothing on the worker.
 2. The operator presses "Take over" on the phone. The answer counts for three hours after the question, for this bot, this workspace and its last start. "Take over" on another device or with a note is a refusal, and the next run asks again. "Leave it" and a question that the operator removed stay a refusal for the three hours. When a check finds that the old manager answers, the launcher removes the question, and a later take-over needs a new press.
-3. The bot runs the same command again. It does not pick the answer up, and `slop board pickup` refuses to do so while the answer counts.
+3. The bot runs the same command again. It does not pick the answer up, and `ikarus board pickup` refuses to do so while the answer counts.
 4. The launcher saves the new manager and `taken` with `from`, `by` and `at` in the worker's `state.json`, puts the worker on the new bot's stall watch and starts it again. No `--confirm` is needed. The kickoff tells the worker not to act on unread mail of the old manager.
 
 The old manager counts as gone only when Orca on its host does not answer a direct call and no connected computer lists that bot. The launcher checks this before the question and again after the answer. A manager that answers keeps its worker, also when its chat is stuck. An unclear error, a manager on the worker's own host, a running turn, a fixed plot manager and a board that cannot be reached are refusals. Each worker needs its own question.
 
 The launcher cannot tell a computer that is off from one that sleeps or has lost its network. The operator judges that. A process of the same user can still edit `state.json` directly, so this protects against mistakes and not against a hostile program.
 
-When the old computer is back, its commands for this worker are refused with the bot and the time of the take-over, also a restart without a manager name. `slop worker status --json` shows `taken`. The old manager reads it before it acts on old mail of that worker, because its mail, claims and terminal input are not blocked. The new manager gives the worker back with a [transfer](#transfer-a-worker), which removes `taken`.
+When the old computer is back, its commands for this worker are refused with the bot and the time of the take-over, also a restart without a manager name. `ikarus worker status --json` shows `taken`. The old manager reads it before it acts on old mail of that worker, because its mail, claims and terminal input are not blocked. The new manager gives the worker back with a [transfer](#transfer-a-worker), which removes `taken`.
 
 ## Preview roles
 
-Before launch, run `slop spine resolve --plot <plot> --tool <tool> --json` with the intended `--kind` and `--set` options to preview profile selections. Read `roles` for the selections and `sources` for their origin. This works outside a worktree. Inside a session worktree, `slop spine explain` shows its saved settings.
+Before launch, run `ikarus spine resolve --plot <plot> --tool <tool> --json` with the intended `--kind` and `--set` options to preview profile selections. Read `roles` for the selections and `sources` for their origin. This works outside a worktree. Inside a session worktree, `ikarus spine explain` shows its saved settings.
 
-For the effective launch roles, including `--model`, `--tier` and short-term model overrides, add `--preflight` to the exact `slop launch` or `slop slot up` command. Both show the resolved `worker`, `support` and, when enabled, `end_reviewer` under `roles`. The top-level `worker` field still matches `roles.worker`.
+For the effective launch roles, including `--model`, `--tier` and short-term model overrides, add `--preflight` to the exact `ikarus launch` or `ikarus slot up` command. Both show the resolved `worker`, `support` and, when enabled, `end_reviewer` under `roles`. The top-level `worker` field still matches `roles.worker`.
 
 ## Rust test candidate
 
 Use a disposable home for the [Rust launch and Git checks](launcher-native.md#rust-test-candidate).
 
-Rust workers with shipping permission need a reviewed gate before launch. Run `slop doctor` on the executing host to see tool gaps. Use the same launch arguments with `--preflight` to check the selected depth, gate programs and [worker checklist](slots.md#worker-readiness). A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
+Rust workers with shipping permission need a reviewed gate before launch. Run `ikarus doctor` on the executing host to see tool gaps. Use the same launch arguments with `--preflight` to check the selected depth, gate programs and [worker checklist](slots.md#worker-readiness). A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
 
 ## Fixed delivery
 
 Startup prepares local inboxes and delivers the invoking checkout's configuration, fixed for the session's life unless the operator orders a [rule reload](launcher-recovery.md#reload-rules). A failed inbox setup adds a fixed notice to the end of the session's first prompt, and delivery confirmation accepts exactly that notice.
 
-- `slop install` writes each tool's plot and permission paragraph as regular root `AGENTS.md` and `CLAUDE.md` files. Codex uses a 65,536-byte instruction limit.
+- `ikarus install` writes each tool's plot and permission paragraph as regular root `AGENTS.md` and `CLAUDE.md` files. Codex uses a 65,536-byte instruction limit.
 - It copies the skills and native settings into `.claude`, `.codex` and `.agents`, replacing whatever agent configuration the repository carried there, including `.mcp.json` and tracked nested native namespaces.
 - Taskfiles, Makefiles, scripts, ordinary documents and nested instruction files stay editable. Native launch controls keep nested instruction files from being loaded.
 - Original configuration stays in Git history and the upstream checkout. Installation excludes the upstream checkout and vault.
@@ -143,11 +143,11 @@ For Codex the launcher compares the workspace hook file with the two commands ge
 
 The delivered agreement governs Git authority. `commit = "allow"` grants standing permission to commit. Denied commit permission requires your exact order for any commit-producing command, including `commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`. Follow the agreement's shipping rules for a direct push, and use the [deliver skill](../assets/skills/deliver/SKILL.md) for delivery through its fixed helper. An ask-first session sends a direct push and a denied commit-producing command to the reviewer. A session with full permission applies those rules without a routine client prompt. If the client asks for approval, answer that request separately. One approval leaves saved permissions intact. Git itself runs with your account's rights. [OpenCode](opencode.md#worker) and [agy](agy.md#global-settings) refuse instead of asking.
 
-Git selects the name, email, signing key and signing format for each checkout. An `includeIf "gitdir:..."` rule matches the Git directory. A companion worktree can sit inside the primary worktree and still use its own repository’s identity. Run [`slop doctor` in each worktree](launcher-native.md#rust-test-candidate) to check `git:identity` and `git:signing`.
+Git selects the name, email, signing key and signing format for each checkout. An `includeIf "gitdir:..."` rule matches the Git directory. A companion worktree can sit inside the primary worktree and still use its own repository’s identity. Run [`ikarus doctor` in each worktree](launcher-native.md#rust-test-candidate) to check `git:identity` and `git:signing`.
 
 Launch and delivery leave global Git configuration unchanged. The launcher sets no `GIT_AUTHOR_*` or `GIT_COMMITTER_*` overrides. Slopmeister installs no Git hooks. Repository hooks run normally. A signature identifies the signing key. It grants no approval.
 
-**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately checks every commit since the launch that the remote default branch lacks. Under a delivered root it refuses launcher text, an old text from the file's history, a file the project does not track and a removed project file, and it names the commit. A line of the delivered copy with three or more words that the project's own file lacks counts as launcher text. Another change to the project's own tracked file passes, and so does newer tracked configuration from the default branch. A later merge, reset or checkout can write tracked configuration back under a delivered root. Redispatch and `slop workspace check` then delete each such file that the launch left out and that still equals HEAD and the index, in every member. An edited or staged file and a link that leaves the repository refuse with nothing deleted. A merge that replaces a delivered file also refuses, names the file and needs a new launch. With `--verify-only`, as the deliver helper runs it, the check deletes nothing and refuses. A delivered folder that Git removed with its last tracked file passes. `slop install drift` only reports such an entry as drift and writes nothing. A session keeps its delivered settings when a merge changes them in the checkout. Some changes of settings inside the session can still read the file again. The next workspace check refuses it. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
+**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately checks every commit since the launch that the remote default branch lacks. Under a delivered root it refuses launcher text, an old text from the file's history, a file the project does not track and a removed project file, and it names the commit. A line of the delivered copy with three or more words that the project's own file lacks counts as launcher text. Another change to the project's own tracked file passes, and so does newer tracked configuration from the default branch. A later merge, reset or checkout can write tracked configuration back under a delivered root. Redispatch and `ikarus workspace check` then delete each such file that the launch left out and that still equals HEAD and the index, in every member. An edited or staged file and a link that leaves the repository refuse with nothing deleted. A merge that replaces a delivered file also refuses, names the file and needs a new launch. With `--verify-only`, as the deliver helper runs it, the check deletes nothing and refuses. A delivered folder that Git removed with its last tracked file passes. `ikarus install drift` only reports such an entry as drift and writes nothing. A session keeps its delivered settings when a merge changes them in the checkout. Some changes of settings inside the session can still read the file again. The next workspace check refuses it. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
 
 ## Directory sessions
 

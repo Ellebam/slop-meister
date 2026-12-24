@@ -66,7 +66,7 @@ Use `--tool claude`, `--tool codex`, or `--tool agy` (unless the remote host set
 
 To test a trusted receiver without installing it, add `--remote-binary /absolute/path/to/slop` with `--host` on that launch. Both preflight and launch run that executable over the usual SSH route. Use an owned path with only letters, digits, dots, underscores, slashes and hyphens. The worker keeps its installed release pin. Omit the option for the installed receiver.
 
-After confirmed delivery, a remote launch prints one `plot-session: delivered` line, including for `--directory`. With `slop --json launch`, check `result.confirmed` and `result.workspace` instead. Preflight alone does not confirm delivery.
+After confirmed delivery, a remote launch prints one `plot-session: delivered` line, including for `--directory`. With `ikarus --json launch`, check `result.confirmed` and `result.workspace` instead. Preflight alone does not confirm delivery.
 
 A remote Claude worker uses the [Claude account](claude-accounts.md) selected in the remote host's Orca. Disconnecting SSH never stops the worker because its terminal belongs to the remote Orca runtime.
 
