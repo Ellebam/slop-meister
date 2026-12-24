@@ -56,7 +56,7 @@ fn shipped_plots_are_a_read_only_fallback() {
         "{result:?}"
     );
     assert!(
-        String::from_utf8_lossy(&result.stderr).contains("cd ~/.config/slop/overlay"),
+        String::from_utf8_lossy(&result.stderr).contains("cd ~/.config/ikarus/overlay"),
         "{result:?}"
     );
     assert!(!root.join("assets/plots/sample/plot.toml").exists());

@@ -1,4 +1,4 @@
-# Testing Slopmeister
+# Testing Ikarus
 
 From a complete checkout with a current `origin/HEAD`, follow [developer setup](../CONTRIBUTING.md#set-up). Configure [owner-only identifier patterns](context-layer.md#private-identifier-patterns) outside the checkout. Use a fresh checkout for testing a change to the launcher's own managed files. Keep the existing worktree and all other sessions intact.
 

@@ -274,7 +274,7 @@ pub(crate) fn script(
                 [
                     "/usr/bin/systemd-inhibit",
                     "--what=idle",
-                    "--who=slopmeister",
+                    "--who=Ikarus",
                     "--why=dispatcher at work",
                     "--mode=block",
                 ]

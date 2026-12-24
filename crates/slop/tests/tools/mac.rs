@@ -212,7 +212,8 @@ exec "$@""#,
         // A job in the background can pass on an ignored HUP, which bash then cannot catch.
         let mut cmd = self.sandbox.command("perl");
         // Cargo on macOS can pass on an open file 9 of its own, which the fakes would take for the lock.
-        let start = "use POSIX; POSIX::close(9); $SIG{HUP} = 'DEFAULT'; exec @ARGV or die";
+        let start = "use POSIX; POSIX::close(9); $SIG{HUP} = 'DEFAULT';
+            POSIX::dup2(0, 9) if $ENV{OPEN_9}; exec @ARGV or die";
         cmd.args(["-e", start, "bash"])
             .arg(script)
             .args(args)
@@ -455,6 +456,15 @@ fn finished_main_is_replaced_too() {
     w.answer("pulls", json!([]));
     w.build(&sha, "push", "main");
     assert_eq!(w.look(), format!("run {sha}\n"));
+}
+
+#[test]
+fn a_file_9_that_the_caller_left_open_is_not_the_lock() {
+    let w = World::plain();
+    let out = w.command(&["look"]).env("OPEN_9", "1").output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{error}");
+    assert_eq!(w.seen(), format!("run {}\n", w.sha("change")), "{error}");
 }
 
 #[test]

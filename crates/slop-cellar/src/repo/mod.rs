@@ -217,10 +217,10 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
     Ok(resolved(parent)?.join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?))
 }
 pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
-    let mut r = Repo::load(&Paths::new(Path::new(
-        &env::var_os("HOME").ok_or_else(usage)?,
-    ))?)?;
+    let paths = Paths::new(Path::new(&env::var_os("HOME").ok_or_else(usage)?))?;
+    let mut r = Repo::load(&paths)?;
     let saved = r.root.clone();
+    let settings = paths.config_shown();
     let mut bundle = None;
     if cmd == "init" {
         let rest = if let ["--from-bundle", file, rest @ ..] = args {
@@ -247,7 +247,7 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
     // These two create the folder themselves.
     if cmd != "init" && cmd != "drive-sync" && !root.try_exists()? {
         return Err(fail(&format!(
-            "no vault at {}, set paths.cellar in ~/.config/slop/config.toml",
+            "no vault at {}, set paths.cellar in {settings}/config.toml",
             r.root.display()
         )));
     }
@@ -260,7 +260,7 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
                 return Ok(ready);
             }
             return Ok(format!(
-                "{ready}Now set paths.cellar to {} in ~/.config/slop/config.toml. The other commands use {}\n",
+                "{ready}Now set paths.cellar to {} in {settings}/config.toml. The other commands use {}\n",
                 r.root.display(),
                 saved.display()
             ));

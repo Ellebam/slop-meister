@@ -1,4 +1,4 @@
-# slopmeister context
+# Ikarus context
 
 This is a starting index. Replace the placeholders with the project’s actual owners after initialization. Keep each fact in its owning document.
 
