@@ -1104,6 +1104,24 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     found
 }
 
+/// Names each path that is gone, new or changed between two snapshots.
+fn difference(before: &BTreeMap<PathBuf, Vec<u8>>, after: &BTreeMap<PathBuf, Vec<u8>>) -> String {
+    let mut found = String::new();
+    for path in before
+        .keys()
+        .chain(after.keys().filter(|p| !before.contains_key(*p)))
+    {
+        let how = match (before.get(path), after.get(path)) {
+            (old, new) if old == new => continue,
+            (_, None) => "gone",
+            (None, _) => "new",
+            _ => "changed",
+        };
+        found.push_str(&format!("{how}: {}\n", path.display()));
+    }
+    found
+}
+
 fn launch_files(t: &World, name: &str) -> Vec<PathBuf> {
     let names = ["md", "command", "orca", "run", "tier"];
     names.map(|e| t.state.join(format!("{name}.{e}"))).into()
@@ -1136,10 +1154,11 @@ fn removal_takes_nothing_from_a_running_neighbour() {
         }
     }
     let running = t.ws.join(".slopmeister-tmp/claude/scratchpad/clone");
-    t.git(
-        &running,
-        &["commit", "-q", "--allow-empty", "-m", "only here"],
-    );
+    // Since version 2.55 Git removes the lock of its upkeep in the background after a commit has
+    // returned. In the foreground nothing changes this clone after the first look.
+    let wait = ["-c", "gc.autoDetach=false"];
+    let commit = ["commit", "-q", "--allow-empty", "-m", "only here"];
+    t.git(&running, &[&wait[..], &commit].concat());
     put(running.join("unsaved"), "work");
     put(t.ws.join("unsaved"), "work");
     let gate = slop_spine::receipt::gate_root(&t.home, "slopmeister-running").unwrap();
@@ -1151,18 +1170,15 @@ fn removal_takes_nothing_from_a_running_neighbour() {
         roots
             .iter()
             .chain(&files)
-            .map(|p| snapshot(p))
-            .collect::<Vec<_>>()
+            .flat_map(|p| snapshot(p))
+            .collect::<BTreeMap<_, _>>()
     };
     let before = kept();
 
     let removed = t.ok(&t.home, &["workspace", "remove", path(&finished)]);
     assert_eq!(removed["removed"], true, "{removed}");
     assert!(!finished.exists());
-    assert!(
-        before == kept(),
-        "the running session lost or changed a file"
-    );
+    assert_eq!(difference(&before, &kept()), "", "in the running session");
     let reference = |ws: &Path| {
         let rows = references(&t);
         rows.iter().any(|r| read(r)["workspace"] == json!(ws))
@@ -1180,7 +1196,7 @@ fn removal_takes_nothing_from_a_running_neighbour() {
         &["workspace", "remove", path(&t.ws), "--force"],
         "occupied",
     );
-    assert!(before == kept());
+    assert_eq!(difference(&before, &kept()), "", "in the running session");
 }
 
 #[test]
