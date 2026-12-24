@@ -27,6 +27,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("host", 1),
         ("remote-binary", 1),
         ("redispatch", 0),
+        ("take-over", 0),
         ("repin", 0),
         ("allow-shipping", 0),
         ("upgrade", 0),
@@ -157,6 +158,13 @@ impl Options {
             return Err("--directory excludes repository and slot options".into());
         }
         let count = |keys: &[&str]| keys.iter().filter(|k| self.has(k)).count();
+        if self.has("take-over")
+            && (count(&["redispatch", "managed-by"]) != 2
+                || count(&["host", "repin", "upgrade", "resume"]) != 0
+                || count(&["allow-shipping", "push-branch"]) != 0)
+        {
+            return Err("--take-over needs --redispatch and --managed-by on the worker's own host and no other change".into());
+        }
         // A reuse without --tool runs the saved tool. `recovery::restore` sets it and validates again.
         let tool_known = self.has("tool") || !self.reuse();
         if count(&["issue", "issue-id", "note"]) > 1 {

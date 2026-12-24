@@ -308,6 +308,15 @@ pub(crate) fn retry_command(
         parts.push(safe_arg(binary));
     }
     if phase == RetryPhase::Redispatch {
+        // Once the new manager is saved, a normal restart goes on.
+        let saved = ws.and_then(|ws| {
+            state::load::<Value>(&workspace::location(ws).ok()?.join("state.json")).ok()
+        });
+        if o.has("take-over")
+            && saved.is_none_or(|s| s["manager_run"].as_str() != o.get("managed-by"))
+        {
+            parts.push("--take-over".into());
+        }
         // Without it the repeat of a stopped order would refuse a half-changed group.
         if o.has("allow-shipping") {
             parts.push("--allow-shipping".into());

@@ -54,6 +54,7 @@ pub const COMMANDS: &[Command] = &[
 mod pickup;
 mod post;
 pub(crate) mod review;
+pub(crate) mod takeover;
 pub(crate) mod transport;
 use clap::ArgMatches;
 use serde_json::{Value, json};

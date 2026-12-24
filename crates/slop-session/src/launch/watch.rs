@@ -76,6 +76,37 @@ pub(crate) fn registered(route: &str) -> Result<(), String> {
     if found { Ok(()) } else { Err(refused()) }
 }
 
+/// Refuses unless the computer of the saved manager answers nothing, as far as this host can see.
+pub(crate) fn gone(saved: &str) -> Result<(), String> {
+    let keeps = |why: String| {
+        Err(format!(
+            "manager mismatch: only {saved} can do this. It is not gone: {why}. Nothing was changed."
+        ))
+    };
+    let Ok((Some(host), bot, true)) = crate::mail::route(saved) else {
+        return keeps("it works on this host".into());
+    };
+    let status = ["status", "--environment", host];
+    match crate::clients::orca_raw(&status, std::time::Duration::from_secs(30)) {
+        Ok(_) => return keeps(format!("{host} answers")),
+        Err(e) => match e.code() {
+            "timeout" | "runtime_timeout" | "remote_runtime_unavailable" => (),
+            code => return keeps(format!("Orca cannot tell if {host} answers ({code})")),
+        },
+    }
+    // The other direction: a paired computer that is connected to this host right now.
+    let name = bot.trim_start_matches("bot:");
+    let list = orca(&["bot", "list", "--environment", "local"])?;
+    let clients = list["clients"].to_string();
+    if !list["clients"].is_array()
+        || clients.contains(&json!(name).to_string())
+        || clients.contains("\"moreBots\":true")
+    {
+        return keeps("its computer is connected to this one or Orca cannot tell".into());
+    }
+    Ok(())
+}
+
 fn verified_owner(run: &str, takeover: bool) -> Result<Value, String> {
     let selector = run
         .strip_prefix("bot:")

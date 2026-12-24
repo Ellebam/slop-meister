@@ -88,7 +88,7 @@ pub(crate) fn question(m: &ArgMatches, mut q: Value) -> Result<Value> {
     Client::new(m)?.post(request)
 }
 
-fn comparable(mut value: Value) -> Result<Value> {
+pub(super) fn comparable(mut value: Value) -> Result<Value> {
     let object = value.as_object_mut().ok_or(LOST)?;
     object.remove("number");
     object.remove("state");
@@ -142,7 +142,7 @@ impl Client<'_> {
         Ok(receipt)
     }
 
-    pub(super) fn post(self, req: Value) -> Result<Value> {
+    pub(super) fn post(&self, req: Value) -> Result<Value> {
         let mut result = self.ask(req.clone());
         if let Err(LOST) = result {
             result = self.reconcile(&req)

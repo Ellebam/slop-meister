@@ -393,6 +393,9 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
             if r["live"] == true && !r["signedOut"].is_null() {
                 r["wait"] = SIGNED_OUT.into()
             }
+            if data["taken"].is_object() {
+                r["taken"] = data["taken"].clone()
+            }
         } else {
             r["runningCommand"] = Value::Null;
         }
