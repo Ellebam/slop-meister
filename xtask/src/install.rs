@@ -7,7 +7,11 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 // A certificate keeps the repository name of its signing time. Only the ID survives a rename.
-const SIGNERS: [&str; 2] = ["Ellebam/slop-meister", "Ellebam/slopmeister"];
+const SIGNERS: [&str; 3] = [
+    "Ellebam/slop-meister",
+    "Ellebam/slopmeister",
+    "Ellebam/ikarus",
+];
 const REPO_ID: &str = "1413165074";
 const LIMIT: u64 = 128 * 1024 * 1024;
 

@@ -6,6 +6,8 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/scripts");
@@ -332,7 +334,24 @@ fn a_release_is_built_signed_and_published_in_three_parts() {
     for file in [MAC, LINUX] {
         assert!(log.contains(&format!("/{file}.sig")), "{log}");
     }
-    assert_eq!(fs::read_dir(w.home.join("tmp")).unwrap().count(), 0);
+    assert_eq!(left_in(&w.home.join("tmp")), [""; 0]);
+}
+
+/// What the scripts left behind. An older ssh-agent removes its folder up to 10 seconds after its command.
+/// On a Mac with Xcode the system's own tools keep a cache there.
+fn left_in(tmp: &Path) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let left: Vec<_> = fs::read_dir(tmp)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|name| !name.starts_with("xcrun_db"))
+            .collect();
+        if left.is_empty() || Instant::now() > end {
+            return left;
+        }
+        sleep(Duration::from_millis(100));
+    }
 }
 
 /// The tag names another commit at GitHub from now on.
