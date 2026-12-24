@@ -42,7 +42,7 @@ function snapshot(host, now) {
     value.host.progress = {status: 'read', sessions: 4};
     value.host.finished = {status: 'unavailable', tasks: []};
   } else {
-    // A harvested task, one whose name Slopmeister withheld and resumed from an earlier record, and one that ended before the viewer's day.
+    // A harvested task, one whose name slop withheld and resumed from an earlier record, and one that ended before the viewer's day.
     const end = Math.floor(now / 1000), midnight = new Date(now).setHours(0, 0, 0, 0) / 1000;
     value.host.finished = {status: 'read', tasks: [{name: 'harvest-fixture', tool: 'Claude Code', project: 'hollow-fixture', start: end - 7200, end, seconds: 3600},
       {name: null, tool: 'Codex', project: null, start: end - 900, end, seconds: 300, earlier: true},
@@ -102,7 +102,7 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       assert.match(await page.locator('#tag').innerText(), /^2 of 3 hosts/);
       assert.equal(await page.locator('#world').innerText(), 'Live');
       await page.locator('#b-board').click();
-      assert.equal(await page.locator('#board-title').innerText(), 'Agents · by plot');
+      assert.equal(await page.locator('#board-title').innerText(), 'Agents · by planet');
       const long = page.locator('#board-body button.row').filter({hasText: LONG}).locator('.m'), line = await long.boundingBox();
       assert.equal(await long.innerText(), [PROJECT, ...REPOS].join(', '));
       assert.ok(line.x >= 0 && line.x + line.width <= viewport.width, JSON.stringify(line));
@@ -148,7 +148,7 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       // The tasks harvested today close the Agents panel apart from the running work. An unread history says so, and its sums read at least.
       const done = page.locator('#board-body section.done');
       assert.equal(await done.locator('h3').innerText(), 'DONE TODAY');
-      assert.deepEqual(await done.locator('.hosts p').allInnerTexts(), ['Mac · 2 harvested', 'Mac studio · host unknown', 'spruce · history unavailable']);
+      assert.deepEqual(await done.locator('.hosts p').allInnerTexts(), ['Mac · 2 docked', 'Mac studio · host unknown', 'spruce · history unavailable']);
       assert.deepEqual(await done.locator('.drow .n').allInnerTexts(), ['harvest-fixture', 'private session']);
       const lines = await done.locator('.drow .m').allInnerTexts();
       assert.match(lines[0], /^Claude Code · Mac · hollow-fixture · (\d+ \w+ )?\d\d:\d\d to \d\d:\d\d · 1 h 00 min worked$/);
@@ -170,7 +170,7 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       const card = await page.locator('#card-body').innerText();
       assert.match(card, /No steps recorded/);
       assert.equal(await page.locator('#card-body .pbar').count(), 0);
-      assert.ok(card.includes('Claude Code') && card.includes('plot fixture · repository ' + PROJECT) && card.includes('run · git') && card.includes('Claude · 1.2k tokens'), card);
+      assert.ok(card.includes('Claude Code') && card.includes('planet fixture · repository ' + PROJECT) && card.includes('run · git') && card.includes('Claude · 1.2k tokens'), card);
       assert.equal(await page.locator('#card img, #card b, #board img, #board b').count(), 0);
       assert.equal(await page.evaluate(() => window.INJECTED), undefined);
       const box = await page.locator('#card').boundingBox();

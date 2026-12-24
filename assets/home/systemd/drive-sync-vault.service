@@ -1,6 +1,6 @@
 # One run, started by drive-sync-vault.timer. See docs/drive-access.md, Sync on Linux.
 [Unit]
-Description=Slopmeister vault sync with Drive
+Description=Ikarus vault sync with Drive
 
 [Service]
 Type=oneshot

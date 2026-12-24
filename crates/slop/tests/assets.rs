@@ -77,3 +77,162 @@ fn command_examples_use_registered_paths_and_flags() {
     assert!(check("slop board missing", &mut cache).is_err());
     assert!(check("slop board pickup --missing", &mut cache).is_err());
 }
+
+struct Kept {
+    files: Option<regex::Regex>,
+    part: Option<(String, String)>,
+    texts: Vec<(regex::Regex, std::cell::Cell<bool>)>,
+}
+
+fn keep_list(source: &str) -> Vec<Kept> {
+    let list: toml::Table = toml::from_str(source).unwrap();
+    let entries = list["keep"].as_array().unwrap();
+    assert!(list.len() == 1 && !entries.is_empty());
+    entries
+        .iter()
+        .map(|entry| {
+            let entry = entry.as_table().unwrap();
+            let known = ["name", "reason", "texts", "files", "from", "to"];
+            assert!(entry.keys().all(|k| known.contains(&k.as_str())), "{entry}");
+            let get = |key: &str| entry.get(key).map(|v| v.as_str().unwrap().to_owned());
+            for key in ["name", "reason"] {
+                assert!(get(key).is_some_and(|s| !s.trim().is_empty()), "{entry}");
+            }
+            assert_eq!(get("from").is_some(), get("to").is_some(), "{entry}");
+            let texts = entry["texts"].as_array().unwrap();
+            assert!(!texts.is_empty(), "{entry}");
+            Kept {
+                files: get("files").map(|s| regex::Regex::new(&s).unwrap()),
+                part: get("from").zip(get("to")),
+                texts: texts
+                    .iter()
+                    .map(|s| {
+                        (
+                            regex::Regex::new(s.as_str().unwrap()).unwrap(),
+                            false.into(),
+                        )
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// Every place of the old name in one file, its path included, that no entry of the list covers.
+fn old_names(path: &str, text: &str, list: &[Kept]) -> Vec<String> {
+    let old = regex::Regex::new(r"(?i)slop[-_ ]?meister").unwrap();
+    let mut inside = vec![false; list.len()];
+    let mut found = vec![];
+    for (number, line) in std::iter::once(path).chain(text.lines()).enumerate() {
+        for (inside, entry) in inside.iter_mut().zip(list) {
+            if let Some((from, to)) = &entry.part {
+                *inside = number > 0 && line != to && (*inside || line == from);
+            }
+        }
+        for hit in old.find_iter(line) {
+            let mut kept = false;
+            for (inside, entry) in inside.iter().zip(list) {
+                if entry.files.as_ref().is_some_and(|f| !f.is_match(path))
+                    || entry.part.is_some() && !inside
+                {
+                    continue;
+                }
+                for (text, used) in &entry.texts {
+                    if text
+                        .find_iter(line)
+                        .any(|m| m.start() <= hit.start() && hit.end() <= m.end())
+                    {
+                        used.set(true);
+                        kept = true;
+                    }
+                }
+            }
+            if !kept {
+                found.push(format!("{path}:{number}: {}", line.trim()));
+            }
+        }
+    }
+    // Without its last line a part would reach to the end of the file and allow too much.
+    for (inside, entry) in inside.iter().zip(list) {
+        if let Some((from, to)) = &entry.part
+            && *inside
+            && entry.files.as_ref().is_none_or(|f| f.is_match(path))
+        {
+            found.push(format!("{path}: \"{to}\" does not stand after \"{from}\""));
+        }
+    }
+    found
+}
+
+#[test]
+fn old_name_stands_only_in_the_keep_list() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = fs::read_to_string(root.join("fixtures/old-name.toml")).unwrap();
+    let list = keep_list(&source);
+    let out = Command::new("git")
+        .args(["ls-files", "-z", "-t", "-co", "--exclude-standard"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let files = String::from_utf8(out.stdout).unwrap();
+    let mut found = vec![];
+    for file in files.split_terminator('\0') {
+        let (tag, path) = file.split_once(' ').unwrap();
+        // S marks a file that the launcher covers with its delivered copy. The list itself has to name the old name.
+        if tag == "S" || path == "fixtures/old-name.toml" {
+            continue;
+        }
+        let Ok(meta) = root.join(path).symlink_metadata() else {
+            continue; // deleted, but not yet committed
+        };
+        // A picture has no text to read, but its file name counts.
+        let bytes = if meta.is_file() {
+            fs::read(root.join(path)).unwrap()
+        } else {
+            vec![]
+        };
+        found.extend(old_names(
+            path,
+            std::str::from_utf8(&bytes).unwrap_or(""),
+            &list,
+        ));
+    }
+    assert!(
+        found.is_empty(),
+        "{} places show the old name. Write Ikarus, or add an entry with a reason to fixtures/old-name.toml:\n{}",
+        found.len(),
+        found.join("\n")
+    );
+    let unused: Vec<_> = list
+        .iter()
+        .flat_map(|entry| &entry.texts)
+        .filter(|(_, used)| !used.get())
+        .map(|(text, _)| text.as_str())
+        .collect();
+    assert!(unused.is_empty(), "no longer needed: {unused:?}");
+}
+
+#[test]
+fn old_name_is_found_in_every_spelling_and_place() {
+    let list = keep_list(
+        "[[keep]]\nname = 'a'\nreason = 'b'\ntexts = ['old/slopmeister\\b']\n\
+         [[keep]]\nname = 'c'\nreason = 'd'\nfiles = '^notes$'\nfrom = '## Old'\nto = '## New'\ntexts = ['Slopmeister']\n",
+    );
+    for (path, text, count) in [
+        ("a", "Slopmeister refuses this", 1),
+        ("a", "slop-meister, SLOP_MEISTER and Slop Meister", 3),
+        ("a", "old/slopmeister", 0),
+        ("a", "old/slopmeister by Slopmeister", 1),
+        ("assets/slopmeister-hero.webp", "", 1),
+        (
+            "notes",
+            "Slopmeister\n## Old\nSlopmeister\n## New\nSlopmeister",
+            2,
+        ),
+        ("notes", "## Old\nSlopmeister\n## Later\nSlopmeister", 1),
+        ("other", "## Old\nSlopmeister", 1),
+    ] {
+        assert_eq!(old_names(path, text, &list).len(), count, "{path}: {text}");
+    }
+}

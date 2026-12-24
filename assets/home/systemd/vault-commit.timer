@@ -1,6 +1,6 @@
 # When vault-commit.service runs. See docs/vault-history-scheduled.md, Scheduled history.
 [Unit]
-Description=Slopmeister scheduled vault commit, schedule
+Description=Ikarus scheduled vault commit, schedule
 
 [Timer]
 OnCalendar=*-*-* 08,20:00:00

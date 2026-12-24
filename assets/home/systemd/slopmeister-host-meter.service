@@ -1,6 +1,6 @@
 # One local meter pass, started by slopmeister-host-meter.timer. See docs/launcher-recovery.md.
 [Unit]
-Description=Slopmeister per-host context meter and redispatch
+Description=Ikarus per-host context meter and redispatch
 
 [Service]
 Type=oneshot

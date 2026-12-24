@@ -2,7 +2,7 @@
 
 ## Weekly dependency updates
 
-Set up the target plot and repository first. Its contributing guide should describe the eligible dependency changes and their checks. From your Slopmeister checkout, use an unused session name and your repository path.
+Set up the target plot and repository first. Its contributing guide should describe the eligible dependency changes and their checks. From your Ikarus checkout, use an unused session name and your repository path.
 
 ```sh
 slop launch /path/to/shop example-app shop-updates-20261116 --weekly-update --tool claude < assets/home/launchd/update-kickoff.md
@@ -18,7 +18,7 @@ The recap compares the last complete week with its predecessor. Unread sources a
 
 ## Measure speed and cost
 
-From a trusted Slopmeister checkout, use Task and Node 22 or later. Give the UTC start and exclusive end as dates at midnight or whole seconds ending in Z. Use a peer alias from `~/.ssh/slopmeister-remote.conf`. The command runs its reader in memory on both hosts over the [existing SSH route](remote-dispatch.md). Nothing is installed.
+From a trusted Ikarus checkout, use Task and Node 22 or later. Give the UTC start and exclusive end as dates at midnight or whole seconds ending in Z. Use a peer alias from `~/.ssh/slopmeister-remote.conf`. The command runs its reader in memory on both hosts over the [existing SSH route](remote-dispatch.md). Nothing is installed.
 
 ```sh
 task measure -- 2026-11-29T18:00:00Z 2026-12-06T18:00:00Z agent-host shop=example/shop personal

@@ -3,7 +3,7 @@ import {isAbsolute} from 'node:path';
 import {STAGES, SAMPLE_LIMIT, isHost} from './snapshot.mjs';
 import {PLOT} from './metadata.mjs';
 
-// The Slopmeister timing reading says where each session stands in its task. It only reads, and it is slow, so one reading serves a minute.
+// The slop timing reading says where each session stands in its task. It only reads, and it is slow, so one reading serves a minute.
 export const INTERVAL = 60000, RUN_LIMIT = 20000, OUTPUT_LIMIT = 256 * 1024, ROW_LIMIT = 200;
 // The progress and history readings of one collection share this deadline.
 export const DEADLINE = 2 * RUN_LIMIT;
@@ -107,17 +107,17 @@ export async function readProgress(previous, options = {}) {
   catch { return {at: now, status: 'unavailable', rows: []}; }
 }
 
-// The Slopmeister history says which tasks reached harvest. It changes rarely and is slower than the timing reading, so one reading serves five minutes.
+// The slop history says which tasks reached harvest. It changes rarely and is slower than the timing reading, so one reading serves five minutes.
 // It lists records that started in the last two days. The Board shows the tasks that ended on the viewer's day, so a day's start is always inside.
 // A local day lasts up to 25 hours at a clock change, so the collector keeps 26 hours of harvests.
 export const HISTORY_INTERVAL = 300000, HISTORY_OUTPUT_LIMIT = 1024 * 1024, HISTORY_WINDOW = 48 * 3600, DONE_WINDOW = 26 * 3600;
 // The next reading waits for the first progress read after the interval and then runs for at most the run limit.
 export const HISTORY_AGE = HISTORY_INTERVAL + INTERVAL + 2 * RUN_LIMIT;
-// Slopmeister's own working time: the operator's waits are left out.
+// The working time of a task: the operator's waits are left out.
 const WORKING = ['model', 'tool', 'gate', 'wait_process', 'approval'], TOOLS = {claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity'};
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// Fragments of one task share its tool and folder name. Slopmeister withholds a private name or repository as null; a name it cannot prove safe stays withheld here too.
+// Fragments of one task share its tool and folder name. slop withholds a private name or repository as null; a name it cannot prove safe stays withheld here too.
 // A task without a name cannot be joined across fragments, so each fragment is its own task. Malformed rows and too many rows invalidate the reading.
 export function parseFinished(output, now) {
   const lines = output.split('\n').filter(line => line.trim());
