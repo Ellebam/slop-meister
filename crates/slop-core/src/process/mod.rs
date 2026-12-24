@@ -61,6 +61,16 @@ fn poll_fds(fds: &mut [PollFd<'_>], start: Instant, timeout: Duration) -> io::Re
 
 /// Run argv directly with closed stdin. Each output stream has its own byte limit.
 pub fn run(command: &mut Command, timeout: Duration, limit: usize) -> io::Result<Output> {
+    run_group(command, timeout, limit, |_| ())
+}
+
+/// `run` that also tells the process group of the command when it has started.
+pub fn run_group(
+    command: &mut Command,
+    timeout: Duration,
+    limit: usize,
+    started: impl FnOnce(Pid),
+) -> io::Result<Output> {
     let start = Instant::now();
     let mut child = command
         .process_group(0)
@@ -69,6 +79,7 @@ pub fn run(command: &mut Command, timeout: Duration, limit: usize) -> io::Result
         .stderr(Stdio::piped())
         .spawn()?;
     let group = Pid::from_child(&child);
+    started(group);
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     let mut result = Output {

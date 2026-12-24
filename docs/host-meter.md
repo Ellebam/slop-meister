@@ -72,7 +72,7 @@ Check `slop node units --check` for the managed `slop-meter` job. On macOS, chec
 | `kind` | Written by | Fields |
 |---|---|---|
 | `review` | `slop review run`, for each reviewer that started | `task`, `repository`, `mode`, `tool`, `model`, `start`, `end`, `verdict` or `failure`, `tokens` |
-| `gate` | `slop spine gate`, also at its time limit (`exit_code` 124) | `task`, `repository`, `depth`, `start`, `end`, `exit_code` |
+| `gate` | `slop spine gate`, also at its time limit (`exit_code` 124). `start` comes after the wait for a place | `task`, `repository`, `depth`, `start`, `end`, `exit_code` |
 | `limit` | `slop meter run`, one line for each limit and limit week | `tool`, `limit`, `plan`, `percent`, `reset`, `at` |
 
 `tokens` holds `input` (new input), `cache_write`, `cache_read`, `output` and `total`, each only as the tool names it. Codex names one total. The total of agy is `input` plus `output`, without `cache_read`.

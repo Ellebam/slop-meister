@@ -1,4 +1,6 @@
 mod cost;
+#[cfg(target_os = "linux")]
+mod queue;
 mod reviews;
 mod rules;
 use super::*;

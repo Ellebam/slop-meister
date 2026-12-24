@@ -9,7 +9,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("evidence-file", 1),
     ],
 }];
-use crate::{Result, candidate, digest, lock::Session, profile::Hook};
+use crate::{Result, candidate, digest, gate::place::Places, lock::Session, profile::Hook};
 use serde::{Deserialize, Serialize};
 use slop_core::api::{lock::Lock, process};
 use std::ffi::OsStr;
@@ -383,6 +383,7 @@ fn run_gate(
     c: &candidate::Candidate,
     hook: &Hook,
     dir: &Path,
+    places: Option<&Places>,
 ) -> Result<(&'static str, process::Output)> {
     let copy = dir.join("copy");
     let scratch = dir.join("tmp");
@@ -400,15 +401,17 @@ fn run_gate(
             .env("TMPDIR", &scratch)
             .env("TEMP", &scratch)
             .env("TMP", &scratch)
+            .envs(places.map(|_| ("SLOP_FULL_TEST", "1")))
             .env_remove("NODE_PATH")
             .env_remove("SLOPMEISTER_SESSION_WORKSPACE")
             .env_remove("INIT_CWD")
             .env_remove("OLDPWD");
+        let started = |group| places.map_or((), |places| places.save(Some(group)));
         let remaining = Duration::from_secs(hook.timeout_s).saturating_sub(start.elapsed());
         if remaining.is_zero() {
             return Err("gate setup exhausted the gate timeout".to_string());
         }
-        process::run(child.args(args), remaining, 1024 * 1024).map_err(|e| {
+        process::run_group(child.args(args), remaining, 1024 * 1024, started).map_err(|e| {
             if e.kind() == std::io::ErrorKind::FileTooLarge {
                 format!("{phase} output exceeded 1 MiB per stream")
             } else {
@@ -442,9 +445,11 @@ pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_j
     let file = format!("{kind}.json");
     s.save(&file, &record)?;
     let (phase, out) = if kind == "gate" {
+        let places = Places::wait(s, hook)?;
+        candidate::current(s)?;
         let start = Instant::now();
         let ran = gate_dir(s).and_then(|(dir, _lock)| {
-            let out = run_gate(s, &c, hook, dir.path());
+            let out = run_gate(s, &c, hook, dir.path(), places.as_ref());
             discard(dir.path());
             out
         });

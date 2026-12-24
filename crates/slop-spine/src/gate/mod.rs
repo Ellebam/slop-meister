@@ -4,6 +4,8 @@ use crate::{
 };
 use slop_core::Command;
 
+pub(crate) mod place;
+
 pub const COMMANDS: &[Command] = &[Command {
     path: &["spine", "gate"],
     flags: &[("cwd", 1)],
@@ -159,6 +161,7 @@ pub fn required(settings: &Resolved) -> Result<(&Hook, &'static str)> {
     let dirs = search_dirs();
     let mut missing = vec![];
     for argv in hook.setup.iter().chain([&hook.command]) {
+        let argv = place::one(argv).unwrap_or(argv);
         let tool = argv.first().ok_or("missing gate program")?;
         if tool.contains('/') && !std::path::Path::new(tool).is_absolute() {
             continue;
