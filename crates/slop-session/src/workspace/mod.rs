@@ -193,6 +193,7 @@ fn legacy_snapshot_rejects_replaced_modules_and_changed_permissions() {
     assert!(verify(&ws).is_err());
 }
 mod actions;
+mod notes;
 pub mod payload;
 mod permissions;
 mod reload;
