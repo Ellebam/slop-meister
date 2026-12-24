@@ -22,9 +22,9 @@ Read, then name the route in one line and continue without a question.
 
 ## 2. Documents and vault
 
-Run `groom` for the repository documents the change affects and the vault notes this session opened or edited, in every plot, before any remote write. Plots requiring `groom` classify the planned document list against the delivered content first. A conflict or an edit to an executed instruction stops here and asks the operator. Routine gaps are finished, and repository repairs ride `deliver` in step 3. After a verified merge, or where nothing ships, repository content has no authorized unmerged delivery path and stays protected, name its gaps instead.
+Run `groom` for the repository documents the change affects and the vault notes this session edited, in every plot, before any remote write. Plots requiring `groom` classify the planned document list against the delivered content first. A conflict or an edit to an executed instruction stops here and asks the operator. Routine gaps are finished, and repository repairs ride `deliver` in step 3. After a verified merge, or where nothing ships, repository content has no authorized unmerged delivery path and stays protected, name its gaps instead.
 
-Confirm with `slop cellar status --porcelain -- <path>` that each note this session edited shows clean. Commit a note still showing this session's change by name with `slop cellar commit`, also when nothing ships. A note carrying another session's change stays as it is and the report names it. Exit 75 means the lease is busy, retry it. A commit that stays refused means not finished.
+Commit each vault note this session changed and confirm it is clean, also when nothing ships. The report names a note with another session's change. A commit that stays refused means not finished.
 
 ## 3. The branch and the pull request
 
@@ -58,22 +58,24 @@ The closing comment follows [ticket updates](ticket-updates.md#the-closing-comme
 
 ## 5. The report
 
-Pass the complete report into the step 6 shutdown call on standard input with a quoted here-document. Its private result log is delivery, even if the client closes before displaying output. Missing or blank reports refuse shutdown. Notes and thinking alone do not deliver it. Use the [task summary](../execute-plan/task-summary.md) closing shape once, with the merge, CI, tracker and vault results now known and cleanup reported as pending. Keep unanswered questions verbatim, name every unresolved recovery or housekeeping item and the documents changed or why none changed. For a setup defect, cite its existing issue, or propose a new title only when it blocked real work. Name that work in the report and file nothing. Cite evidence that survives cleanup.
+Pass the complete report into the step 6 shutdown call on standard input with a quoted here-document. Its private result log is delivery, even if the client closes before displaying output. Use the [task summary](../execute-plan/task-summary.md) closing shape once, with the merge, CI, tracker and vault results now known and cleanup reported as pending. Keep unanswered questions verbatim, name every unresolved recovery or housekeeping item and the documents changed or why none changed. For a setup defect, cite its existing issue, or propose a new title only when it blocked real work. Name that work in the report and file nothing. Cite evidence that survives cleanup.
 
 A task that is not finished first writes its next step and unanswered questions into its notes. Workspace removal in step 6 deletes this workspace's check runs that have no live owner left, also a run that kept its checkout. A run that a live process or a slot check lease still holds stays, and the report names it with its cleanup line.
 
 ## 6. Remove yourself
 
-First confirm that every result of a finished task reached its upstream, the remote branch, tracker, vault, Drive or target service, by reading it back. A refused save or a failed read-back turns the task into not finished, so name the exact error and leave the worktree.
+First confirm that every result of a finished task reached its upstream, the remote branch, tracker, vault, Drive or target service, by reading it back. A refused save or a failed read-back turns the task into not finished, so name the error and keep the worktree.
 
-Then clean up. A task that keeps its worktree shuts down its resources, mails the handoff and uses stop-only removal.
+For a finished task, a fresh read-only helper, not the author, compares each vault note this session edited with the merged change. It answers right or wrong per note, with line and proof for wrong. A dated record, an untouched fact or a missing detail is right, finished work still called open is wrong. Correct, `rinse` and commit a wrong note. The report names every checked path. If you disagree, your manager or `bot:Dispatcher` decides, never the operator. If the first removal call refuses over notes, check those the same way, then repeat it.
+
+Then clean up. A task that keeps its worktree stops its resources, mails the handoff and uses stop-only removal.
 
 1. Remove the temporary files this session made outside its workspace. Scratch repositories inside go with it, unless removal names one that holds the only copy of work.
 2. Shut down the containers, simulators, servers, browsers and other processes this session started, and only those. Record each in the notes at its start, a PID with its `ps -o lstart= -p <pid>` time, a container name or a device ID, or reuse a receipt such as a slot record. Stop a PID only while that time matches, and a device only through the plot's cleanup route while it shows this session's boot. Confirm each is gone, report one that stays.
 3. [Mail](../plot-session/communicate.md#exchange-and-check) the result and cleanup command to your manager, or `bot:Dispatcher` if unmanaged.
 4. Run the removal yourself.
 
-For every command, replace the placeholder with the full report, naming unfinished state, retained work and next action. Quote paths and a here-document delimiter absent from the report. Run outside the sandbox as the last action. No command reads a session transcript. A manager, dispatcher or proof owner that sent harvest reads the full report from the result log on the worker host and passes it on.
+For every command, replace the placeholder with the full report, naming unfinished state, retained work and next action. Quote paths and use a delimiter absent from the report. Run outside the sandbox as the last action.
 
 For a pending hand-back, the manager or dispatcher must first verify the stop-only result log and stopped worker. Keep the claim if work is unsaved, a pull request is open or the issue state is uncertain. For a clean, stopped worker with an open issue and no open pull request, run `slop claims release --workspace <absolute-worker-root>` from outside, verify release, then run `slop workspace remove <absolute-worker-root>`. A closed issue needs close reconciliation.
 
@@ -95,16 +97,16 @@ cd <main-checkout> && slop workspace remove --self -- <absolute-worktree> <<'HAR
 HARVEST_REPORT
 ```
 
-The final `--` prevents force. A starting line is not completed cleanup. Check the [result log](#result-log). After a failure your bot retries on the same host, first the outstanding `claims close` or `claims release`, then removal from outside without `--self`. See `docs/workspace-removal.md`.
+The final `--` prevents force. Check the [result log](#result-log). After a failure your bot retries on the same host, first the outstanding `claims close` or `claims release`, then removal from outside without `--self`. See `docs/workspace-removal.md`.
 
 A multi-repository session follows [multi-repository removal](multi-repository.md).
 
-Finished removal skips the check for files Git ignores. It refuses uncommitted tracked changes, other untracked files, a live worker, a claim, a lock and an unrecorded nested worktree. A refusal means not finished, so leave the worktree and report the exact retry. Add `--force` only when the operator explicitly accepted losing the changes it names. It keeps the local branch.
+Finished removal skips the check for files Git ignores. It refuses uncommitted tracked changes, other untracked files, a live worker, a claim, a lock and an unrecorded nested worktree. Any refusal not over notes means not finished, so keep the worktree and report the retry. Add `--force` only when the operator explicitly accepted losing the changes it names. It keeps the local branch.
 
 A directory session runs the same two commands with its absolute session directory as the path. Its finished form starts with `cd <saved-absolute-Slopmeister> &&`, because it has no main checkout. Removal checks only the nested repositories inside before it deletes the directory.
 
 ### Result log
 
-Use the `log` path returned by the removal command on the worker host. If the screen closed first, find the unique new log in `~/.local/state/slop/retirement/` for that attempt. Include hidden files. Match the final line to the exact workspace. The file name does not identify the session.
+Use the `log` path returned by the removal command on the worker host. If the screen closed first, find the unique new log in `~/.local/state/slop/retirement/` for that attempt. Include hidden files. Match the final line to the exact workspace.
 
 Expect `workspace removed, branches kept` for removal or `session stopped, workspace kept` for stop only. Report `cleanup incomplete` with its reason. A missing, ambiguous or unfinished log leaves the result unknown.

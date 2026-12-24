@@ -57,6 +57,17 @@ pub struct Lease {
     _lock: slop_core::api::lock::Lock,
 }
 
+/// The notes below a folder in order, without links and hidden entries. A linked folder has none.
+pub fn notes(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut all = Vec::new();
+    if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        crate::lint::files(dir, &mut all).map_err(|Error(_, msg)| msg)?;
+    }
+    all.retain(|p| p.extension().is_some_and(|e| e == "md"));
+    all.sort();
+    Ok(all)
+}
+
 /// The root is the external Git directory shared by all writers.
 pub fn acquire(root: &Path) -> Result<Lease, Unavailable> {
     crate::lease::lock(root)

@@ -30,6 +30,9 @@ fn shots_escape_titles_and_reject_non_images_without_partial_output() {
 #[path = "tools/ci.rs"]
 mod ci;
 
+#[path = "tools/watch.rs"]
+mod watch;
+
 #[test]
 fn browser_options_reach_the_page_guard() {
     for (tail, reason) in [
