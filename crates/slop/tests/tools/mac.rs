@@ -333,7 +333,7 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
             v["workflow_runs"][100][key] = value.clone()
         })
     };
-    let cases: [(&str, &dyn Fn()); 14] = [
+    let cases: [(&str, &dyn Fn()); 15] = [
         ("a branch whose name is the same number", &|| {
             pulls(&|p| p["head"]["ref"] = "01".into());
             runs("head_branch", "1".into())
@@ -368,6 +368,13 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
         ("a job that passed", &|| {
             with("conclusion", "success".into())
         }),
+        ("a job that ran and failed", &|| {
+            let mut job = w.mac(1, 11);
+            job["conclusion"] = "failure".into();
+            job["runner_id"] = 5.into();
+            w.jobs(vec![job]);
+            w.aged(7200)
+        }),
         ("a build that a person stopped", &|| {
             w.note(12, "The run was canceled by @someone.")
         }),
@@ -401,12 +408,10 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
     w.aged(7200);
     assert_eq!(w.look(), format!("wait {sha} failed-before\n"));
     assert!(!w.script(&["run", &sha]).status.success());
-    // A person stopped the first try, then GitHub dropped two.
+    // A person stopped the first try, then GitHub dropped the second.
     let w = World::plain();
     let sha = w.sha("change");
-    w.jobs(vec![w.mac(1, 11), w.mac(2, 12), w.mac(3, 13)]);
     w.note(11, "The run was canceled by @someone.");
-    w.note(13, DROPPED);
     assert_eq!(w.look(), format!("run {sha}\n"));
     // Somebody already ran this head by hand.
     let w = World::plain();
@@ -478,14 +483,17 @@ fn busy_mac_waits_and_tells_once_after_an_hour() {
             "a quiet look must not start the time again"
         );
     }
+}
 
+#[test]
+fn one_dropped_job_is_enough() {
     let w = World::plain();
-    w.jobs(vec![w.mac(1, 11)]);
-    w.aged(3700);
     let sha = w.sha("change");
-    assert_eq!(w.look(), format!("wait {sha} one-try\n"));
-    assert!(!w.script(&["run", &sha]).status.success());
-    assert!(!w.home.join("ran").exists() && w.writes().is_empty());
+    w.jobs(vec![w.mac(1, 11)]);
+    assert_eq!(w.look(), format!("run {sha}\n"));
+    let out = w.script(&["run", &sha]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(w.writes().lines().count(), 2);
 }
 
 #[test]

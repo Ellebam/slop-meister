@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Replaces a mac job that GitHub dropped at least twice, on your own Mac. See docs/testing.md.
+# Replaces a mac job that GitHub dropped, on your own Mac. See docs/testing.md.
 # Run a reviewed copy of main, never the copy of the tested change.
 #   look      ends with 0 when there is news for the bot, else with 1. Starts no test.
 #   seen      prints the news once: "run SHA", "wait SHA REASON" or a fault of the looks
@@ -41,7 +41,7 @@ heads() {
 # Prints "SECONDS-SINCE-THE-DROP TESTS-JOB MAC-JOB VERDICT" for a build whose mac job was dropped.
 # Only the verdict "ready" lets our Mac replace the job.
 judge() {
-    local jobs age tests failed ids id notes red given drops=0
+    local jobs age tests failed id notes red given
     jobs=$(api "actions/runs/$2/jobs?filter=all&per_page=100" --jq '.jobs[]' --paginate | jq -rs '
         def newest(n): [.[] | select(.name == n)] | max_by(.run_attempt);
         [.[] | select(.name == "mac")] as $mac |
@@ -50,14 +50,11 @@ judge() {
         select(newest("build").conclusion == "success" and newest("tests").conclusion == "failure" and
             ($drops | length) > 0 and all($mac[]; .status == "completed" and .conclusion != "success")) |
         [(now - ($drops[-1].completed_at | fromdateiso8601) | floor), newest("tests").id,
-            any($mac[]; .conclusion != "cancelled" or (.runner_id // 0) > 0), $drops[].id] | join(" ")') || return
+            any($mac[]; .conclusion != "cancelled" or (.runner_id // 0) > 0), $drops[-1].id] | join(" ")') || return
     [[ -n $jobs ]] || return 0
-    read -r age tests failed ids <<< "$jobs"
-    for id in $ids; do
-        notes=$(api "check-runs/$id/annotations" --jq '.[].message') || return
-        [[ $notes != *'not acquired by Runner'* ]] || drops=$((drops + 1))
-    done
+    read -r age tests failed id <<< "$jobs"
     # The last try counts here. A build that a person or a newer push stopped has another note.
+    notes=$(api "check-runs/$id/annotations" --jq '.[].message') || return
     [[ $notes == *'not acquired by Runner'* ]] || return 0
     # This finds every try in every build of the same commit, with one line for each page.
     red=$(api "commits/$1/check-runs?check_name=mac&filter=all&per_page=100" --jq \
@@ -68,7 +65,6 @@ judge() {
     git -C git fetch -q "https://github.com/$repo.git" +main:refs/heads/main "$1" || return
     if [[ $failed$red == *true* ]]; then id+=' failed-before'
     elif [[ $given == *true* ]]; then id+=' status-set'
-    elif ((drops < 2)); then id+=' one-try'
     elif ! git -C git merge-tree --write-tree main "$1" > /dev/null; then id+=' conflict'
     else id+=' ready'; fi
     echo "$age $tests $id"

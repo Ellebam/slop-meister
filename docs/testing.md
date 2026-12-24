@@ -22,7 +22,7 @@ Before publication, run the [six first replies](testing-sessions.md#six-first-re
 
 The [check workflow](../.github/workflows/check.yml) runs lint, quality and host jobs. CI uses synthetic patterns. Run the real private scan before committing. Each Node host test file in `task host:test` runs in its own process group with an external 360-second limit so a hanging test fails fast, terminates its child processes and names its file. Keep each browser file below 240 seconds in CI and split a slower one. The orbit page test ends itself after 240 seconds and names the step it was in. The [candidate workflow](../.github/workflows/slop.yml) reports the required tests result after the Linux and macOS workspace suites, including the follow-up suite on a hotfix and the unset `TMPDIR` and short `PATH` check on macOS. It also checks licenses, advisories, static build, setup, main and pull request attestations and installer refusals. See [environment boundaries](testing-environments.md).
 
-When GitHub drops the `mac` job because no machine is free, a local Mac can replace it. The script [mac-local.sh](../.github/scripts/mac-local.sh) does this for one finished head of `main` or of an open pull request of this repository, never for a fork, a draft, a tag or a hotfix. Install a reviewed copy of it on the Mac and never run it from the tested change.
+When GitHub drops the `mac` job because no machine is free, a local Mac can replace it. The script [mac-local.sh](../.github/scripts/mac-local.sh) does this for one finished head of `main` or of an open pull request of this repository, never for a fork, a draft, a tag or a hotfix. One dropped job is enough. After it use either the local Mac or one `slop ci rerun`, never both at once, because a build that changes during the local run gets no status. GitHub tests the change again on `main` after the merge. Install a reviewed copy of it on the Mac and never run it from the tested change.
 
 1. The script needs `gh` with your login, `git`, `jq` and `perl` in its `PATH`. Set `MAC_LOCAL_STATE` to a private folder and `MAC_LOCAL_FREE` to the full path of your own program. That program runs its arguments and keeps the Mac for them, or ends with 75 while the Mac is busy. After a hard kill it must remove its own dead lock, because the script cannot do that.
 2. Let a timer run `mac-local.sh look` every five minutes. It starts no test. It ends with 0 only when `mac-local.sh seen` has news. `run <sha>` names a head that the Mac may test now. `wait <sha> <reason>` comes once when a dropped job is an hour old and still cannot start.
@@ -31,7 +31,6 @@ When GitHub drops the `mac` job because no machine is free, a local Mac can repl
 | Reason | Meaning |
 |---|---|
 | `busy` | The Mac is in use |
-| `one-try` | GitHub dropped the job only once, so start it there again |
 | `failed-before` | The job failed on GitHub in one attempt or an older build of the commit, so a green run here would hide a fault |
 | `conflict` | The head does not merge with `main` |
 | `status-set` | The head already has the status, but the `tests` job is still red |
