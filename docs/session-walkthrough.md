@@ -23,7 +23,10 @@ Open your project's manager bot in Orca (for example `bot:Lead`, adapted from [`
 
 The bot reads the issue, writes a short **kickoff** brief with a checkable `Goal:` / `Done when:` block ([Task briefs](contracts.md)), checks it with `task kickoff:check`, and launches the worker through `task plot-session` with `--managed-by bot:<name>`.
 
-[![Illustration of choosing the search task, opening a workspace and receiving a plan for approval.](../assets/launch-animation.gif)](../assets/launch-animation.gif)
+<picture>
+  <source media="(max-width: 1099px)" srcset="../assets/task-starts-phone.webp" width="420">
+  <img src="../assets/task-starts.webp" width="838" alt="How a task starts, in three steps. 1 Ask the bot: launch the search box. 2 Workspace: the worker gets its own branch and its own copy. 3 The plan: open questions go to you.">
+</picture>
 
 The worker opens in its own Orca terminal and dedicated Git worktree. The launcher prints `plot-session: delivered` with the workspace path, process ID, client and Orca session IDs, and delivery evidence, then adds the `agent:claimed` label to the GitHub issue. [Issue ownership](issue-claims.md) covers claims, and the [launcher skill](../assets/skills/plot-session/SKILL.md) covers launch options and recovery.
 
@@ -36,7 +39,10 @@ Prefer to work without Orca bots? You can still open a standalone dispatcher ter
 
 Each task gets its own branch, its own Git worktree, and a fixed snapshot of its project rules. One worker can build the search box while another worker fixes a bug on a separate branch.
 
-[![A checkout and selected plot produce a task worktree with its own branch, fixed instructions and one tool.](../assets/plot-session.svg)](../assets/plot-session.svg)
+<picture>
+  <source media="(max-width: 1099px)" srcset="../assets/two-tasks-phone.webp" width="420">
+  <img src="../assets/two-tasks.webp" width="838" alt="Two robots work side by side at two garden beds. One adds the search box, the other one fixes a bug. Each has its own branch and its own copy of the project. A board at each bed holds the rules, a copy that stays the same. The shed behind them is the vault, shared notes that are optional.">
+</picture>
 
 | Input | Claude Code | Codex | Antigravity (`agy`) |
 |---|---|---|---|
@@ -56,7 +62,10 @@ Planned coding work follows one structured pipeline called **the spine**: one ti
 
 Every spine starts with a **tracer bullet**, the thinnest end-to-end slice that proves the feature works. For the shop, that means typing "blue" and seeing "Blue mug" before handling empty queries, no-match states, and edge cases. Review opinions are advisory. Only the final review is optional. A failed test or an open security must-fix blocks a push.
 
-[![The ten steps run from planning through testing to harvest on your order.](../assets/spine.svg)](../assets/spine.svg)
+<picture>
+  <source media="(max-width: 1099px)" srcset="../assets/ten-steps-phone.webp" width="420">
+  <img src="../assets/ten-steps.webp" width="838" alt="The ten steps of a task. 1 Plan: one message to you. 2 You answer: open questions first. 3 Plan check: another agent reads it. 4 Build: the small part first. 5 Test: it tries to break it. 6 Second test: another agent tries too. 7 Repair: then it tests again. 8 Hand over: the pull request opens. 9 You accept: you look at the result. 10 Harvest: on your order. The steps 2, 9 and 10 are yours and have a yellow sign.">
+</picture>
 
 At the end of the spine, the worker also runs the live check named in its plan (or lists the exact command as owed when only a merge, install, or deploy can run it).
 
@@ -72,13 +81,16 @@ At the end of the spine, the worker also runs the live check named in its plan (
 | 9 | Testing | Waits for acceptance. | Your manager bot checks the result and runs the Goal checks. You review the observed outcome (or run device-only checks) and accept. |
 | 10 | [harvest](../assets/skills/harvest/SKILL.md) | Grooms docs/vault, merges if ordered, closes the issue, reports, and removes the worktree. | Order the end in any words, or type `/harvest` or `$harvest`. |
 
-[![The search finds Blue mug, the other tool records a passing check, and the operator accepts testing.](../assets/proof-acceptance-animation.gif)](../assets/proof-acceptance-animation.gif)
+<picture>
+  <source media="(max-width: 1099px)" srcset="../assets/task-ends-phone.webp" width="420">
+  <img src="../assets/task-ends.webp" width="838" alt="How a task ends, in three steps. 1 It works: a search for blue finds the blue mug. 2 Second test: another agent tries it. 3 You accept: then order harvest.">
+</picture>
 
 On harvest the worker closes a finished GitHub issue or [hands it back](issue-claims.md) if the remaining work has no open pull request or unsaved changes. It runs its own cleanup.
 
 If the search box finds the wrong product, send feedback to your bot or worker. When everything checks out, accept testing and order harvest.
 
-[Independent testing](testing.md#the-diff-check-and-readable-handoff) explains how reviews and test guides run. The illustrations also have editable HTML sources at [launch-animation.html](../assets/launch-animation.html) and [proof-acceptance-animation.html](../assets/proof-acceptance-animation.html) (open at 640 x 400 with `#capture` and step `window.__seek(t)` every 100 ms to `window.__duration` to re-record).
+[Independent testing](testing.md#the-diff-check-and-readable-handoff) explains how reviews and test guides run.
 
 ## Pause and resume
 
