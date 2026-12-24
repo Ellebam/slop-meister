@@ -3,7 +3,7 @@ use slop_core::Command;
 // Buffer the response so a failed process cannot leave a partial decision on stdout.
 pub const CODEX_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook guard 2>/dev/null) || exit 2
 [ -z "$reply" ] || printf '%s\n' "$reply""#;
-pub const AGY_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook agy-guard 2>/dev/null) && [ -n "$reply" ] || reply='{"decision":"deny","reason":"The Slopmeister guard failed, the command is refused."}'
+pub const AGY_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook agy-guard 2>/dev/null) && [ -n "$reply" ] || reply='{"decision":"deny","reason":"The Ikarus guard failed, the command is refused."}'
 printf '%s\n' "$reply""#;
 
 /// The line a client runs when a turn ends. When the program is missing or crashes, it gives a launched worker one text
@@ -79,9 +79,9 @@ use crate::rules::{self, Policy};
 use serde_json::{Value, json};
 use std::path::Path;
 
-const MEMORY: &str = "Slopmeister refuses writes into a client's private memory folder. The vault is the only memory, see the global instructions.";
-const RESTRICTED: &str = "Slopmeister refuses GitLab API credential endpoints. Use op for secrets, see the global instructions.";
-pub(super) const DEFAULTS_GLOBAL: &str = "Slopmeister refuses host-side defaults write or delete targeting macOS global preferences. Use xcrun simctl spawn <udid> defaults write -g for simulator locale changes.";
+const MEMORY: &str = "Ikarus refuses writes into a client's private memory folder. The vault is the only memory, see the global instructions.";
+const RESTRICTED: &str = "Ikarus refuses GitLab API credential endpoints. Use op for secrets, see the global instructions.";
+pub(super) const DEFAULTS_GLOBAL: &str = "Ikarus refuses host-side defaults write or delete targeting macOS global preferences. Use xcrun simctl spawn <udid> defaults write -g for simulator locale changes.";
 
 pub(super) fn defaults_global_target(cmd: &str) -> bool {
     let mut words = cmd.split_whitespace();
@@ -255,7 +255,7 @@ fn guard(
             .unwrap_or_else(|| {
                 json!({
                     "decision": "deny",
-                    "reason": "The Slopmeister guard failed, the command is refused."
+                    "reason": "The Ikarus guard failed, the command is refused."
                 })
             });
         return (0, Some(answer));

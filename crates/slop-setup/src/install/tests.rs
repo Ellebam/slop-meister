@@ -578,3 +578,28 @@ fn agy_install_names_settings_file_on_malformed_deny_list_and_keeps_file_unchang
         assert_eq!(fs::read(&target).unwrap(), bad);
     }
 }
+
+#[test]
+fn an_old_home_keeps_its_guarded_actions_under_the_new_name() {
+    let merge = |held: Option<&[u8]>| -> serde_json::Value {
+        let source = br#"{"autoMode":{"soft_deny":["Ikarus guarded actions: new"]}}"#;
+        let path = Path::new(".claude/settings.json");
+        let bytes = super::settings::merge(Path::new("/home/x"), path, source, held).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["autoMode"]["soft_deny"]
+            .clone()
+    };
+    let held = br#"{"autoMode":{"soft_deny":["mine","Slopmeister guarded actions: older","Slopmeister guarded actions: new","about Slopmeister"]}}"#;
+    assert_eq!(
+        merge(Some(held)),
+        serde_json::json!([
+            "mine",
+            "Ikarus guarded actions: older",
+            "Ikarus guarded actions: new",
+            "about Slopmeister"
+        ])
+    );
+    assert_eq!(
+        merge(None),
+        serde_json::json!(["Ikarus guarded actions: new"])
+    );
+}

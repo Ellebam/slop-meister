@@ -1,5 +1,5 @@
 # Generic command-approval seed for ~/.codex/rules/default.rules.
-# Reference only. Fresh Slopmeister workspaces receive the generated secret deny baseline.
+# Reference only. Fresh Ikarus workspaces receive the generated secret deny baseline.
 # Project-specific and machine-specific approvals are omitted.
 
 prefix_rule(pattern=["git", "add"], decision="allow")
@@ -39,7 +39,7 @@ prefix_rule(pattern=["ps", "-p"], decision="allow")
 prefix_rule(pattern=["lsof"], decision="allow")
 prefix_rule(pattern=["curl"], decision="allow")
 prefix_rule(pattern=["xcrun", "simctl", "list", "devices", "booted"], decision="allow")
-prefix_rule(pattern=["slop", "review", "run"], decision="allow", justification="Slopmeister cross-tool review, read-only reviewer with a persisted verdict")
-prefix_rule(pattern=["ikarus", "review", "run"], decision="allow", justification="Slopmeister cross-tool review, read-only reviewer with a persisted verdict")
-prefix_rule(pattern=["slop", "launch"], decision="allow", justification="Slopmeister launcher, needs Orca and process listing")
-prefix_rule(pattern=["ikarus", "launch"], decision="allow", justification="Slopmeister launcher, needs Orca and process listing")
+prefix_rule(pattern=["slop", "review", "run"], decision="allow", justification="Ikarus cross-tool review, read-only reviewer with a persisted verdict")
+prefix_rule(pattern=["ikarus", "review", "run"], decision="allow", justification="Ikarus cross-tool review, read-only reviewer with a persisted verdict")
+prefix_rule(pattern=["slop", "launch"], decision="allow", justification="Ikarus launcher, needs Orca and process listing")
+prefix_rule(pattern=["ikarus", "launch"], decision="allow", justification="Ikarus launcher, needs Orca and process listing")

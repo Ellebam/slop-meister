@@ -16,7 +16,7 @@ async function program(root, body) {
   return path;
 }
 
-// A history row as Slopmeister prints it. The fields beyond the published ones never leave the host.
+// A history row as slop prints it. The fields beyond the published ones never leave the host.
 const NOW = 1795300000000, END = NOW / 1000 - 600;
 const record = (name, extra = {}) => JSON.stringify({host: 'Mac', tool: 'claude', model: 'PRIVATE_CANARY', session: 'native-' + name, name, repo: 'fixture', resumed: false,
   start: END - 3600, end: END, stages: {implement: {model: 600, tool: 300, gate: 60, wait_process: 30, approval: 10, operator: 5000}}, entered: {implement: END - 3600, finalize: END - 60},
@@ -44,7 +44,7 @@ test('history fragments of one task join by tool and name, and only a harvest th
   assert.ok(!JSON.stringify(tasks).includes('PRIVATE_CANARY'));
 });
 
-test('a name or repository Slopmeister withheld reads private, and each private fragment is its own task', () => {
+test('a name or repository slop withheld reads private, and each private fragment is its own task', () => {
   const tasks = parseFinished([record(null, {session: 'native-a', repo: null}), record(null, {session: 'native-b', repo: null, resumed: true}),
     record('bad name; rm', {session: 'native-c', repo: '../fixture'})].join('\n'), NOW);
   assert.deepEqual(tasks.map(t => [t.name, t.project, t.earlier, t.sessions]), [[null, null, false, ['native-a']], [null, null, true, ['native-b']], [null, null, false, ['native-c']]]);
@@ -147,13 +147,13 @@ test('the tasks harvested on the viewer\'s day stay apart from the running work,
   assert.deepEqual([W.fleetProgress(), W.agents.length, W.countText(W.agents)], before);
   let done = W.doneToday();
   assert.deepEqual(done.tasks.map(t => t.name), ['harvested', null]);
-  assert.deepEqual(done.hosts.map(h => W.doneHost(h, done.tasks)), ['Mac · host unknown', 'spruce · 2 harvested']);
+  assert.deepEqual(done.hosts.map(h => W.doneHost(h, done.tasks)), ['Mac · host unknown', 'spruce · 2 docked']);
   assert.equal(done.complete, false);
   assert.deepEqual(W.doneSums(done), ['fixture · 1 task · at least 1 h 00 min', 'private project · 1 task · at least 5 min']);
   assert.match(W.doneText(done.tasks[1]), /^Codex · spruce · private project · .+ · at least 5 min worked · started earlier$/);
   W.apply({...state(sessions), hosts: [{id: 'mac', label: 'Mac', status: 'partial', finished: {status: 'off'}}, {id: 'spruce', status: 'live', finished: {status: 'read', tasks}}]}); W.step(.05);
   done = W.doneToday();
-  assert.deepEqual(done.hosts.map(h => W.doneHost(h, done.tasks)), ['Mac · history off', 'spruce · 2 harvested']);
+  assert.deepEqual(done.hosts.map(h => W.doneHost(h, done.tasks)), ['Mac · history off', 'spruce · 2 docked']);
   W.apply({...state(sessions), hosts: [{id: 'mac', label: 'Mac', status: 'partial', finished: {status: 'read', tasks: []}}, {id: 'spruce', status: 'live', finished: {status: 'read', tasks}}]}); W.step(.05);
   done = W.doneToday();
   assert.equal(done.complete, true); assert.deepEqual(W.doneSums(done), ['fixture · 1 task · 1 h 00 min', 'private project · 1 task · at least 5 min']);
