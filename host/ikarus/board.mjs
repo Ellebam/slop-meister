@@ -48,8 +48,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
       if (W.metaText) { const sl = a.status === 'connected' ? '' : '1'; if (r.b.dataset.stale !== sl) r.b.dataset.stale = sl; setTxt(r.m, W.metaText(a)); } }
     for (const h of heads) { const g = h.g, p = g.p ? W.projProgress(g.p) : W.groupProgress(g.list.filter(a => !a.lead)), on = g.list.filter(a => !a.faded), busy = on.filter(a => a.state === 'work' || a.state === 'think').length;
       const parts = []; if (g.p) parts.push(W.projText(g.p)); if (typeof p === 'number') parts.push(pct(p)); parts.push(busy + ' of ' + on.length + ' busy');
-      const head = parts.join(' · '), unseen = g.m && W.hostText?.(g.m) === 'host unknown';
-      setTxt(h.hm, !unseen ? head : g.list.length ? 'host unknown · ' + head : 'host unknown');
+      setTxt(h.hm, parts.join(' · '));
       h.hb.hidden = typeof p !== 'number';
       if (typeof p === 'number') fill(h.hb, p, true);
       if (g.lead && W.waveText) setTxt(h.gf, W.waveText(g.lead)); } }

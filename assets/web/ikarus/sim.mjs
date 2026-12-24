@@ -7,6 +7,10 @@ import {distances, sizeOf, turnAt} from './rings.mjs';
 export const stateKey = a => a.state === 'wait' ? (['failed', 'approval'].includes(a.why) ? 'fail' : 'need') : a.state;
 // What claims the operator's eye first: red waits, other waits, work, done, idle, gone. The Board and the labels sort by it.
 export const attention = a => ({fail: 0, need: 1, work: 2, think: 2, done: 3, harvest: 3, idle: 4, gone: 6})[stateKey(a)] ?? 5;
+// The name rule of a computer is the one of snapshot.mjs, which the page cannot load.
+export const isHost = id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,30}$/.test(id) && id !== 'cursor';
+// A label comes from outside: no control or direction character, and at most 40 characters.
+const labelOf = h => typeof h.label === 'string' && h.label.replace(/\p{C}/gu, '').trim().slice(0, 40) || h.id;
 export const NEED_WORDS = {question: 'question', approval: 'approval', stuck: 'stuck', failed: 'failed', plan: 'plan answer', accept: 'acceptance'};
 // Every computer and every service is the same block in the same size.
 const BLOCK = 1.8;
@@ -34,11 +38,11 @@ export function createWorld(opts) {
     W.objs = W.objs.filter(out); W.agents = W.agents.filter(out); W.machines = W.machines.filter(out); W.projects = W.projects.filter(out); W.projects.forEach((p, i) => p.idx = i);
     W.flights = W.flights.filter(off); W.wakes = W.wakes.filter(w => off(w.f)); W.fx = W.fx.filter(x => x.o !== o); if (W.sel === o) W.sel = null; W.relink(); if (W.onAdd) W.onAdd(null); };
   // Every host the viewer lists and every computer with metrics gets one block, silent ones included. One that neither names any more leaves.
-  // The name rule is the one of snapshot.mjs, which the page cannot load. The metrics give the order, then come the hosts without metrics, so the order of arrival never counts.
+  // The metrics give the order, then come the hosts without metrics, so the order of arrival never counts.
   W.setMachines = (hosts, computers = []) => { const list = new Map(), role = h => h.role === 'viewer' ? 'viewer' : 'sender';
-    for (const [from, senders] of [[computers, false], [hosts, true]]) for (const h of from) { if (typeof h?.id !== 'string' || !/^[a-z][a-z0-9-]{0,30}$/.test(h.id) || h.id === 'cursor') continue;
+    for (const [from, senders] of [[computers, false], [hosts, true]]) for (const h of from) { if (!isHost(h?.id)) continue;
       const old = list.get(h.id); if (old) { if (senders && !old.role) old.role = role(h); continue; }
-      list.set(h.id, {id: h.id, label: typeof h.label === 'string' && h.label ? h.label.slice(0, 40) : h.id, role: senders ? role(h) : ''}); }
+      list.set(h.id, {id: h.id, label: labelOf(h), role: senders ? role(h) : ''}); }
     W.machines.filter(m => !list.has(m.id)).forEach(m => W.remove(m));
     for (const h of list.values()) { const m = W.machines.find(x => x.id === h.id); if (m) { m.name = h.label; m.tone = h.role; } else W.addMachine(h); }
     const ids = [...list.keys()], order = W.machines.map(m => m.id).join(); W.machines.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
@@ -49,7 +53,7 @@ export function createWorld(opts) {
 
   // The orbit of one agent comes from its id alone, so a reload or another join order gives the same one. The planes differ in tilt and in turn about the vertical axis.
   // A plot with more than about eight agents, four on a phone, widens its orbits by the root of the count, up to GROW times. CALM is the fastest orbit in units a second before the theme's orbit factor.
-  const GROW = 1.6, CALM = .3, ORBIT = .7;
+  const GROW = 1.6, CALM = .3; // the base orbit is as tight as nine agents allow without bunching up
   // The plots a bot oversees stand side by side in the ring, and the bot circles the point between their cores whenever both are shown. A bot also manages workers it did not launch, so its crew alone cannot tell this.
   const between = (p, q) => { const o = {mid: true, turn: p.turn, name: `${p.name} and ${q.name}`}, at = () => (p.turn.a + q.turn.a) / 2 + W.clock, x = () => p.turn.rx * cos(at()), z = () => p.turn.rz * sin(at());
     for (const [k, get] of [['x', x], ['tx', x], ['y', () => 0], ['ty', () => 0], ['z', z], ['tz', z]]) Object.defineProperty(o, k, {get}); return o; };
@@ -79,12 +83,17 @@ export function createWorld(opts) {
     const {wide} = W.shape, places = (tall, flat) => { layoutTree(tall, flat); return W.objs.map(o => [o.tx, o.ty, o.tz]); };
     if (wide <= 0) layoutTree(true, false); else if (wide === 1) layoutTree(false, false); else if (wide >= 2) layoutTree(false, true);
     else { const from = wide < 1 ? places(true, false) : places(false, false), to = wide < 1 ? places(false, false) : places(false, true), k = wide < 1 ? wide : sstep(wide - 1);
-      W.objs.forEach((o, i) => stand(o, ...from[i].map((v, n) => lerp(v, to[i][n], k)))); }
-    if (wide > 0 && wide < 1) OUTER.forEach((h, i) => stand(h, h.tx, h.ty, h.tz + PASS[i < 3 ? 0 : 1] * 4 * wide * (1 - wide)));
+      W.objs.forEach((o, i) => stand(o, ...from[i].map((v, n) => lerp(v, to[i][n], k)))); if (wide < 1) walkOut(from, to, wide); }
     sizeOurs(6);
   };
-  // Between a tall and a wide window the outside services walk from the row in front to the two sides. Each side takes its own way in front of the Vault and the plots, so nothing meets.
-  const PASS = [9, 18];
+  // Between a tall and a wide window the outside services walk from the row in front to the two sides. They go sideways first, in two rows that pass each other, and back only beyond the plots, so nothing meets.
+  // A plot of the second row walks round the one before it.
+  function walkOut(from, to, wide) {
+    const out = sstep(wide / .6), back = sstep(2 * wide - 1), pass = 4 * out * (1 - out), core = W.objs.indexOf(W.core), wave = 32 * wide * (1 - wide), rows = max(1, ...W.projects.map(p => p.row || 0)) - 1, off = (places, i, n) => places[i][n] - places[core][n];
+    W.objs.forEach((o, i) => { const n = OUTER.indexOf(o);
+      if (n >= 0) stand(o, W.core.tx + lerp(off(from, i, 0), off(to, i, 0), out), o.ty, W.core.tz + off(from, i, 2) * (1 - back) + off(to, i, 2) * out + (n < 3 ? 10 : 16) * pass + rows * wave * (1 - back));
+      else if (o.row) stand(o, o.tx, o.ty, o.tz + o.row * wave); });
+  }
   function layoutRings() {
     const {small} = W.shape, d = distances(W.shape.wide), inner = [d.ia, d.ib, d.ic], outer = [d.oa, d.ob, 0], rad = PI / 180;
     // Inner ring: You on the far side, the Vault opposite, the computers between them. Neither this ring nor the outer one turns.
@@ -102,8 +111,8 @@ export function createWorld(opts) {
       const at = min(...group.map(p => ring.indexOf(p))); for (const p of group) ring.splice(ring.indexOf(p), 1); ring.splice(at, 0, ...group); }
     ring.forEach((p, i) => { p.turn = {a: i / ring.length * TAU - PI / 2 + .2, rx: d.rx, rz: d.rz}; });
     turnPlots();
-    for (const p of shown) { const crew = W.agents.filter(x => x.seat === p), grow = clamp(Math.sqrt(crew.length / lerp(8, 4, small)), 1, GROW);
-      for (const x of crew) { const o = orbitOf(x.id); x.anchor = p; x.orad = (x.lead ? 4.4 + o.frac * 1.2 : 6.4 + o.frac * 2.4) * ORBIT * grow; x.oang = o.ang; x.otilt = o.tilt; x.onode = o.node;
+    for (const p of shown) { const crew = W.agents.filter(x => x.seat === p), grow = clamp(Math.sqrt(crew.length / lerp(8, 4, small)), 1, GROW), size = lerp(.88, .75, small);
+      for (const x of crew) { const o = orbitOf(x.id); x.anchor = p; x.orad = (x.lead ? 4.4 + o.frac * 1.2 : 6.4 + o.frac * 2.4) * size * grow; x.oang = o.ang; x.otilt = o.tilt; x.onode = o.node;
         // The angular speed follows the id only, never the role, the crew or the window, so a lead change, a crew change, a reload, a turn of the phone and a round trip through Boss never move the angle. The cap keeps the widest plot calm.
         x.ospeed = min(.04 / Math.pow((6.4 + o.frac * 2.4) / 5, 1.5) * o.pace, CALM / ((6.4 + o.frac * 2.4) * GROW)); x.held = 0; } }
     for (const a of W.agents) { const plots = a.bot && Object.hasOwn(OVERSEES, a.name) ? OVERSEES[a.name].map(n => shown.find(p => p.name === n)) : null; if (plots?.every(Boolean)) a.anchor = between(...plots); }
@@ -122,10 +131,10 @@ export function createWorld(opts) {
     const meanX = p => { const xs = W.agents.filter(x => x.project === p).map(x => x.tx); return xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : 0; };
     const sorted = [...W.projects].sort((p, q) => meanX(p) - meanX(q) || (p.name < q.name ? -1 : 1)), half = sorted.length >> 1, gap = tall ? 7 : 10.5;
     // A tall view stands two plots a side in each row and puts the next ones in a nearer row, so the floor is no wider than the screen.
-    const per = tall ? 2 : 1e9, put = (p, k, s) => at(p, s * (edge + k % per * gap), floor(k / per) * 7);
+    const per = tall ? 2 : 1e9, put = (p, k, s) => { const row = floor(k / per); if (tall) p.row = row; at(p, s * (edge + k % per * gap), row * 7); };
     sorted.slice(0, half).reverse().forEach((p, k) => put(p, k, -1));
     sorted.slice(half).forEach((p, k) => put(p, k, 1));
-    if (tall) { const front = 11 + floor((max(half, sorted.length - half) - 1) / per) * 7; OUTER.forEach((h, i) => at(h, (i - 2) * 9, front)); return; }
+    if (tall) { const front = max(16, 11 + floor((max(half, sorted.length - half) - 1) / per) * 7); OUTER.forEach((h, i) => at(h, (i - 2) * 9, front)); return; }
     const end = n => edge + 7.5 + (max(1, n) - 1) * gap, side = (list, s, from) => list.forEach((h, i) => flat ? at(h, s * (from + 1 + i * 8), 0) : at(h, s * from, (i - (list.length - 1) / 2) * 10));
     side(OUTER.slice(0, 3), 1, end(sorted.length - half)); side(OUTER.slice(3), -1, end(half));
   }

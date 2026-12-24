@@ -130,11 +130,11 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
 
   // The shape of the window has a goal, and the rings glide to it. With reduced motion, and before the first picture, the new places are taken at once.
   function syncLayout() {
-    W.portrait = innerHeight > innerWidth * 1.05; W.phone = isPhoneScene();
+    const upright = innerHeight > innerWidth * 1.05, ph = isPhoneScene(), turned = upright !== W.portrait || ph !== W.phone; W.portrait = upright; W.phone = ph;
     const goal = shapeOf(innerWidth, innerHeight); if (goal.wide === W.shape.wide && goal.small === W.shape.small) return;
-    if (!E.reduce && E.drawnFrames) { shaping = true; return; }
+    if (!E.reduce && E.drawnFrames) { shaping = true; if (turned && W.mode === 'boss') goHome(); return; } // a turned phone shows the whole tree again, also after a drag
     W.reshape(goal.wide, goal.small, OK, E.reduce); for (const o of W.objs) if (!o.route) { o.x = o.tx; o.y = o.ty; o.z = o.tz; }
-    lastTree = treeKey(); zmaxAt = -9; if (!cs.manual && !W.sel) goHome();
+    lastTree = treeKey(); zmaxAt = -9; if (turned && W.mode === 'boss' || !cs.manual && !W.sel) goHome();
   }
   const gliding = () => { panelEaseUntil = max(panelEaseUntil, E.now + .55); zmaxAt = -9; };
   // The window itself changed. The lens takes the change, so the first picture is the same as the last one. Then the window, the margins and the lens glide to their new values.

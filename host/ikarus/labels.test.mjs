@@ -195,7 +195,9 @@ test('plot and hub labels bound offsets and fall back cleanly with leader lines'
   const selfBox = E.placed.find(r => r[4] === 'SELF'), gemBox = E.placed.find(r => r[4] === 'Gemini');
   assert.ok(selfBox && gemBox, 'blocked plot and hub must still place via fallback');
   assert.ok(Math.abs(selfBox[1] + selfBox[3] - plot.y) <= 32, `plot fallback stayed close: ${selfBox}`);
-  assert.ok(gemBox[1] - hub.y <= 25, `hub offset bounded at high zoom: ${gemBox[1] - hub.y}`);
+  // A service is a block that rises one and a half times its radius, so its name starts right below the block, and at most 93 px away at any zoom.
+  assert.ok(gemBox[1] - hub.y >= hub.r * 12 * 1.5 && gemBox[1] - hub.y <= hub.r * 12 * 1.5 + 4, `hub name not right below its block: ${gemBox[1] - hub.y}`);
+  hub.r = 9; hub.y = 500; labels.draw(); const near = E.placed.find(r => r[4] === 'Gemini'); assert.ok(near && near[1] - hub.y <= 93, `hub offset bounded at high zoom: ${near && near[1] - hub.y}`); hub.r = 2.4; hub.y = 420;
   assert.ok(leaders.length > 0, 'fallback plot label must draw a short leader line');
   blocker.x = 80; plot.x += .5;
   labels.draw();
@@ -214,7 +216,7 @@ test('plot and hub labels bound offsets and fall back cleanly with leader lines'
 
 test('a live bot with a drawn picture skips its particle cloud, and a bot that ends keeps it for the end animation', () => {
   let clouds = 0;
-  const E = {ta: 1, t: 2, dens: 1, ui: {labels: true}, C: {ok: [0, 1, 0], over: [1, 0, 0], gone: [.5, .5, .5], sender: [.5, .7, 1]}, W: {}, R: {}, cam: {up: [0, 1, 0], right: [1, 0, 0]},
+  const E = {ta: 1, t: 2, dens: 1, ui: {labels: true}, C: {ok: [0, 1, 0], over: [1, 0, 0], gone: [.5, .5, .5], computer: [.5, .7, 1]}, W: {}, R: {}, cam: {up: [0, 1, 0], right: [1, 0, 0]},
     sp() {}, seg() {}, bbArc() {}, flatRing() {}, px: () => .1, agentLook: () => ({c: [1, 1, 1], gain: 1, mode: 0})};
   const theme = makeMix(); theme.init({phone: true, R: {}});
   const draw = state => theme.draw.agent(E, {type: 'agent', bot: true, r: 1.6, vis: 1, x: 0, y: 0, z: 0, seed: .1, over: 0, progress: null, recent: [], tool: 'codex', why: '', phase: '', phaseT: 0, end: '',

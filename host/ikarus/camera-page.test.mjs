@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {viewer} from '../../fixtures/ikarus/viewer.mjs';
-import {tapped} from './decisions-board.fixture.mjs';
+import {cameraStill, tapped} from './decisions-board.fixture.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {makeMix} from './theme.mjs';
@@ -35,22 +35,22 @@ test('Auto fits once and then rests while the agents circle, zoom out stops at o
     const after = await view();
     assert.deepEqual(after.map((v, i) => Math.abs(v - before[i]) < 1e-6), after.map(() => true), 'the view moved while Auto rested: ' + before + ' / ' + after);
     assert.notEqual(await page.evaluate(() => window.__ikarus.W.agents[0].x), start.x, 'the agents keep circling');
-    for (const mode of ['machine', 'project']) {
+    for (const mode of ['boss', 'project']) {
       await page.evaluate(() => {
         const {cam, W} = window.__ikarus, yaw = cam.yaw, plot = W.projects[0], machine = W.machines[0];
         const tracks = [plot, machine].map(o => ({o, points: []}));
         window.arc = 0;
         window.__ikarus.onDraw = () => {
           window.arc = Math.max(window.arc, Math.abs(cam.yaw - yaw));
-          for (const {o, points} of tracks) if (o.vis > .2 && o.vis < .95) points.push([o.x, o.y, o.z]);
+          for (const {o, points} of tracks) if (o.vis > .2) points.push([o.x, o.y, o.z]);
         };
         window.motion = () => tracks.map(({points}) => points.some(p => Math.hypot(...p.map((v, i) => v - points[0][i])) > 1));
       });
       await page.locator('#controls [data-mode="' + mode + '"]').click();
-      await page.waitForFunction(() => window.__ikarus.cs.rest && window.__ikarus.W.objs.every(o => !o.route && !o.swap));
+      await page.waitForFunction(() => window.__ikarus.cs.rest && window.__ikarus.W.objs.every(o => !o.route));
       const motion = await page.evaluate(() => { window.__ikarus.onDraw = null; return [window.arc, ...window.motion()]; });
-      assert.ok(motion[0] > .08, 'the camera should arc between Plot and Machine');
-      assert.deepEqual(motion.slice(1), [true, true], 'both entering and departing landmarks must move while visible');
+      assert.ok(motion[0] > .08, 'the camera should arc between Plot and Boss');
+      assert.deepEqual(motion.slice(1), [true, true], 'a plot and a computer must travel in sight');
     }
     // The wheel zooms out only to one and a half times the fit.
     await page.mouse.move(640, 400);
@@ -99,7 +99,7 @@ test('Auto fits once and then rests while the agents circle, zoom out stops at o
     const beforeHide = await clockState();
     const hideAt = await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); return performance.now(); });
     await page.waitForFunction(t0 => performance.now() - t0 >= 2000, hideAt);
-    const hiddenFrames = await page.evaluate(() => { const f = window.__ikarus.frames; delete document.hidden; return f; });
+    const hiddenFrames = await page.evaluate(() => { const f = window.__ikarus.frames; delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); return f; });
     await page.waitForFunction(f => window.__ikarus.frames > f, hiddenFrames);
     const afterHide = await clockState();
     assert.ok(afterHide.now - beforeHide.now >= 2, `hidden window did not advance wall time: ${afterHide.now - beforeHide.now} s`);
@@ -138,9 +138,9 @@ test('one bot with many sessions fits on a phone and on a desktop: Boss shows th
       // The screen place and disc radius in pixels of every agent at its target place.
       const discs = page => page.evaluate(() => { const {W, cam} = window.__ikarus; cam.update(cam.w, cam.h); const r = cam.right;
         return W.agents.map(a => { const o = cam.project(a.tx, a.ty, a.tz), e = cam.project(a.tx + r[0] * a.r, a.ty + r[1] * a.r, a.tz + r[2] * a.r); return {name: a.name, x: o.x, y: o.y, r: Math.hypot(e.x - o.x, e.y - o.y)}; }); });
-      // A new snapshot lays out on a later frame, so the check waits a few frames after the count changed, then for the camera to come home and the tree to stand.
+      // A new snapshot lays out on a later frame, so the check waits a few frames after the count changed, then for the camera to come home, the tree to stand and the glide of a changed window to end.
       const settled = async (page, n) => { await page.waitForFunction(n => window.__ikarus.W.agents.length === n, n); const f = await page.evaluate(() => window.__ikarus.frames);
-        await page.waitForFunction(f => { const {W, cs, frames} = window.__ikarus; return frames > f + 5 && !cs.home && W.agents.every(a => a.anchor || Math.hypot(a.x - a.tx, a.y - a.ty, a.z - a.tz) < .05); }, f); };
+        await page.waitForFunction(f => { const {W, cs, frames} = window.__ikarus; return frames > f + 5 && !cs.home && W.agents.every(a => a.anchor || Math.hypot(a.x - a.tx, a.y - a.ty, a.z - a.tz) < .05); }, f); await cameraStill(page); };
       const inside = (all, label, {width, height} = viewport) => { for (const d of all) assert.ok(d.x > d.r && d.x < width - d.r && d.y > d.r && d.y < height - d.r, `${d.name} is off screen in ${label} ${where}: ${Math.round(d.x)},${Math.round(d.y)}`); };
       await t.test(`Boss ${where}`, async () => { const {page, errors} = await open();
         const tree = async (n, label) => { await settled(page, n); const all = await discs(page), size = page.viewportSize(); inside(all, 'Boss, ' + label, size);

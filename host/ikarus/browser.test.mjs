@@ -132,12 +132,7 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
         await page.getByRole('button', {name, exact: true}).click();
         if (layout === 'phone' && wasOpen) await page.locator('#b-board').click();
       };
-      await setMode('Machine');
-      assert.equal(await page.locator('#board-title').innerText(), 'Agents · by machine');
-      if (layout !== 'phone') assert.equal(await page.getByRole('button', {name: 'Machine', exact: true}).getAttribute('aria-pressed'), 'true');
-      assert.equal(await page.locator('#board-body section:not(.done)').count(), 3);
-      assert.equal(await page.locator('#board-body section:not(.done) h3').filter({hasText: 'Mac studio'}).locator('.gm').innerText(), 'host unknown');
-      // each Mac stands at its own place, apart from spruce
+      // Every host stands in the inner ring at its own place, also the one that never sent.
       const spots = await page.evaluate(() => window.__ikarus.W.machines.map(m => [m.id, m.tx, m.tz].join(' ')));
       assert.deepEqual(spots.map(s => s.split(' ')[0]), ['mac', 'mac-studio', 'spruce']); assert.equal(new Set(spots.map(s => s.split(' ').slice(1).join(' '))).size, 3);
       const known = page.locator('#board-body button.row').filter({hasText: 'spine-fixture'});
@@ -157,7 +152,7 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       await setMode('Boss');
       const wave = page.locator('#board-body section').filter({hasText: 'spine-lead and team'});
       assert.equal(await wave.locator('button.row').count(), 2);
-      await setMode('Machine');
+      await setMode('Plot');
       await known.click(); await page.locator('#card').waitFor();
       const spine = await page.locator('#card-body').innerText();
       assert.match(spine, /Ticket progress\s+45 %/); assert.match(spine, /proof/);
@@ -184,10 +179,8 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       await page.waitForFunction(() => document.querySelector('#board-body .hosts p')?.textContent === 'Mac · host unknown');
       assert.equal(await page.locator('#board-body section.done .hosts p').first().innerText(), 'Mac · host unknown');
       assert.equal(await page.locator('#board-body section.done .drow').count(), 0);
-      await setMode('Machine');
-      const mac = page.locator('#board-body section').filter({hasText: 'Mac fixture'});
-      assert.match(await mac.locator('.gm').innerText(), /^host unknown · /);
-      assert.equal(await mac.locator('button.row').filter({hasText: 'Mac fixture'}).getAttribute('data-stale'), '1');
+      assert.equal(await page.evaluate(() => { const {W} = window.__ikarus; return W.health(W.machines.find(m => m.id === 'mac')); }), 'unknown', 'the block of a silent host must be a dashed outline');
+      assert.equal(await page.locator('#board-body button.row').filter({hasText: 'Mac fixture'}).getAttribute('data-stale'), '1');
       assert.deepEqual(requests.filter(url => !url.startsWith(config.origin + '/')), []); assert.deepEqual(errors, []);
       await page.close();
     }

@@ -65,8 +65,8 @@ test('each fixed kind flies to its own target with a fixed word, and names from 
     ['spruce:one', '#vault', 'files', 'read · vault note'], ['spruce:one', '#web', 'world', 'external tool'], ['spruce:one', '#p:fixture', 'run', 'subagent'],
     ['spruce:one', '#p:fixture', 'run', 'tool'], ['spruce:one', '#p:fixture', 'run', 'command'], ['spruce:one', 'spruce:two', 'talk', 'dispatch']]);
   assert.equal(W.stats.events, 16); assert.equal(W.stats.flights, 13); assert.equal(W.stats.unplaced, 3);
-  // Every hub, including Gemini, has finite coordinates across all three layouts.
-  for (const mode of ['project', 'machine', 'boss']) {
+  // Every hub, including Gemini, has finite coordinates across both layouts.
+  for (const mode of ['project', 'boss']) {
     W.layout(mode);
     for (const hub of Object.values(W.hubs)) assert.ok(Number.isFinite(hub.tx) && Number.isFinite(hub.ty) && Number.isFinite(hub.tz), `${mode}:${hub.key}`);
   }

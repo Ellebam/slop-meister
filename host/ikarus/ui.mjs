@@ -96,7 +96,7 @@ export function boot(THEME, makeWorld, tag) {
   const gNeed = $('g-need'), gDone = $('g-done'), gWork = $('g-work'), glance = $('glance'), worldBadge = $('world');
   const bAuto = $('b-auto'), bBoard = $('b-board'), bLabels = $('b-labels');
   for (const [k, word] of KINDS.concat(THEME.colors.over ? [['ok', 'task done'], ['over', 'overage']] : [])) { const s = el('span'), i = el('i'); i.style.setProperty('--k', THEME.colors[k]); s.append(i, document.createTextNode(word)); $('legend').append(s); }
-  let lastTh = '', lastBh = '';
+  let lastTh = '', lastBh = '', lastFacts = '';
   function margins() {
     const m = cs.m, tb = $('top').getBoundingClientRect().bottom, bt = $('bottom').getBoundingClientRect().top, sheetOpen = E.phone && (!board.hidden || !card.hidden || !dz.hidden);
     document.body.classList.toggle('sheet-open', sheetOpen); m.t = tb + 10; m.b = sheetOpen ? 16 : innerHeight - bt + 10; m.l = m.r = 12;
@@ -117,7 +117,7 @@ export function boot(THEME, makeWorld, tag) {
     if (openCard) { if (E.phone && !board.hidden) bd.toggle(false); card.hidden = false; cardSheet.apply(); fillCard(); } else if (!card.hidden) card.hidden = true;
     if (!fly) { cs.free = true; cs.flyDist = 0; margins(); return; }
     rig.clearPanelSaved(); margins(); cs.home = false; cs.free = false; cs.manual = false;
-    cs.flyDist = (o.type === 'project' || o.type === 'machine' ? 58 : o.type === 'core' ? 50 : 42) * (W.portrait ? 1.3 : 1); }
+    cs.flyDist = (o.type === 'project' ? 58 : o.type === 'core' ? 50 : 42) * (W.portrait ? 1.3 : 1); }
   E.select = select;
   function closeCard() { const back = bd.ret; select(null); if (back) bd.toggle(true); }
   function setMode(mode) { playback.exit(); rig.clearPanelSaved(); const travel = rig.relayout(mode); E.markDirty(); uiState.update(s => { s.view.mode = mode; });
@@ -143,10 +143,12 @@ export function boot(THEME, makeWorld, tag) {
     gDone.classList.toggle('zero', known === null); gDone.dataset.unknown = known === null ? '1' : ''; gDone.style.setProperty('--fp', known === null ? '0%' : p + '%');
     gDone.title = 'How far the open work is' + (words ? ', ' + words : '') + '. Press for Agents.';
     setTxt(gWork.firstElementChild, first ? '–' : busy); gWork.classList.toggle('zero', busy === 0);
-    const offline = !isDemo && W.link === false, allStale = !isDemo && (offline || (W.machines.length > 0 && W.machines.every(m => m.feed?.status === 'unavailable')));
+    const offline = !isDemo && W.link === false, allStale = !isDemo && (offline || (W.hosts.length > 0 && W.hosts.every(m => m.feed?.status === 'unavailable')));
     if (!isDemo) { setTxt(worldBadge, W.full ? 'Paused' : first ? 'Loading' : offline ? 'Reconnecting' : 'Live'); document.body.dataset.link = offline ? 'offline' : 'live'; }
     glance.dataset.stale = allStale ? '1' : ''; setTxt($('tag'), tag(W));
     setTxt(bAuto, 'Auto' + (E.phone ? ' ' : ': ') + (!cs.auto ? 'off' : W.sel ? 'paused' : left > 0 ? (E.phone ? '' : 'in ') + Math.ceil(left) + ' s' : 'on'));
+    // Data that gets too old turns unknown without any message, so the still picture of reduced motion has to notice it.
+    const facts = W.objs.map(o => o.type === 'hub' || o.type === 'machine' ? W.health(o) + (o.type === 'machine' ? W.ciJobs(o) || '' : '') : '').join(); if (facts !== lastFacts) { lastFacts = facts; sceneDirty = true; }
     if (!card.hidden) { $('b-focus').hidden = W.sel?.type !== 'agent' || W.sel.state === 'gone'; fillCard(); } if (!board.hidden) bd.refresh(); }
 
   // ---- loop
@@ -198,7 +200,9 @@ export function boot(THEME, makeWorld, tag) {
     const vdt = !wasActive ? min(dt, 1 / 30) : dt, moving = rig.stepObjects(vdt);
     playback.update();
     camStep(vdt); cam.update(innerWidth, innerHeight);
-    const camKey = `${cam.yaw.toFixed(4)},${cam.pitch.toFixed(4)},${cam.dist.toFixed(2)},${cam.tx.toFixed(2)},${cam.ty.toFixed(2)},${cam.tz.toFixed(2)},${cam.ox.toFixed(4)},${cam.oy.toFixed(4)}`;
+    // The camera that follows a selected plot moves as slowly as the plot, so only a change of the distance between the two counts as motion.
+    const plot = !cs.free && W.sel?.turn ? W.sel : null, aim = plot ? [cam.tx - plot.x, cam.ty - plot.y, cam.tz - plot.z].map(v => v.toFixed(1)) : [cam.tx, cam.ty, cam.tz].map(v => v.toFixed(2));
+    const camKey = `${cam.yaw.toFixed(4)},${cam.pitch.toFixed(4)},${cam.dist.toFixed(2)},${aim},${cam.ox.toFixed(4)},${cam.oy.toFixed(4)}`;
     const camMoved = camKey !== lastCamKey; lastCamKey = camKey;
     const fastUi = E.frames <= 70 || moving || camMoved || cs.drag || cs.home || cs.flyDist > 0 || rig.isGliding() || abs(cs.vy) > .001 || abs(cs.vp) > .001;
     const active = fastUi || (reduce && E.frames < 90) || sceneDirty || dirty || (!E.historyView && W.flights.length + W.wakes.length + W.fx.length > 0) || W.agents.some(a => a.phase === 'born' || a.phase === 'dying') || R.sp !== baseSp;

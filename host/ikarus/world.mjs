@@ -85,7 +85,7 @@ export function liveWorld(opts, clock = Date.now) {
   function sessions(state, now) {
     const contexts = Array.isArray(state.contexts) ? state.contexts : [], names = new Map(contexts.map(c => [c?.id, text(c?.name)])), live = new Set();
     const listed = new Map(); for (const c of contexts) if (c?.kind === 'project' && Array.isArray(c.agents)) for (const id of c.agents) listed.set(id, [...listed.get(id) || [], text(c.name)]);
-    const machById = new Map(W.machines.map(m => [m.id, m]));
+    const machById = new Map(W.hosts.map(m => [m.id, m]));
     for (const s of state.sessions) { const id = text(s?.id, 200), machine = machById.get(s?.host); if (!id || !machine) continue;
       const plot = text(s.plot, 64), name = plot && plot !== 'unknown' ? plot : 'plot unknown'; let p = projects.get(name), a = agents.get(id); const start = !a && life.get('session start:' + id);
       if (!p) projects.set(name, p = W.addProject({id: '#p:' + name, name}));
