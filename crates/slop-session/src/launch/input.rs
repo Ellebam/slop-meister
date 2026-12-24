@@ -236,8 +236,7 @@ pub(super) fn settings(
     let pinned = prior.filter(|row| row.get("release").is_some());
     let keep_pin = pinned.is_some() && !o.has("repin");
     let old_snapshot = if let Some(row) = pinned.filter(|_| o.has("repin")) {
-        let text = fs::read_to_string(workspace::location(ws)?.join("spine.lock.toml"))
-            .map_err(|_| "missing pinned profile")?;
+        let text = workspace::profile(&workspace::location(ws)?, row)?;
         let mut saved: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
         if let Some(worker) = row.get("worker") {
             let old_tool = row["tool"]
@@ -258,8 +257,7 @@ pub(super) fn settings(
         {
             return Err("cannot change the pinned spine profile".into());
         }
-        let text = fs::read_to_string(workspace::location(ws)?.join("spine.lock.toml"))
-            .map_err(|_| "missing pinned profile")?;
+        let text = workspace::profile(&workspace::location(ws)?, row)?;
         let mut saved: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
         if let Some(worker) = row.get("worker") {
             let choice = saved_worker(o, &saved, worker)?;

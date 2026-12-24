@@ -438,7 +438,20 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
                         && (row["activityRead"] != true || row["wait"] == SIGNED_OUT)
                 }
                 Some("wait-over") => w.same_place(v) && p.waits_on(&v["waitingOn"]),
-                _ => w.same_place(v) && v["orcaSessionId"] == w.session,
+                review => {
+                    w.same_place(v)
+                        && v["orcaSessionId"] == w.session
+                        && match review {
+                            // Only a complete read can show that the worker goes on.
+                            Some("nudge" | "still-stalled") => {
+                                p.has_stall_notice()
+                                    || row["activityRead"] != true
+                                    || row["state"] == ORPHAN
+                            }
+                            Some("count-unknown") => !row["compactions"].is_u64(),
+                            _ => true,
+                        }
+                }
             })
         })?;
         for (i, item) in due {

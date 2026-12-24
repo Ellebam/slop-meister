@@ -59,8 +59,9 @@ impl Pin {
         Ok(guard)
     }
 
-    /// Say that this workspace exists. The caller writes its state afterwards.
-    pub fn record(&self, ws: &Path) -> Result<(), String> {
+    /// Say that this workspace exists. The caller writes its state afterwards. `hooks` are the
+    /// releases whose Codex hook can be trusted already, for a launch that deletes the old state.
+    pub fn record(&self, ws: &Path, hooks: &[Value]) -> Result<(), String> {
         let root = home()?.state();
         let m = ws.symlink_metadata().map_err(|_| "missing workspace")?;
         if !m.is_dir()
@@ -71,9 +72,13 @@ impl Pin {
         }
         ensure(&root.join("launch-refs"))?;
         let path = reference(&root, ws, m.dev(), m.ino());
-        // Nothing here reads the release. After a rollback the older program compares it with the state.
-        let record =
+        // Nothing here reads the release. After a rollback the older program compares it with the state
+        // and refuses every further key, so a finished launch leaves none.
+        let mut record =
             json!({"version":1,"workspace":ws,"dev":m.dev(),"ino":m.ino(),"release":self.release});
+        if !hooks.is_empty() {
+            record["hooks"] = json!(hooks);
+        }
         state::save(&path, &record).map_err(|_| "cannot save the launch reference")?;
         for old in references(ws)?.iter().filter(|old| **old != path) {
             drop_file(old)?;
@@ -126,6 +131,21 @@ pub(crate) fn references(ws: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found)
 }
 
+/// The releases that `record` kept for a launch that stopped before it saved its state. A reference
+/// that cannot be read gives none, and then Codex trusts nothing new.
+pub(super) fn hooks(ws: &Path) -> Vec<Value> {
+    let mut found = vec![];
+    for path in references(ws).unwrap_or_default() {
+        if let Ok(mut row) = state::load::<Value>(&path)
+            && row["workspace"] == json!(ws)
+            && let Value::Array(hooks) = row["hooks"].take()
+        {
+            found.extend(hooks);
+        }
+    }
+    found
+}
+
 /// Whether a launch made the folder with this identity, or any folder at this path.
 pub(crate) fn launched(ws: &Path, id: Option<(u64, u64)>) -> Result<bool, String> {
     let found = references(ws)?;
@@ -173,6 +193,12 @@ pub(crate) fn workers(ws: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// Drop the records of a workspace that is gone.
 pub(crate) fn retire(ws: &Path) -> Result<(), String> {
+    dismiss(ws)?;
+    references(ws)?.iter().try_for_each(|path| drop_file(path))
+}
+
+/// Drop the worker records of a workspace that is gone, but not its launch references.
+pub(crate) fn dismiss(ws: &Path) -> Result<(), String> {
     if !absent(ws) {
         return Err("workspace exists, preserve its launch reference".into());
     }
@@ -184,5 +210,5 @@ pub(crate) fn retire(ws: &Path) -> Result<(), String> {
             _ => return Err("worker identity changed".into()),
         }
     }
-    references(ws)?.iter().try_for_each(|path| drop_file(path))
+    Ok(())
 }

@@ -134,7 +134,11 @@ pub(super) fn files(root: &Path, pattern: &Regex) -> io::Result<Vec<PathBuf>> {
                 "tracked link",
             )?;
         } else if meta.is_dir() {
-            return Err(io::Error::other("tracked file replaced by a directory"));
+            // Only a submodule, the code of another repository, may be a folder here.
+            let index = text(root, &["ls-files", "--stage", "-z", "--", name])?;
+            if !index.starts_with("160000 ") || !index.ends_with(&format!(" 0\t{name}\0")) {
+                return Err(io::Error::other("tracked file replaced by a directory"));
+            }
         } else {
             files.push(file);
         }
@@ -224,6 +228,8 @@ fn changes(root: &Path, pattern: &Regex, commit: Option<&str>, label: &str) -> i
         "-r",
         "-z",
         "--no-renames",
+        // Repository settings must not hide the path of a submodule.
+        "--ignore-submodules=none",
         "--no-abbrev",
         commit.unwrap_or("HEAD"),
         "--",
@@ -238,12 +244,10 @@ fn changes(root: &Path, pattern: &Regex, commit: Option<&str>, label: &str) -> i
         if matches!(path, BUNDLE | MANIFEST | SOURCE) {
             check_bundle = true;
         }
-        let blob = header
-            .split(' ')
-            .nth(3)
-            .filter(|v| is_git_sha(v))
-            .ok_or_else(bad)?;
-        if !header.ends_with(" D") && path != BUNDLE {
+        let fields: Vec<_> = header.split(' ').collect();
+        let blob = fields.get(3).filter(|v| is_git_sha(v)).ok_or_else(bad)?;
+        // The ID of a submodule is a commit of another repository, not a blob of this one.
+        if !header.ends_with(" D") && fields[1] != "160000" && path != BUNDLE {
             scan(pattern, &git(root, &["cat-file", "blob", blob])?, label)?;
         }
     }

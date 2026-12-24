@@ -189,6 +189,67 @@ fn worker_wait_and_activity() {
 }
 
 #[test]
+fn a_file_saved_during_the_status_call_keeps_its_time() {
+    let world = World::new();
+    let home = &world.home;
+    let id = "00000000-0000-4000-8000-000000000001";
+    let works = ["first", "second", "ahead"].map(|name| home.join(name));
+    let agent = json!({"agentType":"claude","orcaSessionId":"demo","hasLivePty":true,"state":"working","agentWait":null});
+    let trees = works.iter().map(|ws| json!({"path":ws,"agents":[agent]}));
+    let record = json!({"truncated":false,"worktrees":trees.collect::<Vec<_>>()});
+    for ws in &works {
+        fs::create_dir(ws).unwrap();
+    }
+    private_dir(&works[0].join(".git"));
+    identity(&works[1], "claude", id);
+    // A clock error, not a file of this read.
+    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(300);
+    for name in ["ahead-NOTES.md", "work"] {
+        let file = fs::File::create(works[2].join(name)).unwrap();
+        file.set_modified(ahead).unwrap();
+    }
+    let log = home.join(format!(".claude/projects/demo/{id}.jsonl"));
+    write_file(&log, "", 0o600);
+    // The read of the first worker takes a second, and the second one saves its files in it.
+    let row = json!({"type":"assistant","cwd":works[1],"sessionId":id,"timestamp":"NOW","isApiErrorMessage":true,"error":"authentication_failed","message":{"model":"<synthetic>","content":[{"type":"text","text":"Login expired. Please run /login"}]}});
+    let git = format!(
+        r#"#!/bin/sh
+if mkdir "$HOME/once" 2>/dev/null; then
+    sleep 1.1
+    echo note >"$HOME/second/second-NOTES.md"
+    echo work >"$HOME/second/work"
+    echo '{row}' | sed "s/NOW/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" >"{}"
+fi
+"#,
+        log.display()
+    );
+    write_file(&home.join("fake-bin/git"), git, 0o700);
+    write_file(&home.join("fake-bin/lsof"), "#!/bin/sh\n", 0o700);
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", home.join("fake-bin").display());
+    let answer = result(
+        world
+            .slop(&["worker", "status"])
+            .env("PATH", path)
+            .env("TEST_WORKERS", record.to_string()),
+        0,
+    );
+    let row = &answer["workers"][1];
+    assert!(home.join("once").exists() && row["workspace"] == json!(works[1]));
+    let read = ["notesAt", "workAt"].map(|key| row[key].is_number());
+    assert_eq!(
+        json!([read, row["progressMinutes"], row["wait"]]),
+        json!([[true, true], 0, "claude-login"]),
+        "{row}"
+    );
+    let row = &answer["workers"][2];
+    assert_eq!(row["workspace"], json!(works[2]));
+    for key in ["notesAt", "workAt", "progressMinutes"] {
+        assert!(row[key].is_null(), "{row}");
+    }
+}
+
+#[test]
 fn worker_status_own_host_alias() {
     let world = World::new();
     let cfg = world.home.join(".config/slop");

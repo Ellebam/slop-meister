@@ -320,6 +320,29 @@ echo {tool} >> "$HOME/calls"
 }
 
 #[test]
+fn every_reviewer_needs_a_checked_workspace() {
+    for tool in ["claude", "codex", "agy"] {
+        let w = World::new(&format!("[profile.default]\nsupport.tool='{tool}'"));
+        let client = w.home.join("bin").join(tool);
+        let reply = fs::read_to_string(&client).unwrap();
+        let counted = reply.replacen(
+            "cat >/dev/null",
+            "cat >/dev/null\necho >> \"$HOME/calls\"",
+            1,
+        );
+        slop_testkit::api::write_program(&client, counted, 0o700);
+        w.slop(&["candidate", "freeze"]);
+        fs::write(w.home.join("blocked"), "").unwrap();
+        w.fails(DIFF, "workspace check failed");
+        assert!(!w.home.join("calls").exists(), "{tool}");
+
+        fs::remove_file(w.home.join("blocked")).unwrap();
+        assert_eq!(w.slop(DIFF)["tool"], tool);
+        assert!(w.home.join("calls").exists(), "{tool}");
+    }
+}
+
+#[test]
 fn same_tool_support_and_optional_end_routes() {
     for profile in [
         "",
