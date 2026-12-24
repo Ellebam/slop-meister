@@ -17,13 +17,13 @@ A Claude phone session can also request tier-two secrets and item metadata direc
 
 Pair Orca Mobile following [Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold). Once paired:
 
-1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Hypergrowth](../assets/skills/plot-session/hypergrowth.md).
+1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Autopilot](../assets/skills/launch-agent/hypergrowth.md).
 2. In Orca Mobile's **Workspace options**, enable **Hide sleeping** and disable **Except default branch**. Your list then shows only workspaces with a live terminal, an unread dot, or an active status, hiding idle checkouts across all your devices.
 3. Open **Agent Dashboard** to see sessions under **Working**, **Needs You**, and **Done**. Keep mobile OS push notifications off under the [privacy rule](orca.md#steps-the-managed-settings-cannot-hold).
 
 ### Orca Mobile's two network paths
 
-Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `slop doctor`.
+Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `ikarus doctor`.
 
 Orca's phone connection and Home Assistant approval notifications are completely separate. Follow the [host guide](../host/README.md#home-assistant-and-private-https) for Tailscale certificates, HA proxy trust, and companion URLs, and test both from your phone with Wi-Fi off.
 

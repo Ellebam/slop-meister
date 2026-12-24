@@ -24,8 +24,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use toml::{Table, Value};
-pub(crate) use validate::name;
 use validate::validate;
+pub(crate) use validate::{acceptance, name};
 
 pub(crate) fn root() -> PathBuf {
     let local = Path::new("plots");
@@ -55,7 +55,7 @@ pub(crate) fn inspection_root(render: crate::api::Renderer) -> Result<PathBuf, S
     // Only the installed renderer may resolve a linked overlay and merge shipped plots.
     let paths = crate::workspace::home()?;
     let pin = crate::launch::pin::Pin::select(None)
-        .map_err(|e| format!("cannot inspect installed plots: {e}"))?;
+        .map_err(|e| format!("cannot inspect installed planets: {e}"))?;
     render(&paths, &pin.release)
         .map(|dist| dist.join("plots"))
         .map_err(|e| {
@@ -66,7 +66,7 @@ pub(crate) fn inspection_root(render: crate::api::Renderer) -> Result<PathBuf, S
                 ""
             };
             format!(
-                "{}: cannot render installed plots: {e}{retry}",
+                "{}: cannot render installed planets: {e}{retry}",
                 safe(&path.to_string_lossy())
             )
         })
@@ -121,7 +121,7 @@ pub(crate) fn load(root: &Path) -> Result<BTreeMap<String, Table>, String> {
         let p = safe(&path.to_string_lossy());
         if dir.is_symlink() {
             return Err(format!(
-                "{p}: <document>.<path>: symlinks are not allowed in plot sources"
+                "{p}: <document>.<path>: symlinks are not allowed in planet sources"
             ));
         }
         if !dir.is_dir() {
@@ -130,7 +130,7 @@ pub(crate) fn load(root: &Path) -> Result<BTreeMap<String, Table>, String> {
         let key = dir
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or("invalid plot name")?;
+            .ok_or("invalid planet name")?;
         if path.is_symlink() {
             return Err(format!(
                 "{p}: <document>.<path>: symlinks are not allowed in declaration sources"
@@ -139,7 +139,7 @@ pub(crate) fn load(root: &Path) -> Result<BTreeMap<String, Table>, String> {
         let data = if path.try_exists().map_err(|e| e.to_string())? {
             if !name(key) {
                 return Err(format!(
-                    "{p}: <document>.<name>: plot name must match [a-z0-9][a-z0-9-]*"
+                    "{p}: <document>.<name>: planet name must match [a-z0-9][a-z0-9-]*"
                 ));
             }
             if !path.is_file() {
@@ -149,7 +149,7 @@ pub(crate) fn load(root: &Path) -> Result<BTreeMap<String, Table>, String> {
             }
             if dir.join("plot.md").symlink_metadata().is_ok() {
                 return Err(format!(
-                    "{p}: <document>.<path>: a plot cannot carry both plot.md and plot.toml"
+                    "{p}: <document>.<path>: a planet cannot carry both plot.md and plot.toml"
                 ));
             }
             let text = fs::read_to_string(&path)
@@ -180,14 +180,14 @@ pub(crate) fn load(root: &Path) -> Result<BTreeMap<String, Table>, String> {
 
 pub(crate) fn get(key: &str) -> Result<Table, String> {
     if !name(key) {
-        return Err("invalid plot name".into());
+        return Err("invalid planet name".into());
     }
     lookup(&root(), key)
 }
 
 fn lookup(root: &Path, key: &str) -> Result<Table, String> {
     load(root)?.remove(key).filter(|t| t.contains_key("target")).ok_or_else(|| {
-        format!("{}/{key}/plot.toml: target: no launchable plot declared; use slop plots declare <name>", safe(&root.to_string_lossy()))
+        format!("{}/{key}/plot.toml: target: no launchable planet declared; use ikarus plots declare <name>", safe(&root.to_string_lossy()))
     })
 }
 
@@ -244,7 +244,7 @@ fn declare(root: &Path, key: &str, json: bool) -> Result<String, String> {
     let path = root.join(key).join("plot.toml");
     let p = safe(&path.to_string_lossy());
     if load(root)?.get(key).is_some_and(|t| !t.is_empty()) {
-        return Ok(format!("plot '{key}' is already declared, nothing to do"));
+        return Ok(format!("planet '{key}' is already declared, nothing to do"));
     }
     if path.with_extension("md").symlink_metadata().is_ok() {
         return Err(format!(
@@ -273,7 +273,7 @@ fn declare(root: &Path, key: &str, json: bool) -> Result<String, String> {
         Ok(line.trim_end_matches(['\n', '\r']).to_owned())
     };
     let tasks = ask("Task source (github, vault, manual): ")?;
-    let (base, extra) = match ask("Does this plot have a repository? (yes/no): ")?.as_str() {
+    let (base, extra) = match ask("Does this planet have a repository? (yes/no): ")?.as_str() {
         "no" => ("freeform", String::new()),
         "yes" => {
             let commit = ask("Agent commit permission (allow, deny): ")?;
@@ -352,7 +352,7 @@ pub(crate) fn run(
             .collect::<Vec<_>>()
             .join("\n")),
         (_, [key]) if !name(key) => Err(format!(
-            "{}/{}/plot.toml: <document>.<name>: plot name must match [a-z0-9][a-z0-9-]*",
+            "{}/{}/plot.toml: <document>.<name>: planet name must match [a-z0-9][a-z0-9-]*",
             root.display(),
             safe(key)
         )),
@@ -373,7 +373,7 @@ pub(crate) fn run(
                 .filter(|s| m.get_flag(s));
             let opt = opts.next().unwrap_or("");
             if opts.next().is_some() {
-                return Err("select only one plot query".into());
+                return Err("select only one planet query".into());
             }
             let root = inspection_root(render)?;
             let t = lookup(&root, key)?;

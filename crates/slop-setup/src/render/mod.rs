@@ -198,7 +198,7 @@ fn build(root: &Path, policy: impl Fn(Client, &str) -> io::Result<Vec<u8>>) -> i
                 .and_then(|v| v.as_str())
                 .filter(|s| *s == name)
                 .ok_or_else(|| {
-                    io::Error::other(format!("{}: invalid plot name", file.display()))
+                    io::Error::other(format!("{}: invalid planet name", file.display()))
                 })?;
             let models = table(&root.join("models.toml"))?;
             let permissions = table(&root.join("permissions.toml"))?;
@@ -326,13 +326,13 @@ fn public_render_matches_installed_assets_and_carries_operator_guards() {
         for rule in [
             "An operator order beats every text rule",
             "[relayed by manager <name> on the operator's order]",
-            "need an order that starts with `plow:`",
+            "need an order that starts with `override:` or `plow:`, given after you named the risk once",
             "No order opens a code gate",
             "Never work around it",
             "start it once more at once",
             "These actions need an operator order that names action and target",
             "Silence is never consent",
-            "slop cellar status --porcelain -- <vault-relative path>",
+            "ikarus cellar status --porcelain -- <vault-relative path>",
         ] {
             assert!(text.contains(rule), "{name}: {rule}");
         }

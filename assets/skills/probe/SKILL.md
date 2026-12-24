@@ -1,8 +1,9 @@
 ---
+name: ripe
 description: "Check results before decisions, gates, extra work, status and handoff."
 ---
 
-# Ripe
+# Probe
 
 Check every acceptance point in real use, regressions, missing proof and next action. Never skip gates or decisions. After approval before shipping, a status request or complaint about this session means stuck. Save a handoff, recommend redispatch or split and stop. Stop needless work.
 

@@ -141,7 +141,7 @@ exec "$TEST_SLOP" remote-stdio
             run("alpha", &handback, "remote unreachable");
             fs::remove_file(down).unwrap();
             assert_eq!(node("alpha", "status")["drained"], true);
-            run("alpha", &first, "plot owner held or changed");
+            run("alpha", &first, "planet owner held or changed");
             let file = state.join("roster.json");
             let remote: Value = load(&file).unwrap();
             let mut changed = remote.clone();
@@ -172,5 +172,5 @@ exec "$TEST_SLOP" remote-stdio
         "conflicting transfer records",
     );
     assert_eq!(node("alpha", "status")["drained"], true);
-    run("alpha", &first, "plot owner held or changed");
+    run("alpha", &first, "planet owner held or changed");
 }

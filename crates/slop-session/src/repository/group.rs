@@ -484,8 +484,8 @@ pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Valu
     .map_err(|_| "invalid settings")?;
     let dist = render(&paths, &pin.release).map_err(|_| "workspace render failed")?;
     let plot = plots::load(&dist.join("plots"))?
-        .remove(s["plot"].as_str().ok_or("missing plot")?)
-        .ok_or("unknown plot")?;
+        .remove(s["plot"].as_str().ok_or("missing planet")?)
+        .ok_or("unknown planet")?;
     let target = &plot["target"];
     if target["repository"]["commit"].as_str() != s["commit"].as_str()
         || (s["proof_owner"].is_null()
@@ -500,7 +500,7 @@ pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Valu
             .unwrap_or(json!([]))
             != s["service_actions"]
     {
-        return Err("plot permissions changed".into());
+        return Err("planet permissions changed".into());
     }
     let Some(member) = member else {
         retarget(&ws, &s, &repo, branch)?;

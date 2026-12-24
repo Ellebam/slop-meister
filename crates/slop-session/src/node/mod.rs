@@ -264,7 +264,7 @@ pub(crate) fn check(plot: &str, manager: Option<&str>) -> Result<(), String> {
     let roster = read(&workspace::home()?.state())?;
     if let Some(t) = roster.plots.get(plot) {
         if t.plot != plot {
-            return Err("owner roster plot mismatch".into());
+            return Err("owner roster planet mismatch".into());
         }
         let node = Node::load()?;
         node.validate(t)?;
@@ -278,7 +278,7 @@ pub(crate) fn check(plot: &str, manager: Option<&str>) -> Result<(), String> {
             return Err("unconfirmed managing chat".into());
         }
         if !roster.allows(plot, &node.local, manager, remote) {
-            return Err("plot owner held or changed".into());
+            return Err("planet owner held or changed".into());
         }
     } else if roster.drained.is_some() {
         return Err("node drained".into());

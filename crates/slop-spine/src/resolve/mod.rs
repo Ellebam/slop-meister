@@ -24,7 +24,7 @@ use crate::{
 };
 pub fn show(args: &clap::ArgMatches) -> Result<serde_json::Value> {
     let mut req = Request::new(arg(args, "plot").ok_or("missing --plot")?);
-    // Matches the `slop launch` default so a pre-launch check resolves the same worker.
+    // Matches the `ikarus launch` default so a pre-launch check resolves the same worker.
     req.worker = arg(args, "tool").unwrap_or("claude");
     req.kind = arg(args, "kind").unwrap_or("planning");
     req.profile = arg(args, "profile");

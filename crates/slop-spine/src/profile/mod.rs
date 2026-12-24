@@ -159,7 +159,7 @@ fn allowed(proposal: &Table, limits: &Limits, base: &Table) -> bool {
 }
 fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -> Result<Resolved> {
     if !crate::valid_id(req.plot) {
-        return Err("invalid plot".into());
+        return Err("invalid planet".into());
     }
     let mut built: Table = toml::from_str(BUILTIN).map_err(|_| "invalid built-in profile")?;
     let mut origins = Vec::new();
