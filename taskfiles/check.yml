@@ -34,7 +34,18 @@ tasks:
   test:portable:
     desc: Run all offline workspace tests
     cmds:
-      - cargo test --locked --workspace
+      # Another program can make /tmp/.git for a moment, and the launcher rightly refuses a folder below it.
+      - |
+        export SLOP_TEST_ROOT=/tmp
+        if [ "$(uname)" = Linux ]; then
+          private="/run/user/$(id -u)"
+          if [ "$(LC_ALL=C stat -c '%F %u %a' "$private" 2>/dev/null)" = "directory $(id -u) 700" ]; then
+            SLOP_TEST_ROOT="$private"
+          else
+            echo "No private $private, so the tests use the shared /tmp and another program can disturb them." >&2
+          fi
+        fi
+        cargo test --locked --workspace
 
   test:live:
     desc: Exercise the opening message with Claude, Codex and agy in isolated worktrees
