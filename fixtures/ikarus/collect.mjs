@@ -64,8 +64,8 @@ const history = [reading, {...reading, name: 'garden', session: id, start: 17000
   {...reading, name: 'garden', session: id.replace(/3$/, '5')}];
 // One agent as Orca lists it. Its answer also carries prompts, which must stay on the machine.
 const agent = (address, state, agentType = 'codex') => ({address, state, agentType, hasLivePty: true, orcaSessionId: done, prompt: 'omit-me', lastAssistantMessage: 'omit-me'});
-const worktrees = [{path: workspace, preview: 'omit-me', agents: [agent('term_1', 'done')]},
-  {path: workspace, agents: [agent('term_2', 'blocked', 'claude'), agent('term_3', 'done', 'claude'), agent('term_2', 'working', 'claude'), agent('', 'working', 'claude'),
+const worktrees = [{path: workspace, branch: 'refs/heads/feature/pond', preview: 'omit-me', agents: [agent('term_1', 'done')]},
+  {path: workspace, branch: '', agents: [agent('term_2', 'blocked', 'claude'), agent('term_3', 'done', 'claude'), agent('term_2', 'working', 'claude'), agent('', 'working', 'claude'),
     {...agent('term_4', 'working', 'claude'), hasLivePty: false}]},
   {path: join(home, 'bots/fern'), botHome: true, bot: 'Fern', agents: [agent('term_5', 'working')]}];
 // Orca lists the bots of a paired machine too and names that machine. A bot folder can carry the number of the bot.
@@ -88,6 +88,9 @@ const first = sample(), worker = first.sessions[0];
 assert.deepEqual(first.sessions.map(s => [s.id, s.tool, s.state]), [['pine:term_1', 'Codex', 'done'], ['pine:term_2', 'Claude Code', 'waiting'],
   [`pine:orca_session_id:${done}`, 'Claude Code', 'working'], ['pine:bot:Fern', 'Claude Code', 'working'], ['pine:bot:Moss', 'Claude Code', 'done']]);
 assert.deepEqual(first.sessions.slice(3).map(s => [s.role, s.manager, s.managerHost, s.icon ?? '']), [['bot', 'Heath', 'oak', ''], ['bot', 'Heath', 'oak', avatar]]);
+// A branch links GitHub events to its worker. No branch and an unknown one are not the same.
+assert.deepEqual(first.sessions.map(s => s.branch), ['feature/pond', '', '', undefined, undefined]);
+assert.equal('platform' in first, false);
 // The launcher recorded the Codex session of this workspace. An agent of another tool there has no step, and that is no failed reading.
 assert.equal(first.host.status, 'live');
 assert.equal(first.sessions[1].stage, '');

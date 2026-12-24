@@ -1,5 +1,7 @@
+mod github;
 mod icons;
 mod native;
+mod platform;
 mod send;
 mod source;
 pub(crate) mod timing;
@@ -7,6 +9,7 @@ use crate::{
     board::Result,
     receive::{
         self,
+        platform::aged,
         snapshot::{iso, now, project, text},
     },
 };
@@ -90,6 +93,7 @@ fn sample(
     inventory: &Value,
     previous: &Value,
     batch: Option<&slop_transcripts::api::Batch>,
+    platform: Option<&platform::Platform>,
 ) -> Result<(Value, Value)> {
     let mut pass = native::Pass::default();
     let mut sessions = Vec::new();
@@ -112,7 +116,7 @@ fn sample(
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("unidentified terminal");
-        let mut session = json!({"id":format!("{node}:{handle}"),"host":node,"tool":tool(text(&agent["agent"])),"status":"connected","state":agent["state"],"name":name,"role":"worker","mode":"unknown","plot":"unknown"});
+        let mut session = json!({"id":format!("{node}:{handle}"),"host":node,"tool":tool(text(&agent["agent"])),"status":"connected","state":agent["state"],"name":name,"role":"worker","mode":"unknown","plot":"unknown","branch":agent["branch"]});
         if pass
             .native(home, workspace, &mut session, &previous["sessions"])
             .is_err()
@@ -199,13 +203,16 @@ fn sample(
         .unwrap_or_else(|| at.to_string());
     let contexts = context(&mut sessions, node);
     let mut snapshot = project(
-        &json!({"version":2,"epoch":epoch,"sequence":sequence,"sessions":sessions,"events":events,"contexts":contexts,"aliases":aliases,
+        &json!({"version":2,"epoch":epoch,"sequence":sequence,"sessions":sessions,"events":events,"contexts":contexts,"aliases":aliases,"platform":platform.map(platform::Platform::block),
         "host":{"id":node,"sampledAt":iso(at),"inventoryAt":iso(at),"sources":sources,"truncated":truncated,
         "status":if pass.unavailable==0{"live"}else{"partial"},"progress":{"status":match inventory.get("history"){Some(Value::Array(_))=>"read",Some(_)=>"unavailable",None=>"off"},"sessions":rows(&inventory["history"]).len().min(200)},
         "finished":finished,"activity":{"gaps":pass.gaps,"unavailable":pass.unavailable,"bytesRead":pass.bytes,"dropped":0}}}),
         node,
         &Value::Null,
     )?;
+    if let Some(block) = snapshot.get_mut("platform") {
+        aged(block, at)
+    }
     while serde_json::to_vec(&snapshot)?.len() > receive::LIMIT - 32 {
         snapshot["host"]["truncated"] = true.into();
         let events = snapshot["events"].as_array_mut().ok_or("events")?;
@@ -280,6 +287,11 @@ pub(crate) fn run(
     let mut previous: Value = state::load(&cursor_path).unwrap_or_default();
     let mut sender = send::Sender::new(&home)?;
     let mut source = source::Inventory::default();
+    let platform = if continuous {
+        platform::Platform::start()?
+    } else {
+        None
+    };
     let signals = home.join(native::SIGNALS);
     // A receiver gets no two snapshots within this time.
     let gap = Duration::from_millis(if sender.is_some() { 1250 } else { 400 });
@@ -287,7 +299,7 @@ pub(crate) fn run(
         let inventory = input.clone().unwrap_or_else(|| source.read(!continuous));
         // A signal that comes during the pass counts for the next one.
         let seen = changed(&signals);
-        let (value, cursor) = sample(&home, node, &inventory, &previous, batch)?;
+        let (value, cursor) = sample(&home, node, &inventory, &previous, batch, platform.as_ref())?;
         if continuous
             && let Some(s) = &mut sender
             && s.send(&value).is_err()

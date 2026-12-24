@@ -74,6 +74,11 @@ fn recorded_collection() {
 }
 
 #[test]
+fn platform_from_metrics_and_github() {
+    run_node("fixtures/ikarus/platform.mjs");
+}
+
+#[test]
 fn viewer_and_receiver_reveal() {
     run_node("fixtures/ikarus/show.mjs");
 }

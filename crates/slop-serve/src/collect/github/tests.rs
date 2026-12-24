@@ -1,0 +1,348 @@
+use super::*;
+use std::collections::HashMap;
+
+const START: i64 = 1_800_000_000_000;
+
+/// An invented GitHub with its own clock. Every call takes a tenth of a second.
+struct Fake {
+    now: i64,
+    answers: HashMap<String, Value>,
+    calls: Vec<(i64, String)>,
+    left: [i64; 2],
+    down: bool,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self {
+            now: START,
+            answers: HashMap::new(),
+            calls: vec![],
+            left: [5000; 2],
+            down: false,
+        }
+    }
+    fn set(&mut self, path: &str, body: Value) {
+        self.answers.insert(path.into(), body);
+    }
+    fn runs(&mut self, rows: Value) {
+        self.set("actions/runs?", json!({"workflow_runs":rows}))
+    }
+    fn count(&self, part: &str) -> usize {
+        self.calls.iter().filter(|(_, p)| p.contains(part)).count()
+    }
+}
+
+impl Source for Fake {
+    fn now(&self) -> i64 {
+        self.now
+    }
+    fn get(&mut self, path: &str, etag: &str) -> Option<Reply> {
+        self.now += 100;
+        self.calls.push((self.now, path.into()));
+        if self.down {
+            return None;
+        }
+        let body = self
+            .answers
+            .iter()
+            .find(|(k, _)| path.contains(k.as_str()))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| match path {
+                p if p.contains("/jobs?") => json!({"jobs":[]}),
+                p if p.contains("/actions/") => json!({"workflow_runs":[]}),
+                _ => json!([]),
+            });
+        let tag = format!(
+            "\"{}\"",
+            slop_core::api::hex::sha256(body.to_string().as_bytes())
+        );
+        let same = tag == etag;
+        Some(Reply {
+            status: if same { 304 } else { 200 },
+            etag: tag,
+            left: Some(self.left[usize::from(!path.contains("/actions/"))]),
+            reset: Some((START + HOUR) / 1000),
+            body: if same { Value::Null } else { body },
+        })
+    }
+}
+
+fn github(names: &[&str]) -> Github {
+    let runner = Runner {
+        label: "own".into(),
+        computer: "oak".into(),
+    };
+    Github::with(names, Some(runner))
+}
+
+fn step(github: &mut Github, fake: &mut Fake) -> Value {
+    fake.now += 30_000;
+    github.round(fake);
+    github.block(fake.now)
+}
+
+fn run(id: u64, status: &str, conclusion: Value, at: i64) -> Value {
+    json!({"id":id,"run_attempt":1,"status":status,"conclusion":conclusion,"head_branch":"pond",
+        "updated_at":iso(at),"repository":{"id":1},"head_repository":{"id":1}})
+}
+
+fn work(id: u64, status: &str, conclusion: Value, at: i64, label: &str) -> Value {
+    json!({"id":id,"status":status,"conclusion":conclusion,"labels":["linux",label],
+        "completed_at":if status == "completed" { iso(at) } else { None }})
+}
+
+fn told(block: &Value) -> Vec<(String, String, String)> {
+    let row = |e: &Value, k: &str| text(&e[k]).to_owned();
+    block["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (row(e, "id"), row(e, "kind"), row(e, "branch")))
+        .collect()
+}
+
+fn states(block: &Value) -> Vec<String> {
+    let jobs = block["ci"]["jobs"].as_array().unwrap();
+    jobs.iter()
+        .map(|j| format!("{} {}", text(&j["id"]), text(&j["state"])))
+        .collect()
+}
+
+#[test]
+fn no_hour_has_more_calls_than_planned() {
+    let names = ["a/a", "a/b", "a/c", "a/d"];
+    for (names, pace) in [
+        (&names[..2], 30_000),
+        (&names[..], 30_000),
+        (&names[..], 1000),
+    ] {
+        let (mut github, mut fake) = (github(names), Fake::new());
+        fake.runs(
+            (1..=40)
+                .map(|id| run(id, "in_progress", Value::Null, START))
+                .collect(),
+        );
+        while fake.now < START + 3 * HOUR {
+            let (start, before) = (fake.now, fake.calls.len());
+            github.round(&mut fake);
+            assert!(fake.calls.len() - before <= 16);
+            fake.now = fake.now.max(start + pace)
+        }
+        let times: Vec<_> = fake.calls.iter().map(|(t, _)| *t).collect();
+        let most = (0..times.len())
+            .map(|i| times[i..].partition_point(|t| *t < times[i] + HOUR))
+            .max();
+        assert_eq!(
+            most,
+            Some(1920),
+            "the worst case reaches the limit and stays there"
+        );
+        assert!(
+            times.last().unwrap() > &(START + 2 * HOUR),
+            "it goes on in the next hour"
+        );
+    }
+}
+
+#[test]
+fn a_low_counter_pauses_only_its_own_calls_until_the_reset() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    fake.left = [250, 5000];
+    step(&mut github, &mut fake);
+    step(&mut github, &mut fake);
+    assert_eq!(fake.count("actions/runs?"), 2, "250 left is still enough");
+    fake.left = [249, 5000];
+    step(&mut github, &mut fake);
+    for _ in 0..5 {
+        step(&mut github, &mut fake);
+    }
+    assert_eq!(fake.count("actions/runs?"), 3);
+    assert_eq!(fake.count("pulls?"), 8);
+    let mut block = github.block(fake.now);
+    crate::receive::platform::aged(&mut block, fake.now);
+    assert_eq!(block["services"][0]["state"], "unknown");
+    assert_eq!(block["ci"]["state"], "unknown");
+    fake.now = START + HOUR;
+    fake.left = [5000, 5000];
+    step(&mut github, &mut fake);
+    assert_eq!(fake.count("actions/runs?"), 4, "it goes on after the reset");
+}
+
+#[test]
+fn each_event_is_told_once_and_old_ones_never() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    let pull = |id: u64, made: i64, merged: Option<i64>, fork: bool| {
+        json!({"id":id,"created_at":iso(made),"merged_at":merged.and_then(iso),
+            "head":{"ref":"pond","repo":{"id":if fork {2} else {1}}},"base":{"repo":{"id":1}}})
+    };
+    let push = |id: u64, kind: &str, at: i64, name: &str| json!({"id":id,"activity_type":kind,"timestamp":iso(at),"ref":name});
+    // The first reading only says what is there, even for the last seconds.
+    fake.runs(json!([
+        run(1, "in_progress", Value::Null, START),
+        run(2, "completed", json!("success"), START)
+    ]));
+    fake.set("pulls?", json!([pull(1, START, None, false)]));
+    fake.set(
+        "activity?",
+        json!([push(1, "push", START, "refs/heads/pond")]),
+    );
+    assert_eq!(told(&step(&mut github, &mut fake)), []);
+    let at = fake.now + 20_000;
+    fake.runs(json!([
+        run(1, "completed", json!("failure"), at),
+        run(2, "completed", json!("success"), START),
+        run(3, "completed", json!("success"), at),
+        run(4, "completed", json!("skipped"), at),
+        run(5, "completed", json!("cancelled"), at),
+        run(6, "queued", Value::Null, at),
+        // It comes back onto the list because others were deleted.
+        run(7, "completed", json!("success"), START - HOUR),
+    ]));
+    fake.set(
+        "pulls?",
+        json!([
+            pull(1, START, Some(at), false),
+            pull(2, at, None, true),
+            pull(3, START - HOUR, None, false)
+        ]),
+    );
+    fake.set(
+        "activity?",
+        json!([
+            push(1, "push", START, "refs/heads/pond"),
+            push(2, "branch_creation", at, "refs/heads/feature/pond"),
+            push(3, "pr_merge", at, "refs/heads/main"),
+            push(4, "branch_deletion", at, "refs/heads/pond"),
+            push(5, "push", at, "refs/tags/v1"),
+        ]),
+    );
+    let row =
+        |id: &str, kind: &str, branch: &str| (id.to_string(), kind.to_string(), branch.to_string());
+    let first = [
+        row("run:1:1:ended", "run failed", "pond"),
+        row("run:3:1:started", "run started", "pond"),
+        row("run:3:1:ended", "run passed", "pond"),
+        row("run:5:1:started", "run started", "pond"),
+        row("run:5:1:ended", "run cancelled", "pond"),
+        row("pull:1:merged", "merge", "pond"),
+        // The branch of a fork never points to a worker.
+        row("pull:2:opened", "pull request", ""),
+        row("push:2", "push", "feature/pond"),
+    ];
+    assert_eq!(told(&step(&mut github, &mut fake)), first);
+    assert_eq!(told(&step(&mut github, &mut fake)), first, "once each");
+    // A second attempt keeps the number of the run.
+    let mut again = run(1, "in_progress", Value::Null, fake.now + 20_000);
+    again["run_attempt"] = 2.into();
+    fake.runs(json!([again]));
+    let second = told(&step(&mut github, &mut fake));
+    assert_eq!(
+        second.last(),
+        Some(&row("run:1:2:started", "run started", "pond"))
+    );
+    // Nobody saw what happened while GitHub did not answer.
+    fake.down = true;
+    for _ in 0..8 {
+        step(&mut github, &mut fake);
+    }
+    fake.down = false;
+    fake.runs(json!([run(9, "in_progress", Value::Null, fake.now)]));
+    assert_eq!(told(&step(&mut github, &mut fake)), []);
+}
+
+#[test]
+fn a_job_goes_from_queued_to_finished_also_the_last_one() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    fake.runs(json!([run(1, "in_progress", Value::Null, START)]));
+    fake.set("runs/1/jobs", json!({"jobs":[
+        work(11, "in_progress", Value::Null, 0, "own"), work(12, "queued", Value::Null, 0, "own"),
+        work(13, "in_progress", Value::Null, 0, "github"), work(14, "completed", json!("skipped"), START, "own")]}));
+    let block = step(&mut github, &mut fake);
+    assert_eq!(states(&block), ["11 running", "12 queued"]);
+    assert_eq!(block["ci"]["computer"], "oak");
+    // The run ends, and its last job is read once more.
+    let end = fake.now + 20_000;
+    fake.runs(json!([
+        run(1, "completed", json!("failure"), end),
+        run(2, "completed", json!("success"), end)
+    ]));
+    fake.set("runs/1/jobs", json!({"jobs":[
+        work(11, "completed", json!("success"), end, "own"), work(12, "completed", json!("timed_out"), end, "own"),
+        work(15, "completed", json!("cancelled"), end, "own")]}));
+    // This run started and ended between two readings.
+    fake.set(
+        "runs/2/jobs",
+        json!({"jobs":[work(21, "completed", json!("success"), end, "own")]}),
+    );
+    assert_eq!(
+        states(&step(&mut github, &mut fake)),
+        ["12 failed", "11 passed", "21 passed"]
+    );
+    let calls = fake.count("/jobs?");
+    step(&mut github, &mut fake);
+    assert_eq!(
+        fake.count("/jobs?"),
+        calls,
+        "an ended run is not read again"
+    );
+    fake.now = end + FINISHED - 31_000;
+    assert_eq!(states(&step(&mut github, &mut fake)).len(), 3);
+    assert_eq!(
+        states(&step(&mut github, &mut fake)).len(),
+        0,
+        "a finished job stays ten minutes"
+    );
+}
+
+#[test]
+fn one_unread_run_makes_the_ci_list_unsure() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    fake.runs(
+        (1..=25)
+            .map(|id| run(id, "in_progress", Value::Null, START))
+            .collect(),
+    );
+    let sampled = |block: Value| millis(&block["ci"]["sampledAt"]);
+    assert_eq!(sampled(step(&mut github, &mut fake)), None);
+    assert_eq!(sampled(step(&mut github, &mut fake)), None);
+    let third = sampled(step(&mut github, &mut fake));
+    assert!(
+        third.is_some(),
+        "after three rounds of ten every run was read"
+    );
+    for id in 1..=25 {
+        assert!(fake.count(&format!("runs/{id}/jobs")) >= 1);
+    }
+    // A run that keeps failing to answer holds the time back until the list is unknown.
+    fake.set("runs/7/jobs", json!({"message":"broken"}));
+    for _ in 0..12 {
+        step(&mut github, &mut fake);
+    }
+    let mut block = github.block(fake.now);
+    crate::receive::platform::aged(&mut block, fake.now);
+    assert_eq!(block["ci"]["state"], "unknown");
+}
+
+#[test]
+fn only_a_whole_answer_of_gh_counts() {
+    let good = b"HTTP/2.0 200 OK\r\nEtag: W/\"a\"\r\nX-Ratelimit-Remaining: 12\r\nX-Ratelimit-Reset: 34\r\n\r\n[1]";
+    let read = reply(good).unwrap();
+    assert_eq!(
+        (read.status, read.etag.as_str(), read.left, read.reset),
+        (200, "W/\"a\"", Some(12), Some(34))
+    );
+    assert_eq!(read.body, json!([1]));
+    assert_eq!(
+        reply(b"HTTP/2.0 304 Not Modified\r\n\r\n").unwrap().status,
+        304
+    );
+    for bad in [
+        &b""[..],
+        b"To get started with GitHub CLI, please run:  gh auth login\n",
+        b"HTTP/2.0 200 OK\r\nEtag: a\r\n",
+        b"HTTP/2.0 200 OK\r\n\r\n[1",
+    ] {
+        assert!(reply(bad).is_none());
+    }
+}

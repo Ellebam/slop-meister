@@ -38,3 +38,24 @@ Something is up only when the server and the page both say so. The page also cou
 - The page draws an event once by its `id`, and not when it is older than 60 seconds.
 
 A reader ignores a field or an event kind that it does not know. The block holds no address, repository name, job name or branch.
+
+## Settings of the collector
+
+The collector starts with `slop collect --continuous` and reads these settings from its environment. Without them it leaves out the `platform` block while everything else works the same. A wrong or half-filled group of settings stops the start.
+
+| Setting | What it holds |
+|---|---|
+| `IKARUS_METRICS_URL` | Address of the metrics server, `http://127.0.0.1:PORT`. The collector accepts only this computer's own loopback address, because the password travels unencrypted. The server must answer the Prometheus query path `/api/v1/query` and understand the VictoriaMetrics functions `lag` and `label_set` |
+| `IKARUS_METRICS_USER` | User name for the Basic login on the metrics server |
+| `IKARUS_METRICS_COMPUTERS` | Computers to show, separated by commas, at most 32. Each name is the `host` label of the Telegraf metrics `system_uptime`, `cpu_usage_idle` and `mem_used_percent` |
+| `IKARUS_GITHUB_REPOSITORIES` | Up to four repositories as `owner/name`, separated by commas. The collector asks GitHub through the GitHub CLI `gh` using the login it already has |
+| `IKARUS_RUNNER_LABEL` and `IKARUS_RUNNER_COMPUTER` | Label that your own CI runner has at GitHub and the name of the computer it runs on. Both need `IKARUS_GITHUB_REPOSITORIES` |
+| `IKARUS_PLATFORM_SECONDS` | Another pace from 1 to 300 seconds for both sources, for tests and trials. The hourly limit of GitHub calls stays |
+
+The three `IKARUS_METRICS_` settings work only together. The two `IKARUS_RUNNER_` settings work only together.
+
+The service gets the metrics password from the systemd credential `ikarus-metrics` with `LoadCredential=` instead of an environment setting. The collector reads it fresh before every query, so a new password takes effect after the service restarts and systemd loads it. Without this credential, every computer is `unknown`. The password and the GitHub login stay out of the snapshot and never reach the browser.
+
+The collector reads metrics every 15 seconds and GitHub every 30 seconds, with the first GitHub read 30 seconds after the start. Each GitHub round uses at most 16 calls, up to 1,920 calls in any 60 minutes. GitHub counts calls for workflow runs and jobs apart from all other calls and reports how many are left on each of the two counters. When one counter has fewer than 250 calls left, the collector stops only the calls of that counter until its reset time. The other calls go on. What it cannot read in that time becomes `unknown`.
+
+The collector sends the branches along in its snapshot. To match an event to its worker, the server compares the branch of the event with the branch of each worker. The event gets the `session` only when exactly one connected worker has that branch. On a computer with an older collector that sends no branch, the name of the worker's folder counts instead. Events from forks and events on `main` or `master` get none. The branch itself stays on the server.

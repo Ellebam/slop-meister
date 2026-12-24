@@ -1,4 +1,4 @@
-use super::host;
+use super::{host, platform};
 use crate::board::Result;
 use base64::prelude::*;
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ pub(crate) fn rank(stage: &Value) -> Option<usize> {
 pub(crate) fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
-fn word<'a>(v: &'a Value, words: &str) -> &'a str {
+pub(super) fn word<'a>(v: &'a Value, words: &str) -> &'a str {
     words
         .split('|')
         .find(|s| *s == text(v))
@@ -31,11 +31,19 @@ fn label(v: &Value) -> String {
         .map(|c| if c.is_ascii_control() { ' ' } else { c })
         .collect()
 }
-fn id(s: &str) -> &str {
+pub(super) fn id(s: &str) -> &str {
     if s.len() <= 240
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_:.-".contains(&c))
     {
+        s
+    } else {
+        ""
+    }
+}
+/// A Git branch name that is safe to compare. Anything else becomes empty and matches nothing.
+pub(super) fn branch(s: &str) -> &str {
+    if s.len() <= 240 && !s.chars().any(|c| c.is_control() || c.is_whitespace()) {
         s
     } else {
         ""
@@ -89,7 +97,7 @@ pub(crate) fn iso(ms: i64) -> Option<String> {
         d.millisecond()
     ))
 }
-fn stamp(v: &Value) -> Option<String> {
+pub(super) fn stamp(v: &Value) -> Option<String> {
     millis(v).and_then(iso)
 }
 pub(crate) fn now() -> i64 {
@@ -131,6 +139,10 @@ fn session(s: &Value, node: &str, previous: &Value) -> Result<Value> {
         "name", "tool", "role", "status", "plot", "mode", "model", "metadata",
     ] {
         out[k] = json!(label(&s[k]))
+    }
+    // An empty branch says that there is none. A missing one says that this computer does not send it.
+    if let Some(b) = s["branch"].as_str() {
+        out["branch"] = branch(b).into()
     }
     for k in ["workspaceId", "projectId", "plotId"] {
         out[k] = json!(id(text(&s[k])))
@@ -350,6 +362,9 @@ pub(crate) fn project(input: &Value, node: &str, previous: &Value) -> Result<Val
         "finished":finished(&h["finished"])?,"activity":activity,
         "resources":{"cpuPercent":number(&r["cpuPercent"],100),"memoryUsed":number(&r["memoryUsed"],MAX),"memoryTotal":number(&r["memoryTotal"],MAX),"load":load},
         "progress":{"status":if progress.is_empty(){"off"}else{progress},"sessions":number(&h["progress"]["sessions"],200)}}});
+    if let Some(block) = platform::clean(&input["platform"]) {
+        result["platform"] = block
+    }
     if result["host"]["progress"]["sessions"].is_null() {
         result["host"]["progress"]["sessions"] = 0.into()
     }

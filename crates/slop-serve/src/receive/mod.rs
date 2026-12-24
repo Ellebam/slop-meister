@@ -80,6 +80,7 @@ pub(crate) fn start(args: &clap::ArgMatches) -> Result<()> {
     stream::run(dir, name, stream)
 }
 
+pub(crate) mod platform;
 pub(crate) mod snapshot;
 pub(crate) mod stream;
 use rustix::fs::OFlags;
@@ -123,6 +124,14 @@ pub(crate) fn handle(s: &str) -> bool {
         && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+}
+
+/// The address behind an `http://127.0.0.1:PORT` setting. Nothing else is asked without encryption.
+pub(crate) fn loopback(url: &str) -> Option<std::net::SocketAddr> {
+    url.trim_end_matches('/')
+        .strip_prefix("http://")
+        .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+        .filter(|s| s.ip() == std::net::Ipv4Addr::LOCALHOST && s.port() != 0)
 }
 
 /// Why a session did not open. The page has one sentence for each word.

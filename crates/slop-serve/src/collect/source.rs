@@ -19,6 +19,10 @@ pub(super) fn agents(trees: &[Value]) -> (Vec<Value>, Vec<&str>) {
     let mut agents = Vec::<Value>::new();
     let mut bots = Vec::new();
     for tree in trees {
+        // Orca gives an empty branch when a folder has none.
+        let branch = tree["branch"]
+            .as_str()
+            .map(|b| b.strip_prefix("refs/heads/").unwrap_or(b));
         for agent in tree["agents"].as_array().into_iter().flatten() {
             let state = match text(&agent["state"]) {
                 "working" => "working",
@@ -42,7 +46,7 @@ pub(super) fn agents(trees: &[Value]) -> (Vec<Value>, Vec<&str>) {
                 id.len() == 36 && id.bytes().all(|b| b"0123456789abcdef-".contains(&b))
             });
             if (chat || live && handle(address)) && !agents.iter().any(|a| a["handle"] == address) {
-                agents.push(json!({"handle":address,"worktreePath":tree["path"],"agent":agent["agentType"],"state":state}));
+                agents.push(json!({"handle":address,"worktreePath":tree["path"],"agent":agent["agentType"],"state":state,"branch":branch}));
             }
         }
     }
