@@ -46,3 +46,21 @@ fn web_assets_are_self_contained() {
         assert_eq!(asset.digest, hex::sha256(asset.raw));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn the_board_policy_names_the_style_and_the_script_of_its_page() {
+    use base64::prelude::*;
+    use sha2::{Digest, Sha256};
+    let read = |name| {
+        let asset = WEB.iter().find(|a| a.name == name).unwrap();
+        std::str::from_utf8(asset.raw).unwrap()
+    };
+    let (page, policy) = (read("board/index.html"), read("board/policy.txt"));
+    for tag in ["style", "script"] {
+        let (_, rest) = page.split_once(&format!("<{tag}>")).unwrap();
+        let (inline, _) = rest.split_once(&format!("</{tag}>")).unwrap();
+        let sum = BASE64_STANDARD.encode(Sha256::digest(inline));
+        assert!(policy.contains(&format!("'sha256-{sum}'")), "{tag}: {sum}");
+    }
+}
