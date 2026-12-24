@@ -162,6 +162,88 @@ fn private_render_install_and_launch_share_overlay_inputs() {
 }
 
 #[test]
+fn a_renamed_skill_answers_to_both_names() {
+    let mut t = Setup::new();
+    let home = t.home.clone();
+    let stage = t.root.join("stage");
+    t.cwd = stage.clone();
+    let overlay = home.join(".config/slop/overlay");
+    let manifest = overlay.join("slop/bots.toml");
+    bot_overlay(&home, &manifest);
+    let roster = text(&manifest);
+    let list = |skills: &str| put(&manifest, roster.replace(r#"["sample"]"#, skills));
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    fs::create_dir(&stage).unwrap();
+    mode(&stage, 0o700);
+    copy(assets.join("plots"), stage.join("plots"));
+    copy(assets.join("home"), stage.join("plots/home"));
+    fs::create_dir(stage.join("src")).unwrap();
+    for name in ["skills", "permissions.toml", "claude"] {
+        copy(assets.join(name), stage.join("src").join(name));
+    }
+    mode(&overlay, 0o700);
+    let bot = home.join(".orca/bots/Example");
+    put(bot.join("bot.json"), "{}");
+    let dist = stage.join("dist");
+    let links = || {
+        let mut names: Vec<_> = fs::read_dir(bot.join("skills"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    for skills in [
+        r#"["plot-session"]"#,
+        r#"["launch-agent"]"#,
+        r#"["plot-session", "launch-agent"]"#,
+    ] {
+        list(skills);
+        t.ok(&["render"]);
+        t.ok(&["install"]);
+        assert_eq!(links(), ["launch-agent"], "{skills}");
+        assert!(bot.join("skills/launch-agent/dispatcher.md").is_file());
+    }
+    list(r#"["warp"]"#);
+    t.check(&["render"], "unknown skill");
+
+    // Claude reads the older name in the header. Codex gets it as a hidden second skill.
+    list(r#"["dock"]"#);
+    t.ok(&["render"]);
+    let head = |file: &str| text(dist.join(file));
+    assert!(head("claude/skills/dock/SKILL.md").contains("\nname: harvest\n"));
+    assert!(!dist.join("claude/skills/harvest").exists());
+    assert!(head("codex/skills/dock/SKILL.md").contains("\nname: dock\n"));
+    assert!(head("codex/skills/harvest/SKILL.md").contains("(../dock/SKILL.md)"));
+    assert!(
+        head("codex/skills/harvest/agents/openai.yaml")
+            .contains("allow_implicit_invocation: false")
+    );
+    assert!(head("manifest.tsv").contains("alias\tharvest\tshared\n"));
+
+    // A private version and its links under the older folder names go on.
+    let private =
+        "---\nname: other\ndescription: Close it.\n---\n\n[Plan](../sow/SKILL.md) our way.\n";
+    put(overlay.join("skills/harvest/SKILL.md"), private);
+    t.ok(&["render"]);
+    let expected = "---\nname: harvest\ndescription: Close it.\n---\n\n[Plan](../flight-plan/SKILL.md) our way.\n";
+    assert_eq!(head("claude/skills/dock/SKILL.md"), expected);
+    assert!(head("codex/skills/dock/SKILL.md").contains("our way."));
+    assert!(
+        dist.join("codex/skills/harvest/agents/openai.yaml")
+            .is_file()
+    );
+    t.ok(&["install"]);
+    assert_eq!(links(), ["dock"]);
+    assert_eq!(text(bot.join("skills/dock/SKILL.md")), private);
+    put(overlay.join("skills/dock/SKILL.md"), private);
+    t.check(
+        &["render"],
+        "dock and harvest are two names of one skill, keep one folder",
+    );
+}
+
+#[test]
 fn installed_settings_bring_their_notes_hook_without_bots() {
     let mut t = Setup::new();
     t.release();
@@ -575,7 +657,7 @@ job = "job.md"
             && skipped.contains("ikarus install --diff"),
         "{skipped}"
     );
-    assert!(!example.join("skills/bloom").exists());
+    assert!(!example.join("skills/bloom").exists() && !example.join("skills/hologram").exists());
     assert_eq!(text(example.join(".slop/bot.json")), profile_before);
 
     // Partial failure & identity change: renaming Second's bot.json to another roster entry
@@ -609,7 +691,7 @@ job = "job.md"
         text(second.join("skills/board/SKILL.md")),
         "OLD RELEASE BOARD SKILL"
     );
-    assert!(!second.join("skills/bloom").exists());
+    assert!(!second.join("skills/bloom").exists() && !second.join("skills/hologram").exists());
 
     // Removing bots.toml must not expand a manifest-installed bot's skill set.
     fs::remove_file(&manifest).unwrap();
@@ -625,7 +707,7 @@ job = "job.md"
             && removed.contains("ikarus install --diff"),
         "{removed}"
     );
-    assert!(!example.join("skills/bloom").exists());
+    assert!(!example.join("skills/bloom").exists() && !example.join("skills/hologram").exists());
 }
 
 #[test]

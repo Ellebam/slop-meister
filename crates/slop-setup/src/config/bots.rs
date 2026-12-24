@@ -1,4 +1,8 @@
-use crate::{install::parents, quality::read, render::safe_name};
+use crate::{
+    install::parents,
+    quality::read,
+    render::{safe_name, workspace},
+};
 use serde::Deserialize;
 use slop_core::{hosts, paths::Paths};
 use std::{
@@ -96,9 +100,7 @@ fn resolve(overlay: &Path, root: &Path, file: &Path) -> io::Result<String> {
         return Err(io::Error::other("unsafe source path"));
     }
     match source(&overlay.join(file)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            source(&crate::render::workspace::source(root, file))
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => source(&workspace::source(root, file)),
         result => result,
     }
 }
@@ -151,8 +153,7 @@ pub(crate) fn parse(
             return Err(error(field.span().start, why));
         }
         if path == Path::new("plots/home/orca/bots/bot.md")
-            && !crate::render::workspace::source(root, Path::new("plots/home/orca/bots"))
-                .try_exists()?
+            && !workspace::source(root, Path::new("plots/home/orca/bots")).try_exists()?
             && !overlay.join(path).try_exists()?
         {
             return Ok(include_str!("../../../../assets/home/orca/bots/bot.md").to_string());
@@ -234,13 +235,18 @@ pub(crate) fn parse(
         }
         for skill in &bot.skills {
             let id = skill.get_ref();
-            if !safe_name(id)
-                || resolve(
+            let folder = workspace::folder(id);
+            let known = |id: &str| {
+                resolve(
                     &overlay.join("skills"),
-                    &crate::render::workspace::source(root, Path::new("src/skills")),
+                    &workspace::source(root, Path::new("src/skills")),
                     &Path::new(id).join("SKILL.md"),
                 )
-                .is_err()
+                .is_ok()
+            };
+            // Both names of a renamed skill are good, also when only a private version is here.
+            if !safe_name(id)
+                || !(known(id) || known(folder) || workspace::old_name(folder).is_some_and(known))
             {
                 return Err(error(skill.span().start, "unknown skill"));
             }

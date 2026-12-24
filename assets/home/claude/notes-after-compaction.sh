@@ -41,7 +41,7 @@ found="$(count)"
 # A client that cuts long output keeps its head, so this text sits above the notes.
 check=
 if [ "${found:-0}" -ge "$compactions" ]; then
-  check="This session was compacted $found times and the limit is $compactions. If you are a launched worker, save your notes now, stop at the next safe point and request the redispatch as the plot-session skill says. While an operator question or a lab or deploy window is open, do not request it. Write \`Restart blocked: <what>\` in your notes and end the turn."
+  check="This session was compacted $found times and the limit is $compactions. If you are a launched worker, save your notes now, stop at the next safe point and request the redispatch as the launch-agent skill says. While an operator question or a lab or deploy window is open, do not request it. Write \`Restart blocked: <what>\` in your notes and end the turn."
 elif [ "${found:-0}" -eq 0 ]; then
   check="The compaction count is unknown, so do not assume that you are below the limit of $compactions."
 fi

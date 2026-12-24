@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 pub(super) fn harvest(text: &str) -> bool {
     static END: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:<command-name>)?[/\$]?(?:harvest|finalize)\b|^(?:please,? )?(?:wrap it up|we are done|we['’]re done)(?:,? please)?[.!]*$").unwrap()
+        Regex::new(r"(?i)^(?:<command-name>)?(?:[/\$]?(?:harvest|finalize)|[/\$]dock)\b|^(?:please,? )?(?:wrap it up|we are done|we['’]re done)(?:,? please)?[.!]*$").unwrap()
     });
     END.is_match(text)
 }
@@ -262,5 +262,28 @@ impl Reader {
             },
             _ => (),
         }
+    }
+}
+
+#[test]
+fn both_names_of_the_skill_end_a_session() {
+    for text in [
+        "harvest",
+        "/harvest",
+        "$harvest now",
+        "/dock",
+        "$dock",
+        "<command-name>/dock</command-name>",
+        "wrap it up",
+    ] {
+        assert!(harvest(text), "{text}");
+    }
+    for text in [
+        "dock",
+        "Dock the panel left",
+        "/docker",
+        "the /dock command",
+    ] {
+        assert!(!harvest(text), "{text}");
     }
 }

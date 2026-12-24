@@ -1,19 +1,20 @@
 ---
+name: sow
 description: "Plan spine steps 1 and 2 before edits. Ask only about open operator decisions."
 effort: high
 ---
 
-# Sow
+# Flight plan
 
-Check `execute-plan` reuse for follow-ups. Only write `<workspace folder>-NOTES.md`, create a missing branch and make explicitly requested Bloom artifacts. No source changes.
+Check `execute-plan` reuse for follow-ups. Only write `<workspace folder>-NOTES.md`, create a missing branch and make explicitly requested hologram artifacts. No source changes.
 
 ## Read
 
 1. The ticket with its linked issues and pull requests, from the project's tracker or the operator's prose. The live ticket is read-only. Before starting new implementation, search all branches and their history, pull request titles and bodies in every state, and worktree lists and contents for this ticket. A branch-name check is not enough. Prior or competing work stops new implementation until ownership and continuation are resolved through the existing decision route. The current already-ordered workspace alone is not competing work. Keep an existing operator decision to resume it.
 2. The code the change lands on, what calls it and its history. Search semantic consumers as well as imports, including bare directory names in copy lists, fixtures and commands. For a shared replacement, name the existing capabilities and consumers it must preserve, and include their affected files in scope before approval. For a bug, find where actual diverges from expected. Also reproduce the reported failure with a read-only command against the real state it failed on, not only a scratch copy, and plan that same command as an acceptance check of the fix. If that needs a live-environment probe or another action reserved for operator intent, do not run it, request it in the one message and write `not reproduced live` in the plan. For a feature or operational task, trace the existing path to the requested result before proposing a new integration, credential or service. Find the extension point and the pattern next to it. When the change touches CI, build, packaging, release or test-harness behavior, check the files and actions that wire it in, including CI workflows, ignore files, shared fixtures, release scripts and slot-service actions. List affected files in `## Scope` up front and needed slot-service actions in `## Plan`, or name each as out of scope with the reason. Do not audit the repository, anything outside the change gets one line.
-3. Read the plot’s context and binding designs. Identify uncovered surfaces as gaps.
+3. Read the planet’s context and binding designs. Identify uncovered surfaces as gaps.
 
-When the plot requires `groom`, use its read-only discovery to name affected repository documents and vault notes. Include their paths in `## Scope`. Under `## Plan`, list each document with one action, update, cut, merge or move. If none is affected, write `none` with a one-line reason.
+When the planet requires `recalibrate`, use its read-only discovery to name affected repository documents and vault notes. Include their paths in `## Scope`. Under `## Plan`, list each document with one action, update, cut, merge or move. If none is affected, write `none` with a one-line reason.
 
 ## Design
 
@@ -21,7 +22,7 @@ Trace the visible outcome through each layer and repository, marking working and
 
 Do not split a task on your own or impose a fixed size limit. If a ticket looks large and the operator has not already decided, ask briefly in the opening `Your call` whether to run it as one task or split it into smaller testable gates and pull requests, noting separate file slices where helpful.
 
-Separate the ticket's required outcome from any mechanism it names, its proposed fixes are suggestions. Only an operator decision, as the global rules or your plot define it, and the split of a large task are a fork and a question. Decide every other behaviour choice the ticket leaves open and name it in the plan. Security work is threat-mapped, name the concrete threat, the reachable path and the smallest sufficient change.
+Separate the ticket's required outcome from any mechanism it names, its proposed fixes are suggestions. Only an operator decision, as the global rules or your planet define it, and the split of a large task are a fork and a question. Decide every other behaviour choice the ticket leaves open and name it in the plan. Security work is threat-mapped, name the concrete threat, the reachable path and the smallest sufficient change.
 
 Choose proof depth from what the change touches and state it in the opening. Plan tests independently of any advisory review. Use existing tests for a covered code path, one real session per tool for instruction text when needed, a deploy window for a live system, and the must-fix gates for security. The operator can correct the proof with the plan answer. Extra probe or rerun rounds beyond that proof need the operator's order. Keep mandatory security, authority and recovery gates.
 
@@ -51,17 +52,17 @@ End `## Plan` with one `Live check:` line, which `execute-plan` runs as the last
 
 Select permanent tests by the shared [test-purpose rule](../implement/SKILL.md#test-purpose). Name the caller or input, observable consequence, coverage gap and ladder rung (`_system/guidelines/code-and-repos.md`) for each new check in the plan. Name each paid live check, its exact command and cost in sessions, plus access or operator-only install prerequisites before work starts. For an attended check, name the action only the operator can take, what work can proceed meanwhile and the first step that needs its result. Start it when its step comes. Use the existing authorized sign-in route for checks the worker can perform. Keep its secret and account approvals.
 
-Read the session's repository list through `repository status` in the invoking Slopmeister. Name every touched repository in `## Scope`. A repository that the order does not name needs the operator's answer. After the operator agrees, use the plot-session add command and read the member's agreement before editing. Keep the session's plot and approval rules. A different plot or policy is a scope halt, not a reason to design a permission system for ordinary work.
+Read the session's repository list through `repository status` in the invoking Slopmeister. Name every touched repository in `## Scope`. A repository that the order does not name needs the operator's answer. After the operator agrees, use the launch-agent add command and read the member's agreement before editing. Keep the session's planet and approval rules. A different planet or policy is a scope halt, not a reason to design a permission system for ordinary work.
 
 ## Send the one message
 
-Run `prune` on your draft plan. Follow [task summary](../execute-plan/task-summary.md), count words in the exact opening and send it unchanged only after it fits. Use at most 200 words before Details and 350 words in total. In Details, give the first acceptance command, its expected result and the notes path.
+Run `offload` on your draft plan. Follow [task summary](../execute-plan/task-summary.md), count words in the exact opening and send it unchanged only after it fits. Use at most 200 words before Details and 350 words in total. In Details, give the first acceptance command, its expected result and the notes path.
 
 Write the plan question in everyday words. Explain what each option changes. If a step failed, say which step stopped, why and what the operator can still choose. Say when the cause is unknown.
 
-Where the decision board is set up, post the one message's question on the [board](../board/SKILL.md) first, with each fork as its own question when several are open, and name each number and the board link in Details. A managed worker mails the message to its manager for posting. In that mail, flag any split choice as an operator decision even under Hypergrowth, cite this rule and ask the manager to post both options and relay the answer verbatim. Elsewhere, when three or more operator decisions are open, use one [Bloom decision page](../bloom/SKILL.md#decision-pages) by standing request and link it in Details with one line per decision. The chat message still carries every recommendation with pros and cons per option. With no open operator decision ask nothing, write the plan in the notes and go on below.
+Where the decision board is set up, post the one message's question on the [board](../board/SKILL.md) first, with each fork as its own question when several are open, and name each number and the board link in Details. A managed worker mails the message to its manager for posting. In that mail, flag any split choice as an operator decision even under Autopilot, cite this rule and ask the manager to post both options and relay the answer verbatim. Elsewhere, when three or more operator decisions are open, use one [hologram decision page](../hologram/SKILL.md#decision-pages) by standing request and link it in Details with one line per decision. The chat message still carries every recommendation with pros and cons per option. With no open operator decision ask nothing, write the plan in the notes and go on below.
 
-Only the operator decides whether to split a task, even under Hypergrowth. Under a valid grant of [Hypergrowth](../plot-session/SKILL.md#hypergrowth), you or your own manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue with the plan. Do not label it as the operator's answer. Wait only for an open operator decision, and meanwhile do every step it does not touch.
+Only the operator decides whether to split a task, even under Autopilot. Under a valid grant of [Autopilot](../launch-agent/SKILL.md#autopilot), you or your own manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue with the plan. Do not label it as the operator's answer. Wait only for an open operator decision, and meanwhile do every step it does not touch.
 
 ## Before you build
 

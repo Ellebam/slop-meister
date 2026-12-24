@@ -17,7 +17,7 @@ A Claude phone session can also request tier-two secrets and item metadata direc
 
 Pair Orca Mobile following [Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold). Once paired:
 
-1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Hypergrowth](../assets/skills/plot-session/hypergrowth.md).
+1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Autopilot](../assets/skills/launch-agent/hypergrowth.md).
 2. In Orca Mobile's **Workspace options**, enable **Hide sleeping** and disable **Except default branch**. Your list then shows only workspaces with a live terminal, an unread dot, or an active status, hiding idle checkouts across all your devices.
 3. Open **Agent Dashboard** to see sessions under **Working**, **Needs You**, and **Done**. Keep mobile OS push notifications off under the [privacy rule](orca.md#steps-the-managed-settings-cannot-hold).
 

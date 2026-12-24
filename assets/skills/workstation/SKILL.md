@@ -42,7 +42,7 @@ The two tokens live in owner-only files under `~/.config/slopmeister/op` on each
 
 The desktop integration is the second route, including a workstation without the optional Home Assistant host. The operator unlocks 1Password and enables CLI integration in Settings, Developer. Linux also needs system authentication and a running PolKit agent, as [1Password's app integration guide](https://www.1password.dev/cli/app-integration) explains. Only the operator can order `op desktop -- <command>`, and they can do so in any session. Follow `docs/1password.md` and never select the route silently.
 
-Grove is optional Linux hosting for Bloom pages. Follow `host/README.md` and the Grove section of `docs/agent-hosts.md`. Grove settings publish every plot's pages on that machine, so set them up only where all plots may publish. Follow `docs/remote-dispatch.md` for the dedicated SSH route from a macOS client to the Linux services. Keep host aliases and access facts in private settings and the vault.
+Grove is optional Linux hosting for hologram pages. Follow `host/README.md` and the Grove section of `docs/agent-hosts.md`. Grove settings publish every planet's pages on that machine, so set them up only where all planets may publish. Follow `docs/remote-dispatch.md` for the dedicated SSH route from a macOS client to the Linux services. Keep host aliases and access facts in private settings and the vault.
 
 ## First agent browser
 
@@ -67,7 +67,7 @@ For answers from the phone too, set up a remote board and Ikarus on Linux. Ikaru
 
 ## Set up Orca
 
-Follow [Plots and bots](plots-and-bots.md) on the chosen machine. Check phone access and dispatch, then set up the user's plots. Run the bot step with the user's choices, from creation through the chat check. Keep the shared permission choice separate. For **Undo full permission**, go straight to the reversal in that guide.
+Follow [Planets and bots](plots-and-bots.md) on the chosen machine. Check phone access and dispatch, then set up the user's planets. Run the bot step with the user's choices, from creation through the chat check. Keep the shared permission choice separate. For **Undo full permission**, go straight to the reversal in that guide.
 
 ## Check and repair
 
@@ -79,7 +79,7 @@ If the doctor errors or contradicts observed behavior, repeat its read-only chec
 
 ## Read both machines
 
-A local doctor or drift result covers only its own machine. When the operator asks a dispatcher or manager to check both, use peer mail, as the plot-session skill's `communicate.md` describes, to request the other machine's read. Name the exact read-only command and checkout commit, such as `slop install drift`, and ask only for counts, rule names and pass or fail. Never return live settings or saved approvals. A failed command, unavailable or unreadable input, missing reply or checkout mismatch is unknown, never a pass. Keep each host's result separate. The peer read grants no install, restart or connection setup.
+A local doctor or drift result covers only its own machine. When the operator asks a dispatcher or manager to check both, use peer mail, as the launch-agent skill's `communicate.md` describes, to request the other machine's read. Name the exact read-only command and checkout commit, such as `slop install drift`, and ask only for counts, rule names and pass or fail. Never return live settings or saved approvals. A failed command, unavailable or unreadable input, missing reply or checkout mismatch is unknown, never a pass. Keep each host's result separate. The peer read grants no install, restart or connection setup.
 
 ## Updates
 

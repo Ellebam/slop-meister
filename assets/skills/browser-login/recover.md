@@ -45,7 +45,7 @@ An interrupted task can leave its tab open and its session attached, which keeps
 
 ## Keep the login file correct
 
-Keep the service flow in its owning vault note. If the plot already uses `fields/<plot>/logins.md`, use that file. Read only the notes for this task.
+Keep the service flow in its owning vault note. If the planet already uses `fields/<plot>/logins.md`, use that file. Read only the notes for this task.
 
 ```markdown
 ## <Service>

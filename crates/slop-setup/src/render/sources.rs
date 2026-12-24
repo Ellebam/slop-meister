@@ -55,7 +55,7 @@ fn tool_body(text: &str, tool: &str, source: &Path) -> io::Result<String> {
     Ok(out)
 }
 
-fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines()
         .find_map(|s| s.strip_prefix(key)?.strip_prefix(':').map(str::trim))
 }
@@ -85,7 +85,8 @@ pub(super) fn skills(
     } else {
         BTreeSet::new()
     };
-    for name in names {
+    for name in &names {
+        let name = name.clone();
         let dir = parent.join(&name);
         let source = if target.is_some() && !dir.join("SKILL.md").is_file() {
             shared.join(&name)
@@ -181,6 +182,24 @@ pub(super) fn skills(
                     return Err(io::Error::other("skill payload collision"));
                 }
             }
+        }
+        // Codex reads no second name from a header. A hidden skill leads the older name there.
+        if target.is_none()
+            && let Some(old) = field(header, "name")
+            && old != name
+            && safe_name(old)
+            && !names.iter().any(|n| n == old)
+        {
+            let prefix = format!("codex/{base}/{old}");
+            out.add(
+                &format!("{prefix}/SKILL.md"),
+                format!("---\nname: {old}\ndescription: Older name of {name}.\n---\n\nRead [{name}](../{name}/SKILL.md) and follow it with the same text. It is this skill under its present name.\n"),
+            )?;
+            out.add(
+                &format!("{prefix}/agents/openai.yaml"),
+                "policy:\n  allow_implicit_invocation: false\n",
+            )?;
+            out.record("alias", old, "shared");
         }
         if let Some(t) = target {
             out.record("target-skill", &format!("{t}/{name}"), t)

@@ -126,11 +126,17 @@ pub(super) fn agreements(
     };
     let mut names = BTreeSet::new();
     let mut varied = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
     let manifest = read("manifest.tsv")?;
     for line in manifest.lines() {
         let fields = line.split('\t').collect::<Vec<_>>();
         let name = match fields.as_slice() {
             ["skill", name, _] => *name,
+            // The older name of a skill, for Codex only. Claude reads it from the header.
+            ["alias", name, _] if crate::plots::name(name) => {
+                aliases.insert(*name);
+                continue;
+            }
             ["target-skill", name, target] if *target == key => {
                 let name = name
                     .strip_prefix(&format!("{key}/"))
@@ -168,6 +174,12 @@ pub(super) fn agreements(
                 return Err("incomplete skill".into());
             }
             copy(dist, &src, &format!("{dir}/skills/{name}"), &mut files)?;
+        }
+        if tool == "codex" {
+            for name in aliases.difference(&names) {
+                let src = dist.join("codex/skills").join(name);
+                copy(dist, &src, &format!("{dir}/skills/{name}"), &mut files)?;
+            }
         }
     }
     let body =
@@ -322,7 +334,7 @@ pub fn build(
         .collect::<Vec<_>>()
         .join(", ");
     let mut codex = format!(
-        "project_root_markers = [\"AGENTS.md\"]\nproject_doc_fallback_filenames = []\nproject_doc_max_bytes = 65536\n[sandbox_workspace_write]\nwritable_roots = [{roots}]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n"
+        "project_root_markers = [\"AGENTS.md\"]\nproject_doc_fallback_filenames = []\nproject_doc_max_bytes = 65536\n[sandbox_workspace_write]\nwritable_roots = [{roots}]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n[features]\nomit_skill_descriptions = false\n"
     );
     if let Some(servers) = plot["target"].get("mcp_servers").and_then(|v| v.as_table()) {
         add(

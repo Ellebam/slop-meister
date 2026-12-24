@@ -293,7 +293,7 @@ This release fixes the restricted Claude review limitation in 0.14.0. The review
 
 Workers report browser startup errors, check for listeners that exited and keep track of work across compactions. [Automatic worker recovery](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/host-meter.md) is optional. Only a named install enables or updates it. A full install leaves it off or on as you set it.
 
-Review results keep file locations. Board questions can carry up to four screenshots for compatible clients. Use `groom` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
+Review results keep file locations. Board questions can carry up to four screenshots for compatible clients. Use `recalibrate` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
 
 Pull the release, run `task tools`, inspect `task home:diff` and [reinstall your chosen entries](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/home-install.md). Start fresh sessions.
 

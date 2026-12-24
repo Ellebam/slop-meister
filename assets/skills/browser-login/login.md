@@ -61,7 +61,7 @@ Give the code page its own step, with `BROWSER_LOGIN_MAIL_CODE` as its only fiel
 
 1. Start `fill` in native managed background execution. At the code page it waits up to ten minutes. Repeat `ikarus browser code <state> < /dev/null` until it answers `BROWSER_CODE_WAITING` or the `fill` ends. `since` is the UTC time before the first step. When the code page is the first step it is missing, so note the time before the click that sends the code.
 2. Send the reader one question with `ikarus mail send --to <reader> --type question --subject 'Sign-in code' --body-file - --wait-ms 0`. A wait would print the reply. Name the service, account, start time in UTC, page without query, task with its order, and yourself with manager and terminal handle. Ask for the code alone.
-3. On the inbox notice, use only these commands, with `orca_cli` as [peer mail](../plot-session/communicate.md) sets it. Run the last one only when the reply is settled. It hides the reader's text.
+3. On the inbox notice, use only these commands, with `orca_cli` as [peer mail](../launch-agent/communicate.md) sets it. Run the last one only when the reply is settled. It hides the reader's text.
 
 ```
 "$orca_cli" orchestration check --run '<own-run-id>' --peek --json | jq -c '.result.messages[] | {id, from, subject}'

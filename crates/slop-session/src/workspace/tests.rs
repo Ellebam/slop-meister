@@ -19,7 +19,13 @@ pub(crate) fn distribution(root: &Path) -> std::path::PathBuf {
         )
         .unwrap();
     }
-    fs::write(dist.join("manifest.tsv"), "skill\tsow\tshared\n").unwrap();
+    fs::create_dir_all(dist.join("codex/skills/plan")).unwrap();
+    fs::write(dist.join("codex/skills/plan/SKILL.md"), "Older name.").unwrap();
+    fs::write(
+        dist.join("manifest.tsv"),
+        "alias\tplan\tshared\nskill\tsow\tshared\n",
+    )
+    .unwrap();
     fs::write(
         dist.join("claude/settings.json"),
         render(Client::Claude, slop_policy::rules::SOURCE).unwrap(),
@@ -53,6 +59,8 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
         read(".agents/skills/sow/SKILL.md"),
         fs::read_to_string(dist.join("codex/skills/sow/SKILL.md")).unwrap()
     );
+    assert_eq!(read(".agents/skills/plan/SKILL.md"), "Older name.");
+    assert!(!ws.join(".claude/skills/plan").exists());
     assert!(read(".codex/hooks.json").contains("pinned slop"));
     let config: toml::Table = read(".codex/config.toml").parse().unwrap();
     let sandbox = &config["sandbox_workspace_write"];
@@ -62,6 +70,10 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
             ws.join(".slopmeister-tmp"),
             home.join(".slop-gate-slopmeister-unit")
         ])
+    );
+    assert_eq!(
+        config["features"]["omit_skill_descriptions"].as_bool(),
+        Some(false)
     );
     assert_eq!(sandbox["exclude_slash_tmp"].as_bool(), Some(true));
     assert_eq!(sandbox["exclude_tmpdir_env_var"].as_bool(), Some(true));

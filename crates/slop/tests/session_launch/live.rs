@@ -42,8 +42,8 @@ fn prepare() -> World {
     for file in [
         "AGENTS.md",
         "CLAUDE.md",
-        ".claude/skills/sow/SKILL.md",
-        ".agents/skills/sow/SKILL.md",
+        ".claude/skills/flight-plan/SKILL.md",
+        ".agents/skills/flight-plan/SKILL.md",
     ] {
         assert!(t.ws.join(file).is_file(), "{file}");
     }
@@ -572,7 +572,7 @@ fn run(tool: &str) {
             "--tools",
             "Read,Write,Edit,Glob,Grep,Bash,Skill",
             "--",
-            &format!("/sow {TASK}"),
+            &format!("/flight-plan {TASK}"),
         ]);
     } else if tool == "agy" {
         // Use the existing login, not a copy of the account in the worktree.
@@ -586,7 +586,7 @@ fn run(tool: &str) {
             "--settings",
             &json!({"useG1Credits":false,"trustedWorkspaces":[t.ws]}).to_string(),
             "--print",
-            &format!("Follow AGENTS.md and .agents/skills/sow/SKILL.md. {TASK}"),
+            &format!("Follow AGENTS.md and .agents/skills/flight-plan/SKILL.md. {TASK}"),
         ]);
     } else {
         cmd.env(
@@ -604,7 +604,7 @@ fn run(tool: &str) {
             "--json",
             "--output-last-message",
             path(&last),
-            &format!("$sow {TASK}"),
+            &format!("$flight-plan {TASK}"),
         ]);
     }
     let out =

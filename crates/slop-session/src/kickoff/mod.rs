@@ -34,8 +34,8 @@ const RULES: &[(&str, &str, &str)] = &[
     ),
     (
         "close-out",
-        "close[- ]out at every|run (the |a )?close-out|harvest at every|run (the |a )?harvest",
-        "harvest, which the operator orders",
+        "close[- ]out at every|run (the |a )?close-out|(harvest|[/$]dock) at every|run (the |a )?(harvest|[/$]dock\\b)",
+        "dock, which the operator orders",
     ),
     (
         "spine-run",

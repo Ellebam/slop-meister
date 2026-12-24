@@ -118,7 +118,7 @@ Send actionable proposals, ownership, blockers, critical findings and completion
 "$orca_cli" orchestration check --terminal "$ORCA_TERMINAL_HANDLE" --run '<own-run-id>' --wait --timeout-ms 30000 --json
 ```
 
-Mail `bot:Dispatcher` only what it must act on. That is mail it gets as your manager, such as a question or a permission notice, mail it gets as a worker's recovery owner, such as a context redispatch request, an account resume notice, a stalled-worker handoff or a new Run address, and an operator block, a done report or harvest's cleanup notice where the rules above or harvest name the Dispatcher. Never mail it progress or other news for information only. Send that to another manager bot or keep it in your task notes.
+Mail `bot:Dispatcher` only what it must act on. That is mail it gets as your manager, such as a question or a permission notice, mail it gets as a worker's recovery owner, such as a context redispatch request, an account resume notice, a stalled-worker handoff or a new Run address, and an operator block, a done report or docking's cleanup notice where the rules above or docking name the Dispatcher. Never mail it progress or other news for information only. Send that to another manager bot or keep it in your task notes.
 
 Run IDs are runtime-local. `run_not_found` on another host means a wrong address or route, never create a remote Run for your local handle. Each peer owns its local Run. Missing pairing needs the documented setup, not a new runtime, credential or network rule.
 

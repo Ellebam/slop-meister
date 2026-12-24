@@ -121,7 +121,11 @@ pub(crate) fn start(
     } else {
         ".claude"
     };
-    let body = workspace::read(&ws.join(source).join("skills/plot-session/dispatcher.md"))?;
+    // A workspace from an older release has the older folder.
+    let skills = ws.join(source).join("skills");
+    let [new, old] =
+        ["launch-agent", "plot-session"].map(|name| skills.join(name).join("dispatcher.md"));
+    let body = workspace::read(if new.exists() { &new } else { &old })?;
     let mut kickoff = String::from_utf8(body).map_err(|_| "invalid dispatcher instructions")?;
     if !name.is_empty() && o.tool() == "codex" {
         kickoff.insert_str(

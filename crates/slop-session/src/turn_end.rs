@@ -85,7 +85,7 @@ fn size(i: &Identity) -> Text {
     let (path, _, bytes) = notes(&i.workspace)?;
     Ok((bytes > NOTES_KB * 1024).then(|| {
         format!(
-            "Your notes {} have {} KB, the limit is {NOTES_KB} KB. Trim them as the ripe skill says.",
+            "Your notes {} have {} KB, the limit is {NOTES_KB} KB. Trim them as the probe skill says.",
             path.display(),
             bytes.div_ceil(1024)
         )
@@ -116,7 +116,7 @@ fn context(i: &Identity) -> Text {
             redispatch::bad_line(reason),
             path.display()
         ),
-        None => "Save your handoff and request the restart as plot-session/recovery.md says. A restart also waits for open background work. While an operator question, a lab or deploy window or background work is open, write `Restart blocked: <what>` in your notes instead.".into(),
+        None => "Save your handoff and request the restart as launch-agent/recovery.md says. A restart also waits for open background work. While an operator question, a lab or deploy window or background work is open, write `Restart blocked: <what>` in your notes instead.".into(),
     };
     Ok(Some(format!(
         "This session was compacted {count} times, the limit is 3. {next}"
