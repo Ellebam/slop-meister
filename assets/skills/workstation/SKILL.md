@@ -55,7 +55,7 @@ The decision board is optional. It holds the questions agents owe the operator, 
 For answers on this computer only, set up the local board on `127.0.0.1`.
 
 1. Run `slop board start`, then `slop board status`, which prints its address.
-2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with `slop board post --run bot:setup`. Give the operator the printed link. After the answer, `slop board pickup --run bot:setup --number <number> --board local` must print it.
+2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with `slop board post --run bot:setup < <file>`. Give the operator the printed link. After the answer, `slop board pickup --run bot:setup --number <number> --board local` must print it.
 
 For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 

@@ -315,7 +315,7 @@ pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
     let op = ["/usr/bin/op", "/usr/local/bin/op", "/opt/homebrew/bin/op"]
         .iter()
         .any(|p| Path::new(p).is_file());
-    rows.push(if curl && op || secrets {
+    rows.push(if !curl || op || secrets {
         row(
             "service-actions",
             curl && op,

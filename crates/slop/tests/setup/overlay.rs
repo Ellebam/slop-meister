@@ -165,6 +165,12 @@ fn private_render_install_and_launch_share_overlay_inputs() {
 fn installed_settings_bring_their_notes_hook_without_bots() {
     let mut t = Setup::new();
     t.cwd = Path::new(&t.slop).parent().unwrap().into();
+    let own = t.home.join(".claude/settings.json");
+    put(&own, "{}");
+    mode(&own, 0o664);
+    let preview = t.ok(&["install", "--diff", ".claude/settings.json"]);
+    assert!(preview.contains("chmod go-w on .claude/settings.json"));
+    fs::remove_file(own).unwrap();
     t.ok(&["install"]);
     let settings = text(t.home.join(".claude/settings.json"));
     assert!(settings.contains("~/.claude/notes-after-compaction.sh"));
