@@ -1,4 +1,4 @@
-use slop_testkit::api::Sandbox;
+use slop_testkit::api::{Sandbox, wait_for_socket};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
@@ -27,16 +27,9 @@ fn remote(sandbox: &Sandbox, home: &Path) -> Server {
             .spawn()
             .unwrap(),
     );
-    let start = Instant::now();
-    while !home.join("run/agent.sock").exists() {
-        assert_eq!(
-            server.0.try_wait().unwrap(),
-            None,
-            "Board exited before accepting agent requests"
-        );
-        assert!(start.elapsed() < HANG, "no agent socket");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_socket(&home.join("run/agent.sock"), HANG, || {
+        server.0.try_wait().unwrap().is_none()
+    });
     server
 }
 
@@ -172,12 +165,8 @@ fn local_board() {
             std::fs::copy(home.join("local.json"), config.join("board.json")).unwrap();
         }
         let mut server = Server(command.spawn().unwrap());
-        let start = Instant::now();
-        while !home.join("state/slopmeister/board/agent.sock").exists() {
-            assert!(start.elapsed() < HANG, "no agent socket");
-            assert!(server.0.try_wait().unwrap().is_none(), "local board exited");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let socket = home.join("state/slopmeister/board/agent.sock");
+        wait_for_socket(&socket, HANG, || server.0.try_wait().unwrap().is_none());
         if !actions {
             let idle: Vec<_> = (0..16)
                 .map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap())

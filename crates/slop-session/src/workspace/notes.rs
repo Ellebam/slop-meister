@@ -94,7 +94,8 @@ impl Trace {
         Ok(trace)
     }
 
-    /// `own` is the field of the session, where a bare `#12` means this repository.
+    /// `own` is the field of the session, where a bare `#12` means this repository. Each part has
+    /// one group, the word that is shown.
     fn pattern(&self, own: bool) -> Result<Option<Regex>, String> {
         let mut parts = Vec::new();
         if !self.numbers.is_empty() {
@@ -106,17 +107,17 @@ impl Trace {
                 .map(|end| regex::escape(&self.repository[..end]).replace(r"\-", "-?"))
                 .collect();
             parts.push(format!(
-                r"(?i:\b(?:{})(?:/issues/|/pull/| ?#| (?:PR |issue )?#?)(?:{ids})\b)",
+                r"((?i:\b(?:{})(?:/issues/|/pull/| ?#| (?:PR |issue )?#?)(?:{ids})\b))",
                 names.join("|")
             ));
             if own {
-                parts.push(format!(r"(?:^|[^\w/.-])#(?:{ids})\b|^\| *(?:{ids}) *\|"));
+                parts.push(format!(r"(?:^|[^\w/.-])(#(?:{ids}))\b|^\| *({ids}) *\|"));
             }
         }
         if !self.names.is_empty() {
             // One group for all names, because the size of a pattern is limited.
             let names: Vec<_> = self.names.iter().map(|name| regex::escape(name)).collect();
-            parts.push(format!(r"(?:^|[^\w-])(?:{})(?:$|[^\w-])", names.join("|")));
+            parts.push(format!(r"(?:^|[^\w-])({})(?:$|[^\w-])", names.join("|")));
         }
         if parts.is_empty() {
             return Ok(None);
@@ -151,9 +152,13 @@ fn forgotten(ws: &Path, config: &Path, report: &str) -> Result<Vec<String>, Stri
             }
             let bytes = fs::read(&note).map_err(|e| format!("{name}: {e}"))?;
             for (i, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-                if pattern.is_match(line) {
+                if let Some(found) = pattern.captures(line) {
                     let row = format!("{name}:{}: {}", i + 1, line.trim());
-                    rows.push(sanitize_text(&row, 240));
+                    let row = sanitize_text(&row, 240);
+                    // The word can stand behind the cut.
+                    let word = found.iter().skip(1).flatten().next();
+                    let word = sanitize_text(word.map_or("", |m| m.as_str()), 120);
+                    rows.push(format!("{row} (names {word})"));
                 }
             }
         }
@@ -177,7 +182,7 @@ pub(super) fn check(ws: &Path, report: &str) -> Result<(), String> {
     let reason = match forgotten(ws, &config, report) {
         Ok(rows) if rows.is_empty() => return Ok(()),
         Ok(rows) => format!(
-            "these notes are about the task and the report does not name them:\n{}\nCheck each note and name its path in the report.",
+            "these notes are about the task and the report does not name them:\n{}\nLet a fresh helper check each note, then name its path in the report.",
             rows.join("\n")
         ),
         Err(e) => format!("cannot search the notes for this task: {e}."),
