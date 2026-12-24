@@ -10,6 +10,7 @@ For fresh workers, follow [Choose the worker command](../assets/skills/plot-sess
 
 ## Contents
 
+- [Choose the tool and model for each role](#choose-the-tool-and-model-for-each-role)
 - [Standing order for a model](#standing-order-for-a-model)
 - [Transfer a worker](#transfer-a-worker)
 - [Take over a worker](#take-over-a-worker)
@@ -36,6 +37,73 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 `--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager, unless that manager [moves the worker to another bot](#transfer-a-worker). The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
 
 `--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. Without an order an owner may launch one, only for the free test and only when support cannot reach the product. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
+
+## Choose the tool and model for each role
+
+You choose the tool and the model for each role, and you can change them at any time. Three roles work on a task.
+
+| Role | Job |
+|---|---|
+| `worker` | Plans, builds, and tests the change. |
+| `support` | Checks the plan and tests the finished change on its own. |
+| `end_reviewer` | Reads the final change again before it ships. You can turn it off. |
+
+Without your setting, `ikarus` uses the built-in choice from [`assets/spine.toml`](../assets/spine.toml).
+
+### Change a role for all new sessions
+
+Edit `~/.config/slop/spine.toml`. Create it if missing and run `chmod 600` on it, because the program refuses a file other accounts can write. This example runs `support` on `agy`.
+
+```toml
+[profile.default.support]
+tool = "agy"
+```
+
+Check the result.
+
+```console
+$ ikarus spine resolve --plot example-app | jq -c .roles.support
+{"effort":"high","model":"gemini-4-neon-high","tier":"default","tool":"agy"}
+```
+
+Before this change, that command showed `claude-opus-5-6`. Write `end_reviewer` in place of `support` for the end review. Set `tool`, `model` and `effort` together to name a model yourself. Set `enabled = false` to turn off the end reviewer.
+
+You choose the worker's tool with `--tool` at the start. To change the default model of a tool, for the worker and every other role on it, name the tool.
+
+```toml
+[tier.default.claude]
+model = "claude-sonnet-5-6"
+```
+
+For one project only, give the setting its own name and point the project to it.
+
+```toml
+[profile.careful.support]
+tool = "codex"
+
+[plot.example-app]
+profile = "careful"
+```
+
+### Change a role for one session
+
+Add choices before `--` in the start command. Use `--tool` and `--model` for the worker. Use `--set support.tool=codex` for support and `--set end_reviewer.enabled=false` to skip the end review. Add `--preflight` first to see all `roles` without starting anything. `ikarus spine resolve` takes `--tool`, `--kind` and `--set` too, and works outside a worktree.
+
+When a bot starts your workers, tell it which role to change. For a change with an end date, use [short-term overrides](../assets/skills/plot-session/swarm-mode.md#short-term-overrides).
+
+### When a change counts
+
+A change counts from the next new session. A running session keeps the roles it started with, even when it restarts. Run `ikarus spine explain` inside the session to see them. To give a running worker the new roles, restart it in a new conversation with [`--redispatch --repin`](launcher-recovery.md#re-pin-the-worker-profile).
+
+### What the program refuses
+
+| Setting | Answer | Why |
+|---|---|---|
+| Light model or effort below high for support or end reviewer | `review requires a strong model for this tool and high effort or above` | A check needs a model that finds the faults of a strong worker. |
+| `opencode` as support or end reviewer | `support tool opencode unavailable` or `end_reviewer tool opencode unavailable` | OpenCode can be a worker. The program has no review command for it yet. |
+| `model` without `tool` and `effort` | `explicit model needs tool and effort` | The program must know which tool runs the model. |
+| Support turned off | `cannot disable support` | Every change gets a second test. |
+| Another worker tool in the file than at the start | `profile and client disagree` | Choose the worker's tool with `--tool`. |
 
 ## Standing order for a model
 
@@ -84,12 +152,6 @@ The old manager counts as gone only when Orca on its host does not answer a dire
 The launcher cannot tell a computer that is off from one that sleeps or has lost its network. The operator judges that. A process of the same user can still edit `state.json` directly, so this protects against mistakes and not against a hostile program.
 
 When the old computer is back, its commands for this worker are refused with the bot and the time of the take-over, also a restart without a manager name. `ikarus worker status --json` shows `taken`. The old manager reads it before it acts on old mail of that worker, because its mail, claims and terminal input are not blocked. The new manager gives the worker back with a [transfer](#transfer-a-worker), which removes `taken`.
-
-## Preview roles
-
-Before launch, run `ikarus spine resolve --plot <plot> --tool <tool> --json` with the intended `--kind` and `--set` options to preview profile selections. Read `roles` for the selections and `sources` for their origin. This works outside a worktree. Inside a session worktree, `ikarus spine explain` shows its saved settings.
-
-For the effective launch roles, including `--model`, `--tier` and short-term model overrides, add `--preflight` to the exact `ikarus launch` or `ikarus slot up` command. Both show the resolved `worker`, `support` and, when enabled, `end_reviewer` under `roles`. The top-level `worker` field still matches `roles.worker`.
 
 ## Rust test candidate
 

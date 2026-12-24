@@ -9,7 +9,7 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 | Area | Supported on this branch | Real limit to know |
 |---|---|---|
 | **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu). Supports plot `service_actions` (reads and native writes, with Home Assistant approval as the decisive write gate). Agreements over 24,000 bytes split into a continuation file, and agreements over 36,000 bytes are refused. |
-| **Reviewer** | Yes, plan and diff review | By default `agy` supports only `agy` workers, where it checks the plan and tests the change. Every other `agy` review runs **on request**. The final review of an `agy` worker goes to Claude by default. Codex reviews Claude workers and Claude reviews Codex workers. Full permission permits commands. The prompt asks the reviewer not to build or edit, and only an explicit ask-first selection enforces it with plan mode and the sandbox. Claude Code or Codex owns the step-6 test guide. |
+| **Reviewer** | Yes, plan and diff review | By default `agy` supports only `agy` workers, where it checks the plan and tests the change. Every other `agy` review runs **on request**. You can [give it another role](launcher.md#choose-the-tool-and-model-for-each-role), such as support for all workers. Full permission permits commands. The prompt asks the reviewer not to build or edit, and only an explicit ask-first selection enforces it with plan mode and the sandbox. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. The `slopmeister-turn-end` hook stays silent there. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
 | **Model tiers** | `default` and `advanced` (in [`spine.toml`](../assets/spine.toml)) | No `light` model (`--tier light` is refused, and light task kinds fall back to `default` with a notice). |
@@ -102,7 +102,6 @@ Each refusal names the file and the fix, usually `ikarus install`.
 ## Not supported yet
 
 - **Proof sessions and weekly sessions** (refused by the launcher).
-- **Running the test guide** (`agy` remains an optional opinion, see the [agy reviewer](../assets/skills/cross-tool-review/agy.md)).
 
 ## Recovery and rollback
 

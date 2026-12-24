@@ -38,6 +38,7 @@ The older `slop` command still does the same as `ikarus` in these guides, and a 
 | I want to… | Guide |
 |---|---|
 | Write a task that an agent understands | [Write a useful task brief](contracts.md) |
+| Choose the tool and model for each role | [Roles and models](launcher.md#choose-the-tool-and-model-for-each-role) |
 | Know what each skill does and who starts it | [Skills](skills.md) |
 | See which agent owns an issue | [Issue ownership](issue-claims.md) |
 | Run several copies of my app side by side | [Slots](slots.md) |
