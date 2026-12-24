@@ -63,6 +63,7 @@ PATH=${PATH#*:} exec git "$@""#,
             "free",
             r#"[ ! -e "$HOME/busy" ] || exit 75
 echo 'the computer is reserved'
+export code=75
 [ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
 # This program keeps the lock of the run as long as the test runs, and only then.
 case $* in *mac-job.sh*) { true >&9; } || exit 1 ;;
@@ -509,7 +510,10 @@ fn one_dropped_job_is_enough() {
     let sha = w.sha("change");
     w.jobs(vec![w.mac(1, 11)]);
     assert_eq!(w.look(), format!("run {sha}\n"));
-    w.put("during", "sleep 300 &\necho $! > \"$HOME/pid\"\n");
+    w.put(
+        "during",
+        "(trap '' TERM; exec sleep 300) &\necho $! > \"$HOME/pid\"\n",
+    );
     let out = w.script(&["run", &sha]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(w.writes().lines().count(), 2);
@@ -566,6 +570,18 @@ sed -i.old 's/"id":12/"id":13/' actions_runs_7_jobs"#,
             "main moved",
             r#"cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
 echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
+        ),
+        (
+            "main moved and a tag with its name shows the old one",
+            r#"old=$(git rev-parse HEAD^1)
+cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
+git tag main $old && echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
+        ),
+        (
+            "main moved and a tag with the name of our own branch shows the old one",
+            r#"old=$(git rev-parse HEAD^1)
+cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
+git -C "$HOME/state/git" tag main-run $old && echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
         ),
         (
             "main moved and a look of the timer writes the old one again",

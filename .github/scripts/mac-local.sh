@@ -15,7 +15,8 @@ mkdir -p "${MAC_LOCAL_STATE:?}"
 cd "$MAC_LOCAL_STATE"
 export GIT_CONFIG_GLOBAL=/dev/null GH_PROMPT_DISABLED=1
 # A look during a run fetches main too, so each command has its own branch for it.
-main=main-${1-}
+# Only a full name is safe, because Git takes a tag before a branch of the same name.
+main=refs/heads/main-${1-}
 
 # A command substitution forgets set -e, so the functions below pass each failure on themselves.
 # Nothing but the program that keeps the computer may inherit file 9, the lock of a run.
@@ -64,7 +65,7 @@ judge() {
     given=$(api "commits/$1/status?per_page=100" --jq \
         'any(.statuses[]; .context == "mac-local" and .state == "success")' --paginate) || return
     [[ -d git ]] || git init -q --bare git || return
-    git -C git fetch -q "https://github.com/$repo.git" "+main:refs/heads/$main" "$1" || return
+    git -C git fetch -q "https://github.com/$repo.git" "+refs/heads/main:$main" "$1" || return
     if [[ $failed$red == *true* ]]; then id+=' failed-before'
     elif [[ $given == *true* ]]; then id+=' status-set'
     elif ! git -C git merge-tree --write-tree "$main" "$1" > /dev/null; then id+=' conflict'
@@ -129,8 +130,8 @@ run() {
     # The test of a killed run can still use the clone, and then the computer is not free.
     # A missing program is no red test, so it is named here. The free program can set another PATH for the job.
     hold || { echo "the computer is busy with another run" >&2; return 75; }
-    "$free" bash -c 'for p; do command -v "$p" > /dev/null || { echo "not in the PATH: $p" >&2; code=69; }; done
-        exit "${code-0}"' bash cargo rustc rustdoc node npm 9>&- || {
+    "$free" bash -c 'code=0; for p; do command -v "$p" > /dev/null || { echo "not in the PATH: $p" >&2; code=69; }; done
+        exit "$code"' bash cargo rustc rustdoc node npm 9>&- || {
         code=$?
         echo "nothing started, MAC_LOCAL_FREE ended with $code (69 is a missing program, 75 a busy computer)" >&2
         return "$code"
@@ -161,8 +162,8 @@ run() {
         echo "no status, the run ended with $code (75 is a busy computer), log $PWD/$sha.log" >&2
         return "$code"
     }
-    # Ends what a green test left running.
-    kill -- "-$job" 2> /dev/null || true
+    # Ends what a green test left running, also when it ignores the usual signal.
+    kill -KILL -- "-$job" 2> /dev/null || true
     job=
     # A part of the job runs with the Git of the system.
     versions=$({ git version; PATH=/usr/bin:/bin git version; } 9>&- | cut -d ' ' -f 3 | sort -u | paste -sd / -)
