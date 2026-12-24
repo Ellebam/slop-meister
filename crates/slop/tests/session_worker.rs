@@ -129,6 +129,55 @@ fn meter_startup_usage_and_interval() {
 }
 
 #[test]
+fn census_names_a_source_that_it_cannot_read() {
+    let world = World::new();
+    let dir = world.home.join(".claude/projects/demo");
+    fs::create_dir_all(&dir).unwrap();
+    let row = json!({"type":"assistant","timestamp":"2026-01-01T00:00:00Z","cwd":"/work/demo-task",
+        "message":{"id":"1","model":"sample","usage":{"input_tokens":12,"output_tokens":5}}});
+    fs::write(dir.join("example.jsonl"), format!("{row}\n")).unwrap();
+    let census = |code, line: &str| {
+        let mut cmd = world.slop(&["meter", "census", "--plots", "demo"]);
+        cmd.args(["--since", "2026-01-01", "--until", "2026-01-02"]);
+        let err = cmd.output().unwrap().stderr;
+        assert_eq!(String::from_utf8(err).unwrap(), line);
+        let counts = result(&mut cmd, code);
+        assert_eq!(counts["cells"][0]["requests"], 1);
+        counts["coverage"]["source_roots"].clone()
+    };
+    assert_eq!(census(0, "")["agy"], "missing");
+
+    // A journal means that a write is under way, here in every try.
+    let root = world.home.join(".gemini/antigravity-cli");
+    fs::create_dir_all(&root).unwrap();
+    let db = root.join("conversation_summaries.db");
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode=WAL;
+        CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,
+        parent_conversation_id TEXT,workspace_uris TEXT,last_modified_time TEXT)",
+        )
+        .unwrap();
+    drop(writer);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(census(0, "")["agy"], "present");
+    let journal = db.with_extension("db-journal");
+    fs::write(&journal, []).unwrap();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o644)).unwrap();
+    let roots = census(1, "census incomplete, cannot read: agy\n");
+    assert_eq!(roots["agy"], "unreadable");
+    // A lost folder behind a link exists for the user, too.
+    fs::create_dir(world.home.join(".codex")).unwrap();
+    std::os::unix::fs::symlink("gone", world.home.join(".codex/sessions")).unwrap();
+    let roots = census(1, "census incomplete, cannot read: agy, codex\n");
+    assert_eq!(roots["codex"], "unreadable");
+    let usage = result(&mut world.slop(&["meter", "usage"]), 0);
+    assert_eq!(usage["sessions"], 1);
+}
+
+#[test]
 fn worker_wait_and_activity() {
     let world = World::new();
     let ws = world.home.join("demo");

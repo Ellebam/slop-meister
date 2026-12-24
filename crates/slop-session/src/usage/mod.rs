@@ -13,8 +13,17 @@ use slop_transcripts::{
 };
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+type Hook = Option<Box<dyn FnMut()>>;
+#[cfg(test)]
+thread_local! {
+    /// What another program does between two tries. A test sets it.
+    pub(crate) static BETWEEN_TRIES: std::cell::RefCell<Hook> = const { std::cell::RefCell::new(None) };
+}
 
 pub(crate) fn home(m: &ArgMatches) -> Result<PathBuf, String> {
     m.get_one::<String>("home")
@@ -145,6 +154,30 @@ pub(crate) fn session_logs(root: &Path, session: &str) -> Result<Vec<PathBuf>, S
     Ok(files)
 }
 
+/// A folder went away while it was listed. The next listing finds what was moved.
+const MOVED: &str = "a log folder moved";
+
+/// Read a source up to three times while it is busy. Nothing else gets better in a moment.
+fn settled<T, E: PartialEq>(busy: E, mut read: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    for _ in 0..2 {
+        match read() {
+            Err(e) if e == busy => std::thread::sleep(std::time::Duration::from_millis(25)),
+            result => return result,
+        }
+        #[cfg(test)]
+        if let Some(act) = BETWEEN_TRIES.take().as_mut() {
+            act()
+        }
+    }
+    read()
+}
+
+/// Only an absent path is missing. A broken link and a closed folder are not.
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+}
+
 fn inventory(
     root: &Path,
     client: &str,
@@ -155,16 +188,24 @@ fn inventory(
     let mut queue = vec![(root.to_owned(), 0)];
     let mut files = Vec::new();
     let mut seen = 0;
+    let failed = |e: io::Error, error| match e.kind() {
+        ErrorKind::NotFound => MOVED,
+        _ => error,
+    };
     while let Some((dir, depth)) = queue.pop() {
-        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        let meta = dir.symlink_metadata();
+        if !meta
+            .map_err(|e| failed(e, "invalid log directory"))?
+            .is_dir()
+        {
             return Err("invalid log directory".into());
         }
-        for entry in fs::read_dir(dir).map_err(|_| "cannot list logs")? {
+        for entry in fs::read_dir(dir).map_err(|e| failed(e, "cannot list logs"))? {
             seen += 1;
             if seen > limit {
                 return Err("session inventory too large".into());
             }
-            let entry = entry.map_err(|_| "cannot list log")?;
+            let entry = entry.map_err(|e| failed(e, "cannot list log"))?;
             let ty = entry.file_type().map_err(|_| "invalid session path")?;
             let p = entry.path();
             let name = entry.file_name();
@@ -219,16 +260,16 @@ pub(crate) fn scan<S: Default>(
         } else {
             client
         };
-        if !root.exists() {
+        if missing(&root) {
             roots[key] = "missing".into();
             continue;
         }
-        let found = match census {
+        let found = settled(MOVED.into(), || match census {
             Some(since) => recent(&root, client, since),
             // A helper log carries the session number of its parent. The usage of one session
             // stays unknown with direct helpers, those of a workflow stay out.
             None => paths(&root, client, |_| true).map(|logs| (logs, 0)),
-        };
+        });
         let Ok((logs, over)) = found else {
             roots[key] = "unreadable".into();
             continue;
@@ -246,7 +287,7 @@ pub(crate) fn scan<S: Default>(
     }
     let root = home.join(".gemini/antigravity-cli");
     let db = root.join("conversation_summaries.db");
-    roots["agy"] = match reader::agy_bindings(&db) {
+    roots["agy"] = match settled(ErrorKind::ResourceBusy, || reader::agy_bindings(&db)) {
         Ok(bindings) => {
             for binding in bindings {
                 if census.is_some() && !binding.child {
@@ -276,7 +317,7 @@ pub(crate) fn scan<S: Default>(
             }
             "present"
         }
-        Err(_) if !db.exists() => "missing",
+        Err(_) if missing(&db) => "missing",
         _ => "unreadable",
     }
     .into();
@@ -425,4 +466,39 @@ fn the_usage_view_never_enters_the_folders_of_workflows() {
     let walk = |limit| inventory(&root, "claude", false, limit, |_| true);
     assert!(walk(6).is_ok());
     assert!(walk(5).is_err());
+}
+
+#[test]
+fn a_folder_that_moves_while_it_is_listed_is_listed_again() {
+    let home = tempfile::tempdir().unwrap();
+    let [first, second, moved] = ["a", "b", "c"].map(|name| home.path().join(name));
+    for project in [&first, &second] {
+        fs::create_dir(project).unwrap();
+        fs::write(project.join("main.jsonl"), "").unwrap();
+    }
+    // Both folders are known before either is read, so the other one always goes too early.
+    let read = || {
+        paths(home.path(), "claude", |log| {
+            if !moved.exists() {
+                let other = [&first, &second].map(|p| (!log.starts_with(p)).then_some(p));
+                fs::rename(other.into_iter().flatten().next().unwrap(), &moved).unwrap();
+            }
+            true
+        })
+    };
+    let mut tries = 0;
+    let logs = settled(MOVED.into(), || {
+        tries += 1;
+        read()
+    });
+    assert_eq!((logs.unwrap().len(), tries), (2, 2));
+    // What stays busy is given up after three tries, any other error at once.
+    for (error, expected) in [("busy", 3), ("too large", 1)] {
+        tries = 0;
+        let last = settled("busy", || {
+            tries += 1;
+            Err::<(), _>(error)
+        });
+        assert_eq!((last, tries), (Err(error), expected));
+    }
 }

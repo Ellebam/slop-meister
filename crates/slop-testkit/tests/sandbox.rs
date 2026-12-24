@@ -74,3 +74,18 @@ fn a_killed_test_leaves_no_home_after_the_next_start() {
     }
     assert!(kept.home().join("tmp").is_dir());
 }
+
+#[test]
+fn a_socket_file_alone_is_no_started_server() {
+    let sandbox = Sandbox::new(Path::new(env!("CARGO_BIN_EXE_slop-mock"))).unwrap();
+    let socket = sandbox.home().join("run/service.sock");
+    // A closed listener leaves its file, which refuses like a socket that is bound but not listening.
+    drop(UnixListener::bind(&socket).unwrap());
+    let mut server = None;
+    slop_testkit::api::wait_for_socket(&socket, std::time::Duration::from_secs(60), || {
+        std::fs::remove_file(&socket).unwrap();
+        server = Some(UnixListener::bind(&socket).unwrap());
+        true
+    });
+    assert!(server.is_some());
+}

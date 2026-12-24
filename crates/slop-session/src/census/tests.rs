@@ -500,3 +500,44 @@ route:service-cert|{"error":"CERTIFICATE_ACCESS_FAILED"} secret"#;
     assert_eq!(result["stops"], json!({"W1":{"tools":expected}}));
     assert!(!result.to_string().to_lowercase().contains("secret"));
 }
+
+#[test]
+fn a_store_that_is_busy_for_one_try_is_counted() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".gemini/antigravity-cli");
+    let id = "00000000-0000-4000-8000-000000000001";
+    write(
+        &root.join(format!(
+            "brain/{id}/.system_generated/logs/transcript_full.jsonl"
+        )),
+        &[
+            json!({"type":"PLANNER_RESPONSE","created_at":"2026-01-01T02:00:00Z",
+            "step_index":0,"input_tokens":10,"cache_read_tokens":0,"output_tokens":2}),
+        ],
+    );
+    let db = root.join("conversation_summaries.db");
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    writer
+        .execute_batch(&format!(
+            "PRAGMA journal_mode=WAL;
+            CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,
+            parent_conversation_id TEXT,workspace_uris TEXT,last_modified_time TEXT);
+            INSERT INTO conversation_summaries VALUES ('{id}','main','[]','2026-01-01')"
+        ))
+        .unwrap();
+    drop(writer);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    // The writer ends its transaction exactly between the first and the second try.
+    let journal = db.with_extension("db-journal");
+    fs::write(&journal, []).unwrap();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o644)).unwrap();
+    let end = journal.clone();
+    crate::usage::BETWEEN_TRIES.set(Some(Box::new(move || fs::remove_file(&end).unwrap())));
+    let result = census(home.path());
+    assert_eq!(result["coverage"]["source_roots"]["agy"], "present");
+    assert_eq!(result["cells"][0]["client"], "agy");
+    assert_eq!(result["cells"][0]["requests"], 1);
+    assert!(!journal.exists());
+}

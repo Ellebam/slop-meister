@@ -44,7 +44,7 @@ fn add(
             "Use --check for readiness across all members. Push the current member with --push-only or supply --title and --body-file for a PR.",
         ),
         ("meter", "census") => Some(
-            "Count requests, prompts, usage limits and vault calls from --since to --until (exclusive). The stops field counts refused actions by cause and covers Claude only.",
+            "Count requests, prompts, usage limits and vault calls from --since to --until (exclusive). The stops field counts refused actions by cause and covers Claude only. Status 1 with counts means that a named source exists but could not be read.",
         ),
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),

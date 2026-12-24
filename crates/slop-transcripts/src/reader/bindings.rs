@@ -55,8 +55,9 @@ fn input(path: &Path) -> io::Result<(File, Revision)> {
     ))
 }
 
+const LIMIT: u64 = 64 * 1024 * 1024;
+
 fn snapshot(db: &Path, target: &Path) -> Option<()> {
-    const LIMIT: u64 = 64 * 1024 * 1024;
     let journal = sqlite::sidecar(db, "-journal");
     let wal = sqlite::sidecar(db, "-wal");
     let log = || match input(&wal) {
@@ -100,7 +101,20 @@ fn snapshot(db: &Path, target: &Path) -> Option<()> {
         .then_some(())
 }
 
-pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, Unavailable> {
+/// Why the copy was refused. A store with the right owner and size was only written to.
+fn refusal(db: &Path) -> io::ErrorKind {
+    let size = |path: &Path| match regular(path).and_then(|file| file.metadata()) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(0),
+        file => file.ok().map(|m| m.len()),
+    };
+    match size(db).zip(size(&sqlite::sidecar(db, "-wal"))) {
+        Some((main, wal)) if main.saturating_add(wal) <= LIMIT => io::ErrorKind::ResourceBusy,
+        _ => io::ErrorKind::Other,
+    }
+}
+
+/// The error is `ResourceBusy` when only another try can help.
+pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, io::ErrorKind> {
     let scratch;
     let copy;
     let db = if sqlite::source(db).ok_or(Unavailable)?.shared_wal {
@@ -113,7 +127,7 @@ pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, Unavailable> {
             .canonicalize()
             .map_err(|_| Unavailable)?
             .join("agy.db");
-        snapshot(db, &copy).ok_or(Unavailable)?;
+        snapshot(db, &copy).ok_or_else(|| refusal(db))?;
         &copy
     } else {
         db
@@ -125,7 +139,10 @@ pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, Unavailable> {
                     CASE WHEN octet_length(last_modified_time) BETWEEN 1 AND 64 THEN last_modified_time END
          FROM conversation_summaries LIMIT ?1",
         )
-        .map_err(|_| Unavailable)?;
+        .map_err(|e| match e.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseBusy) => io::ErrorKind::ResourceBusy,
+            _ => io::ErrorKind::Other,
+        })?;
     let mut rows = query
         .query([(sqlite::MAX_ROWS + 1) as i64])
         .map_err(|_| Unavailable)?;
@@ -141,7 +158,7 @@ pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, Unavailable> {
             .checked_sub(id.len() + text.len())
             .ok_or(Unavailable)?;
         if result.len() >= sqlite::MAX_ROWS || !sqlite::valid_id(&id) {
-            return Err(Unavailable);
+            return Err(Unavailable.into());
         }
         let workspaces = serde_json::from_str::<Vec<serde_json::Value>>(text)
             .unwrap_or_default()
