@@ -42,7 +42,7 @@ Report only what you ran and saw, whatever an order says. Name what failed, what
 
 - The optional vault `~/.slopmeister/vault` is your only memory. Start at `fields/<plot>/CONTEXT.md`. Without it or a file it should hold, use the repository docs and report the gap. Before you answer about tools, infrastructure or past decisions, search only `fields/<plot>`, the operator's own field the question is about, `knowledge` and `_system` with `rg`.
 - Outside your own plot, a client's vault field, session logs, screens and repositories need an operator order. A subagent on another provider's model gets no client data. Never put a client name, host or ticket key into anything public.
-- Before you edit a note, check that `slop cellar` uses your vault, and run `slop cellar status --porcelain -- <vault-relative path>`. Leave another session's change alone and follow `groom`. After the edit, run `slop cellar commit "One line" -- <path>`.
+- Before you edit a note, check that `ikarus cellar` uses your vault and run `ikarus cellar status --porcelain -- <vault-relative path>`. Leave another session's change alone, follow `groom`. After the edit, run `ikarus cellar commit "One line" -- <path>`.
 - Before you file, move or share a document on Drive or its mirror, follow `groom`. Add no reader that the operator did not approve.
 
 ## Secret requests

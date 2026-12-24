@@ -6,7 +6,7 @@ description: "Post operator questions, verify answers and withdraw stale request
 
 Ask only what the global rules, your plot or the skill you follow leave to the operator. Decide the rest yourself and name it in the report. For three or more open group decisions request one decision page with verified private HTTPS publication and isolated verification.
 
-After `ripe`, ask only permitted questions. Use the configured board first and give one chat summary. Unsupported decisions go to bot Needs you or otherwise chat. Managers post worker questions except action buttons and exact consent. Those require the acting worker's own post and `slop board pickup --once` in the same Run and environment. All gates stand.
+After `ripe`, ask only permitted questions. Use the configured board first and give one chat summary. Unsupported decisions go to bot Needs you or otherwise chat. Managers post worker questions except action buttons and exact consent. Those require the acting worker's own post and `ikarus board pickup --once` in the same Run and environment. All gates stand.
 
 Write every question in everyday words. Say what the operator must decide and what each option changes. If a step failed, name the step, explain why it stopped and say what remains undone. State what is unknown. Put any necessary commands or error text after the explanation.
 
@@ -35,13 +35,13 @@ Bots on wake list their own numbers, save each own pickup to file before reading
 Every command names your own Orca Run, the mailbox recorded in your task notes. [Communicate](../plot-session/communicate.md#establish-the-route) shows it. The Run addresses the question and notice. It is no login, so never name another session's Run. A bot without a Run names its bot address, `bot:<name>`.
 
 ```
-slop board post --run <own-run-id> [--image <screenshot>]... < <question file>
-slop board list --run <own-run-id> [--board <board>]
-slop board pickup --run <own-run-id> --number <number> --board <board>
-slop board withdraw --run <own-run-id> --number <number> --board <board>
+ikarus board post --run <own-run-id> [--image <screenshot>]... < <question file>
+ikarus board list --run <own-run-id> [--board <board>]
+ikarus board pickup --run <own-run-id> --number <number> --board <board>
+ikarus board withdraw --run <own-run-id> --number <number> --board <board>
 ```
 
-Use configured remote pinned SSH or local `slop board start` per [board modes](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md#modes). Boards never sync.
+Use configured remote pinned SSH or local `ikarus board start` per [board modes](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md#modes). Boards never sync.
 
 1. Save one JSON object per decision in scratch. Title up to 200 characters naming worker if managed, context 4000, recommendation 1000, six real options up to 300 each, recommended first. Markdown links use HTTPS. Operator can add a note.
 2. Record number, board and URL. Report number and link. Use issuing board thereafter. On `uncertain_mutation` check it before retry. For unreachable board follow fallback above.

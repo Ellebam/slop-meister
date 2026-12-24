@@ -7,7 +7,7 @@ Swarm mode is the default way every plot bot runs its crew. The bot plans, decid
 The built-in models and task kinds come from `assets/spine.toml`. Check the resolved profile for the host and plot. [Short-term overrides](#short-term-overrides) apply to launches, reviews and council runs.
 
 - The default model does all ordinary work. Independent testers always run on it.
-- Plan checks and diff tests use the support role shown by `slop spine explain`.
+- Plan checks and diff tests use the support role shown by `ikarus spine explain`.
 - The advanced model runs only on the operator's explicit order for that work, through `--model`. A bot or worker never chooses it.
 - The light model is for very small, tightly scoped tasks and small freeform fixes.
 
@@ -36,7 +36,7 @@ Use `default`, `advanced`, `light` or `pause` followed by the tool name. Include
 
 ## Limits
 
-Every plot declares `light_tier = "on"`. In a plot without that line, and on agy, a light kind starts on the default tier with a notice, and `--tier light` is refused. A review, a test of a result, a proof session and a weekly session always start on the default tier. `slop review run` refuses every other model of that tool, and an effort below high.
+Every plot declares `light_tier = "on"`. In a plot without that line, and on agy, a light kind starts on the default tier with a notice, and `--tier light` is refused. A review, a test of a result, a proof session and a weekly session always start on the default tier. `ikarus review run` refuses every other model of that tool, and an effort below high.
 
 The launcher cannot read a task. The bot keeps every task that touches a trust boundary or a production deploy on the default tier, and every unclear task, whatever kind it looks like. A task that reads or handles client data starts on the default tier unless the bot judges it routine. Never use `--model`, the operator-ordered route, to get around these limits.
 

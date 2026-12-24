@@ -5,7 +5,7 @@
 # so only the head of the notes is printed and the rest is named for the session to read.
 limit=8000
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
-# Keep the threshold in sync with slop redispatch.
+# Keep the threshold in sync with ikarus redispatch.
 compactions=3
 # A larger log would hold the session up, so its count stays unknown.
 log_bytes=268435456
