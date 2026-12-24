@@ -27,6 +27,9 @@ const REPO: &str = "Ellebam/slop-meister";
 // A certificate keeps the repository name of its signing time. Only the ID survives a rename.
 const SIGNERS: [&str; 2] = [REPO, "Ellebam/slopmeister"];
 const REPO_ID: &str = "1413165074";
+const RELEASE_KEY: &str = include_str!("release.pub");
+// Empty until the owner creates the trial key. Every signed trial is refused until then.
+const TRIAL_KEY: &str = include_str!("trial.pub");
 
 pub(crate) fn release(root: &Path, link: &str) -> io::Result<Option<PathBuf>> {
     let dest = match fs::read_link(root.join(link)) {
@@ -279,7 +282,15 @@ fn select_build(root: &Path, input: &Path, signed: Option<(&str, bool)>) -> io::
         if !slop_core::api::hex::is_lower_hex(revision, 40) {
             return Err(io::Error::other("expected full commit SHA"));
         }
-        let kind = if trial { "trial" } else { "release" };
+        // Each purpose has its own key. The purpose alone is only text that every signer can choose.
+        let (kind, public) = if trial {
+            ("trial", TRIAL_KEY)
+        } else {
+            ("release", RELEASE_KEY)
+        };
+        if public.trim().is_empty() {
+            return Err(io::Error::other("this build has no key for trials"));
+        }
         let target = match (trial, platform()?) {
             (true, "x86_64-unknown-linux-musl") => "x86_64-unknown-linux-gnu",
             (_, platform) => platform,
@@ -295,7 +306,7 @@ fn select_build(root: &Path, input: &Path, signed: Option<(&str, bool)>) -> io::
         let proof = tempfile::tempdir_in(root)?;
         let key = proof.path().join("allowed");
         let sig = proof.path().join("signature");
-        fs::write(&key, concat!("slop ", include_str!("release.pub")))?;
+        fs::write(&key, format!("slop {public}"))?;
         fs::write(&sig, signature)?;
         let status = std::process::Command::new("/usr/bin/ssh-keygen")
             .args(["-Y", "verify", "-q", "-I", "slop", "-n", &namespace, "-f"])
@@ -724,6 +735,21 @@ echo {id}
     );
     verify(&dir, &dir, &third, &rev, SourceRef::Main, &gh).unwrap();
     assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"third");
+}
+
+#[test]
+fn trial_key_is_not_the_release_key() {
+    // Only the key material counts, because the comment behind it can differ.
+    let material = |key: &str| {
+        key.lines()
+            .filter_map(|line| line.split_whitespace().nth(1).map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let release = material(RELEASE_KEY);
+    assert_eq!(release.len(), 1);
+    let trial = material(TRIAL_KEY);
+    assert!(trial.len() <= 1 && trial != release);
+    assert!(trial.is_empty() || TRIAL_KEY.starts_with("ssh-ed25519 "));
 }
 
 #[test]
