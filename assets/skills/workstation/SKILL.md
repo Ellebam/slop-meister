@@ -16,17 +16,21 @@ The operator signs in through `claude auth login`, `~/.local/bin/codex login` an
 
 ## Clone and check
 
-Use the clone in which you were started. Clone `https://github.com/Ellebam/slop-meister.git` only at an absent destination. Run `slop config check` and `slop render --check` there. If `~/.local/bin/slop --version` fails, follow First install in `docs/releases.md` before the home install, also after a source build. Only changes to Slopmeister itself follow `CONTRIBUTING.md`.
+Use the clone in which you were started. Clone `https://github.com/Ellebam/ikarus.git` only at an absent destination. Run `slop config check` and `slop render --check` there. If `~/.local/bin/slop --version` fails, follow First install in `docs/releases.md` before the home install, also after a source build. Only changes to Ikarus itself follow `CONTRIBUTING.md`.
+
+## Settings folder
+
+Settings are in `~/.config/ikarus`. If the computer has only `~/.config/slop`, use that folder for every path below that starts with `~/.config/ikarus`. Never create the new folder beside it, because then the old settings no longer count.
 
 ## Prepare the vault
 
-The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it and set `paths.cellar` in `~/.config/slop/config.toml`. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
+The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it and set `paths.cellar` in `~/.config/ikarus/config.toml`. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
 
 Run `slop doctor --cellar <absolute-vault>`. Before agent note edits, obtain approval and run `slop cellar init <absolute-vault>` (`docs/vault-version-control.md`), keeping Git metadata out of the vault. Tailor context and conventions in the vault, not in this repository.
 
 ## Install the chosen home entries
 
-On an existing workstation, `slop onboard --adopt-existing` reviews host, board, vault and session paths and writes only under `~/.config/slop/`. Adding `--headless` confirms those settings without a prompt. Review `slop install --diff` separately.
+On an existing workstation, `slop onboard --adopt-existing` reviews host, board, vault and session paths and writes only under `~/.config/ikarus/`. Adding `--headless` confirms those settings without a prompt. Review `slop install --diff` separately.
 
 Follow `docs/home-install.md`. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates. Only the install of a merged build by a manager needs none where the project text allows it ([routine steps](../merge/SKILL.md#routine-steps)). Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup. To restore it, run `slop install --rollback <managed-path>` with the original path relative to the home directory.
 
@@ -57,13 +61,13 @@ For answers on this computer only, set up the local board on `127.0.0.1`.
 1. Run `slop board start`, then `slop board status`, which prints its address.
 2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with `slop board post --board local --run bot:setup < <file>`. Give the operator the printed link. After the answer, `slop board pickup --run bot:setup --number <number> --board local` must print it.
 
-For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
+For answers from the phone too, set up a remote board and the Star Map on Linux. The Star Map is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 
-1. Write each session machine's alias to `~/.config/slop/host` and copy `examples/hosts.json` to `~/.config/slop/hosts.json` with the board's machine in group `board` and the Ikarus machine in group `ikarus`, using the group format in `docs/agent-hosts.md`. Use the paths here for `slop`. Keep both files owner-only.
-2. Follow the Decision board and Ikarus sections of `host/README.md`, including the tailnet policy grants and the approved Mac setup. In both deployment commands set `HOST_INVENTORY="$HOME/.config/slop/hosts.json"`. Each deployment needs administrator rights and the operator's order.
-3. Run the board and Ikarus service checks with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
+1. Write each session machine's alias to `~/.config/ikarus/host` and copy `examples/hosts.json` to `~/.config/ikarus/hosts.json` with the board's machine in group `board` and the machine for the Star Map in group `ikarus`, using the group format in `docs/agent-hosts.md`. Use the paths here for `slop`. Keep both files owner-only.
+2. Follow the sections for the Decision board and the Star Map in `host/README.md`, including the tailnet policy grants and the approved Mac setup. In both deployment commands set `HOST_INVENTORY="$HOME/.config/ikarus/hosts.json"`. Each deployment needs administrator rights and the operator's order.
+3. Run the service checks for the board and the Star Map with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
 4. Give each other machine its SSH route to the board's machine with `docs/remote-dispatch.md`, and pair it in Orca there under its alias.
-5. Post one test question from each machine as above, without `--board local`. The operator answers it in Ikarus Decisions on each named device, and `pickup --board remote` must show the answer with its `answer.source`.
+5. Post one test question from each machine as above, without `--board local`. The operator answers it in the Decisions panel of the Star Map on each named device, and `pickup --board remote` must show the answer with its `answer.source`.
 
 ## Set up Orca
 

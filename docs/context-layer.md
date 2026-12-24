@@ -18,7 +18,7 @@ The vault folder convention applies to our own projects too. A small project may
 
 The [launcher Git policy](launcher.md#git-in-a-prepared-worktree) owns agent commit and shipping authority.
 
-A plot without a repository omits that section and supplies its vault context and session rules. A freeform plot may also declare a repository without changing its workflow or vault task source. `target.repository.default` names the local checkout for a repo-less area task; a different source repository can still be passed explicitly. `--directory` chooses a Git-free session for any plot, and plots without a default keep that route when no repository is passed. Where a vault is set up, repository workers and directory sessions both receive its file grant and shared vault skills, regardless of task source. Without a vault, a launch grants none and the session works from its repository and documents. A `SLOPMEISTER_VAULT` that names a missing folder, or a link at `~/.slopmeister/vault` that points nowhere, still stops the launch. Slopmeister owns their configuration. The vault owns knowledge and document conventions, routed through `_system/guidelines/README.md`. It receives no rendered configuration. A worker in either kind of workspace can follow a planned task or work freeform. See the [session walkthrough](session-walkthrough.md#what-the-worker-receives).
+A plot without a repository omits that section and supplies its vault context and session rules. A freeform plot may also declare a repository without changing its workflow or vault task source. `target.repository.default` names the local checkout for a repo-less area task; a different source repository can still be passed explicitly. `--directory` chooses a Git-free session for any plot, and plots without a default keep that route when no repository is passed. Where a vault is set up, repository workers and directory sessions both receive its file grant and shared vault skills, regardless of task source. Without a vault, a launch grants none and the session works from its repository and documents. A `SLOPMEISTER_VAULT` that names a missing folder, or a link at `~/.slopmeister/vault` that points nowhere, still stops the launch. Ikarus owns their configuration. The vault owns knowledge and document conventions, routed through `_system/guidelines/README.md`. It receives no rendered configuration. A worker in either kind of workspace can follow a planned task or work freeform. See the [session walkthrough](session-walkthrough.md#what-the-worker-receives).
 
 ## Follow pointers before searching
 
@@ -62,11 +62,11 @@ A folder is not an exact pointer. Empty cells leave the reader guessing. Reposit
 
 ## Onboard a project
 
-1. Your own projects stay in your private overlay, never in the public checkout. Declare one there. The command asks for the task source and whether the project has a repository, then for the commit permission. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used.
+1. Your own projects stay in your private overlay, never in the public checkout. Declare one there. The command asks for the task source and whether the project has a repository, then for the commit permission. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used. On a computer that has only `~/.config/slop`, use [that folder](home-install.md#the-settings-folder) in the commands.
 
    ```sh
-   (umask 077; mkdir -p ~/.config/slop/overlay/plots)
-   cd ~/.config/slop/overlay
+   (umask 077; mkdir -p ~/.config/ikarus/overlay/plots)
+   cd ~/.config/ikarus/overlay
    slop plots declare my-app
    ```
 

@@ -9,7 +9,7 @@ The Markdown notes are ordinary local files. Drive sync is optional. Obsidian is
 
 ## Where the vault lives
 
-For a vault on one computer, name it in `~/.config/slop/config.toml` before `slop cellar init`, or the later commands look in `~/.slop/cellar`. Give that file mode 0600.
+For a vault on one computer, name it in `~/.config/ikarus/config.toml` before `slop cellar init`, or the later commands look in `~/.slop/cellar`. Give that file mode 0600.
 
 ```toml
 [paths]
@@ -70,7 +70,7 @@ It returns untouched while any `~/.vault-git/obsidian.git` directory exists. A c
 
 ## Test the Rust cellar
 
-The Rust command defaults to `~/.slop/cellar` with history in `~/.local/share/slop/cellar.git`. Select notes with `SLOP_CELLAR`. Set `paths.cellar`, `paths.cellar_git` and `paths.bundle` in `~/.config/slop/config.toml` for permanent paths. Point `paths.bundle` to a folder that syncs to another machine and give each host its own file name, because every host has its own history. `slop doctor` reports a missing setting. Drive mode on macOS uses the synced `Backups` folder without it. To share the legacy lock, use the same external Git directory. If group or others can write there, run `chmod go-w` on that directory first.
+The Rust command defaults to `~/.slop/cellar` with history in `~/.local/share/slop/cellar.git`. Select notes with `SLOP_CELLAR`. Set `paths.cellar`, `paths.cellar_git` and `paths.bundle` in `~/.config/ikarus/config.toml` for permanent paths. Point `paths.bundle` to a folder that syncs to another machine and give each host its own file name, because every host has its own history. `slop doctor` reports a missing setting. Drive mode on macOS uses the synced `Backups` folder without it. To share the legacy lock, use the same external Git directory. If group or others can write there, run `chmod go-w` on that directory first.
 
 Git sync needs an explicit private `origin` and common history. Conflicts stop sync. Set `cellar.sync` to `"none"` for local work or `"drive"` for mirrored files. Give each host a unique `cellar.alias`.
 

@@ -1,6 +1,6 @@
 # When drive-sync-vault.service runs. See docs/drive-access.md, Sync on Linux.
 [Unit]
-Description=Slopmeister vault sync with Drive, schedule
+Description=Ikarus vault sync with Drive, schedule
 
 [Timer]
 OnCalendar=*:0/5

@@ -10,7 +10,12 @@ mod host;
 mod services;
 use crate::{api::Module, config, install, quality::read};
 use slop_core::{doctor::Status, paths::Paths, process};
-use std::{io, os::unix::fs::MetadataExt, path::Path, time::Duration};
+use std::{
+    io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub(crate) fn probe(program: &str, args: &[&str]) -> Option<Vec<u8>> {
     let result = process::run(
@@ -157,16 +162,22 @@ fn declared(paths: &Paths, modules: &[Module]) -> Vec<String> {
         .collect()
 }
 
-fn executable(cmd: &str) -> bool {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|p| {
-        let file = p.join(cmd);
-        // The home install links its own wrapper as `op`, which is not the 1Password CLI.
-        let ours = cmd == "op" && file.canonicalize().is_ok_and(|f| f.ends_with("slop"));
-        !ours
-            && file
-                .metadata()
+/// Every program with this name, in the order of the search path.
+fn on_path(cmd: &str) -> Vec<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|p| p.join(cmd))
+        .filter(|file| {
+            file.metadata()
                 .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
-    })
+        })
+        .collect()
+}
+
+fn executable(cmd: &str) -> bool {
+    // The home install links its own wrapper as `op`, which is not the 1Password CLI.
+    on_path(cmd)
+        .iter()
+        .any(|file| cmd != "op" || !file.canonicalize().is_ok_and(|f| f.ends_with("slop")))
 }
 fn tools(home: &Path, secrets: bool) -> io::Result<Vec<String>> {
     let spec: toml::Table =
