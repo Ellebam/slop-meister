@@ -175,7 +175,7 @@ fn a_yes_changes_exactly_the_shown_text_and_a_lost_gain_is_offered_back() {
         (&check["result"], &check["next"]),
         (&json!("dropped"), &json!("wait"))
     );
-    assert_eq!((w.runs(), w.text()), (32, after));
+    assert_eq!((w.runs(), w.text()), (26, after));
     w.press(&check["question"], "choice=1", MAC);
     assert_eq!(w.call(&["settle"]).unwrap()["outcome"], "applied");
     assert_eq!(w.text(), before);
@@ -186,7 +186,7 @@ fn a_yes_changes_exactly_the_shown_text_and_a_lost_gain_is_offered_back() {
         case["quotes"][0]["text"] = json!("I copied the form of the newest one");
     });
     assert!(w.case().unwrap_err().contains("already had its trial"));
-    assert_eq!(w.runs(), 32);
+    assert_eq!(w.runs(), 26);
     w.evidence(2);
     w.mode("gain");
     w.edit("case.json", |_| ());
@@ -272,7 +272,7 @@ fn a_change_without_a_clear_gain_asks_nobody() {
     };
     for (id, mode, case, why) in [
         (1, "gain", "useless.json", "no clear gain"),
-        (2, "always", "case.json", "no clear gain"),
+        (2, "never", "case.json", "no clear gain"),
         (
             3,
             "errors",
@@ -290,8 +290,19 @@ fn a_change_without_a_clear_gain_asks_nobody() {
         );
         assert!(w.case().unwrap_err().contains("already had its trial"));
     }
-    w.mode("gain");
+    // A case that never shows its problem stops early and leaves its evidence for a better one.
     w.evidence(4);
+    w.mode("always");
+    let runs = w.runs();
+    for _ in 0..2 {
+        let round = w.case().unwrap();
+        assert!(
+            round["reason"].as_str().unwrap().contains("too often"),
+            "{round}"
+        );
+    }
+    assert_eq!(w.runs() - runs, 20);
+    w.mode("gain");
     limits(r#"{"max_tokens":5000}"#);
     let runs = w.runs();
     let round = w.case().unwrap();

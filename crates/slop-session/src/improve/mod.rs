@@ -306,7 +306,7 @@ fn round(dir: Option<&str>, m: &ArgMatches) -> Result<Value, String> {
     // A question that does not fit must not cost a trial.
     question::ask(&case, &Value::Null, desk.local())?;
     let (mut round, verdict) = compare(&case, dir, &limits)?;
-    if verdict.judged {
+    if verdict.judged && verdict.shown {
         record.seen.extend(lines);
     }
     if verdict.dropped.is_some() {

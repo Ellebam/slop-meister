@@ -20,8 +20,10 @@ pub(super) struct Verdict {
     pub dropped: Option<&'static str>,
     /// How often chance alone gives a result at least this good.
     pub chance: Option<f64>,
-    /// The trial ran to its end, so its evidence is used up.
+    /// The trial ran to its end, or no further run could change the result.
     pub judged: bool,
+    /// The old text led into the problem, so the change had a real trial.
+    pub shown: bool,
 }
 
 /// Exact rank test for two sides of equal size, where a higher value is better.
@@ -72,13 +74,24 @@ fn fresh(runs: &[Run]) -> Option<Vec<u64>> {
     runs.iter().map(|r| r.fresh).collect()
 }
 
+/// Above this many solved tasks of the old text, no result of the new one is a clear gain.
+pub(super) fn too_easy(number: Number, old: &[Run]) -> bool {
+    number == Number::Solved && solved(old) > RUNS / 2
+}
+
 pub(super) fn judge(number: Number, old: &[Run], new: &[Run]) -> Verdict {
-    let judged = old.len() >= RUNS && new.len() >= RUNS;
+    let shown = !too_easy(number, old);
+    let judged = !shown || old.len() >= RUNS && new.len() >= RUNS;
     let drop = |why, chance| Verdict {
         dropped: Some(why),
         chance,
         judged,
+        shown,
     };
+    if !shown {
+        let why = "the old text solves the task too often, so the case does not show the problem";
+        return drop(why, None);
+    }
     if errors(new) > errors(old) {
         return drop("more runs failed with the new text", None);
     }
@@ -117,6 +130,7 @@ pub(super) fn judge(number: Number, old: &[Run], new: &[Run]) -> Verdict {
             dropped: None,
             chance: Some(chance),
             judged,
+            shown,
         }
     } else {
         drop("no clear gain", Some(chance))
@@ -162,6 +176,19 @@ mod tests {
         let none = None;
         let needed = [Some(4), Some(6), Some(7), Some(8), Some(8)];
         assert_eq!(first, [&needed[..], &[none; 4]].concat());
+        // The trial stops as soon as no result can win, and says why.
+        for old in 0..=RUNS {
+            let old = runs(old, [100; RUNS]);
+            let verdict = judge(Number::Solved, &old, &old);
+            assert_eq!(verdict.shown, solved(&old) < 5);
+            assert_eq!(
+                verdict.dropped.unwrap().contains("too often"),
+                !verdict.shown
+            );
+            assert!(verdict.judged && judge(Number::Tokens, &old, &old).shown);
+        }
+        let early = &runs(8, [100; RUNS])[..5];
+        assert!(judge(Number::Solved, early, early).judged);
     }
 
     #[test]

@@ -16,15 +16,16 @@ fn block(text: &str) -> String {
     format!("{fence}\n{}\n{fence}", text.trim_end_matches('\n'))
 }
 
-fn percent(chance: &Value) -> String {
-    match chance.as_f64() {
-        Some(p) if p < 0.001 => "under 0.1 %".into(),
-        Some(p) => format!("{:.1} %", p * 100.0),
-        None => "unknown".into(),
-    }
+fn percent(chance: f64) -> String {
+    let part = match chance {
+        p if p < 0.001 => "under 0.1 %".into(),
+        p => format!("{:.1} %", p * 100.0),
+    };
+    format!("\n- Chance alone gives such a gain in {part} of cases.")
 }
 
 fn numbers(round: &Value) -> String {
+    let chance = round["chance"].as_f64().map(percent);
     let row = |name: &str, side: &Value| {
         format!(
             "- {name}: {} of {} tasks solved, {} failed runs, {} new tokens per run",
@@ -32,10 +33,10 @@ fn numbers(round: &Value) -> String {
         )
     };
     format!(
-        "{}\n{}\n- Chance alone gives such a gain in {} of cases.",
+        "{}\n{}{}",
         row("Old text", &round["old"]),
         row("New text", &round["new"]),
-        percent(&round["chance"])
+        chance.unwrap_or_default()
     )
 }
 

@@ -1,5 +1,5 @@
 //! Runs the same task with the old and the new text, in copies that hold nothing of the user.
-use super::{Limits, case, case::Case, numbers::RUNS};
+use super::{Limits, case, case::Case, numbers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -143,7 +143,7 @@ pub(super) fn run(
         seconds: 0,
     };
     let mut largest = 0;
-    for _ in 0..RUNS {
+    for _ in 0..numbers::RUNS {
         let left = time.saturating_sub(begun.elapsed());
         if left.is_zero() || trial.tokens + largest > limits.max_tokens {
             break;
@@ -162,7 +162,7 @@ pub(super) fn run(
         trial.tokens += pair;
         trial.old.push(old);
         trial.new.push(new);
-        if blind {
+        if blind || numbers::too_easy(case.number, &trial.old) {
             break;
         }
     }
