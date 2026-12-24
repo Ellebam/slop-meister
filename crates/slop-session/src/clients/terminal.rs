@@ -260,7 +260,7 @@ pub(crate) fn retry_command(
     if o.has("proof-for") && phase != RetryPhase::Confirm {
         if let Some(ws) = ws {
             return format!(
-                "slop workspace remove {} (then start a fresh proof launch)",
+                "ikarus workspace remove {} (then start a fresh proof launch)",
                 safe_arg(&ws.to_string_lossy())
             );
         }
@@ -269,7 +269,7 @@ pub(crate) fn retry_command(
     if phase == RetryPhase::Inspect {
         return "inspect Orca terminals and the workspace before retrying".into();
     }
-    let mut parts = vec!["slop".to_owned(), "launch".to_owned()];
+    let mut parts = vec!["ikarus".to_owned(), "launch".to_owned()];
     if !o.has("directory")
         && let Some(repo) = o.repo.as_deref()
     {
@@ -501,7 +501,7 @@ pub(crate) fn settle(ws: &Path, home: &Path, name: &str, closed: bool) -> Result
     }
     if !workspace::occupants(ws)?.is_empty() {
         return Err(format!(
-            "workspace still occupied by an agent. Find it with slop workspace occupants {}, end it, then repeat this command",
+            "workspace still occupied by an agent. Find it with ikarus workspace occupants {}, end it, then repeat this command",
             safe_arg(&ws.to_string_lossy())
         ));
     }
@@ -1011,7 +1011,7 @@ mod tests {
         let cmd = retry_command(&opts, None, RetryPhase::Redispatch, None, None);
         assert_eq!(
             cmd,
-            "slop launch /tmp/repo slopmeister slopmeister-resume --redispatch --tool claude --resume 00000000-0000-4000-8000-000000000001"
+            "ikarus launch /tmp/repo slopmeister slopmeister-resume --redispatch --tool claude --resume 00000000-0000-4000-8000-000000000001"
         );
         assert!(!cmd.contains("<kickoff-file>"));
 

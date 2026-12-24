@@ -10,7 +10,7 @@ fn inventory(s: &Session) -> Result<Vec<Value>> {
     let text=crate::ship::output(std::process::Command::new(crate::home()?.release(&s.launch.release))
         .current_dir(s.repo())
         .args(["--json","workspace","repository","status","--workspace"]).arg(primary))
-        .map_err(|_|"primary or companion changed, check slop workspace repository status --workspace PRIMARY")?;
+        .map_err(|_|"primary or companion changed, check ikarus workspace repository status --workspace PRIMARY")?;
     let mut reply: Value =
         serde_json::from_str(&text).map_err(|_| "invalid workspace inventory")?;
     if reply["v"] != 1 || reply["ok"] != true || reply["exit_code"] != 0 {
@@ -95,7 +95,7 @@ impl Session {
                 let head = s.git(&["rev-parse", "HEAD"])?;
                 let c = candidate::current(s)
                     .or_else(|_| candidate::verify(s, &head))
-                    .map_err(|e| format!("{}: {e}, check slop candidate status", s.label()))?;
+                    .map_err(|e| format!("{}: {e}, check ikarus candidate status", s.label()))?;
                 Ok(Binding {
                     repository: digest(row.to_string()),
                     candidate: c.id,

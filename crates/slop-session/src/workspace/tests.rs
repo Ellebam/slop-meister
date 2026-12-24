@@ -181,13 +181,13 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
             .split_once("This session is a weekly update session for housekeeping.")
             .unwrap();
         for expected in [
-            "slop cellar status",
-            "slop cellar commit",
-            "slop install drift",
-            "slop workspace remove",
-            "slop slot down",
-            "slop install clean",
-            "slop doctor",
+            "ikarus cellar status",
+            "ikarus cellar commit",
+            "ikarus install drift",
+            "ikarus workspace remove",
+            "ikarus slot down",
+            "ikarus install clean",
+            "ikarus doctor",
         ] {
             assert!(section.contains(expected), "{doc} missing {expected}");
         }
@@ -226,7 +226,9 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
         .filter_map(Value::as_str)
         .find(|s| s.starts_with("Declared weekly housekeeping session:"))
         .unwrap();
-    assert!(exception.contains("slop workspace remove") && exception.contains("slop slot down"));
+    assert!(
+        exception.contains("ikarus workspace remove") && exception.contains("ikarus slot down")
+    );
     assert!(!exception.contains("task workspace:remove") && !exception.contains("task slot:down"));
 
     let deny_deny = render("deny", "deny", false);

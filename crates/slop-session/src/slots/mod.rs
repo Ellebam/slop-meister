@@ -135,7 +135,7 @@ fn label(row: &Row) -> String {
 pub(crate) fn command(repo: &Path, plot: &str, name: &str, n: &str, force: bool) -> String {
     let repo = clients::quote(&repository::sanitize(&repo.to_string_lossy()));
     let force = if force { " --force" } else { "" };
-    format!("slop slot down {repo} {plot} {name} --slot {n}{force}")
+    format!("ikarus slot down {repo} {plot} {name} --slot {n}{force}")
 }
 
 /// Slots of this repository that only the state folder still holds, with their release command.
@@ -517,7 +517,7 @@ impl Allocation {
                 }
                 if !o.slot {
                     return Err(format!(
-                        "slot preparation unknown. To repeat setup, use slop slot up {} {} {} --redispatch with the same kickoff and options",
+                        "slot preparation unknown. To repeat setup, use ikarus slot up {} {} {} --redispatch with the same kickoff and options",
                         clients::quote(&repo.to_string_lossy()),
                         o.plot,
                         o.name

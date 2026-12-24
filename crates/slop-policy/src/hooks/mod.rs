@@ -27,7 +27,7 @@ fi
     )
 }
 
-/// What `slop install` writes for agy, and what a launch expects there.
+/// What `ikarus install` writes for agy, and what a launch expects there.
 pub fn agy_home() -> [(&'static str, serde_json::Value); 2] {
     [
         (

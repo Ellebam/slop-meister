@@ -360,7 +360,7 @@ fn worker_with_state(
     let exe = env::current_exe().map_err(|_| "CONFIG_INVALID: cannot locate current binary")?;
     let current = Digest::of(&exe).map_err(|_| "CONFIG_INVALID: cannot hash current binary")?;
     if state["release"] != current.as_str() {
-        // Keep the session release pin: after `slop update`, PATH resolves to the new release,
+        // Keep the session release pin: after `ikarus update`, PATH resolves to the new release,
         // so transparently re-exec the verified binary recorded in state.json for read actions.
         if reexec
             && let Some(expected) = state["release"].as_str()

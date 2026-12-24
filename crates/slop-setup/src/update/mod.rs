@@ -224,7 +224,7 @@ fn activate(root: &Path, stage: tempfile::TempDir, expected: &Digest) -> io::Res
 fn local(root: &Path, checkout: &Path) -> io::Result<String> {
     if !checkout.join("crates/slop/Cargo.toml").is_file() || !checkout.join("Cargo.lock").is_file()
     {
-        return Err(io::Error::other("expected a local slop checkout root"));
+        return Err(io::Error::other("expected a local ikarus checkout root"));
     }
     let program = slop_spine::gate::program("cargo").unwrap_or_else(|| {
         #[cfg(test)]
@@ -341,7 +341,7 @@ fn select_build(root: &Path, input: &Path, signed: Option<(&str, bool)>) -> io::
 fn approve_unsigned(checkout: &Path) -> io::Result<PathBuf> {
     let path = checkout.canonicalize()?;
     let message = format!(
-        "Build and install unsigned code from {path:?}? This runs its build scripts and replaces the active slop binary."
+        "Build and install unsigned code from {path:?}? This runs its build scripts and replaces the active ikarus binary."
     );
     #[cfg(target_os = "macos")]
     let mut prompt = {
@@ -414,7 +414,7 @@ fn short_reason(stderr: &[u8]) -> String {
 fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String> {
     let refresh = install::refresh_bot_releases(home).map_err(|e| {
         io::Error::other(format!(
-            "release selected but bot refresh failed: {e}. Review slop install --diff"
+            "release selected but bot refresh failed: {e}. Review ikarus install --diff"
         ))
     })?;
     let mut failed = refresh.refused;
@@ -481,7 +481,7 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             .collect::<Vec<_>>()
             .join(", ");
         notes.push(format!(
-            "bot skills skipped for {folders} (roster changed); run: slop install --diff"
+            "bot skills skipped for {folders} (roster changed); run: ikarus install --diff"
         ));
     }
     if notes.is_empty() {
@@ -800,7 +800,7 @@ fn local_compile_error_keeps_selected_binary() {
         local(&root, &checkout)
             .unwrap_err()
             .to_string()
-            .contains("expected a local slop checkout")
+            .contains("expected a local ikarus checkout")
     );
     let project = checkout.join("crates/slop");
     fs::create_dir_all(project.join("src")).unwrap();

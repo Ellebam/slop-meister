@@ -189,7 +189,7 @@ pub(super) fn instructions(home: &Path, root: &Path, interactive: bool) -> io::R
     for bot in manifest.bots {
         if bot.host != local {
             rows.push(format!(
-                "On {} run slop install for {} and verify its chat there.",
+                "On {} run ikarus install for {} and verify its chat there.",
                 bot.host, bot.name
             ));
             continue;

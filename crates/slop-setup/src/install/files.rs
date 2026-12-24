@@ -90,7 +90,9 @@ impl Install {
         let root = Paths::new(&self.home)?.data();
         if crate::update::release(&root, "current")?.is_none() {
             if explicit {
-                return Err(io::Error::other("install a slop release before linking op"));
+                return Err(io::Error::other(
+                    "install an ikarus release before linking op",
+                ));
             }
             return Ok(false);
         }

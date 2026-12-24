@@ -238,7 +238,7 @@ fn printed_retry_keeps_the_issue_when_no_issue_file_was_written() {
         let failed = t.reply(&t.home, &args);
         let msg = failed["error"].as_str().unwrap();
         assert!(!t.config(&t.ws).join("issue.json").exists(), "{msg}");
-        let retry = msg.split_once("retry: slop ").unwrap().1;
+        let retry = msg.split_once("retry: ikarus ").unwrap().1;
         assert!(retry.contains(&format!("{flag} 17")), "{msg}");
         let retry = retry.trim_end_matches(" < <kickoff-file>");
         t.env.remove("TEST_ORCA_ADD_FAIL");

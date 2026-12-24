@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn a_cause_is_short_and_holds_no_secret_or_state() {
         let reply = |error: &str| json!({"ok":false,"error":error}).to_string();
-        let real = "terminal closure not confirmed; exists: workspace /w/demo, state.json; retry: slop launch demo";
+        let real = "terminal closure not confirmed; exists: workspace /w/demo, state.json; retry: ikarus launch demo";
         assert_eq!(
             cause(reply(real).as_bytes(), b""),
             "terminal closure not confirmed"

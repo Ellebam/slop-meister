@@ -227,7 +227,7 @@ impl<'a> Roster<'a> {
             } else {
                 inventory
                     .get(id)
-                    .ok_or_else(|| io::Error::other("missing rendered skill, run slop render"))?
+                    .ok_or_else(|| io::Error::other("missing rendered skill, run ikarus render"))?
                     .clone()
             };
             selected.insert(id.clone(), target);
