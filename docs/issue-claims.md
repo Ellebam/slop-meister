@@ -9,7 +9,7 @@ GitHub records whether work is owned. A worker waiting for an operator decision 
 | `blocked` or an open native blocked-by dependency | External progress is unavailable |
 | Closed | Done |
 
-Ownership and blocking can coexist. Reports show both. Use native GitHub blocked-by relationships for exact issue dependencies and `blocked` for other external impediments. A closed dependency is resolved, including one closed as not planned. Existing `priority:high` orders available recommendations; type labels describe the work. No workflow-step labels are needed.
+Ownership and blocking can coexist. Reports show both. Use native GitHub blocked-by relationships for exact issue dependencies and `blocked` for other external impediments. A closed dependency is resolved, including one closed as not planned. Existing `priority:high` orders available recommendations; type labels describe the work.
 
 For a remote worker, inspect and reconcile claims in its owning host's repository. The [remote-dispatch process](remote-dispatch.md#recover-on-the-owning-machine) gives the route.
 
@@ -42,7 +42,7 @@ Both commands refuse a different worker. Release requires the caller to own the 
 
 ## Permission and authorization
 
-GitHub repository plots use their existing commit and shipping `allow` declarations for project eligibility. There is no new permission knob. Task retrieval, repository access or commit permission alone never authorizes issue mutation. Redispatch keeps the saved workspace permissions. `--allow-shipping` opens only `ikarus deliver` for one session, so issue actions still follow the plot.
+GitHub repository plots use their existing commit and shipping `allow` declarations for project eligibility. Task retrieval, repository access or commit permission alone never authorizes issue mutation. Redispatch keeps the saved workspace permissions. `--allow-shipping` opens only `ikarus deliver` for one session, so issue actions still follow the plot.
 
 The explicit operator request or invoked workflow authorizes its prescribed action. Dispatch authorizes claiming its delivered issue. Harvest authorizes its prescribed closure or hand-back and comment. Where [routine steps](../assets/skills/merge/SKILL.md#routine-steps) are on, the manager's acceptance starts that harvest. No second consent question is needed for those actions. Permission alone authorizes none of them. Denied plots perform no GitHub issue writes. Other task sources receive only the ticket updates the operator approved at the handoff, which harvest sends.
 
@@ -60,6 +60,6 @@ Legacy workers without a saved association remain unmapped. After inspecting the
 
 Worktrees and processes never make an issue unknown. Only GitHub and the issue's own saved association decide its category. The backlog reports every other local finding in `warnings`, and each warning ends with `does not block dispatch`. That covers a live worker or task notes in a worktree without an active association, a bare leftover worktree, a finishing worker, a worktree that cannot be inspected and a registered worktree whose directory is missing. A worktree whose directory is missing, replaced or no longer linked to Git keeps its saved association until Git discards the registration, through `git worktree prune` or a forced `git worktree add`. An unconfirmed claim there still keeps its own issue unknown. A claimed worktree is read from its saved association and the GitHub claim, whichever process runs in it, including a session resumed by hand. Claim, reconcile and abandon still require the exact delivered process. A saved association that cannot be read or validated is the one local finding that stops the backlog and every dispatch in that repository, because it may hide an owner.
 
-The claim commands create or add only `agent:claimed`, without rewriting existing label definitions, issue bodies or progress comments. Its one local association lives beside the launcher's existing worktree configuration. There is no second task database or background service.
+The claim commands create or add only `agent:claimed`, without rewriting existing label definitions, issue bodies or progress comments. Its one local association lives beside the launcher's existing worktree configuration.
 
 A per-issue lock serializes dispatch and lifecycle actions across linked worktrees in one repository. GitHub labels provide shared visibility across computers. Independent clones can still race before either claim becomes visible, and another computer cannot see a failed write recorded only locally. This mechanism does not promise atomic distributed reservation.

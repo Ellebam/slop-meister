@@ -101,9 +101,9 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Timing the loop
 
-On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch. The installed Mac preview stopped at an unknown plot, so the old complete workstation loop has no successful time.
+On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch.
 
-In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. A 20× result would require 28.45 seconds. Clean builds and transfer alone took almost that long. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
+In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
 
 ## Install or update from a release
 

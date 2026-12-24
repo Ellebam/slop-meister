@@ -62,7 +62,7 @@ Check the returned ID and text against the approved action. For a thread reply, 
 
 ## In Orca
 
-Orca's Tasks view runs on `glab` and uses the same login. No second credential and no Orca setting is needed, because Orca lists GitLab among its task sources by default.
+Orca's Tasks view runs on `glab`, uses the same login and lists GitLab among its task sources by default.
 
 Orca finds GitLab work through a registered repository whose Git remote points at the host. No settings file can hold these steps.
 

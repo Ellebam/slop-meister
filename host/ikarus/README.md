@@ -2,7 +2,7 @@
 
 Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
-The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
+In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
 ## Try the Rust viewer locally
 

@@ -102,7 +102,7 @@ Only the operator orders this `needs_intent` route, in any session, for any vaul
 
 ## Home Assistant route
 
-`~/.config/slopmeister/op/home-assistant.json` holds `ask_url`, `answer_url` and `token`. The [host guide](../host/README.md#home-assistant-approval-route) owns the Linux Home Assistant deployment, the route and its credential. Secret resolution runs locally on either supported workstation. No Linux broker is required. The answer route refuses HTTP 404 immediately and reports a server error after three consecutive failed polls.
+`~/.config/slopmeister/op/home-assistant.json` holds `ask_url`, `answer_url` and `token`. The [host guide](../host/README.md#home-assistant-approval-route) owns the Linux Home Assistant deployment, the route and its credential. Secret resolution runs locally on either supported workstation. The answer route refuses HTTP 404 immediately and reports a server error after three consecutive failed polls.
 
 - The question is one `POST` to `ask_url` with the JSON fields `id`, `title`, `message` and `seconds`. The `id` is 32 random hex characters. `seconds` is 1800, the time in which a press counts. A redirect is refused. Success requires a JSON object with `accepted` set to the boolean `true`, not merely HTTP 200. The JSON has at most 3500 bytes, because Apple refuses a push above 4096. The command refuses a longer request before it asks, and the host refuses one while it reads.
 - The answer is one `GET` to `answer_url` with the token as bearer credential. It returns JSON with a map `decisions` from request ID to `approved` or `denied`, at the top level or under `attributes` as a Home Assistant state carries it.
