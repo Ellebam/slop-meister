@@ -135,7 +135,7 @@ pub(super) fn run(
     limits: &Limits,
 ) -> Result<Trial, String> {
     let begun = Instant::now();
-    let time = Duration::from_secs(limits.max_minutes * 60);
+    let time = Duration::from_secs(limits.max_minutes.saturating_mul(60));
     let mut trial = Trial {
         old: vec![],
         new: vec![],

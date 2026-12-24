@@ -114,7 +114,10 @@ fn compare(case: &Case, dir: &Path, limits: &Limits) -> Result<(Value, numbers::
 /// Writes exactly the text of the question, when the file is still the one it showed.
 fn apply(current: &Current, back: bool) -> Result<&'static str, String> {
     let case = &current.case;
-    let found = case::target(&case.target)?;
+    // A moved file must not hold up every later round.
+    let Ok(found) = case::target(&case.target) else {
+        return Ok("the file is no longer in its place, so nothing was written");
+    };
     let digest = hex::sha256(&found);
     if digest == current.after {
         return Ok("applied");
@@ -206,12 +209,15 @@ fn settle(store: &Store, record: &mut Record) -> Result<Value, String> {
         };
         result["outcome"] = outcome.into();
         result["file"] = json!(current.case.target);
-        if back || outcome.starts_with("the file") {
+        let lost = outcome.starts_with("the file");
+        if back || lost {
             result["next"] = "case".into();
-            let outcome = format!("{}{outcome}", if back { "taken back: " } else { "" });
+            let prefix = if back && !lost { "taken back: " } else { "" };
+            let outcome = format!("{prefix}{outcome}");
             close(store, record, &outcome)?;
         } else {
-            result["next"] = "check".into();
+            // Not at once, so that a person can put the text in and a gain has time to fade.
+            result["next"] = "later".into();
             current.stage = Stage::Check;
             current.round["outcome"] = outcome.into();
             record.past.push(current.round.clone());
@@ -229,8 +235,9 @@ fn settle(store: &Store, record: &mut Record) -> Result<Value, String> {
 fn check(store: &Store, record: &mut Record, limits: &Limits, desk: Desk) -> Result<Value, String> {
     let current = record.current.as_mut().ok_or("no change to check")?;
     let case = &current.case;
-    let now = case::target(&case.target)?;
-    let Ok(back) = case::replace(&now, &case.new, &case.old) else {
+    let found = case::target(&case.target)
+        .and_then(|now| Ok((case::replace(&now, &case.new, &case.old)?, now)));
+    let Ok((back, now)) = found else {
         let outcome = "the agreed text is not in the file, so there is nothing to check";
         close(store, record, outcome)?;
         return Ok(json!({"result": outcome, "next": "case"}));
@@ -277,7 +284,7 @@ fn round(dir: Option<&str>, m: &ArgMatches) -> Result<Value, String> {
     let mut record = store.load()?;
     let state = settle(&store, &mut record)?;
     match (state["next"].as_str(), dir) {
-        (Some("wait"), _) => return Ok(state),
+        (Some("wait" | "later"), _) => return Ok(state),
         (Some("check"), None) => {
             let desk = Desk::open(run, flag("config"))?;
             return check(&store, &mut record, &limits, desk);

@@ -163,7 +163,7 @@ fn a_yes_changes_exactly_the_shown_text_and_a_lost_gain_is_offered_back() {
     let settled = w.call(&["settle"]).unwrap();
     assert_eq!(
         (&settled["outcome"], &settled["next"]),
-        (&json!("applied"), &json!("check"))
+        (&json!("applied"), &json!("later"))
     );
     assert_eq!((w.text(), w.questions()), (after.clone(), 0));
     assert_eq!(w.target.metadata().unwrap().mode() & 0o777, 0o640);
@@ -198,8 +198,19 @@ fn a_yes_changes_exactly_the_shown_text_and_a_lost_gain_is_offered_back() {
 #[test]
 fn a_gain_that_holds_ends_the_check_without_a_question() {
     let w = World::new();
+    // The longest question that passes before the trial still fits with its numbers.
+    let long = |n| w.edit("case.json", |c| c["problem"] = json!("x".repeat(n)));
+    long(3000);
+    let error = w.case().unwrap_err();
+    let words: Vec<_> = error.split(' ').collect();
+    let at = words.iter().position(|w| *w == "characters,").unwrap();
+    let number = |i: usize| words[i].parse::<usize>().unwrap();
+    long(3000 + number(at + 3) - number(at - 1));
     let round = w.case().unwrap();
     w.press(&round["question"], "choice=1", MAC);
+    // The change goes in, and its second comparison waits for the next round.
+    assert_eq!(w.call(&["run"]).unwrap()["next"], "later");
+    assert_eq!(w.runs(), 16);
     let check = w.call(&["run"]).unwrap();
     assert_eq!(
         (&check["result"], &check["next"]),
@@ -234,7 +245,7 @@ fn every_other_answer_leaves_the_file_as_it_is() {
         assert_eq!(settled["outcome"], outcome, "{settled}");
         assert_eq!(w.text(), before, "{outcome}");
         assert_eq!(w.questions(), 0, "{outcome}");
-        if settled["next"] == "check" {
+        if settled["next"] == "later" {
             assert_eq!(settled["put_in"]["old"], OLD);
             let runs = w.runs();
             assert_eq!(w.call(&["run"]).unwrap()["next"], "case");
@@ -254,6 +265,23 @@ fn every_other_answer_leaves_the_file_as_it_is() {
             .contains("changed since")
     );
     assert_eq!(w.text(), edited);
+    // A file that went away ends the round and holds up nothing.
+    let away = w.home.join("away.md");
+    std::fs::write(&w.target, &before).unwrap();
+    for (id, answered) in [(6, false), (7, true)] {
+        w.evidence(id);
+        w.press(&w.case().unwrap()["question"], "choice=1", MAC);
+        if answered {
+            assert_eq!(w.call(&["settle"]).unwrap()["outcome"], "applied");
+        }
+        std::fs::rename(&w.target, &away).unwrap();
+        let runs = w.runs();
+        let state = w.call(&[if answered { "run" } else { "settle" }]).unwrap();
+        assert_eq!((&state["next"], w.runs()), (&json!("case"), runs));
+        assert_eq!(w.call(&["settle"]).unwrap(), json!({"next": "case"}));
+        assert_eq!((w.target.exists(), w.questions()), (false, 0));
+        std::fs::rename(&away, &w.target).unwrap();
+    }
 }
 
 #[test]
@@ -314,6 +342,10 @@ fn a_change_without_a_clear_gain_asks_nobody() {
     }
     assert_eq!(w.call(&["status"]).unwrap()["enabled"], false);
     assert_eq!((w.questions(), w.text()), (0, before));
+    // A settings file that others can write is no reason to start.
+    let file = w.home.join(".config/ikarus/improve.json");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(w.call(&["settle"]).unwrap_err().contains("improve.json"));
     // An unfinished trial has not used its evidence up.
     limits("{}");
     assert_eq!(w.case().unwrap()["next"], "wait");

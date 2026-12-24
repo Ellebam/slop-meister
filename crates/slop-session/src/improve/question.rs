@@ -2,8 +2,10 @@
 use super::{case::Case, numbers::Number};
 use serde_json::{Value, json};
 
-/// The board takes 4,000. The rest is room for larger numbers than the ones checked beforehand.
-const LIMIT: usize = 3800;
+/// The most that the board takes.
+const LIMIT: usize = 4000;
+/// Room for the numbers, which are missing when the question is checked before its trial.
+const NUMBERS: usize = 200;
 
 pub(super) const YES: u64 = 1;
 
@@ -62,11 +64,11 @@ fn effect(local: bool, does: &str) -> String {
     }
 }
 
-fn post(title: &str, context: String, options: [&str; 2]) -> Result<Value, String> {
+fn post(title: &str, context: String, options: [&str; 2], limit: usize) -> Result<Value, String> {
     let length = context.chars().count();
-    if length > LIMIT {
+    if length > limit {
         return Err(format!(
-            "the question would have {length} characters, at most {LIMIT} fit. Shorten the problem, the quotes, the change or the task"
+            "the question would have {length} characters, at most {limit} fit. Shorten the problem, the quotes, the change or the task"
         ));
     }
     Ok(json!({"title": title, "context": context, "options": options}))
@@ -115,6 +117,7 @@ pub(super) fn ask(case: &Case, round: &Value, local: bool) -> Result<Value, Stri
         "Shall one instruction change, because a problem keeps coming back?",
         context,
         ["Yes, change this text", "No, leave it"],
+        LIMIT - if round.is_null() { NUMBERS } else { 0 },
     )
 }
 
@@ -133,5 +136,6 @@ pub(super) fn ask_back(case: &Case, round: &Value, local: bool) -> Result<Value,
         "Shall an earlier change go away again, because its gain is gone?",
         context,
         ["Yes, take it back", "No, keep it"],
+        LIMIT,
     )
 }

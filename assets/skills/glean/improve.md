@@ -1,6 +1,6 @@
 # Try one change
 
-Part of step 4 of [glean](SKILL.md), after [Repeated problems](retros.md). Only the weekly run does this, with at most one trial a week. `ikarus improve` compares, asks the operator, applies the change after a yes and checks it again a week later. Never edit the target or post the question yourself. Put every result into the section Repeated problems of the report.
+Part of step 4 of [glean](SKILL.md), after [Repeated problems](retros.md). Only the weekly run does this, with at most one trial a week. `ikarus improve` compares, asks the operator, applies the change after a yes and checks it again in the round after that. Never edit the target or post the question yourself. Put every result into the section Repeated problems of the report.
 
 ## 1. Take up last week's answer
 
@@ -9,7 +9,8 @@ Run `ikarus improve settle`. When it says that improvements are switched off, no
 | `next` | What you do |
 |---|---|
 | `wait` | The question is still open. Report its number and link, and stop. |
-| `check` | Run `ikarus improve run --run <own Orca Run>` without a folder. It repeats last week's comparison. Report its result and stop. |
+| `later` | The yes is taken up. The second comparison belongs to next week. Report the outcome and stop. |
+| `check` | Run `ikarus improve run --run <own Orca Run>` without a folder. It repeats the comparison of the change agreed last week. Report its result and stop. |
 | `case` | Go on with step 2. |
 
 After the outcome `applied`, commit a vault note with `slop cellar commit`. Leave a file of a repository uncommitted and name it in the report. When the result holds `put_in`, the yes came with a note or from an unconfirmed device. Report the file, both texts and the note, and write nothing.
