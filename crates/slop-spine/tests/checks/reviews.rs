@@ -1482,12 +1482,8 @@ impl Board {
             .spawn()
             .unwrap();
         let socket = w.home.join(".local/state/slopmeister/board/agent.sock");
-        let start = std::time::Instant::now();
-        while !socket.exists() {
-            assert!(start.elapsed().as_secs() < 60, "no agent socket");
-            assert!(server.try_wait().unwrap().is_none(), "board exited");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        let limit = std::time::Duration::from_secs(60);
+        slop_testkit::api::wait_for_socket(&socket, limit, || server.try_wait().unwrap().is_none());
         Self(server, socket)
     }
     fn actions(&self) -> Vec<Value> {

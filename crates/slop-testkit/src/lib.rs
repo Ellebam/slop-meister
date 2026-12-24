@@ -4,8 +4,22 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// Waits until the server at `socket` takes connections. Its file is there a moment earlier.
+pub fn wait_for_socket(socket: &Path, limit: Duration, mut running: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while let Err(e) = UnixStream::connect(socket) {
+        let early = [io::ErrorKind::NotFound, io::ErrorKind::ConnectionRefused];
+        assert!(early.contains(&e.kind()), "cannot connect: {e}");
+        assert!(running(), "server exited before it took connections");
+        assert!(start.elapsed() < limit, "no server at the socket: {e}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 /// Runs a command that reads `input`. Only a refused command may leave some of it unread.
 pub fn run_with_input(command: &mut Command, input: impl AsRef<[u8]>) -> Output {
