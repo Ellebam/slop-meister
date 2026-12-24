@@ -54,7 +54,7 @@ impl Group {
                     || member.launch.release != s.launch.release
                     || member.launch.spine_digest != s.launch.spine_digest
                 {
-                    return Err("member launch or profile changed".into());
+                    return Err("member launch or profile changed, after a stopped restart with --repin repeat that command".into());
                 }
                 sessions.push(member);
             }

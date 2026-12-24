@@ -796,6 +796,12 @@ pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
 /// Removes what a launch left whose worker never started. The reference goes last, because it shows
 /// a repeat that the branch belongs to the launch.
 pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
+    undo(repo, ws, name)?;
+    pin::retire(ws)
+}
+
+/// The same for a launch that goes on. The reference stays until the next one replaces it.
+pub(crate) fn undo(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
     // Git removes a worktree with missing files only by force. This look comes before the check, so
     // a file that appears later is forced away only when files were missing already.
     let missing = !absent(ws) && !git(ws, &["status", "--porcelain"])?.is_empty();
@@ -811,7 +817,7 @@ pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String
     if branch(repo, name)? {
         git(repo, &["branch", "--quiet", "-d", name])?;
     }
-    pin::retire(ws)
+    pin::dismiss(ws)
 }
 
 /// What a launch left in a folder session whose worker never started, each entry before its folder.

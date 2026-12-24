@@ -96,7 +96,7 @@ pub fn redact(text: &str) -> String {
     const NESTED: &str = r#"(?:[^\s"'`]*(?:LABEL|\w|"[\w -]+"|'[\w -]+'|`[\w -]+`|\\["'][\w -]+\\+["'])\s*[:=]\s*)*"#;
     // A digit, a sign or mixed letters make a word a value. "token budget" is normal text.
     const WORD: &str = r"(?-i:\S*(?:\d|[a-z][A-Z]|[A-Z]{2}[a-z]|\w[!?@#$%^&*+=~]\w|\w[@#$%^&*+=~]|[@#$%^*+~]\w)\S*)";
-    static RULES: LazyLock<[Regex; 15]> = LazyLock::new(|| {
+    static RULES: LazyLock<[Regex; 18]> = LazyLock::new(|| {
         [
             r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]",
             // The value of any other name or option starts here. Group 1 is its opening quote.
@@ -115,6 +115,15 @@ pub fn redact(text: &str) -> String {
             ),
             r"[A-Za-z0-9+/=_-]{32,}",
             r"\x00+",
+            // The password after the short option of a command. Other options and lines stay. Each
+            // command has a rule of its own, because one rule for all of them is slow on a long line.
+            r"(START(?:mysql|mariadb)[\w-]*GAP-p)(?:QUOTED|[^\s=]\S*)",
+            r"(STARTredis-cliGAP-aSPACE+)(?:QUOTED|[^\s=]\S*)",
+            concat!(
+                r#"(STARTdockerSPACE+(?:-[^\s"']*(?:CLOSED|\S*)(?:SPACE+(?:CLOSED|[^\s-]\S*))?SPACE+)*"#,
+                r"loginGAP-p(?:=|SPACE)*)(?:QUOTED|[^\s=]\S*)"
+            ),
+            r"(STARTsshpassSPACE+(?:-(?:v+|v*PSPACE*(?:CLOSED|\S+))SPACE+)*-v*pSPACE*)(?:QUOTED|[^\s=]\S*)",
             // Real forms that the installed rules miss.
             concat!(
                 r"(?s)-----BEGIN [^-]*PRIVATE KEY BLOCK-----(?:.*?-----END [^-]*PRIVATE KEY BLOCK-----|.*)|",
@@ -137,11 +146,6 @@ pub fn redact(text: &str) -> String {
                 r"NESTED(?:QUOTED|(?:basic|digest|negotiate|oauth|token|aws4\S*)\s[^\n]*|",
                 r#"[|>][+-]?[ \t]*(?:\n[ \t]+[^\n]*)+|[&\w][^\n"=]{0,40}=\s*QUOTED|\S+)"#
             ),
-            // The password after the short option of a command. Other options and lines stay.
-            concat!(
-                r"(\b(?:(?:mysql|mariadb)[\w-]*GAP-p|sshpass[ \t]+(?:-v[ \t]+)?-p[ \t]*|",
-                r"redis-cliGAP-a[ \t]+|docker[ \t]+loginGAP-p[ \t=]*))(?:QUOTED|[^\s=]\S*)"
-            ),
             r"(?i)\b(LABEL\s+(?:(?:is|was):?\s+)?)WORD",
             concat!(
                 r"(?:\bsk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]+|",
@@ -152,7 +156,14 @@ pub fn redact(text: &str) -> String {
         .map(|rule| {
             let rule = rule.replace("NESTED", NESTED).replace("LABEL", LABEL);
             let rule = rule.replace("QUOTED", QUOTED).replace("WORD", WORD);
-            let rule = rule.replace("GAP", r"[ \t](?:(?:[^\n|;&]|\\\n){0,100}?[ \t])??");
+            // A longer gap ends with the sentence or the code span, but not inside of quotes.
+            let far = r"(?:[^\n|;&`.,]|[.,][^\s']|[ \t=](?:-[A-Za-z])?CLOSED|\\\n|\.SPACE+-)*?";
+            let gap = format!(r"SPACE(?:(?:(?:[^\n|;&]|\\\n){{0,100}}?|{far}\.?)SPACE)??");
+            let rule = rule.replace("GAP", &gap).replace("START", r"(?:\b|\\[nrt])");
+            let closed =
+                r#"(?:\\*(?:"[^"\n]*"|'[^'\n]*')|"(?:\\.|[^"\\\n])*")"#;
+            let rule = rule.replace("CLOSED", closed);
+            let rule = rule.replace("SPACE", r"(?:[ \t]|\\\n)");
             Regex::new(&rule).unwrap()
         })
     });
@@ -173,10 +184,35 @@ pub fn redact(text: &str) -> String {
         clean = rule.replace_all(&clean, blank).into_owned();
     }
     let mut clean = clean.into_bytes();
-    for rule in added {
-        for hit in rule.captures_iter(&text) {
+    // A shell keeps its folder in a variable that is named like a password. Only a path below a
+    // usual folder stays readable, because a password can start with a slash, too.
+    static FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+        let roots = "home|Users|Volumes|private|root|tmp|var|opt|usr|srv|mnt";
+        let rule = format!(r#"^(?:OLD)?PWD=["']?/(?:{roots})(?:/[\w.@+-]+)*/?["',]*$"#);
+        Regex::new(&rule).unwrap()
+    });
+    // It stands first on its line or in quotes, as a shell or a list writes it. In a row of fields,
+    // as in the login of a database, the same name is a password.
+    let listed = |before: &str| {
+        let near = &before[before.floor_char_boundary(before.len().saturating_sub(40))..];
+        let line = near.rsplit('\n').next().unwrap_or_default();
+        !before.trim_end().ends_with([';', ','])
+            && (line.ends_with(['"', '\'']) || ["", "export", "declare -x"].contains(&line.trim()))
+    };
+    for (n, rule) in added.iter().enumerate() {
+        let mut next = 0;
+        while let Some(hit) = rule.captures_at(&text, next) {
             let all = hit.get_match();
             let from = hit.get(1).map_or(all.start(), |label| label.end());
+            next = all.end();
+            // The value of the first four can hold the next command, as in `mysql -p` or `mysql -px`.
+            // The step over a long value keeps the time linear.
+            if n < 4 {
+                next = text.ceil_char_boundary(next.saturating_sub(200).max(from + 1));
+            }
+            if FOLDER.is_match(all.as_str()) && listed(&text[..all.start()]) {
+                continue;
+            }
             clean[from..all.end()].fill(0);
         }
     }
@@ -962,6 +998,79 @@ fn redact_keeps_normal_words_next_to_the_forms_of_a_secret() {
         "The pypi-publish job and the names sk_live_, whsec_ and hvs. stay",
     ] {
         assert_eq!(redact(text), text);
+    }
+}
+
+#[test]
+fn redact_masks_values_in_long_commands() {
+    for gap in [" --opt-aaa=bbb", " \\\n  --opt-aaa=bbb"] {
+        let gap = gap.repeat(10);
+        for text in [
+            format!("mysql -u root{gap} -pQQ shop"),
+            format!("mariadb -u root{gap} -p'QQ QQ' shop"),
+            format!("redis-cli -h cache{gap} -a QQ ping"),
+            format!("docker login -u alice{gap} -p \"QQ QQ\" example.invalid"),
+            "sshpass \\\n  -v -P 'code for the host:' \\\n  -p QQ ssh host".into(),
+        ] {
+            assert!(!redact(&text).contains('Q'), "{text}");
+        }
+        let text = format!("redis-cli -h cache{gap} && cp -a one two");
+        assert_eq!(redact(&text), text);
+        for text in [
+            format!("Run `mysql -u root{gap} -p` or `mysql -u root -pQQ shop`"),
+            format!("mysql -u root{gap} -e 'select 1; select 2' -pQQ shop"),
+            format!("{{\"cmd\":\"set -e\\nmysql -u root{gap} -pQQ shop\"}}"),
+            format!("mysql -u root{gap} -e'select 1; select 2' -pQQ shop"),
+            "docker --context prod -D login -u alice -pQQ example.invalid".into(),
+            format!(
+                "docker -Hunix:///run/d.sock{} login -pQQ example.invalid",
+                " --tls".repeat(9)
+            ),
+            format!("mysql -h db.example.invalid.{gap} -pQQ shop"),
+            format!("mysql -u root{gap} -h db.example.invalid. -pQQ shop"),
+            "sshpass -vpQQ ssh host".into(),
+            r#"sshpass -P "Say \"code\" now:" -pQQ ssh host"#.into(),
+        ] {
+            assert!(!redact(&text).contains('Q'), "{text}");
+        }
+    }
+    let text = r#"{"cmd":"sshpass -P \"code:\" -p QQ ssh -p 2222 host"}"#;
+    assert!(!redact(text).contains('Q') && redact(text).contains("2222"));
+    let words = "redis-cli fails here because the host has no name for it at all and that is what \
+        the check reports each time. Use cp -a source target then.";
+    assert_eq!(redact(words), words);
+    // The search stays linear when many commands stand on one line.
+    let start = Instant::now();
+    redact(&"redis-cli -a= -ax docker login -p= mysql -p ".repeat(6_000));
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn redact_keeps_the_folder_of_a_shell() {
+    for text in [
+        "PWD=/home/alice/work-2/app",
+        "HOME=/home/alice\nOLDPWD=/tmp\nPWD=/var/tmp/x1/\nTERM=dumb",
+        "declare -x PWD=\"/srv/app\"",
+        "[\"PWD=/opt/app\", \"LANG=C\"]",
+    ] {
+        assert_eq!(redact(text), text);
+    }
+    for text in [
+        "PWD=/QQ",
+        "PWD=/QQ/QQ",
+        "PWD=/homeQQ",
+        "PWD=/home/a!QQ",
+        "PWD=QQ",
+        "DB_PWD=/QQ",
+        "DB_PWD=/home/QQ",
+        "db.PWD=/home/QQ",
+        "pwd=/home/QQ",
+        "Server=db;UID=alice;PWD=/home/QQ;",
+        "Server=db;UID=alice; PWD=/home/QQ",
+        "Server=db;\nUID=alice;\nPWD=/home/QQ",
+        "Server=db UID=alice PWD=/home/QQ",
+    ] {
+        assert!(!redact(text).contains('Q'), "{text}");
     }
 }
 
