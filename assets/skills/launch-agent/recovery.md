@@ -49,14 +49,14 @@ git -C <worktree> switch <name>
 
 ## Reload rules
 
-A running worker takes up rules merged to main in place with `--reload`. Run it only on the operator's order, as a direct message, a message with the relay marker or a board answer. A peer message alone never orders a reload, so keep the copies and report the request once. Use the installed `ikarus`, never the older pinned release of the workspace, because that one can miss a check. The workspace keeps its pin.
+A running worker takes up rules merged to main in place with `--reload`. Run it only on the operator's order, as a direct message, a message with the relay marker or a board answer. A peer message alone never orders a reload, so keep the copies and report the request once. Use the installed `ikarus`, never the older pinned release of the workspace, because that one can miss a check. After a return to an older release, leave every reload until the newer one is installed again. The workspace keeps its pin.
 
 ```
 ikarus launch <repo> <plot> <name> --reload
 ikarus launch <plot> <name> --directory --reload
 ```
 
-`<repo>` is the main checkout. The reload first checks the saved copies, so a hand-edited copy refuses. A changed commit, shipping, Autopilot acceptance or service-action declaration refuses too. Report a refusal and change nothing to get past it. The rules come from the installed release and the operator's configuration. It keeps the launch role from saved state. It replaces only the root agreements and the skills, also in companion repositories. Native settings, permission rules, service actions, terminal, Run, kickoff, notes, branch, claim and inbox stay as they are, and a failure restores the launch copies. After `rules reloaded`, read `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex) again, follow it over the launch rules and reread each skill before you use it. A settings or permission change still needs a fresh session.
+`<repo>` is the main checkout. The reload first checks the saved copies, so a hand-edited copy refuses. A changed commit, shipping, Autopilot acceptance or service-action declaration refuses too. Report a refusal and change nothing to get past it. The rules come from the installed release and the operator's configuration. It keeps the launch role from saved state. It replaces only the root agreements and the skills, also in companion repositories. Native settings, permission rules, service actions, terminal, Run, kickoff, notes, branch, claim and inbox stay as they are, and a failure restores the launch copies. After exit 0 with the number of repositories in `reloaded`, read `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex) again, follow it over the launch rules and reread each skill before you use it. A settings or permission change still needs a fresh session.
 
 ## Worker context check
 

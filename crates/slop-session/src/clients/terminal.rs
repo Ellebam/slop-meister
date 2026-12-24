@@ -355,7 +355,8 @@ pub(crate) fn retry_command(
     parts.join(" ")
 }
 
-/// The command that starts another worker with the role, the manager and the slot of the saved one.
+/// The command that starts another worker with the role, the manager, the slot and the host of the
+/// saved one.
 pub(crate) fn new_worker(o: &Options, repo: Option<&Path>, saved: &Value) -> String {
     let entry = if saved["allocation"].is_null() {
         "ikarus launch"
@@ -384,6 +385,9 @@ pub(crate) fn new_worker(o: &Options, repo: Option<&Path>, saved: &Value) -> Str
         if let Some(value) = value.as_str().filter(|v| !v.is_empty()) {
             parts.push(format!("{option} {}", safe_arg(value)));
         }
+    }
+    if let Some(host) = o.get("host") {
+        parts.push(format!("--host {}", safe_arg(host)));
     }
     parts.push("< <kickoff-file>".into());
     parts.join(" ")
