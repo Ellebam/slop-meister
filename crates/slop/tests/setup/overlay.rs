@@ -307,6 +307,8 @@ fn refresh_committed_overlay_and_restore() {
     let repo = t.cwd.join("private repo");
     let job = repo.join("slop/job.md");
     bot_overlay(&t.home, &overlay.join("bots.toml"));
+    // A umask of 002 would leave the folder open to the group, which the program refuses.
+    mode(&config, 0o700);
     put(
         overlay.join("skills/sample/SKILL.md"),
         "---\nname: sample\ndescription: sample\n---\nPrivate",

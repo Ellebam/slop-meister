@@ -22,7 +22,7 @@ fn census(home: &Path) -> Value {
     fs::create_dir_all(index.parent().unwrap()).unwrap();
     fs::write(
         index,
-        "## Engagements\n| Name | ID |\n|---|---|\n| North | north |\n## Archived\n| South | south |\n## Own\n| Tools | tools |\n",
+        "## Engagements\n| Name | ID |\n|---|---|\n| North | north |\n| East | far-east |\n## Archived\n| South | south |\n| [[x\\|X]] | acme.test |\n## Own\n| Tools | tools |\n",
     )
     .unwrap();
     let mut command = clap::Command::new("census");
@@ -307,6 +307,82 @@ fn old_logs_do_not_use_up_the_file_limit_and_left_out_logs_are_counted() {
     let result = census(home.path());
     assert_eq!(result["coverage"]["left_out_files"], 2);
     assert_eq!(result["files"], MAX_FILES);
+
+    // Helper logs make room for the main log that was written last.
+    for n in 0..MAX_FILES + 1 {
+        let old = logs.join(format!("old-{n}.jsonl"));
+        let helper = logs.join(format!("new/subagents/agent-{n}.jsonl"));
+        fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        fs::rename(old, helper).unwrap();
+    }
+    let result = census(home.path());
+    assert_eq!(result["coverage"]["left_out_files"], 2);
+    assert!(
+        result["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cell| cell["role"] == "direct")
+    );
+}
+
+#[test]
+fn helpers_of_a_workflow_count_like_direct_ones() {
+    let home = tempfile::tempdir().unwrap();
+    let session = home.path().join(".claude/projects/demo/main");
+    let read = |id: &str, field: &str| {
+        let path = format!("{VAULT}/fields/{field}/note.md");
+        let mut ask = answer(
+            id,
+            "/work/north",
+            call(id, "Read", json!({"file_path":path})),
+        );
+        ask["isSidechain"] = true.into();
+        [ask, output(id, "text")]
+    };
+    write(
+        &session.with_extension("jsonl"),
+        &[answer("m1", "/work/north", json!([]))],
+    );
+    write(
+        &session.join("subagents/agent-1.jsonl"),
+        &read("s1", "south"),
+    );
+    let run = session.join("subagents/workflows/wf_1");
+    write(&run.join("agent-2.jsonl"), &read("s2", "far-east"));
+    // Neither is a session log.
+    write(&run.join("journal.jsonl"), &read("s3", "south"));
+    write(
+        &session.join("tool-results/agent-3.jsonl"),
+        &read("s4", "south"),
+    );
+    let result = census(home.path());
+    assert_eq!(result["files"], 3);
+    let cells: Vec<_> = result["cells"].as_array().unwrap().iter().collect();
+    let counts = |cell: &&Value| (cell["role"].clone(), cell["requests"].clone());
+    assert_eq!(
+        cells.iter().map(counts).collect::<Vec<_>>(),
+        [(json!("direct"), json!(1)), (json!("subagent"), json!(2))]
+    );
+    // Both helpers count under the session that started them.
+    let exposure = &result["vault"]["weeks"]["W1"]["claude"]["exposure"]["plots"];
+    assert_eq!(exposure["north"]["named"], json!({"sessions":1,"pairs":2}));
+}
+
+#[test]
+fn a_census_reads_a_log_folder_with_more_entries_than_a_lookup_does() {
+    let home = tempfile::tempdir().unwrap();
+    let logs = home.path().join(".claude/projects/demo");
+    write(
+        &logs.join("main.jsonl"),
+        &[answer("a1", "/work/tools", json!([]))],
+    );
+    for n in 0..=MAX_FILES * 4 {
+        fs::write(logs.join(format!("{n}.txt")), "").unwrap();
+    }
+    let result = census(home.path());
+    assert_eq!(result["coverage"]["source_roots"]["claude"], "present");
+    assert_eq!(result["cells"][0]["requests"], 1);
 }
 
 #[test]
@@ -331,4 +407,96 @@ fn a_chat_with_too_many_attachments_still_counts() {
         let path = path.canonicalize().unwrap();
         assert!(crate::usage::startup(path.to_str().unwrap()).is_err());
     }
+}
+
+/// Claude writes its own errors as an answer of the model `<synthetic>`.
+fn failure(error: &str, cwd: &str) -> Value {
+    let mut row = answer("e1", cwd, json!([{"type":"text","text":"private words"}]));
+    row["error"] = error.into();
+    row["message"]["model"] = "<synthetic>".into();
+    row
+}
+
+fn refused(text: &str) -> Value {
+    let mut row = output("t1", text);
+    row["message"]["content"][0]["is_error"] = true.into();
+    row
+}
+
+#[test]
+fn a_run_with_only_a_usage_limit_is_listed_once() {
+    let home = tempfile::tempdir().unwrap();
+    let logs = home.path().join(".claude/projects/demo");
+    let limit = |cwd: &str| failure("rate_limit", cwd);
+    let work = |cwd: &str| answer("a1", cwd, json!([]));
+    let [only, later, first] = ["only", "later", "first"].map(|n| format!("/work/tools-{n}"));
+    let runs = [
+        ("only", vec![user("go"), limit(&only), limit(&only)]),
+        ("error", vec![failure("server_error", "/work/tools-error")]),
+        ("later", vec![work(&later), limit(&later)]),
+        ("first", vec![limit(&first), work(&first)]),
+        // The helper belongs to a run that worked.
+        ("later/subagents/agent-1", vec![limit(&later)]),
+        // A client plot, a client in an own name and a folder of no plot are only a count.
+        ("client", vec![limit("/work/north-secret")]),
+        ("named", vec![limit("/work/tools-far-east-secret")]),
+        ("dotted", vec![limit("/work/tools-Acme__test-secret")]),
+        ("none", vec![limit("/work/secret")]),
+    ];
+    for (name, rows) in runs {
+        write(&logs.join(format!("{name}.jsonl")), &rows);
+    }
+    let result = census(home.path());
+    assert_eq!(
+        result["limit_only_runs"],
+        json!({"W1":{"runs":[{"host":"local","task":"tools-only"}],"unnamed":4}})
+    );
+    let cells = result["cells"].as_array().unwrap();
+    let sum = |key: &str| cells.iter().map(|c| c[key].as_u64().unwrap()).sum::<u64>();
+    // The two runs that worked are the only sessions.
+    let sums = ["limit_hits", "requests", "sessions"].map(sum);
+    assert_eq!(sums, [9, 2, 2]);
+    let text = result.to_string();
+    assert!(!text.contains("private words") && !text.contains("secret"));
+
+    // Without the client list no name is safe.
+    assert!(!super::named("tools", "tools-only", None));
+}
+
+#[test]
+fn refused_actions_count_by_cause_and_keep_their_text() {
+    let causes = r#"auto:Merge Without Review|by the auto mode classifier. Reason: [Merge Without Review] secret
+auto:other|by the auto mode classifier. Reason: [Secret reason] secret
+auto:unexplained|by the auto mode classifier. Reason: The server-side check secret
+auto:no-verdict-leading-cd|no verdict for Bash: auto mode reviewed this call without its leading cd
+auto:no-verdict-error|The classifier gave no verdict (error) secret
+builtin-safety|Blocked by the built-in Claude Code safety check secret
+settings-deny|Permission to use Bash with command rm secret has been denied.
+user-rejected|The user doesn't want to proceed with this tool use. secret
+harness-sleep-block|Blocked: sleep 30 followed by secret
+route:service-cert|{"error":"CERTIFICATE_ACCESS_FAILED"} secret"#;
+    // The client repeats a refused command as a whole, however long it is.
+    let command = "secret\n".repeat(100);
+    let long = format!("Permission to use Bash with command {command} has been denied.");
+    let home = tempfile::tempdir().unwrap();
+    let mut rows = vec![answer("a1", "/work/tools-1", json!([]))];
+    let mut expected = std::collections::BTreeMap::new();
+    for (cause, text) in causes.lines().filter_map(|line| line.split_once('|')) {
+        expected.insert(cause, 1);
+        rows.push(refused(text));
+    }
+    expected.insert("settings-deny", 2);
+    // An ordinary failure, a result that only quotes a refusal and another week do not count.
+    let mut late = refused(&long);
+    late["timestamp"] = "2026-01-02T00:00:00Z".into();
+    rows.extend([
+        refused(&long),
+        refused("no such file"),
+        output("t1", &long),
+        late,
+    ]);
+    write(&home.path().join(".claude/projects/demo/main.jsonl"), &rows);
+    let result = census(home.path());
+    assert_eq!(result["stops"], json!({"W1":{"tools":expected}}));
+    assert!(!result.to_string().to_lowercase().contains("secret"));
 }

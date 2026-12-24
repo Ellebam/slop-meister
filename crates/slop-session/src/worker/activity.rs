@@ -337,7 +337,8 @@ pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
         }
     }
     let saved = session(ws).unwrap_or_default();
-    let text = head(ws);
+    // Without any notes file the worker waits for nothing. Notes that cannot be read stay unknown.
+    let text = head(ws).or_else(|| notes.is_empty().then(String::new));
     // The outer option is a failed read of the notes, the inner one a worker that waits for nothing.
     let waiting = text.as_deref().map(|h| {
         values(h, "Waiting on:")

@@ -257,13 +257,15 @@ fn notify(i: &Identity) -> Result<(), String> {
     // The hook ends after 60 seconds and must still stop its session.
     let sent = mail::notify(
         i,
-        Some(&handle),
+        &handle,
         "status",
         "Account resume stopped",
         "A plain Claude resume omitted the launch settings. The hook stopped it. Inspect the worker before recovery. This notice grants no authority.",
         std::time::Duration::from_secs(15),
     )?;
-    sent.then_some(()).ok_or("manager mail unconfirmed".into())
+    (sent["sent"] == true)
+        .then_some(())
+        .ok_or("manager mail unconfirmed".into())
 }
 
 pub(crate) fn stop() -> Result<(), String> {
