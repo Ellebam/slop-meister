@@ -58,9 +58,11 @@ You need Git, Rust, [Task](https://taskfile.dev), ShellCheck, jq and Node at the
 ```sh
 (
     umask 077
+    set -C
     mkdir -p ~/.config/slopmeister
-    [ -e ~/.config/slopmeister/private-patterns ] ||
-        echo '[m]ade-up-private-name' > ~/.config/slopmeister/private-patterns
+    cd ~/.config/slopmeister || exit
+    [ -e private-patterns ] ||
+        { echo '[m]ade-up-private-name' > private-patterns && chmod 600 private-patterns; }
 )
 ```
 
