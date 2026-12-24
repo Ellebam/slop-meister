@@ -27,15 +27,16 @@ Nine skills have new names. A skill is an instruction that your agent loads by n
 | `offload` | `prune` |
 | `hologram` | `bloom` |
 
-Five more names changed.
+Six more names changed.
 
 | New name | Old name | What it is |
 | --- | --- | --- |
+| Ikarus | Slopmeister | The program |
 | `ikarus` | `slop` | The command |
 | Planet | Plot | The settings of one project |
 | Autopilot, `[autopilot]` in `plot.toml` | Hypergrowth, `[hypergrowth]` | The permission that lets a bot decide routine questions for you |
 | `override:` | `plow:` | The first word of an order that opens a hard limit |
-| Star Map | Ikarus | The live page of your agents. The page itself still shows the title Ikarus |
+| Star Map | Ikarus | The live page of your agents. The page still shows Ikarus |
 
 ## What still works
 
