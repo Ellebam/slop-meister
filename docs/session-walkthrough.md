@@ -62,16 +62,11 @@ Planned coding work follows one structured pipeline called **the spine**: one ti
 
 Every spine starts with a **tracer bullet**, the thinnest end-to-end slice that proves the feature works. For the shop, that means typing "blue" and seeing "Blue mug" before handling empty queries, no-match states, and edge cases. Review opinions are advisory. Only the final review is optional. A failed test or an open security must-fix blocks a push.
 
-<picture>
-  <source media="(max-width: 1099px)" srcset="../assets/ten-steps-phone.webp" width="420">
-  <img src="../assets/ten-steps.webp" width="838" alt="The ten steps of a task. 1 Plan: one message to you. 2 You answer: open questions first. 3 Plan check: another agent reads it. 4 Build: the small part first. 5 Test: it tries to break it. 6 Second test: another agent tries too. 7 Repair: then it tests again. 8 Hand over: the pull request opens. 9 You accept: you look at the result. 10 Harvest: on your order. The steps 2, 9 and 10 are yours and have a yellow sign.">
-</picture>
-
 At the end of the spine, the worker also runs the live check named in its plan (or lists the exact command as owed when only a merge, install, or deploy can run it).
 
 | # | Step | What the worker does | What you (or your bot) do |
 |---|---|---|---|
-| 1–2 | [sow](../assets/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and sends one plan message listing any real forks or remote-consent needs. | Answer once (or let a bot under [Hypergrowth](../assets/skills/plot-session/hypergrowth.md) settle routine plan choices). |
+| 1–2 | [sow](../assets/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and writes the plan in its notes. It sends you a question only when a real choice is open. Otherwise it goes on without waiting for you. | Answer only when a real choice is open. Reply once, or let a bot under [Hypergrowth](../assets/skills/plot-session/hypergrowth.md) settle routine plan choices. |
 | 3 | [Plan check](../assets/skills/cross-tool-review/SKILL.md) | Always has support check the plan before implementation. | |
 | 4 | [implement](../assets/skills/implement/SKILL.md) | Builds the tracer bullet first, then the rest of the plan test-first inside `## Scope`. | |
 | 5 | [local-qa](../assets/skills/local-qa/SKILL.md) & [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives the change like a real user, tries counterexamples to break it, runs local gates (`task check`), writes a [test guide](../assets/skills/test-guide/SKILL.md), and freezes the candidate. | |
@@ -116,4 +111,4 @@ Use `--tool codex` or `--tool agy` to match the worker's tool. The launcher veri
 
 ## Follow-up work on a task branch
 
-An unchanged follow-up can reuse its earlier plan approval once it verifies the saved evidence. If the plan changes, get a fresh plan answer. After a pull request merges, [deliver](../assets/skills/deliver/SKILL.md) lets new commits descending from its head open a follow-up PR that names the latest merged predecessor, without repeating confirmed writes. Closed unmerged or ambiguous PRs are refused.
+If the earlier run asked a question, an unchanged follow-up can reuse that plan answer once the agent verifies the saved evidence. If the plan changes, the agent asks again only when a real choice is open. After a pull request merges, [deliver](../assets/skills/deliver/SKILL.md) lets new commits descending from its head open a follow-up PR that names the latest merged predecessor, without repeating confirmed writes. Closed unmerged or ambiguous PRs are refused.
