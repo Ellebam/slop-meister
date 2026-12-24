@@ -79,7 +79,7 @@ test('the life cycle comes from facts: a session appears, changes and leaves wit
   assert.deepEqual(W.agents.map(agent => [agent.id, agent.name, agent.tool, agent.project.name]), [['spruce:one', 'one', 'claude', 'fixture']]);
   W.apply(state([session('one', {status: 'disconnected', plot: 'unknown'}), session('late', {host: 'elsewhere'})], []));
   assert.equal(W.agents.length, 1); assert.equal(W.stateWord(W.agents[0]), 'disconnected');
-  assert.deepEqual(W.projects.map(project => project.name), ['plot unknown']);
+  assert.deepEqual(W.projects.map(project => project.name), ['planet unknown']);
   W.apply(state([], []));
   assert.equal(W.agents.length, 0); assert.equal(W.projects.length, 0);
   W.apply({sessions: 'broken'}); W.apply(null); assert.equal(W.agents.length, 0);
@@ -118,7 +118,7 @@ test('a session start and end play when the replay reaches them, and more rounds
   const two = agent('two');
   W.apply(state([one(), session('old'), session('three')], [change('two', 'session end', W.t * 1000 + 1000, {reason: 'harvest'})]));
   run(.5); assert.equal(agent('two'), two); assert.notEqual(two.state, 'gone');
-  run(2); assert.equal(two.state, 'gone'); assert.equal(W.stateWord(two), 'harvested', 'the end word replaces the turn word'); assert.equal(W.life.harvest, 1); assert.ok(W.agents.includes(two));
+  run(2); assert.equal(two.state, 'gone'); assert.equal(W.stateWord(two), 'docked', 'the end word replaces the turn word'); assert.equal(W.life.harvest, 1); assert.ok(W.agents.includes(two));
   run(11); assert.ok(!W.agents.includes(two)); assert.ok(!W.objs.includes(two));
   // any other end: nobody knows who stopped it
   const old = agent('old');

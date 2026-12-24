@@ -36,7 +36,7 @@ chmod 755 "$prior"
 ln -s "releases/$original" "$data/current"
 ln -s ../share/slop/current/slop "$slop"
 original_version=$("$slop" --version)
-[[ $original_version =~ ^slop\ 1\.1\.0\ \(([0-9a-f]{7}(-dirty)?|unknown)\)$ ]]
+[[ $original_version =~ ^slop\ 1\.2\.0\ \(([0-9a-f]{7}(-dirty)?|unknown)\)$ ]]
 refuse "no previous release" --rollback
 refuse "select one" --local "$checkout" --rollback
 refuse "unsigned builds require" --local "$scratch"
@@ -126,6 +126,7 @@ cp "$scratch/clean" "$file"
 "$slop" update "${signed[@]}"
 slop=$installed
 test "$("$slop" --version)" = "slop 1.0.0-local"
+test "$("$HOME/.local/bin/ikarus" --version)" = "ikarus 1.0.0-local"
 build=$((SECONDS-start))
 candidate=$(digest "$slop")
 test "$candidate" != "$original"
@@ -143,6 +144,7 @@ test "$(digest "$prior")" = "$original"
 start=$SECONDS
 "$slop" update --rollback
 test "$("$slop" --version)" = "$original_version"
+test "$("$HOME/.local/bin/ikarus" --version)" = "${original_version/#slop/ikarus}"
 rollback=$((SECONDS-start))
 links "$original" "$candidate"
 test "$(digest "$data/previous/slop")" = "$candidate"

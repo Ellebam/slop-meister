@@ -1,6 +1,6 @@
 # Star Map
 
-Star Map shows your agents as a small space scene in the browser. The page itself still has the title "Ikarus" for now, and so do the commands and settings below. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. It is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
+Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light that circles its planet, each real action flies across the page as a short beam, and agents that need you glow until you look. Star Map is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
 The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
@@ -28,7 +28,7 @@ The viewer checks its embedded files at startup. The doctor compares the served 
 
 ## How it fits together
 
-Ikarus has three parts:
+The view has three parts:
 
 - A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of Claude Code and Codex, then writes one small snapshot with only the facts that may leave the machine.
 - A **receiver** on the viewer's machine. A second machine sends its snapshots there over SSH with a key that can do nothing else.
@@ -36,7 +36,7 @@ Ikarus has three parts:
 
 With one machine, the collector and the viewer run side by side and nothing crosses the network. With two machines, the Linux host runs the viewer and the Mac runs a collector that sends to it. The Mac collector is the only remote sender, because a launchd template starts it at login.
 
-See [the host guide](../README.md#ikarus) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
+See [the host guide](../README.md#the-view) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
 
 ## The page
 
@@ -48,7 +48,7 @@ To follow one agent, open its card and choose **Focus**. Press its name at the b
 
 **Group** chooses how the scene is arranged:
 
-- **Plot** puts each agent on its own orbit around its plot. The orbit comes from the session id, so an agent keeps its place after a reload. A bot that manages workers sits with them in their plot. A bot without workers, and the dispatcher, stay in the bot corner.
+- **Planet** puts each agent on its own orbit around its planet. The orbit comes from the session id, so an agent keeps its place after a reload. A bot that manages workers sits with them on their planet. A bot without workers, and the dispatcher, stay in the bot corner.
 - **Machine** groups the agents by the machine they run on.
 - **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you.
 
@@ -62,28 +62,7 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
 
-The picture in the [project README](../../README.md) shows more than the plain demo. It has more light, larger projects and agents, longer trails and extra demo actions, so the demo you open looks calmer and darker. To make the picture again, open `?demo#hq` in a window of 2560 x 1440 at scale 2, run this in the browser console, wait a few seconds and take a screenshot. Then scale it down once to 3840 x 2160. The lights differ each time, so take several.
-
-```js
-const E = window.__ikarus, W = E.W, look = E.THEME.look, trail = E.trail;
-document.head.append(Object.assign(document.createElement('style'), {textContent: '#top,#bottom,#card,#board,#dz,#ov{display:none!important}'}));
-E.ui.labels = false;
-Object.assign(look, {expo: 2.1, bloom: 1.3, bg0: [.11, .066, .209], bg1: [.0176, .0088, .044]});
-for (const o of W.objs) o.r *= 1.55;
-for (const a of W.agents) a.rate *= 2;
-W.maxHero = 30;
-E.trail = (f, k, len, n, w, ...rest) => trail(f, k, Math.min(.75, len * 2), Math.round(n * 2.2), w * 1.15, ...rest);
-const hubs = Object.values(W.hubs), kinds = ['files', 'run', 'model', 'talk', 'world', 'you'];
-let i = 0;
-setInterval(() => {
-  const live = W.agents.filter(a => a.vis > .8 && a.phase !== 'dying'), at = n => live[n % live.length];
-  if (live.length) W.launch(at(i * 5), i % 2 ? hubs[i * 3 % hubs.length] : at(i * 5 + 7), kinds[i % 6], '', {hero: true});
-  i++;
-  Object.assign(E.cs.m, {l: 0, r: 0, t: 0, b: 0});
-}, 170);
-Object.assign(E.cs, {auto: false, home: false, manual: true, free: true, userUntil: 1e9, flyDist: 0, vy: 0, vp: 0});
-Object.assign(E.cam, {yaw: 2.32, pitch: .76, dist: 60.4, tx: 3.8, ty: -6.8, tz: -5.4, fov: 52 * Math.PI / 180});
-```
+The picture in the [project README](../../README.md) is a plain screenshot of this demo, with the scene turned a little by hand. To make it again, open `?demo` in a desktop window of 1920 x 1080 at scale 2, drag the scene until you like the angle and take a screenshot. The lights differ each time, so take several.
 
 ### What each state means
 
@@ -103,7 +82,7 @@ A fact that the feed does not carry reads `unknown`, never an invented value.
 
 ## Decisions
 
-The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the Ikarus server. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
+The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the server of the view. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
 
 Tap **Super cryptic** to send “Super cryptic, did not understand anything.” immediately. This sends only that note, even if you selected an option or wrote a draft. It approves no action. You cannot undo this reply. If it fails, reopen the question to see your draft and try again. For an ordinary answer, tap **Undo** or press **Z** during the five-second wait.
 
@@ -111,9 +90,9 @@ Swipe sideways on the question text to see the next or the previous question. On
 
 Tap a screenshot above the question details to see it full size, with its position such as `2 of 4`. Swipe sideways or press the left or right arrow key to see the others. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
 
-When the live feed reconnects to an updated server, Ikarus checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
+When the live feed reconnects to an updated server, the view checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
 
-Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the Ikarus addresses it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only an Ikarus on the same machine that its `ikarus_origins` lists, because a hosted Ikarus needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
+Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the addresses of the view it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only the view on the same machine that its `ikarus_origins` lists, because a hosted view needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
 
 ## Settings
 
@@ -137,7 +116,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
-**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
+**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file slop writes while the prompt waits.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
@@ -153,7 +132,7 @@ Only fixed activity words, the state words and counts above, times, source refer
 
 Message bodies and subjects, terminal output, command arguments, file contents, diffs, private note names and web queries never leave. A vault read shows as a native event reference, never as a note path.
 
-Every device that can reach the Ikarus address can see this metadata. No extra account is needed, so keep the address on your own tailnet. Ikarus refuses Tailscale Funnel, the public kind of address.
+Every device that can reach the address of the view can see this metadata. No extra account is needed, so keep the address on your own tailnet. The view refuses Tailscale Funnel, the public kind of address.
 
 ## Safety and limits
 
@@ -173,6 +152,6 @@ The goal is that 95 percent of actions fly within five seconds. To measure it on
 task host:test
 ```
 
-This checks every Ikarus file's syntax, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+This checks the syntax of every file of the view, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all tests of the view in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
 Use the [deployment checks](docs/test-guide.md#checks-on-a-real-deployment) to verify a running host.

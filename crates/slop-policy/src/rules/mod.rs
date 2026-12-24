@@ -1,6 +1,6 @@
 mod wrapped;
 use serde::Deserialize;
-use slop_core::api::Unavailable;
+use slop_core::api::{Unavailable, names};
 use std::collections::HashSet;
 pub(crate) use wrapped::{pattern, settings, wrapped};
 
@@ -100,7 +100,7 @@ impl Policy {
 pub const SOURCE: &str = include_str!("../../../../assets/permissions.toml");
 
 pub fn parse(source: &str) -> Result<Policy, Unavailable> {
-    let policy: Policy = toml::from_str(source).map_err(|_| Unavailable)?;
+    let mut policy: Policy = toml::from_str(source).map_err(|_| Unavailable)?;
     let prefix = regex::Regex::new(r"^[A-Za-z0-9_./-]+(?: [A-Za-z0-9_.:-]+)*$").unwrap();
     let token = regex::Regex::new(r"^[A-Za-z0-9_.%-]+$").unwrap();
     let memory = regex::Regex::new(r"^~(?:/[A-Za-z0-9_.*-]+)+$").unwrap();
@@ -120,7 +120,8 @@ pub fn parse(source: &str) -> Result<Policy, Unavailable> {
             } else {
                 prefix.is_match(p)
             };
-            if !valid || !seen.insert(p) {
+            // A rule holds for both names of this program, so a second one for the other name is a duplicate.
+            if !valid || names::both(p).into_iter().any(|p| !seen.insert(p)) {
                 return Err(Unavailable);
             }
         }
@@ -157,7 +158,7 @@ pub fn parse(source: &str) -> Result<Policy, Unavailable> {
         || policy
             .exact
             .iter()
-            .any(|p| bot_guard(p) || !seen.contains(p.as_str()))
+            .any(|p| bot_guard(p) || !seen.contains(p))
         || folders.why.trim().is_empty()
         || folders.paths.is_empty()
         || folders
@@ -170,6 +171,12 @@ pub fn parse(source: &str) -> Result<Policy, Unavailable> {
     {
         return Err(Unavailable);
     }
+    let twins = |list: &[String]| list.iter().flat_map(|p| names::both(p)).collect();
+    for rule in &mut policy.command {
+        let list: Vec<String> = rule.prefixes().map(str::to_owned).collect();
+        (rule.prefix, rule.prefixes) = (None, Some(twins(&list)));
+    }
+    policy.exact = twins(&policy.exact);
     Ok(policy)
 }
 

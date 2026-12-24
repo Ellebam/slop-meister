@@ -25,7 +25,7 @@ use std::{
 
 const REPO: &str = "Ellebam/slop-meister";
 // A certificate keeps the repository name of its signing time. Only the ID survives a rename.
-const SIGNERS: [&str; 2] = [REPO, "Ellebam/slopmeister"];
+const SIGNERS: [&str; 3] = [REPO, "Ellebam/slopmeister", "Ellebam/ikarus"];
 const REPO_ID: &str = "1413165074";
 const RELEASE_KEY: &str = include_str!("release.pub");
 // Empty until the owner creates the trial key. Every signed trial is refused until then.
@@ -411,10 +411,30 @@ fn short_reason(stderr: &[u8]) -> String {
     }
 }
 
+/// Whether a release knows this name for itself. A release from before the second name answers with the first one.
+pub(crate) fn answers(root: &Path, link: &str, name: &str) -> io::Result<bool> {
+    use std::os::unix::process::CommandExt;
+    let Some(release) = release(root, link)? else {
+        return Ok(false);
+    };
+    let mut cmd = std::process::Command::new(root.join(release).join("slop"));
+    cmd.arg0(name).arg("--version");
+    // The first start of a new program can take long, and no answer would drop the link.
+    Ok(process::run(&mut cmd, Duration::from_secs(60), 4096)
+        .is_ok_and(|out| out.code == 0 && out.stdout.starts_with(format!("{name} ").as_bytes())))
+}
+
 fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String> {
+    // Before any step that can stop here, because an older release must not keep the second name.
+    let mut notes = install::link_name(home).unwrap_or_else(|e| {
+        vec![format!(
+            "~/.local/bin/ikarus not checked: {e}, remove this link when ikarus --version answers slop"
+        )]
+    });
     let refresh = install::refresh_bot_releases(home).map_err(|e| {
+        let notes: String = notes.iter().map(|note| format!("{note}; ")).collect();
         io::Error::other(format!(
-            "release selected but bot refresh failed: {e}. Review slop install --diff"
+            "{notes}release selected but bot refresh failed: {e}. Review slop install --diff"
         ))
     })?;
     let mut failed = refresh.refused;
@@ -436,7 +456,6 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             }
         }
     }
-    let mut notes = vec![];
     // This comes first, because the notes below end with a command to copy.
     match crate::gc::collect(home) {
         Ok((_, 0)) => (),
@@ -709,13 +728,17 @@ echo {id}
     assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"second");
     assert_eq!(fs::read(dir.join("previous/slop")).unwrap(), b"first");
 
-    // After the rename a certificate has the new name and the same repository ID.
+    // After a rename a certificate has the new name and the same repository ID.
     let third = stage("third");
     for (signer, workflow, id) in [
         ("Ellebam/slopmeister", "slop.yml", "1"),
         ("Ellebam/slop-meister", "slop.yml", "1"),
+        ("Ellebam/ikarus", "slop.yml", "1"),
         ("stranger/slopmeister", "slop.yml", "1413165074"),
+        ("stranger/ikarus", "slop.yml", "1413165074"),
+        ("Ellebam/other", "slop.yml", "1413165074"),
         ("Ellebam/slopmeister", "other.yml", "1413165074"),
+        ("Ellebam/ikarus", "other.yml", "1413165074"),
     ] {
         write_cert(signer, workflow, id, "refs/heads/main");
         assert_eq!(
@@ -727,14 +750,17 @@ echo {id}
         );
         assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"second");
     }
-    write_cert(
-        "Ellebam/slopmeister",
-        "slop.yml",
-        "1413165074",
-        "refs/heads/main",
-    );
-    verify(&dir, &dir, &third, &rev, SourceRef::Main, &gh).unwrap();
-    assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"third");
+    for (signer, body) in [
+        ("Ellebam/slopmeister", "third"),
+        ("Ellebam/ikarus", "fourth"),
+        ("Ellebam/slop-meister", "fifth"),
+    ] {
+        let digest = stage(body);
+        write_cert(signer, "slop.yml", "1413165074", "refs/heads/main");
+        verify(&dir, &dir, &digest, &rev, SourceRef::Main, &gh)
+            .unwrap_or_else(|e| panic!("must accept {signer}: {e}"));
+        assert_eq!(fs::read(dir.join("current/slop")).unwrap(), body.as_bytes());
+    }
 }
 
 #[test]

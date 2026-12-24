@@ -34,7 +34,7 @@ test('measure pairs events on each host and never prints private source fields',
   call(100, 'slop deliver', '{"pushed":true}')
   call(120, 'task check > check.log 2>&1', '')
   call(150, 'slop deliver', '{"pushed":false}')
-  call(180, 'cd /repo && slop deliver', '{"pushed":true}')
+  call(180, 'cd /repo && ikarus deliver', '{"pushed":true}')
   add(3779, 'assistant', { content: 'private' })
   add(86400, 'assistant', { content: 'private' })
   write('.claude/projects/project/log.jsonl', rows.join('\n') + '\n')

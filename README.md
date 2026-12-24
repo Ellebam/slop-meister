@@ -1,16 +1,14 @@
 # Ikarus
 
-[![Checks](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml/badge.svg)](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square)](https://github.com/Ellebam/slop-meister/releases/latest)
+[![Checks](https://github.com/Ellebam/ikarus/actions/workflows/check.yml/badge.svg)](https://github.com/Ellebam/ikarus/actions/workflows/check.yml)
+[![Release](https://img.shields.io/github/v/release/Ellebam/ikarus?style=flat-square)](https://github.com/Ellebam/ikarus/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
 Ikarus runs many coding agents in parallel over your projects and computers, with bots that lead them and a memory that grows with use. You give it a task, such as a GitHub issue, and get a tested pull request. It is a command line program for macOS and Linux.
 
 [Install](#install) · [First task](#first-task) · [Docs](docs/README.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md)
 
-Ikarus was formerly Slopmeister, and the old `slop` command still works.
-
-[![A dark sky with five groups of lights, one for each project, drawn from demo data. A bright center stands in the middle, the pink and the green project are large in front, and the violet, orange and blue projects are smaller behind it. Lights with long tails fly between them.](assets/live-view.webp)](assets/live-view.webp)
+[![The Star Map in a browser with demo data. Five named projects stand around a center called Fleet heart, each with its agents and progress bars. Lights with short labels such as "ask GPT" fly between them.](assets/live-view.webp)](assets/live-view.webp)
 
 This is the optional [Star Map](host/ikarus/README.md) with demo data. Agents circle their project, and lights fly between them as they work.
 
@@ -33,8 +31,8 @@ Ikarus works with [Claude Code](https://code.claude.com/docs/en/setup), [Codex](
 You need macOS or Linux, Git and a signed-in [supported agent](#supported-agents). Running tasks also needs the GitHub CLI and [Orca](https://github.com/stablyai/orca), the app with the terminals for your agents.
 
 ```sh
-git clone https://github.com/Ellebam/slop-meister.git
-cd slop-meister
+git clone https://github.com/Ellebam/ikarus.git
+cd ikarus
 ```
 
 ### Build from source
@@ -42,15 +40,14 @@ cd slop-meister
 You need [Rust](https://rustup.rs) and a C compiler. On Ubuntu or Debian, run `sudo apt install git curl build-essential` for the rest.
 
 ```sh
-cargo build --locked -p slop
-ln -sf slop target/debug/ikarus
+cargo build --locked --bin ikarus
 export PATH="$PWD/target/debug:$PATH"   # again in each new terminal
 ikarus --version
 ```
 
 ### Use a ready file
 
-Releases since 1.1.0 ship a signed file for Apple silicon Macs and Linux x86-64, with commands in [Install or update from a release](docs/releases.md#install-or-update-from-a-release). In 1.1.0, run `slop` instead of `ikarus`. On other computers, build from source. Automated tests do not cover them.
+From version 1.2.0 on, releases ship a signed file for Apple silicon Macs and Linux x86-64, with commands in [Install or update from a release](docs/releases.md#install-or-update-from-a-release). On other computers, build from source. Automated tests do not cover them.
 
 ## First task
 
@@ -84,7 +81,7 @@ See a [full example](docs/session-walkthrough.md).
 
 ## Choose the models
 
-Set the two checking roles in `~/.config/slop/spine.toml`, run `chmod 600` on the file and pick from the [model list](assets/spine.toml).
+Set the two checking roles in `~/.config/ikarus/spine.toml`, run `chmod 600` on the file and pick from the [model list](assets/spine.toml).
 
 ```toml
 [profile.default.support]        # checks the plan and the change
@@ -112,8 +109,7 @@ ikarus spine resolve --plot example-app
 `crates/` holds the Rust code, `assets/` the agent instructions and `examples/` settings to copy. Run `ikarus render` after editing `assets/`. [Architecture](docs/architecture.md) explains each crate.
 
 ```sh
-cargo test --locked -p slop-core      # one crate
-cargo test --locked --workspace       # all Rust tests
+cargo test --locked --workspace
 ```
 
 On Linux, workspace tests also need bubblewrap, Node and jq. See [Contributing](CONTRIBUTING.md) for the full setup.

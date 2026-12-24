@@ -1,6 +1,6 @@
 # When slopmeister-host-meter.service runs. See docs/launcher-recovery.md.
 [Unit]
-Description=Slopmeister per-host context meter and redispatch, schedule
+Description=Ikarus per-host context meter and redispatch, schedule
 
 [Timer]
 OnBootSec=2min

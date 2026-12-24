@@ -144,7 +144,7 @@ export async function runCollector(host, previous = {}, options = {}) {
   const stalled = options.onStall ?? (at => { log(`Snapshot stalled: ${at}`); process.kill(process.pid, 'SIGKILL'); });
   // Cancel first: readers run in their own process groups, which an exit alone would leave behind.
   const watch = () => { clearTimeout(watchdog); watchdog = setTimeout(() => { stop(); stalled(stage); }, options.stall ?? STALL); };
-  // Core Orca inventory/inbox, bot/chat reads, and Slopmeister timing/history run in independent loops so none can starve the others.
+  // Core Orca inventory/inbox, bot/chat reads, and slop timing/history run in independent loops so none can starve the others.
   const sourceLoop = (async () => {
     const step = sources.refreshCore ? () => sources.refreshCore() : () => sources.refresh();
     while (!signal.aborted) {

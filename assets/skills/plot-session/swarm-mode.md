@@ -70,4 +70,4 @@ The worker reads each commit's full diff with `git show <hash>` and runs the acc
 
 ## Measurement
 
-After a confirmed launch with `--kind` or `--tier`, the launcher records the model, tier and branches in `tmp/plot-session/<name>.tier` under the Slopmeister checkout. A nonempty `PLOT_SESSION_STATE_DIR` replaces that directory. Preflight writes no record. [Glean](../glean/sessions.md) can measure token use by model. Never assume a default tier.
+After a confirmed launch with `--kind` or `--tier`, the launcher records the model, tier and branches in `tmp/plot-session/<name>.tier` under the Ikarus checkout. A nonempty `PLOT_SESSION_STATE_DIR` replaces that directory. Preflight writes no record. [Glean](../glean/sessions.md) can measure token use by model. Never assume a default tier.

@@ -4,9 +4,9 @@ This page explains how to report a problem and how to send a change. The [README
 
 ## Report something
 
-- **Bug.** [Open a bug report](https://github.com/Ellebam/slop-meister/issues/new?template=bug.yml). Say what you did, what you expected and what happened. Leave out passwords, private names and private paths, because issues are public.
-- **Security problem.** [Use the private report form](https://github.com/Ellebam/slop-meister/security/advisories/new), not an issue. [SECURITY.md](SECURITY.md) says what to include.
-- **Idea.** [Open an idea](https://github.com/Ellebam/slop-meister/issues/new?template=idea.yml) before you write a lot of code. Say which problem it solves.
+- **Bug.** [Open a bug report](https://github.com/Ellebam/ikarus/issues/new?template=bug.yml). Say what you did, what you expected and what happened. Leave out passwords, private names and private paths, because issues are public.
+- **Security problem.** [Use the private report form](https://github.com/Ellebam/ikarus/security/advisories/new), not an issue. [SECURITY.md](SECURITY.md) says what to include.
+- **Idea.** [Open an idea](https://github.com/Ellebam/ikarus/issues/new?template=idea.yml) before you write a lot of code. Say which problem it solves.
 
 ## Send a change
 

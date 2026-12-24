@@ -122,7 +122,11 @@ fn native_guards_apply_session_policy_and_protect_linked_memory() {
                     "command(slop deliver *)",
                     "command(*/slop deliver *)",
                     "command(slop --json deliver *)",
-                    "command(*/slop --json deliver *)"
+                    "command(*/slop --json deliver *)",
+                    "command(ikarus deliver *)",
+                    "command(*/ikarus deliver *)",
+                    "command(ikarus --json deliver *)",
+                    "command(*/ikarus --json deliver *)"
                 ])
                 .to_string(),
             )
@@ -164,7 +168,9 @@ fn native_guards_apply_session_policy_and_protect_linked_memory() {
             "{reply}"
         );
     }
-    assert_eq!(agy("slop doctor")["decision"], "allow");
+    for allowed in ["slop doctor", "ikarus doctor"] {
+        assert_eq!(agy(allowed)["decision"], "allow");
+    }
     for (target, deny) in [("linked/new", true), ("notes", false)] {
         let patch = format!("*** Move to: {target}");
         let event = json!({"cwd":home,"tool_name":"apply_patch","tool_input":{"command":patch}});

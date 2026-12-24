@@ -107,10 +107,10 @@ In an isolated two-host drill with a disposable signing key, the Mac built in 25
 
 ## Install or update from a release
 
-Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. You need `git`, `curl` and `ssh-keygen` (package `openssh-client`, on Fedora `openssh-clients`), but no compiler. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, first look above it for `command not found` and install that program. Otherwise stop there. The commands below then install nothing. The signature is the only proof of a release file, see [what it proves](#what-our-own-build-proves).
+Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. You need `git`, `curl` and `ssh-keygen` (package `openssh-client`, on Fedora `openssh-clients`), but no compiler. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, first look above it for `command not found` and install that program. Otherwise stop there. The commands below then install nothing. The signature proves that the release key signed the file. [What the signature proves](#what-the-signature-proves) explains this and shows a second check for files that GitHub built.
 
 ```sh
-version=1.1.0
+version=1.2.0
 case $(uname -sm) in
     'Darwin arm64') file=slop-aarch64-apple-darwin ;;
     'Linux x86_64') file=slop-x86_64-unknown-linux-musl ;;
@@ -135,6 +135,8 @@ chmod 755 "$file" &&
     slop --version
 ```
 
+After you update, `ikarus` runs the same program with the same rules. `slop` keeps working. Any other program at `~/.local/bin/ikarus` stays untouched, so only `slop` starts this program. When an older installed version runs `slop update --signed` or `slop update --to` itself, run `slop install .local/bin/ikarus` afterwards.
+
 **First install.** Continue in the same terminal. To install your own build instead, for example on ARM Linux, run `cargo build --locked --release -p slop` in your clone, then `file=$PWD/target/release/slop` and only the commands below. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
@@ -145,6 +147,7 @@ digest=$({ sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } | cut -d' '
         ln -sn "releases/$digest" ~/.local/share/slop/current; } &&
     { [ "$(readlink ~/.local/bin/slop)" = ../share/slop/current/slop ] ||
         ln -s ../share/slop/current/slop ~/.local/bin/slop; } &&
+    { [ -e ~/.local/bin/ikarus ] || ln -s ../share/slop/current/slop ~/.local/bin/ikarus; } &&
     ~/.local/bin/slop --version
 ```
 
@@ -164,12 +167,76 @@ cd ~/.local/share/slop/current
 ./slop install --diff
 ```
 
-**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one. Right after a first install there is no earlier version. To return to a program you moved to `slop.old`, run this instead.
+**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one. If you return to a version that does not recognize `ikarus`, going back removes the `~/.local/bin/ikarus` link because the older rules only cover `slop`. Back on the new version, `slop install` restores the link. Right after a first install there is no earlier version. To return to a program you moved to `slop.old`, run this instead.
 
 ```sh
 mv ~/.local/bin/slop.old ~/.local/bin/slop &&
     rm ~/.local/share/slop/current
 ```
+
+## Upgrading to 1.2.0
+
+In version 1.2.0, agents need fewer approvals to start work, workers can move to another managing bot, and you can resume interrupted commands.
+
+### New for you
+
+- Agents ask about a plan only when you have a real choice to make, and they can install and test deploy their own task without asking. Production, releases, secrets, and deleting the work of others still require your order.
+- Another bot can take over a running worker, even when the first bot's computer is gone.
+- When a worker stops, `slop` tells it about unread mail and notes that are too long.
+- `slop ci watch` wakes a bot for GitHub updates even without the Orca GitHub app.
+- On Linux, full test runs wait in a queue so they do not slow each other down, and wait time does not count against their time limit.
+- Change reviews first test the running program. Each pull request gets at most two plan checks, two change reviews, and two final reviews, and you can allow one more. Security reviews have no limit.
+- You now have 30 minutes instead of 10 to approve a secret request on your phone.
+- In Ikarus, you can swipe between questions and screenshots, follow one agent, and replay its last 30 seconds.
+- TestFlight feedback now includes its screenshots, build, and tester.
+
+### Fixed
+
+- If a launch, upgrade, or removal stops partway through, run the same command again. `slop` continues, starts over, or tells you which command you need.
+- A lost reply no longer hides whether a message arrived.
+- The final test run now compares against the server branches from your last `git fetch` instead of old local branches.
+- `slop` no longer reports a running CI retry as failed.
+- Stopping a review also ends its reviewer and removes that reviewer's copy of your code.
+- Review findings stay readable, and `slop` hides only the private part.
+- The agent browser no longer saves a second copy of each download on disk when no other session uses the same browser profile. A browser that an earlier version of slop started still saves second copies until its last session closes, so close every open browser session once after the update with `slop browser close <state>`, where `<state>` is the state path of the session. Closing deletes the downloads and screenshots of that session, so copy the files you still need first. Run the command in the folder that the file `owner.json` inside `<state>` names as `worktree`. The easiest way is to ask the agent that opened the browser to run the command there. That agent got `<state>` from `slop browser start`.
+- Workspace removal now stops when it finds edits hidden from Git or an unfinished merge or rebase.
+- Starting an `agy` worker no longer fails while `agy` checks for its own update.
+- After you switch your Claude account, your bot restarts stopped agents from their notes. Without a bot, run `slop account status` and restart each agent that shows `needs-redispatch` with `--redispatch --upgrade`.
+- You can now change the push branch of a repository that you added to a session.
+- `slop doctor` now shows how to install each missing tool, and setup on a new Linux computer needs less guessing.
+- Large Grove pages now open on slow connections, and Ikarus no longer marks all agents on a computer as out of date when one reading fails.
+
+### What you must do
+
+1. Updating now deletes old versions that no workspace uses. If any of your scripts calls an old version, copy that version to another folder before you update.
+2. If you approve secret requests through Home Assistant, update your service before you update `slop`. Your service must keep a question open for the time in `seconds` and take it back when `withdraw` is `true`, as the [access guide](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/1password-access.md#home-assistant-route) describes. Without this change, a question still ends after 10 minutes while the command waits for up to 30. Give your own scripts that call `op tier-two` more than 30 minutes.
+3. If you run Ikarus on more than one machine, complete this step first on the machine that runs the viewer. Update Orca on each computer because Ikarus and the mail between agents use newer Orca commands. Then [download and check the file](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release) and update as the guide shows.
+4. Run `cd ~/.local/share/slop/current` and then `./slop install --diff`. Review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/home-install.md) the ones you want. `agy` workers do not start without the new entry in `~/.gemini/config/hooks.json`. `slop` refuses that file as a single choice. Only `./slop install` without file names adds the entry. That command skips all changes that `./slop install --diff` marks with `review` or `preserve`, because you edited those files. To apply the `review` changes, run `./slop install` with `--adopt` and the value that `./slop install --diff` shows. If you want to approve every plan, say so in your project rules.
+5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. `slop` refuses a second session with the same name while the first workspace exists.
+6. If you installed the weekly jobs without setting them up, they now fail. Create `weekly-paused` and `glean-paused` in `~/.config/slopmeister/` to switch them off.
+7. If you choose your Claude account with `CLAUDE_CONFIG_DIR`, check which account is active in Orca because that account now comes first.
+8. If your own scripts read results from `slop`, check these changes. `slop ci rerun` exits with 3 while the run continues. `slop review run` can exit with 0 and `"started": false`. `slop meter census` exits with 1 when it cannot read a log. `asc-read` puts linked records under `related` and accepts a `--limit` of at most 50. `slop launch` with `--issue` or `--note` refuses piped text, so add `< /dev/null` in scripts. `slop node gc` exits with an error when it cannot tell which versions are in use.
+
+To go back to 1.1.0, first finish any workers that you started or restarted with 1.2.0 because 1.1.0 may not restart them. Run `slop update --rollback`. Then remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json` and the table `[orders]` from `~/.config/slop/spine.toml` if you have them. Rolling back does not restore your rules and settings in the home folder, so run `slop install --diff` as in step 4 and install the old ones you want.
+
+### Where these files come from
+
+GitHub built and tested the Mac file and the Linux file from the source of slop 1.2.0. After that, the owner approved the signature on GitHub, and a separate job on GitHub signed both files with the release key. You can check three things after you download a file.
+
+- Check the signature with the [guide](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release). This proves that the release key signed this exact file for this exact commit.
+- Check where the build ran with `gh attestation verify FILE --repo Ellebam/slop-meister`. You need the GitHub CLI and a GitHub login in it. Replace `FILE` with the file you downloaded. This shows that a workflow of this repository on GitHub made this file.
+- Check the SHA-256 by comparing the file with `checksums` on the [release page](https://github.com/Ellebam/slop-meister/releases/tag/v1.2.0). This finds a damaged download, but it does not prove who made the file.
+
+### Known problems
+
+GitHub lists some of these issues as closed, but these limits still remain in this version.
+
+- `slop update --signed` with `--trial` refuses signed test builds because this version has no key for them yet ([#249](https://github.com/Ellebam/slop-meister/issues/249)).
+- `slop` can still report a healthy worker as stuck when its command only waits for more than 20 minutes ([#324](https://github.com/Ellebam/slop-meister/issues/324)).
+- If your project has its own `AGENTS.md` or `CLAUDE.md` and `main` changes that file, a running workspace cannot take in the new `main`. Start a new workspace instead ([#289](https://github.com/Ellebam/slop-meister/issues/289)).
+- If the gate setup command leaves a process running, that process can still change files after the gate checks them ([#367](https://github.com/Ellebam/slop-meister/issues/367)).
+- Ikarus Live includes the fixes for slow pages and wrong counts, but nobody has tried the page that `slop` serves on a real phone yet ([#340](https://github.com/Ellebam/slop-meister/issues/340)). The old collector `host/ikarus/collect.mjs` shows no agent as working, so use `slop collect` instead.
+- `slop spine-timing --since` can leave out a task that started before the time you give, so ask for an earlier time. It ends with `Session history incomplete` when it cannot read a session file ([#373](https://github.com/Ellebam/slop-meister/issues/373)).
 
 ## Upgrading to 1.1.0
 
@@ -357,7 +424,22 @@ Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main histor
 
 ### Build, sign and publish
 
-Our own Mac tests, builds and signs every release, so no release waits for a Mac at GitHub. The command has three parts. Each one needs a clean checkout at the tag on the Mac and an authenticated GitHub CLI. The build also needs Rust, Node.js and the network. Each one stops when the tag names another commit on GitHub, is not on `main` or has a `mac` job that ran and failed there.
+GitHub is the normal way. A tag like v1.2.0 starts a GitHub workflow for slop. That workflow tests and builds the Linux file and the Mac file. It also attests where it built both. When all tests are green, the `sign` job waits for the owner to approve it in the `release-signing` environment. The owner approves it on GitHub only for a version they want to release. The job then signs both files on a separate machine without running them. It keeps them as `signed-binaries` for seven days.
+
+The `release.sh` script in this version publishes only files that our own Mac built. Use the script from commit `bcc2d269` to publish files that GitHub signed. A launched Mac worker or the owner runs it after the owner says yes for this version and the whole workflow run is green. It needs a clean checkout at the tag on the Mac, Rust, `jq` and an authenticated GitHub CLI. `RUN_ID` is the number of the tag's workflow run. `HOST` is the same SSH alias as for a trial.
+
+```sh
+old=$(mktemp) && git show bcc2d269:.github/scripts/release.sh > "$old" &&
+    bash "$old" "$TAG" "$RUN_ID" "$HOST"
+```
+
+The script checks the tag and the run and installs both signed files on both hosts. Next, it requires a real first reply from Claude, Codex and agy on both hosts. A missing check or a failed reply stops publication. After that, it checks the tag and the files again. Then it publishes the binaries, signatures, checksums and notes for this version. If the script stops, inspect the installed version on both hosts and roll back if needed. Look at the release on GitHub before you run it again.
+
+### The spare way over our own Mac
+
+This is the spare way to release slop. Use it only when GitHub has no Mac for the tag. Our own Mac then tests, builds and signs the release. We have never tried signing and publishing this way with a real release. The Mac test failed in our only trial. The fix ran on Linux only. It has not run on a Mac yet.
+
+The command has three parts. Each part needs a clean checkout at the tag on the Mac and a signed-in GitHub CLI. The build also needs Rust, Node.js and the network. Each part stops when the tag points to a different commit on GitHub or is not on `main`. It also stops when the tag has a `mac` job that ran and failed on GitHub.
 
 1. **Build.** A launched Mac worker or the owner starts this when the jobs `dependencies` and `build` of the tag are green. `RUN_ID` is the number of that workflow run.
 
@@ -385,11 +467,11 @@ Our own Mac tests, builds and signs every release, so no release waits for a Mac
 
 The parts share the folder `~/.local/state/slop/release/<tag>`. Delete it to build again, or after the release.
 
-When GitHub has a Mac, its workflow also attests its own files, and its job `sign` waits for an approval in the environment `release-signing`. Nobody approves it. The job can only read the repository and store files with its own run, so it cannot change a release.
+### What the signature proves
 
-### What our own build proves
+Every release file has a signature from the release key for its exact target and commit. [Install or update](#install-or-update-from-a-release) shows how to check the signature, and `slop update --signed` checks it too.
 
-A release file has the signature of the release key for its exact target and commit. [Install or update](#install-or-update-from-a-release) shows how to check it, and `slop update --signed` checks it too. Three things are weaker than in a release that GitHub built and signed, such as 1.1.0.
+For a release that GitHub built, such as 1.1.0 and 1.2.0, you can also check where the build ran. `gh attestation verify FILE --repo Ellebam/slop-meister` shows that a workflow of this repository on GitHub made the file. From 1.2.0 on, the notes of a version say where its files come from. A release that our own Mac built is weaker in three ways.
 
 - **No proof of origin from GitHub.** `gh attestation verify` finds nothing for the Mac file. It works for the Linux file only when GitHub had a Mac for that tag. Nobody outside can check that the Mac file comes from the source of the tag. You trust the owner of the key for that.
 - **One Mac for test and signature.** GitHub signs on a separate machine. Here tests, build and signature run as the same user on one Mac. Harmful code in the tag or in a dependency could change the files and the record before the owner signs, or use the key while it is unlocked. Reading each change is the only protection from it.
