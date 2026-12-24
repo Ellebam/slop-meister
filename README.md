@@ -10,10 +10,12 @@ Ikarus runs many coding agents in parallel over your projects and computers, wit
 
 Ikarus was formerly Slopmeister, and the old `slop` command still works.
 
-<a href="assets/live-view.webp"><picture>
+<a href="assets/live-view.webp">
+<picture>
   <source media="(max-width: 767px)" srcset="assets/live-view-phone.webp" width="390">
   <img src="assets/live-view.webp" width="100%" alt="The live view with demo data, a dark sky with five groups of lights. The green project is large in front. Behind it stand a bright center and the violet, orange, red and blue projects. Lights with long tails fly between them.">
-</picture></a>
+</picture>
+</a>
 
 This is the optional [live view](host/ikarus/README.md) with demo data. Agents circle their project, and lights fly between them as they work.
 
