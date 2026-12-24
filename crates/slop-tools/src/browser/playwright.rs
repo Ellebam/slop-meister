@@ -1,5 +1,15 @@
 use super::*;
-use std::io::Write;
+use rustix::{
+    fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat},
+    path::Arg,
+};
+use std::{
+    io::Write,
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    },
+};
 const TOOL: &str = "BROWSER_PAGE_TOOL_FAILED: the page outcome is unknown";
 const CLOSED: &str = "BROWSER_CLOSE_UNCONFIRMED";
 const INSTALL: &str = "BROWSER_PREREQUISITE: run task browser:install";
@@ -121,39 +131,21 @@ impl Browser {
             }
             _ => None,
         };
-        // The keeper's folder outlives its Chrome, so an earlier start left both generated files.
-        let earlier = |path: &Path| match path.symlink_metadata() {
-            Ok(meta) if keeper && (!meta.is_file() || !own(&meta) || meta.nlink() != 1) => {
-                let why = "expected a regular file of this user with one link";
-                Err(refuse(path, why))
-            }
-            found => Ok(keeper && found.is_ok()),
-        };
         if let Some((name, source)) = hook {
             let script = work.join(name);
-            if earlier(&script)? {
-                fs::remove_file(&script).map_err(|e| refuse(&script, e))?;
-            }
-            fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&script)
-                .and_then(|mut f| f.write_all(source))
-                .map_err(|e| refuse(&script, e))?;
+            generate(keeper, &work, &script, |path| {
+                let mut options = fs::OpenOptions::new();
+                let mut file = options
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(path)?;
+                file.write_all(source)
+            })?;
             config["browser"] = json!({"initPage":[script]});
         }
         let path = work.join(".playwright/cli.config.json");
-        // An older release wrote this generated file under the host umask. Replace it
-        // under the profile lock without reading it. A rename never follows a link.
-        if earlier(&path)? {
-            let dir = tempfile::tempdir_in(&work).map_err(|e| refuse(&work, e))?;
-            let fresh = dir.path().join("cli.config.json");
-            state::save(&fresh, &config).map_err(|e| refuse(&fresh, e))?;
-            fs::rename(fresh, &path).map_err(|e| refuse(&path, e))?;
-        } else {
-            state::save(&path, &config).map_err(|e| refuse(&path, e))?;
-        }
+        generate(keeper, &work, &path, |path| state::save(path, &config))?;
         cmd.arg(
             library()?
                 .with_file_name("@playwright")
@@ -463,40 +455,68 @@ impl Browser {
     // the profile lock.
     fn sweep(&self) -> Result<()> {
         let keeper = self.runtime()?.join("keeper");
-        let tmp = keeper.join("tmp");
-        let warn = |folder: &Path, e: std::io::Error| {
-            if e.kind() != std::io::ErrorKind::NotFound {
+        let warn = |folder: &Path, result: std::io::Result<()>| {
+            if let Err(e) = result
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
                 eprintln!("Playwright files are left in {folder:?}: {e}");
             }
         };
-        let mut folders = vec![keeper.join(".playwright-cli")];
-        match fs::read_dir(&tmp).and_then(Iterator::collect::<std::io::Result<Vec<_>>>) {
-            Ok(entries) => folders.extend(entries.iter().map(fs::DirEntry::path).filter(|p| {
-                p.file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|s| s.starts_with("playwright-artifacts-"))
-            })),
-            Err(e) => warn(&tmp, e),
-        }
-        for folder in folders {
-            if let Err(e) = empty(&folder) {
-                warn(&folder, e);
+        let saved = keeper.join(".playwright-cli");
+        warn(&saved, opened(CWD, &saved).and_then(empty));
+        let tmp = keeper.join("tmp");
+        let raw = opened(CWD, &tmp).and_then(|dir| {
+            for entry in Dir::read_from(&dir)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                if name.to_bytes().starts_with(b"playwright-artifacts-") {
+                    let folder = tmp.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+                    warn(&folder, opened(&dir, name).and_then(empty));
+                }
             }
-        }
+            Ok(())
+        });
+        warn(&tmp, raw);
         Ok(())
     }
 }
 
-// Only regular files of this user go. A link, a linked folder and a subfolder stay untouched. All
-// steps use the opened folder, so a link that takes its place later changes nothing.
-fn empty(folder: &Path) -> std::io::Result<()> {
-    use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat};
-    let user = rustix::process::getuid().as_raw();
+// Writes a file for the page tool. The keeper's folder outlives its Chrome, so an earlier start left
+// both files there, and an older release wrote one under the host umask. They are replaced under the
+// profile lock without reading them. A rename never follows a link.
+fn generate<E: std::fmt::Display>(
+    keeper: bool,
+    work: &Path,
+    path: &Path,
+    save: impl Fn(&Path) -> std::result::Result<(), E>,
+) -> Result<()> {
+    let Some(meta) = path.symlink_metadata().ok().filter(|_| keeper) else {
+        return save(path).map_err(|e| refuse(path, e));
+    };
+    if !meta.is_file() || !own(&meta) || meta.nlink() != 1 {
+        let why = "expected a regular file of this user with one link";
+        return Err(refuse(path, why));
+    }
+    let dir = tempfile::tempdir_in(work).map_err(|e| refuse(work, e))?;
+    let fresh = dir.path().join("fresh");
+    save(&fresh).map_err(|e| refuse(&fresh, e))?;
+    fs::rename(fresh, path).map_err(|e| refuse(path, e))
+}
+
+// A real folder of this user. All later steps use the opened folder, so a link that takes its place
+// changes nothing.
+fn opened(at: impl AsFd, folder: impl Arg) -> std::io::Result<OwnedFd> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let dir = openat(CWD, folder, flags, Mode::empty())?;
-    if fstat(&dir)?.st_uid != user {
+    let dir = openat(at, folder, flags, Mode::empty())?;
+    if fstat(&dir)?.st_uid != rustix::process::getuid().as_raw() {
         return Err(std::io::Error::other("not a folder of this user"));
     }
+    Ok(dir)
+}
+
+// Only regular files of this user go. A link, a linked folder and a subfolder stay untouched.
+fn empty(dir: OwnedFd) -> std::io::Result<()> {
+    let user = rustix::process::getuid().as_raw();
     let mut result = Ok(());
     for entry in Dir::read_from(&dir)? {
         let removed = entry.and_then(|entry| {

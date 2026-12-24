@@ -20,11 +20,15 @@ const script = name => fs.readFileSync(`${assets}browser/${name}`, 'utf8');
 // Socket paths have a length limit, so the folder is short.
 const root = fs.mkdtempSync(fs.realpathSync('/tmp') + '/slop-copies-');
 // The page tool's own processes are not in the process group of this test. They end when their
-// sockets in this folder are gone, also when a time limit or Ctrl-C stops the test. Chrome can write
-// a last file, so a stopped test removes the folder twice.
+// sockets in this folder are gone, also when a time limit or Ctrl-C stops the test. A stopped test
+// stands still meanwhile, because it and Chrome would write into the folder again.
 const clean = () => fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
 process.on('exit', clean);
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { clean(); setTimeout(() => process.exit(1), 2000); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+  clean();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+  process.exit(1);
+});
 const page = root + '/tool';
 const cli = page + '/node_modules/@playwright/cli/playwright-cli.js';
 
