@@ -9,6 +9,8 @@ struct Fake {
     answers: HashMap<String, Value>,
     calls: Vec<(i64, String)>,
     left: [i64; 2],
+    reset: Option<i64>,
+    refuse: Option<u16>,
     down: bool,
 }
 
@@ -19,6 +21,8 @@ impl Fake {
             answers: HashMap::new(),
             calls: vec![],
             left: [5000; 2],
+            reset: Some((START + HOUR) / 1000),
+            refuse: None,
             down: false,
         }
     }
@@ -59,10 +63,10 @@ impl Source for Fake {
         );
         let same = tag == etag;
         Some(Reply {
-            status: if same { 304 } else { 200 },
+            status: self.refuse.unwrap_or(if same { 304 } else { 200 }),
             etag: tag,
             left: Some(self.left[usize::from(!path.contains("/actions/"))]),
-            reset: Some((START + HOUR) / 1000),
+            reset: self.reset,
             body: if same { Value::Null } else { body },
         })
     }
@@ -170,6 +174,34 @@ fn a_low_counter_pauses_only_its_own_calls_until_the_reset() {
 }
 
 #[test]
+fn a_refusal_or_a_strange_reset_still_pauses() {
+    // GitHub refuses a burst with a high counter. Both counters then rest for five minutes.
+    for status in [403, 429] {
+        let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+        fake.refuse = Some(status);
+        for _ in 0..10 {
+            step(&mut github, &mut fake);
+        }
+        assert_eq!(fake.calls.len(), 2, "one refusal for each counter");
+        fake.refuse = None;
+        step(&mut github, &mut fake);
+        assert_eq!(fake.calls.len(), 5);
+    }
+    // Without a time for the reset it is one minute, and never more than an hour.
+    for (reset, pause) in [(None, 60_000), (Some(START), HOUR)] {
+        let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+        (fake.left, fake.reset) = ([249; 2], reset);
+        step(&mut github, &mut fake);
+        fake.now += pause - 31_000;
+        step(&mut github, &mut fake);
+        assert_eq!(fake.calls.len(), 2, "{reset:?}");
+        fake.left = [5000; 2];
+        step(&mut github, &mut fake);
+        assert_eq!(fake.calls.len(), 5, "{reset:?}");
+    }
+}
+
+#[test]
 fn each_event_is_told_once_and_old_ones_never() {
     let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
     let pull = |id: u64, made: i64, merged: Option<i64>, fork: bool| {
@@ -189,7 +221,10 @@ fn each_event_is_told_once_and_old_ones_never() {
     );
     assert_eq!(told(&step(&mut github, &mut fake)), []);
     let at = fake.now + 20_000;
+    let mut fork = run(8, "in_progress", Value::Null, at);
+    fork["head_repository"]["id"] = 2.into();
     fake.runs(json!([
+        fork,
         run(1, "completed", json!("failure"), at),
         run(2, "completed", json!("success"), START),
         run(3, "completed", json!("success"), at),
@@ -220,13 +255,14 @@ fn each_event_is_told_once_and_old_ones_never() {
     let row =
         |id: &str, kind: &str, branch: &str| (id.to_string(), kind.to_string(), branch.to_string());
     let first = [
+        // The branch of a fork never points to a worker.
+        row("run:8:1:started", "run started", ""),
         row("run:1:1:ended", "run failed", "pond"),
         row("run:3:1:started", "run started", "pond"),
         row("run:3:1:ended", "run passed", "pond"),
         row("run:5:1:started", "run started", "pond"),
         row("run:5:1:ended", "run cancelled", "pond"),
         row("pull:1:merged", "merge", "pond"),
-        // The branch of a fork never points to a worker.
         row("pull:2:opened", "pull request", ""),
         row("push:2", "push", "feature/pond"),
     ];
@@ -337,6 +373,11 @@ fn only_a_whole_answer_of_gh_counts() {
         reply(b"HTTP/2.0 304 Not Modified\r\n\r\n").unwrap().status,
         304
     );
+    // Its tag goes back out as an argument, so only a plain one is kept.
+    for tag in ["a b", &"a".repeat(201)] {
+        let answer = format!("HTTP/2.0 304 X\r\nEtag: {tag}\r\n\r\n");
+        assert_eq!(reply(answer.as_bytes()).unwrap().etag, "");
+    }
     for bad in [
         &b""[..],
         b"To get started with GitHub CLI, please run:  gh auth login\n",
