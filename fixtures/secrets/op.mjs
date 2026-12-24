@@ -1,8 +1,8 @@
 // Exercise the installed alias against a private provider and approval recorder.
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { once } from 'node:events'
+import { execFile, spawn } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -17,12 +17,18 @@ const env = {
   SLOPMEISTER_SECRET_BROKER: '1', SLOPMEISTER_PHONE_SESSION: '1',
   XDG_RUNTIME_DIR: home, TMPDIR: 'child root', OP_CONNECT_TOKEN: 'hidden-marker',
 }
-let questions, reads, receipt, verdict
+let questions, reads, receipt, verdict, withdrawn
+const polled = new EventEmitter()
 const server = createServer(async (req, res) => {
   if (req.method === 'POST') {
     let body = ''
     for await (const chunk of req) body += chunk
-    questions.push(JSON.parse(body))
+    const data = JSON.parse(body)
+    if (data.withdraw) {
+      withdrawn.push(data)
+      return res.end('{"accepted":true}')
+    }
+    questions.push(data)
     if (receipt === 'lost') return res.destroy()
     res.end(JSON.stringify({ accepted: receipt }))
   } else {
@@ -33,6 +39,7 @@ const server = createServer(async (req, res) => {
       verdict = 'approved'
     }
     res.end(JSON.stringify({ attributes: { decisions: { [questions.at(-1).id]: verdict } } }))
+    polled.emit('read')
   }
 })
 
@@ -88,6 +95,7 @@ const messages = new Map()
 async function exercise(args, code = 1, called = false, accepted = true) {
   questions = []
   reads = []
+  withdrawn = []
   receipt = accepted
   verdict = called ? 'approved' : 'denied'
   rmSync(home + '/call', { force:true })
@@ -101,12 +109,35 @@ async function exercise(args, code = 1, called = false, accepted = true) {
   assert.equal(questions.length, 1)
   assert.deepEqual(reads, accepted === true ? [true] : [])
   const [question] = questions
+  assert.equal(question.seconds,1800)
+  // A question without an accepted receipt can wait on the phone, a decided one cannot.
+  assert.deepEqual(withdrawn, accepted === true ? [] : [{ id: question.id, withdraw: true }])
   assert.equal(question.id.length,32)
   assert.match(question.message,/Verify access/)
   assert.ok(!JSON.stringify(question).includes('hidden-marker'))
   const key = JSON.stringify([env.SLOPMEISTER_SESSION_WORKSPACE,args])
   if (messages.has(key)) assert.equal(messages.get(key),question.message)
   messages.set(key,question.message)
+}
+
+// A stopped command takes its question off the phone and still ends by its signal,
+// also when nobody reads its messages.
+async function interrupted(signal) {
+  questions = []
+  reads = []
+  withdrawn = []
+  receipt = true
+  verdict = undefined
+  rmSync(home + '/call', { force:true })
+  const child = spawn(cli, [...outer,...request], { env, cwd: home, stdio: ['ignore','ignore','pipe'], timeout: 10000, killSignal: 'SIGKILL' })
+  child.stderr.destroy()
+  const read = once(polled,'read')
+  const ended = once(child,'exit')
+  await Promise.race([read,ended])
+  child.kill(signal)
+  assert.deepEqual(await ended,[null,signal])
+  assert.deepEqual(withdrawn,[{ id: questions[0].id, withdraw: true }])
+  assert.equal(existsSync(home + '/call'),false)
 }
 
 // The updater tests start with signed files. Exercise the Mac approval boundary itself.
@@ -126,6 +157,7 @@ async function trial() {
   writeFileSync(key+'/trial.pub','')
   const attempt = async (sha, decision, accepted, status) => {
     questions = []
+    withdrawn = []
     verdict = decision
     receipt = accepted
     rmSync(home+'/call',{force:true})
@@ -187,6 +219,7 @@ try {
   await exercise([...outer,'metadata','--vault','First','--search','entry'],0,true)
   await exercise([...outer,...request])
   await exercise([...outer,...request],1,false,false)
+  for (const signal of ['SIGINT','SIGTERM','SIGHUP']) await interrupted(signal)
   const workspace = home+'/work'
   env.SLOPMEISTER_SESSION_WORKSPACE = workspace
   delete env.SLOPMEISTER_PHONE_SESSION

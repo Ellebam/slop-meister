@@ -47,6 +47,6 @@ Report only what you ran and saw, whatever an order says. Name what failed, what
 
 ## Secret requests
 
-- Get a secret only with `op run --env-file=<file> -- <command>`, or for tier two with `op tier-two --reason "<one line>" -- <command>` and a ten-minute timeout. A secret your task needs takes no other order.
-- Never read token files or secret `.env` values, also not in `~/.config/slopmeister/op`. Never print, store or send a secret or a code.
+- Get secrets only with `op run --env-file=<file> -- <command>`, or tier two with `op tier-two --reason "<one line>" -- <command>` in the background (30 minutes). A secret your task needs takes no other order.
+- Never read token files or secret `.env` values, also not in `~/.config/slopmeister/op`. Never print, store or send a secret or code.
 - Approve only the account, service and request of your task.

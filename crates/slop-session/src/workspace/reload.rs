@@ -1,4 +1,4 @@
-use super::{files, hash, location, payload, read, restartable, shipping, verify};
+use super::{actions, files, hash, location, payload, read, restartable, shipping, verify};
 use crate::{launch::pin, repository};
 use serde_json::{Value, json};
 use slop_core::api::state;
@@ -176,14 +176,15 @@ pub(crate) fn reload(
 }
 
 /// A pinned file and its row in the state, as they are and as they are after a move from `old`.
-/// The frozen rules and permissions stay. Only the path of the program changes, and in the Codex
-/// settings also a gate folder with an older name.
+/// The frozen rules and permissions stay. Only the path of the program changes, with `limits` also
+/// the time limits of the write tools, and in the Codex settings a gate folder with an older name.
 fn moved(
     ws: &Path,
     key: &str,
     s: &Value,
     old: &Value,
     home: &Path,
+    limits: bool,
 ) -> Result<(Value, Vec<u8>, Value), String> {
     let path = ws.join(key);
     let bytes = read(&path)?;
@@ -205,6 +206,9 @@ fn moved(
             slop_spine::receipt::legacy_gate_root(home, task)?.ok_or("unexpected gate root")?;
         text = text.replace(&json!(legacy).to_string(), &json!(current).to_string());
     }
+    if limits {
+        text = actions::limits(key, text)?;
+    }
     let next = json!([hash(text.as_bytes()), mode]);
     Ok((row, text.into_bytes(), next))
 }
@@ -216,9 +220,13 @@ fn complete(ws: &Path, s: &Value, home: &Path) -> Result<(), String> {
         if previous["files"][key].is_null() {
             continue;
         }
-        let (row, text, next) = moved(ws, key, s, &previous["release"], home)?;
+        let (row, mut text, mut next) = moved(ws, key, s, &previous["release"], home, true)?;
         if row == s["files"][key] {
             continue;
+        }
+        if next != s["files"][key] {
+            // An earlier release started this upgrade and kept the old limits.
+            (_, text, next) = moved(ws, key, s, &previous["release"], home, false)?;
         }
         if row != previous["files"][key] || next != s["files"][key] {
             return Err(format!("workspace configuration changed: {key}"));
@@ -262,7 +270,7 @@ pub(crate) fn upgrade(
                 if state["files"][key].is_null() {
                     continue;
                 }
-                let (row, _, next) = moved(path, key, state, &old, delivery.home)?;
+                let (row, _, next) = moved(path, key, state, &old, delivery.home, true)?;
                 if row != next {
                     state["files"][key] = next;
                     files[key] = row;
