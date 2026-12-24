@@ -1,0 +1,196 @@
+//! Decides if the new text is better by numbers alone.
+use super::trial::Run;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// Runs on each side. With eight, solved tasks can win from 0 to 4 of 8 upwards.
+pub(super) const RUNS: usize = 8;
+
+/// The one number that a case names before its trial.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Number {
+    Solved,
+    /// New tokens, without cached reading.
+    Tokens,
+}
+
+pub(super) struct Verdict {
+    /// None means a clear gain.
+    pub dropped: Option<&'static str>,
+    /// How often chance alone gives a result at least this good.
+    pub chance: Option<f64>,
+    /// The trial ran to its end, so its evidence is used up.
+    pub judged: bool,
+}
+
+/// Exact rank test for two sides of equal size, where a higher value is better.
+fn chance(old: &[i64], new: &[i64]) -> f64 {
+    let all: Vec<i64> = old.iter().chain(new).copied().collect();
+    // Twice the mean rank, so ties stay whole numbers.
+    let ranks: Vec<usize> = all
+        .iter()
+        .map(|v| {
+            let below = all.iter().filter(|o| *o < v).count();
+            let same = all.iter().filter(|o| *o == v).count();
+            2 * below + same + 1
+        })
+        .collect();
+    let seen: usize = ranks[old.len()..].iter().sum();
+    let (mut total, mut good) = (0u32, 0u32);
+    for pick in 0u32..1 << all.len() {
+        if pick.count_ones() as usize != new.len() {
+            continue;
+        }
+        total += 1;
+        let sum: usize = (0..all.len())
+            .filter(|i| pick & (1 << i) != 0)
+            .map(|i| ranks[i])
+            .sum();
+        good += u32::from(sum >= seen);
+    }
+    f64::from(good) / f64::from(total)
+}
+
+/// Twice the median, so it stays a whole number.
+fn middle(mut values: Vec<u64>) -> u64 {
+    values.sort_unstable();
+    let n = values.len();
+    match n {
+        0 => 0,
+        _ => values[(n - 1) / 2] + values[n / 2],
+    }
+}
+
+fn solved(runs: &[Run]) -> usize {
+    runs.iter().filter(|r| r.solved).count()
+}
+fn errors(runs: &[Run]) -> usize {
+    runs.iter().filter(|r| r.error).count()
+}
+fn fresh(runs: &[Run]) -> Option<Vec<u64>> {
+    runs.iter().map(|r| r.fresh).collect()
+}
+
+pub(super) fn judge(number: Number, old: &[Run], new: &[Run]) -> Verdict {
+    let judged = old.len() >= RUNS && new.len() >= RUNS;
+    let drop = |why, chance| Verdict {
+        dropped: Some(why),
+        chance,
+        judged,
+    };
+    if errors(new) > errors(old) {
+        return drop("more runs failed with the new text", None);
+    }
+    if solved(new) < solved(old) {
+        return drop("fewer tasks were solved with the new text", None);
+    }
+    let (Some(before), Some(after)) = (fresh(old), fresh(new)) else {
+        return drop("a run gave no numbers", None);
+    };
+    if !judged {
+        return drop("the limit ended the trial before all runs", None);
+    }
+    let (chance, large) = match number {
+        Number::Solved => {
+            let values =
+                |runs: &[Run]| runs.iter().map(|r| i64::from(r.solved)).collect::<Vec<_>>();
+            (
+                chance(&values(old), &values(new)),
+                (solved(new) - solved(old)) * 5 >= RUNS,
+            )
+        }
+        Number::Tokens => {
+            let values = |v: &[u64]| {
+                v.iter()
+                    .map(|n| -i64::try_from(*n).unwrap_or(i64::MAX))
+                    .collect::<Vec<_>>()
+            };
+            (
+                chance(&values(&before), &values(&after)),
+                middle(after) * 5 <= middle(before) * 4,
+            )
+        }
+    };
+    if large && chance < 0.05 {
+        Verdict {
+            dropped: None,
+            chance: Some(chance),
+            judged,
+        }
+    } else {
+        drop("no clear gain", Some(chance))
+    }
+}
+
+pub(super) fn side(runs: &[Run]) -> Value {
+    json!({
+        "runs": runs.len(),
+        "solved": solved(runs),
+        "errors": errors(runs),
+        "new_tokens": fresh(runs).map(|v| middle(v) / 2),
+        "seconds": middle(runs.iter().map(|r| r.seconds).collect()) / 2,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runs(solved: usize, tokens: [u64; RUNS]) -> Vec<Run> {
+        let run = |(i, fresh)| Run {
+            solved: i < solved,
+            error: false,
+            fresh: Some(fresh),
+            all: fresh,
+            seconds: 1,
+        };
+        tokens.into_iter().enumerate().map(run).collect()
+    }
+
+    #[test]
+    fn solved_tasks_win_only_from_the_documented_results() {
+        let wins = |old, new| {
+            let side = |n| runs(n, [100; RUNS]);
+            judge(Number::Solved, &side(old), &side(new))
+                .dropped
+                .is_none()
+        };
+        let first: Vec<_> = (0..=RUNS)
+            .map(|old| (0..=RUNS).find(|new| wins(old, *new)))
+            .collect();
+        let none = None;
+        let needed = [Some(4), Some(6), Some(7), Some(8), Some(8)];
+        assert_eq!(first, [&needed[..], &[none; 4]].concat());
+    }
+
+    #[test]
+    fn tokens_need_both_a_large_and_a_steady_gain() {
+        let old = runs(8, [100, 101, 102, 103, 104, 105, 106, 107]);
+        let why = |new: [u64; RUNS]| judge(Number::Tokens, &old, &runs(8, new)).dropped;
+        assert_eq!(why([80; RUNS]), None);
+        // Steady but small, then large in the middle but as often worse as chance allows.
+        assert_eq!(why([90; RUNS]), Some("no clear gain"));
+        assert_eq!(
+            why([50, 50, 50, 50, 60, 900, 900, 900]),
+            Some("no clear gain")
+        );
+    }
+
+    #[test]
+    fn a_gain_never_hides_errors_lost_tasks_missing_numbers_or_missing_runs() {
+        let old = runs(8, [100; RUNS]);
+        let good = runs(8, [10; RUNS]);
+        let why = |new: &[Run]| judge(Number::Tokens, &old, new).dropped;
+        assert_eq!(why(&good), None);
+        let short = judge(Number::Tokens, &old[..7], &good[..7]).dropped;
+        assert!(short.unwrap().contains("limit"));
+        assert!(why(&runs(7, [10; RUNS])).unwrap().contains("fewer"));
+        let mut failed = good.clone();
+        failed[0].error = true;
+        assert!(why(&failed).unwrap().contains("failed"));
+        let mut silent = good.clone();
+        silent[0].fresh = None;
+        assert!(why(&silent).unwrap().contains("no numbers"));
+    }
+}

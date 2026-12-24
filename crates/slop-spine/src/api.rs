@@ -30,6 +30,18 @@ pub fn resolve(plot: &Path, stage: &str) -> Result<Profile, Unavailable> {
     })
 }
 
+/// The model and effort that a worker of this tool starts with.
+pub fn worker(tool: &str) -> crate::Result<Profile> {
+    let mut request = crate::profile::Request::new("default");
+    request.worker = tool;
+    let resolved = crate::profile::load(request)?;
+    let choice = resolved.roles.get("worker").ok_or("no worker model")?;
+    Ok(Profile {
+        model: choice.model.clone(),
+        effort: choice.effort.clone(),
+    })
+}
+
 use crate::review::members::Group;
 use clap::ArgMatches;
 use serde_json::{Value, json};
