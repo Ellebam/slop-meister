@@ -10,7 +10,7 @@ What would you like to do? Pick a bed. You do not have to read the whole garden.
 2. [One session, start to finish](session-walkthrough.md) follows a search box from the first message to the merge.
 3. [Orca and bots](orca.md) explains the chat in which you hand out the work.
 
-Four words come up everywhere. A **bot** talks to you and starts agents. A **worker** is an agent with one task. A **planet** is the set of rules for one project. Its older name is plot, which files, settings and commands keep. The **vault** is an optional folder of notes that every agent can read.
+Four words come up everywhere. A **bot** talks to you and starts agents. A **worker** is an agent with one task. A **planet** is the set of rules for one project. Its files, its settings, the commands and the picture below call it plot. The **vault** is an optional folder of notes that every agent can read.
 
 <picture>
   <source media="(max-width: 1099px)" srcset="../assets/who-is-who-phone.webp" width="420">

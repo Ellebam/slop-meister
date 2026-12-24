@@ -22,7 +22,7 @@ Publish every hologram through Grove's private HTTPS hosting, including customer
 
 Pass the page path relative to the owning worktree so aliases in an absolute workspace path do not prevent publication.
 
-Reply with the verified HTTPS link and one sentence saying what the page explains. Only a non-decision visual may use an absolute local path. Never stage or commit the page. [Agent machines](https://github.com/Ellebam/slop-meister/blob/main/docs/agent-hosts.md#grove) owns hosting, transfer and retention.
+Reply with the verified HTTPS link and one sentence saying what the page explains. Only a non-decision visual may use an absolute local path. Never stage or commit the page. [Agent machines](https://github.com/Ellebam/ikarus/blob/main/docs/agent-hosts.md#grove) owns hosting, transfer and retention.
 
 ## Decision pages
 
@@ -51,7 +51,7 @@ mkdir -m 700 <session workspace>/bloom
 git -C <session workspace>/bloom init -q
 ```
 
-Use this child as the owning worktree and the session's existing fixed publisher. Add the page's exact ignore rule as step 5 requires. No commit or preparation is needed. Never initialize Git at the session root, inside the vault, in a granted checkout or in the main checkout. Do not use another worker's worktree. Keep the local copy until the operator requests cleanup. The existing [workspace removal](https://github.com/Ellebam/slop-meister/blob/main/docs/workspace-removal.md) route removes it with its retired directory session.
+Use this child as the owning worktree and the session's existing fixed publisher. Add the page's exact ignore rule as step 5 requires. No commit or preparation is needed. Never initialize Git at the session root, inside the vault, in a granted checkout or in the main checkout. Do not use another worker's worktree. Keep the local copy until the operator requests cleanup. The existing [workspace removal](https://github.com/Ellebam/ikarus/blob/main/docs/workspace-removal.md) route removes it with its retired directory session.
 
 Adapted guidance from [effective-html](https://github.com/plannotator/effective-html), [Visual Explainer](https://github.com/nicobailon/visual-explainer) and [Frontend Design](https://github.com/anthropics/skills/tree/main/skills/frontend-design).
 

@@ -61,26 +61,8 @@ tool = "agy"
 
 Here `support` is the checker. `ikarus spine resolve` shows the result.
 
-## Old and new names
+## Words in your messages
 
-Nine skills have new names. The old names stay valid for good.
-
-| New name | Old name |
-| --- | --- |
-| `flight-plan` | `sow` |
-| `launch-agent` | `plot-session` |
-| `dock` | `harvest` |
-| `probe` | `ripe` |
-| `starlog` | `glean` |
-| `recalibrate` | `groom` |
-| `filter` | `rinse` |
-| `offload` | `prune` |
-| `hologram` | `bloom` |
-
-In Claude Code, `/dock` and `/harvest` open the same skill. In Codex, `$dock` and `$harvest` do. The word alone in an ordinary sentence starts nothing.
-
-Three more words changed. An order that opens a hard limit starts with `override:` or, as before, with `plow:`. A planet is what was called a plot. Autopilot is what was called Hypergrowth. Files, folders, settings and commands keep `plot`. In `plot.toml`, `[hypergrowth]` still works, and `[autopilot]` is the new setting. A file with both is refused.
-
-A private skill in `skills/harvest/` still replaces the shared one. A private folder under both names is refused. A bot list takes both names. Update every computer first. Then use the new words in a bot list or `plot.toml`. An older program refuses them.
+The name of a skill alone in an ordinary sentence starts nothing. An order that opens a hard limit starts with `override:` or, as before, with `plow:`.
 
 Run `node fixtures/skills/pick.mjs <model>` to check that the names lead models to the right skill. Each round is one paid answer.
