@@ -75,7 +75,7 @@ To check by hand, open the page on a computer and on a phone. Resize the window 
 node --test host/ikarus/labels.test.mjs host/ikarus/pick.test.mjs host/ikarus/board-page.test.mjs host/ikarus/camera-page.test.mjs host/ikarus/mobile-labels.test.mjs host/ikarus/panel-recenter.test.mjs host/ikarus/layout-panel.test.mjs
 ```
 
-Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or planets. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
+Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels never cover each other. They keep clear of agents, hubs and planets while there is room. In a crowd, the name of an agent that needs you or works may cover other agents or a planet. It never covers the block of a computer or of a service. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
 
 ### Decisions: you answer the board inside the Star Map
 
