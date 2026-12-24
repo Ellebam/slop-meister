@@ -36,7 +36,7 @@ For a text change, edit the file and open a pull request without a build. To cha
 | A developer task | `xtask/` and `taskfiles/` |
 | A guide | `docs/` |
 
-`dist/`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills` and `.agents/skills` come from `ikarus render` or link to its output. Change the source in `assets/` and run `ikarus render` again. The [size limits](docs/budgets.md) apply to agent instructions.
+`dist/`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills` and `.agents/skills` come from `target/debug/slop render` or link to its output. Change the source in `assets/` and run that command again. The [size limits](docs/budgets.md) apply to agent instructions.
 
 ## Rules for code
 
