@@ -246,10 +246,10 @@ impl Browser {
         if !open {
             // The page tool writes a snapshot of the blank tab here and would follow a link.
             let saved = runtime.join("keeper/.playwright-cli");
-            if let Err(e) = opened(CWD, &saved)
-                && e.kind() != std::io::ErrorKind::NotFound
+            if let Ok(meta) = saved.symlink_metadata()
+                && (!meta.is_dir() || !own(&meta))
             {
-                return Err(refuse(&saved, e));
+                return Err(refuse(&saved, "expected a folder of this user, not a link"));
             }
             let hidden = hidden
                 || (cfg!(target_os = "linux")

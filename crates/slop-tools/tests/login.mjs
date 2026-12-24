@@ -122,7 +122,7 @@ async function tool(home, name, args) {
 // The keeper's page tool reads its script once, on open, and leaves a snapshot in its folder.
 function keeper(home, action) {
   const files = () => ['.playwright-cli',ARTIFACTS].flatMap(name =>
-    fs.existsSync(name) ? fs.readdirSync(name) : [])
+    { try { return fs.readdirSync(name) } catch { return [] } })
   const {browser} = JSON.parse(fs.readFileSync('.playwright/cli.config.json'))
   fs.appendFileSync(home+'/keeper',JSON.stringify({action,files:files(),
     scripts:browser?.initPage.map(path => fs.readFileSync(path,'utf8'))})+'\n')
@@ -354,13 +354,13 @@ async function test(binary, home, state, runtime, server, s) {
   }
   // A linked folder is never opened, and the page tool would write through it, so it refuses a start.
   // Other files that stay stop no start. No name of a page is shown.
-  for (const linked of [true,false]) {
+  for (const [name,mode] of [['.playwright-cli'],['.playwright-cli',0o300],[ARTIFACTS,0o500]]) {
     leave(runtime)
-    const folder = runtime+'/keeper/'+(linked ? '.playwright-cli' : ARTIFACTS)
+    const folder = runtime+'/keeper/'+name, linked = !mode
     if (linked) {
       fs.rmSync(folder,{recursive:true})
       fs.symlinkSync(runtime+'/target',folder)
-    } else fs.chmodSync(folder,0o500)
+    } else fs.chmodSync(folder,mode)
     fs.writeFileSync(home+'/calls','')
     const {stdout,stderr} = await invoke(start)
     assert.equal(fs.readFileSync(home+'/calls','utf8').includes('-s=keep open'),!linked)
