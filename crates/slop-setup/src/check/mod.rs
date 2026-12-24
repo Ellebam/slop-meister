@@ -14,6 +14,7 @@ pub const COMMANDS: &[Command] = &[Command {
     ],
 }];
 mod budget;
+mod links;
 pub(crate) mod markdown;
 mod mutate;
 mod parity;
@@ -166,6 +167,7 @@ fn inspect(
             || !root.join("src/permissions.toml").is_file());
     if public {
         budget::public_asset_budgets(&root, &files)?;
+        links::check(&root, &files)?;
     }
     let mut docs = BTreeMap::new();
     let mut owners = BTreeSet::new();
