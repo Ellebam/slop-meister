@@ -62,7 +62,7 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
 
-The picture in the [project README](../../README.md) is Demo with `?demo#hq` in a window of 2560 x 1080 at scale 2, with panels and labels hidden. Turn Auto off and set `yaw` 2.62, `pitch` 0.18, `dist` 60, `tx` 0, `ty` -2, `tz` -6 and `fov` 34 degrees in radians on `window.__ikarus.cam`. The lights differ each time.
+The picture in the [project README](../../README.md) is Demo with `?demo#hq` in a window of 2560 x 1080 at scale 2, with panels and labels hidden. Turn Auto off and set `yaw` 2.62, `pitch` 0.18, `dist` 60, `tx` 0, `ty` -2, `tz` -6 and `fov` 34 degrees in radians on `window.__ikarus.cam`. Then set `l`, `r`, `t` and `b` on `window.__ikarus.cs.m` to 0, so that the hidden panels leave no margin. The lights differ each time.
 
 ### What each state means
 
