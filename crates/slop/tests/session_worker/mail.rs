@@ -247,7 +247,8 @@ fn settle(subject: &str, extra: &[&str], code: i32) -> (Value, Vec<String>, usiz
     let w = World::new();
     let mut cmd = w.slop(&["mail", "send", "--workspace"]);
     cmd.arg(&w.home)
-        .args(["--subject", subject, "--body", "ping", "--wait-ms", "0"])
+        .arg(format!("--subject={subject}"))
+        .args(["--body", "ping", "--wait-ms", "0"])
         .args(extra)
         .env("ORCA_TERMINAL_HANDLE", "term_test");
     let receipt = result(&mut cmd, code);
@@ -331,4 +332,35 @@ fn success_needs_a_message_number_of_this_mail() {
     let (receipt, calls, _) = settle("other-mail", &retry, 1);
     assert_eq!(receipt["sent"], false, "{receipt}");
     assert_eq!(calls.len(), 3, "{calls:?}");
+}
+
+#[test]
+fn refused_mail_names_the_reason_and_the_long_bot_address() {
+    let unknown = "runtime_error: There is no bot named Sample on this computer.";
+    for (subject, to, reason, long) in [
+        ("unknown-bot", "bot:Sample", unknown, true),
+        ("unknown-bot", "paired:bot:Sample", unknown, false),
+        ("refused", "bot:Sample", "run_not_found", false),
+        (
+            "orca-down",
+            "bot:Sample",
+            "runtime_unavailable: Orca is not running.",
+            false,
+        ),
+        ("--private", "bot:Sample", "invalid_argument", false),
+        // Orca repeats one line of this subject.
+        (
+            "unknown-bot \n Sample ",
+            "bot:Sample",
+            "runtime_error (for",
+            true,
+        ),
+    ] {
+        let (receipt, _, mails) = settle(subject, &["--to", to], 1);
+        assert_eq!((&receipt["sent"], mails), (&json!(false), 0), "{receipt}");
+        let error = receipt["error"].as_str().unwrap();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(error.contains("<host>:bot:Sample"), long, "{error}");
+        assert!(!error.contains("--private") && !error.contains("orca-down"));
+    }
 }

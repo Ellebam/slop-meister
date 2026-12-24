@@ -585,6 +585,7 @@ fn steps(
     let mut repin_record = None;
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home, stopped)?;
+        super::recovery::settle(&ws, &mut state)?;
         workspace::clean(&ws)?;
         workspace::upgrade(&ws, &mut state, &delivery)?;
         if next.is_some() {
@@ -603,23 +604,32 @@ fn steps(
             )?);
         }
     }
+    let mut hooks = Vec::new();
     if !reuse {
         // Codex can trust the hook of the stopped launch already. That trust moves only from a release
-        // that the state names, and the next step deletes the state of that launch.
-        if let Ok(dir) = workspace::location(&ws)
-            && let Ok(earlier) = state::load::<Value>(&dir.join("state.json"))
-            && earlier["worktree"].as_str().map(Path::new) == Some(&*ws)
-        {
-            let mut hooks = earlier["previous"]["hooks"].as_array().cloned();
-            let hooks = hooks.get_or_insert_default();
-            hooks.push(earlier["release"].clone());
-            hooks.retain(|id| id.is_string() && *id != state["release"]);
-            if !hooks.is_empty() {
-                state["previous"] = json!({"hooks":hooks});
+        // that the state names. The next step deletes that state, so the reference keeps the names.
+        let dir = workspace::location(&ws);
+        match dir.map(|dir| state::load::<Value>(&dir.join("state.json"))) {
+            Ok(Ok(earlier)) if earlier["worktree"].as_str().map(Path::new) == Some(&*ws) => {
+                let names = earlier["previous"]["hooks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                hooks.extend(names.chain([&earlier["release"]]).cloned());
             }
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => hooks = pin::hooks(&ws),
+            _ => (),
+        }
+        hooks.retain(Value::is_string);
+        if !hooks.is_empty() && !workspace::absent(&ws) {
+            pin.record(&ws, &hooks)?;
+        }
+        let moved: Vec<_> = hooks.iter().filter(|id| **id != state["release"]).collect();
+        if !moved.is_empty() {
+            state["previous"] = json!({"hooks":moved});
         }
         match &repo {
-            Some(repo) => workspace::take_back(repo, &ws, &o.name)?,
+            Some(repo) => workspace::undo(repo, &ws, &o.name)?,
             None => workspace::clear(&ws, &o.name)?,
         }
     }
@@ -657,7 +667,7 @@ fn steps(
         }
     }
     // The reference comes before the state, so the clean-up never misses a workspace.
-    pin.record(&ws)?;
+    pin.record(&ws, &hooks)?;
     let dir = workspace::location(&ws)?;
     pin::ensure(&dir)?;
     pin::ensure(&ws.join(".slopmeister-tmp"))?;
@@ -672,6 +682,10 @@ fn steps(
         state["spine_digest"] = slop_spine::lock::pin(&dir, &settings)?.into();
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
+    if !hooks.is_empty() {
+        // The state has the names now. A later workspace at this path must not find them.
+        pin.record(&ws, &[])?;
+    }
     drop(releases);
     // The state knows every file before it exists, so a repeat can tell work from remains.
     if let Some(files) = payload {

@@ -1,5 +1,5 @@
 use super::{
-    MINUTE, ORPHAN,
+    MINUTE, ORPHAN, SIGNED_OUT,
     ci::{Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget},
     command::{PR_CHECKS, REVIEW, RUN_WATCH},
 };
@@ -215,7 +215,8 @@ impl Progress {
             "redispatch" => self.offered = self.turn.clone(),
             "over-limit" => self.limited = true,
             "count-unknown" => self.uncounted = -1,
-            "ci-stalled" => {}
+            // The record of the host in stalls.json marks a sign-in.
+            "ci-stalled" | SIGNED_OUT => {}
             "wait-over" => {
                 if let Some(wait) = self.wait.as_mut() {
                     wait.sent = true

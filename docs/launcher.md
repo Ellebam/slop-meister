@@ -38,9 +38,9 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 ## Standing order for a model
 
-`[orders]` in `assets/spine.toml` holds one line per model, such as `claude-opus-5-6 = "Use ultracode."`. Each launch and restart puts the line of the worker's model once into the kickoff, below the Goal block, else below the mode line. A line that the author already wrote moves there. Proof and weekly sessions get it too. Reviews, council runs and the release probe never do.
+`[orders]` in `assets/spine.toml` holds one line per model, such as `claude-opus-5-6 = "Use ultracode."`. The shipped line is empty and adds no order. Each launch and restart puts a set line of the worker's model once into the kickoff, below the Goal block, else below the mode line. A line that the author already wrote moves there. Proof and weekly sessions get it too. Reviews, council runs and the release probe never do.
 
-To change the line, add a model (quote a name with a dot) or switch a line off with `""`, set it in `~/.config/slop/spine.toml`. It counts from the next start on that host. Releases without this setting refuse a file with this table, so upgrade the host and its running workspaces first.
+To switch a line on, change it, add a model (quote a name with a dot) or switch it off with `""`, set it in `~/.config/slop/spine.toml`. It counts from the next start on that host. Releases without this setting refuse a file with this table, so upgrade the host and its running workspaces first.
 
 ## Transfer a worker
 

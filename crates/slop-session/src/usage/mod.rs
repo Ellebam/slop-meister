@@ -64,18 +64,21 @@ pub(crate) fn startup(path: &str) -> Result<Value, String> {
 }
 
 pub(crate) const MAX_FILES: usize = 5000;
+/// A census must read a year of logs, a lookup only needs to find one session.
+const MAX_CENSUS_ENTRIES: usize = 200_000;
 pub(crate) const ROOTS: [(&str, &str); 3] = [
     ("claude", ".claude/projects"),
     ("codex", ".codex/sessions"),
     ("codex", ".orca/runtime/.codex/sessions"),
 ];
 
+/// The logs of one client without those of workflow helpers.
 pub(crate) fn paths(
     root: &Path,
     client: &str,
     include: impl Fn(&Path) -> bool,
 ) -> Result<Vec<PathBuf>, String> {
-    let files = inventory(root, client, include)?;
+    let files = inventory(root, client, false, MAX_FILES * 4, include)?;
     if files.len() > MAX_FILES {
         return Err("too many session files".into());
     }
@@ -83,29 +86,70 @@ pub(crate) fn paths(
 }
 
 /// The logs written since a time, and how many of them exceed the file limit.
-/// Those written first stay, because a later log can lie wholly after the asked interval.
+/// Helper logs go first, so that they never push out a main log. Then those written first stay,
+/// because a later log can lie wholly after the asked interval.
 fn recent(root: &Path, client: &str, since: i128) -> Result<(Vec<PathBuf>, usize), String> {
-    let mut files: Vec<_> = inventory(root, client, |_| true)?
+    let mut files: Vec<_> = inventory(root, client, true, MAX_CENSUS_ENTRIES, |_| true)?
         .into_iter()
         .filter_map(|p| {
             // A log without a readable time stays, so the reader reports it.
             let time = p.metadata().map_or(since, |m| {
                 i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec())
             });
-            (time >= since).then_some((time, p))
+            (time >= since).then(|| (reader::helper_of(&p).is_some(), time, p))
         })
         .collect();
     files.sort();
     let left_out = files.len().saturating_sub(MAX_FILES);
     files.truncate(MAX_FILES);
-    let mut files: Vec<_> = files.into_iter().map(|(_, p)| p).collect();
+    let mut files: Vec<_> = files.into_iter().map(|(_, _, p)| p).collect();
     files.sort();
     Ok((files, left_out))
+}
+
+/// The main logs of one Claude session in all project folders.
+/// Only a project folder holds them, so no folder below is searched. A link is no log.
+pub(crate) fn session_logs(root: &Path, session: &str) -> Result<Vec<PathBuf>, String> {
+    if !slop_core::api::validate::is_uuid_lower(session) {
+        return Err("invalid session number".into());
+    }
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("invalid log directory".into());
+    }
+    let mut files = Vec::new();
+    for (seen, entry) in fs::read_dir(root)
+        .map_err(|_| "cannot list logs")?
+        .enumerate()
+    {
+        if seen >= MAX_FILES * 4 {
+            return Err("session inventory too large".into());
+        }
+        let entry = entry.map_err(|_| "cannot list log")?;
+        if !entry
+            .file_type()
+            .map_err(|_| "invalid session path")?
+            .is_dir()
+        {
+            continue;
+        }
+        let project = entry.path();
+        let log = project.join(format!("{session}.jsonl"));
+        match log.symlink_metadata() {
+            Ok(m) if m.is_file() => files.push(log),
+            Ok(_) => (),
+            // A folder that was moved meanwhile can hold the log at its new place.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && project.is_dir() => (),
+            Err(_) => return Err("cannot search a project".into()),
+        }
+    }
+    Ok(files)
 }
 
 fn inventory(
     root: &Path,
     client: &str,
+    workflows: bool,
+    limit: usize,
     include: impl Fn(&Path) -> bool,
 ) -> Result<Vec<PathBuf>, String> {
     let mut queue = vec![(root.to_owned(), 0)];
@@ -117,22 +161,29 @@ fn inventory(
         }
         for entry in fs::read_dir(dir).map_err(|_| "cannot list logs")? {
             seen += 1;
-            if seen > MAX_FILES * 4 {
+            if seen > limit {
                 return Err("session inventory too large".into());
             }
             let entry = entry.map_err(|_| "cannot list log")?;
             let ty = entry.file_type().map_err(|_| "invalid session path")?;
             let p = entry.path();
-            if ty.is_dir() && depth < 4 {
+            let name = entry.file_name();
+            // Claude keeps <project>/<session>.jsonl, and helper logs in <project>/<session>/subagents/
+            // and its workflows/<run>/. Tool output lies beside them and can be much more.
+            let enter = match (client, depth) {
+                ("claude", 2) => name == "subagents",
+                ("claude", 3) => workflows && name == "workflows",
+                ("claude", _) => depth < 5,
+                _ => depth < 4,
+            };
+            if ty.is_dir() && enter {
                 queue.push((p, depth + 1))
             } else if ty.is_file()
                 && p.extension().is_some_and(|s| s == "jsonl")
-                && match client {
-                    "claude" => {
-                        depth == 1
-                            || (depth == 3 && p.parent().is_some_and(|d| d.ends_with("subagents")))
-                    }
-                    "codex" => entry.file_name().to_string_lossy().starts_with("rollout-"),
+                && match (client, depth) {
+                    ("claude", 1) => true,
+                    ("claude", 3 | 5) => name.to_string_lossy().starts_with("agent-"),
+                    ("codex", _) => name.to_string_lossy().starts_with("rollout-"),
                     _ => false,
                 }
                 && include(&p)
@@ -174,6 +225,8 @@ pub(crate) fn scan<S: Default>(
         }
         let found = match census {
             Some(since) => recent(&root, client, since),
+            // A helper log carries the session number of its parent. The usage of one session
+            // stays unknown with direct helpers, those of a workflow stay out.
             None => paths(&root, client, |_| true).map(|logs| (logs, 0)),
         };
         let Ok((logs, over)) = found else {
@@ -318,4 +371,58 @@ pub(crate) fn totals(
         count,
         coverage,
     ))
+}
+
+#[test]
+fn a_claude_lookup_takes_only_a_plain_session_number_and_a_real_log() {
+    const SESSION: &str = "00000000-0000-4000-8000-000000000001";
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("demo");
+    fs::create_dir(&project).unwrap();
+    let log = project.join(format!("{SESSION}.jsonl"));
+    fs::write(&log, "").unwrap();
+    assert_eq!(
+        session_logs(root.path(), SESSION).unwrap(),
+        std::slice::from_ref(&log)
+    );
+    for session in [
+        "",
+        "agent-1",
+        &format!("../demo/{SESSION}"),
+        &format!("{SESSION}.jsonl"),
+    ] {
+        assert!(session_logs(root.path(), session).is_err());
+    }
+    // Neither a linked project nor a linked log is one.
+    std::os::unix::fs::symlink(&project, root.path().join("linked")).unwrap();
+    let real = root.path().join("real.jsonl");
+    fs::rename(&log, &real).unwrap();
+    assert!(session_logs(root.path(), SESSION).unwrap().is_empty());
+    std::os::unix::fs::symlink(&real, &log).unwrap();
+    assert!(session_logs(root.path(), SESSION).unwrap().is_empty());
+}
+
+#[test]
+fn the_usage_view_never_enters_the_folders_of_workflows() {
+    // The home itself can lie below folders of the same names.
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("subagents/workflows/home");
+    let session = root.join("demo/main");
+    let run = session.join("subagents/workflows/wf_1");
+    fs::create_dir_all(&run).unwrap();
+    let logs = [
+        session.join("subagents/agent-1.jsonl"),
+        session.with_extension("jsonl"),
+    ];
+    for log in &logs {
+        fs::write(log, "").unwrap();
+    }
+    for n in 0..=MAX_FILES * 4 {
+        fs::write(run.join(format!("agent-{n}.jsonl")), "").unwrap();
+    }
+    assert_eq!(paths(&root, "claude", |_| true), Ok(logs.to_vec()));
+    // The folders demo, main and subagents and both logs. One entry over the limit refuses.
+    let walk = |limit| inventory(&root, "claude", false, limit, |_| true);
+    assert!(walk(6).is_ok());
+    assert!(walk(5).is_err());
 }

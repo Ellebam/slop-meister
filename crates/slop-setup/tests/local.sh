@@ -4,7 +4,10 @@ set -euo pipefail
 umask 077
 scratch=$(mktemp -d)
 scratch=$(cd "$scratch" && pwd -P)
-trap 'rm -rf "$scratch"' EXIT
+# The agent socket below HOME or TMPDIR has a short path limit on macOS.
+agent=$(mktemp -d /tmp/slop-agent.XXXXXX)
+trap 'rm -rf "$scratch" "$agent"' EXIT
+repo=$PWD
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export HOME="$scratch/home" CARGO_PROFILE_DEV_DEBUG=0
 unset CARGO_TARGET_DIR
@@ -44,9 +47,13 @@ cp -R crates xtask assets Cargo.toml Cargo.lock rust-toolchain.toml "$checkout/"
 cp -R fixtures/minimal-workspace "$checkout/fixtures/"
 cp host/dil/bloom.js.gz host/dil/hashes.json "$checkout/host/dil/"
 cd "$checkout"
-# Embed a throwaway test key only in the isolated verifier. Production must reject it.
-ssh-keygen -q -t ed25519 -N '' -f "$scratch/key"
-cp "$scratch/key.pub" crates/slop-setup/src/update/release.pub
+# Embed throwaway keys only in the isolated verifier. Production must reject them.
+no_trial="signature refused"
+[[ -s crates/slop-setup/src/update/trial.pub ]] || no_trial="this build has no key for trials"
+for purpose in trial release; do
+    ssh-keygen -q -t ed25519 -N '' -f "$scratch/$purpose"
+    cp "$scratch/$purpose.pub" "crates/slop-setup/src/update/$purpose.pub"
+done
 cargo build --locked -p slop --bin slop
 cp target/debug/slop "$scratch/verifier"
 source_file=crates/slop/src/main.rs
@@ -61,17 +68,59 @@ case $(uname -sm) in
     "Linux x86_64") target=x86_64-unknown-linux-gnu ;;
     *) exit 2 ;;
 esac
-ssh-keygen -Y sign -f "$scratch/key" -n "slop-trial-$target-$revision" "$file"
-signed=(--signed "$file" --revision "$revision" --trial)
-refuse "signature refused" "${signed[@]}"
+release_target=${target/%gnu/musl}
+sign() {
+    rm -f "$file.sig"
+    ssh-keygen -q -Y sign -f "$scratch/$1" -n "$2-$revision" "$file"
+}
+released=(--signed "$file" --revision "$revision")
+signed=("${released[@]}" --trial)
+sign release "slop-release-$release_target"
+refuse "signature refused" "${released[@]}"
+sign trial "slop-trial-$target"
+refuse "$no_trial" "${signed[@]}"
 installed=$slop
 slop="$scratch/verifier"
-refuse "signature refused" --signed "$file" --revision "$revision"
+# Neither key can sign for the other purpose, whatever the signature says about itself.
+sign trial "slop-release-$release_target"
+refuse "signature refused" "${released[@]}"
+refuse "signature refused" "${signed[@]}"
+sign release "slop-trial-$target"
+refuse "signature refused" "${signed[@]}"
+refuse "signature refused" "${released[@]}"
+# Sign a release with the script of the tag build. Only `op` is a stand-in.
+mkdir "$scratch/bin" "$scratch/stage"
+cat > "$scratch/bin/op" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$1 $2 $3" = "run --env-file=signing.env --" ]
+grep -qFx 'SIGNING_KEY="op://slop-signing/slop-release-signing/private key?ssh-format=openssh"' signing.env
+shift 3
+SIGNING_KEY=$(cat "$DISPOSABLE")
+export SIGNING_KEY
+exec "$@"
+EOF
+chmod 700 "$scratch/bin/op"
+for name in aarch64-apple-darwin x86_64-unknown-linux-musl; do cp "$file" "$scratch/stage/slop-$name"; done
+sign_release() {
+    env HOME="$agent" TMPDIR="$agent" PATH="$scratch/bin:$PATH" DISPOSABLE="$scratch/$1" GITHUB_REF=refs/tags/v0.0.0 \
+        GITHUB_EVENT_NAME=push GITHUB_SHA="$revision" \
+        bash "$repo/.github/scripts/sign.sh" release "$revision" "$scratch/stage"
+}
+if sign_release trial; then echo "Signed a release with the trial key" >&2; exit 1; fi
+test -z "$(find "$scratch/stage" -name '*.sig')"
+sign_release release
+"$slop" update --signed "$scratch/stage/slop-$release_target" --revision "$revision"
+links "$(digest "$file")" "$original"
+"$slop" update --rollback
+links "$original" "$(digest "$file")"
+sign trial "slop-trial-$target"
+refuse "signature refused" "${released[@]}"
 refuse "signature refused" --signed "$file" --revision "$(printf '%040d' 0)" --trial
 cp "$file" "$scratch/clean"
 printf x >> "$file"
 refuse "signature refused" "${signed[@]}"
-test ! -L "$data/previous"
+links "$original" "$(digest "$scratch/clean")"
 test "$(digest "$installed")" = "$original"
 cp "$scratch/clean" "$file"
 "$slop" update "${signed[@]}"

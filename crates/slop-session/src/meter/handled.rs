@@ -12,8 +12,16 @@ const REASON_CHARS: usize = 200;
 #[derive(Serialize, Deserialize)]
 struct Wait {
     session: String,
+    #[serde(default = "background")]
+    reason: String,
     since: u64,
     mailed: bool,
+}
+
+/// Older releases saved only this reason.
+pub(super) const BACKGROUND: &str = "background-open";
+fn background() -> String {
+    BACKGROUND.into()
 }
 
 /// A start that failed. The job tries it once more.
@@ -111,11 +119,13 @@ impl Handled {
         self.failed.retain(|f| f.worker.session_id != session);
     }
 
-    /// Note that a session waits for background work. True once, after 30 minutes.
-    pub fn overdue(&mut self, session: &str, now: u64) -> bool {
-        let Some(wait) = self.waits.iter_mut().find(|w| w.session == session) else {
+    /// Note why a session gets no restart. True once for each reason, after 30 minutes.
+    pub fn overdue(&mut self, session: &str, reason: &str, now: u64) -> bool {
+        let mut waits = self.waits.iter_mut();
+        let Some(wait) = waits.find(|w| w.session == session && w.reason == reason) else {
             self.waits.push(Wait {
                 session: session.into(),
+                reason: reason.into(),
                 since: now,
                 mailed: false,
             });
@@ -129,10 +139,20 @@ impl Handled {
     }
 
     /// The mail was refused before it left, so the next run sends it.
-    pub fn unsent(&mut self, session: &str) {
-        for wait in self.waits.iter_mut().filter(|w| w.session == session) {
-            wait.mailed = false;
+    pub fn unsent(&mut self, session: &str, reason: &str) {
+        for wait in &mut self.waits {
+            wait.mailed &= wait.session != session || wait.reason != reason;
         }
+    }
+
+    /// No refusal stands now, so one without a mail starts its 30 minutes again. After its mail a
+    /// reason stays silent for the whole session. A timer or a watch ends the wait for background
+    /// work again and again, so that clock goes on. True for a change.
+    pub fn calm(&mut self, session: &str) -> bool {
+        let before = self.waits.len();
+        self.waits
+            .retain(|w| w.session != session || w.mailed || w.reason == BACKGROUND);
+        self.waits.len() != before
     }
 }
 
@@ -183,16 +203,22 @@ mod tests {
         let (_dir, file, mut handled) = empty();
         let mut notices = 0;
         for run in 0..60 {
-            let due = handled.overdue("s1", 1000 + run * 120_000);
+            let due = handled.overdue("s1", BACKGROUND, 1000 + run * 120_000);
             assert_eq!(due, run == 15, "run {run}");
             notices += u32::from(due);
             handled.save(&file).unwrap();
             handled = Handled::load(&file).unwrap();
         }
         assert_eq!(notices, 1);
-        assert!(!handled.overdue("s2", 1000 + 60 * 120_000), "own clock");
-        handled.unsent("s1");
-        assert!(handled.overdue("s1", 1000 + 61 * 120_000));
+        let now = 1000 + 60 * 120_000;
+        assert!(!handled.overdue("s2", BACKGROUND, now), "own clock");
+        assert!(!handled.overdue("s1", "unconfirmed-run", now), "own clock");
+        handled.unsent("s1", BACKGROUND);
+        assert!(handled.overdue("s1", BACKGROUND, now + 1));
+        // A normal wait ends the refusal, but not the wait for background work.
+        assert!(handled.calm("s1") && !handled.calm("s1") && !handled.calm("s2"));
+        assert!(!handled.overdue("s1", "unconfirmed-run", now + PATIENCE_MS));
+        assert!(handled.overdue("s2", BACKGROUND, now + PATIENCE_MS));
         assert!(!handled.closed("s1"), "a wait never blocks a restart");
     }
 
@@ -222,6 +248,10 @@ mod tests {
         let (_dir, file, _) = empty();
         state::save(&file, &json!({"version":1,"sessions":["s1"]})).unwrap();
         assert!(Handled::load(&file).unwrap().closed("s1"));
+        let wait = json!({"session":"s1","since":1,"mailed":true});
+        state::save(&file, &json!({"version":1,"sessions":[],"waits":[wait]})).unwrap();
+        let mut old = Handled::load(&file).unwrap();
+        assert!(!old.overdue("s1", BACKGROUND, PATIENCE_MS + 1), "one mail");
         state::save(&file, &json!({"version":2,"sessions":[]})).unwrap();
         assert!(Handled::load(&file).is_err());
     }

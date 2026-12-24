@@ -27,22 +27,33 @@ fn directory(home: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+fn paused(home: &Path, job: &str) -> io::Result<bool> {
+    for folder in [".config/slop", ".config/slopmeister"] {
+        let dir = home.join(folder);
+        install::parents(&dir, false)?;
+        match dir.join(format!("{job}-paused")).symlink_metadata() {
+            Ok(_) => return Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
+fn settings(home: &Path, job: &str) -> PathBuf {
+    home.join(format!(".config/slopmeister/{job}.json"))
+}
+
 pub(super) fn prepare(home: &Path, job: &str) -> io::Result<Option<Command>> {
     let kickoff: &[u8] = match job {
         "weekly" => include_bytes!("../../../../assets/home/launchd/update-kickoff.md"),
         "glean" => include_bytes!("../../../../assets/home/launchd/glean-kickoff.md"),
         _ => return Err(io::Error::other("expected weekly or glean")),
     };
-    for folder in [".config/slop", ".config/slopmeister"] {
-        let dir = home.join(folder);
-        install::parents(&dir, false)?;
-        match dir.join(format!("{job}-paused")).symlink_metadata() {
-            Ok(_) => return Ok(None),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e),
-        }
+    if paused(home, job)? {
+        return Ok(None);
     }
-    let file = home.join(format!(".config/slopmeister/{job}.json"));
+    let file = settings(home, job);
     let meta = match file.symlink_metadata() {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -104,8 +115,14 @@ pub(crate) fn run(matches: &clap::ArgMatches) -> io::Result<String> {
         .and_then(|a| a.to_str())
         .filter(|_| args.next().is_none())
         .ok_or_else(|| io::Error::other("usage: slop node schedule weekly|glean"))?;
-    match prepare(&config::home()?, job)? {
-        None => Ok(format!("{job} paused or unconfigured")),
+    let home = config::home()?;
+    match prepare(&home, job)? {
+        None if paused(&home, job)? => Ok(format!("{job} paused")),
+        // The setup of the units accepts a job without settings. Its run must not look successful.
+        None => Err(io::Error::other(format!(
+            "{job} has no settings file {}, to pause the job create {job}-paused beside it",
+            settings(&home, job).display()
+        ))),
         Some(mut command) => Err(command.exec()),
     }
 }

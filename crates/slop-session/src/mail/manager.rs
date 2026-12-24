@@ -4,16 +4,16 @@ use serde_json::{Value, json};
 use slop_core::api::{hosts, state};
 use std::time::Duration;
 
-/// Send one mail to the bot that manages this worker. `Ok(false)` means it did not leave.
-/// A job without a terminal of its own sends without `from`.
+/// Send one mail to the bot that manages this worker and return its receipt. An error means that
+/// nothing left.
 pub(crate) fn notify(
     i: &identity::Identity,
-    from: Option<&str>,
+    from: &str,
     kind: &str,
     subject: &str,
     text: &str,
     limit: Duration,
-) -> Result<bool, String> {
+) -> Result<Value, String> {
     let dir = workspace::location(&i.workspace)?;
     workspace::private(&dir)?;
     let data: Value = state::load(&dir.join("state.json")).map_err(|_| "missing saved manager")?;
@@ -36,17 +36,16 @@ pub(crate) fn notify(
         }
     };
     let (host, to, bot) = route(&address)?;
-    if !bot || from.is_some_and(|handle| !id(handle, "term_")) {
+    if !bot || !id(from, "term_") {
         return Err("invalid manager or terminal".into());
     }
     let mut args = vec!["orchestration", "send"];
     if let Some(alias) = host {
         args.extend(["--on", alias])
     }
-    if let Some(handle) = from {
-        args.extend(["--from", handle])
-    }
     args.extend([
+        "--from",
+        from,
         "--to",
         to,
         "--type",
@@ -65,8 +64,5 @@ pub(crate) fn notify(
         i.task,
         i.session_id
     );
-    match &send_once(&args, None, &body, limit)["sent"] {
-        Value::Bool(sent) => Ok(*sent),
-        _ => Err("manager mail unconfirmed".into()),
-    }
+    Ok(send_once(&args, None, &body, limit))
 }

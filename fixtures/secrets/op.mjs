@@ -56,7 +56,7 @@ if test "$1" = item; then
 fi
 test "$1" = run
 if test -f "$HOME/disposable"; then
-  test "$SIGNING_KEY" = "op://Business/slop-release-signing/private key?ssh-format=openssh"
+  test "$SIGNING_KEY" = "op://Business/slop-trial-signing/private key?ssh-format=openssh"
   test "$OP_BIOMETRIC_UNLOCK_ENABLED" = false
   SIGNING_KEY=$(cat "$HOME/disposable")
   export SIGNING_KEY
@@ -121,7 +121,9 @@ async function trial() {
   const sign = process.cwd()+'/.github/scripts/sign.sh'
   writeFileSync(home+'/bin/git', '#!/bin/sh\necho "'+revision+'\trefs/heads/main"\n',{mode:0o700})
   await run('ssh-keygen',['-q','-t','ed25519','-N','','-f',home+'/disposable'],{env})
-  copyFileSync(home+'/disposable.pub',key+'/release.pub')
+  // The release key differs, so a signature needs the trial key.
+  writeFileSync(key+'/release.pub','ssh-ed25519 other\n')
+  writeFileSync(key+'/trial.pub','')
   const attempt = async (sha, decision, accepted, status) => {
     questions = []
     verdict = decision
@@ -144,6 +146,10 @@ async function trial() {
       assert.ok(questions[0].message.includes(target) && questions[0].message.includes(digest))
     }
   }
+  const missing = await run('/bin/bash',[sign,'trial',revision,stage],{env,cwd:home,timeout:5000}).catch(e=>e)
+  assert.equal(missing.code,1)
+  assert.match(missing.stderr,/public trial key is missing/)
+  copyFileSync(home+'/disposable.pub',key+'/trial.pub')
   // Stock macOS Bash does not reliably exit on a failed [[ ... ]] under set -e.
   for (const [mode,markers] of [['release',env],['trial',{HOME:home,PATH:env.PATH,ORCA_TERMINAL_HANDLE:'bot'}]]) {
     rmSync(home+'/call',{force:true})

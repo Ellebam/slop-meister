@@ -121,6 +121,7 @@ fn agy(home: &Path, host: &mut Value, mut source: Value) -> io::Result<()> {
         .map(|dir| format!("write_file({})", dir.display()))
         .collect();
     append(rules, "deny", &json!(extra), false)?;
+    let held = host["permissions"]["deny"].as_array().map_or(0, Vec::len);
     for (name, value) in rules.as_object().ok_or_else(invalid)? {
         append(
             section(host, "permissions").map_err(|_| invalid_agy())?,
@@ -134,6 +135,14 @@ fn agy(home: &Path, host: &mut Value, mut source: Value) -> io::Result<()> {
     let denies: Vec<String> =
         serde_json::from_value(host["permissions"]["deny"].clone()).map_err(|_| invalid_agy())?;
     if let Some(rule) = slop_policy::hooks::agy_unusable(&denies) {
+        // The merge appends the rules of the build, so a later number is not a rule of the home file.
+        let build = rules["deny"].as_array().filter(|_| rule > held);
+        if let Some(n) = build.and_then(|own| own.iter().position(|own| *own == denies[rule - 1])) {
+            return Err(io::Error::other(format!(
+                "dist/agy/settings.json of this build has invalid deny rule #{}. In a checkout run slop render again, or run the command in ~/.local/share/slop/current",
+                n + 1
+            )));
+        }
         return Err(io::Error::other(format!(
             "~/{AGY} has invalid deny rule #{rule}, check its command syntax"
         )));

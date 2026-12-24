@@ -15,7 +15,7 @@ mod handled;
 pub(crate) mod identity;
 mod limits;
 use crate::{board, redispatch, worker, workspace};
-use handled::Handled;
+use handled::{BACKGROUND, Handled};
 use identity::Identity;
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, release::Digest};
@@ -207,23 +207,38 @@ fn start(
             "The automatic restart of this worker did not succeed.\nReason: {reason}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf 'Mode: {mode}\\n\\nContinue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
             command.join(" ")
         );
-        let mail = tell(i, "Automatic restart failed", &text);
-        if mail != "not-sent" {
+        if tell(i, &mut out, "Automatic restart failed", &text) {
             handled.mailed(&i.session_id);
             handled.save(file)?;
         }
-        out["mail"] = mail.into();
     }
     out["reason"] = reason.into();
     Ok(out)
 }
 
-fn tell(i: &Identity, subject: &str, text: &str) -> &'static str {
-    match crate::mail::notify(i, None, "handoff", subject, text, Duration::from_secs(45)) {
-        Ok(true) => "sent",
-        Ok(false) => "not-sent",
-        Err(_) => "unconfirmed",
+/// Mail the manager and note the result in the row. False when the mail did not leave.
+fn tell(i: &Identity, out: &mut Value, subject: &str, text: &str) -> bool {
+    let text = format!(
+        "This is an automatic notice of the restart job on this host. The worker did not write it.\n{text}"
+    );
+    let receipt = identity::home()
+        .map_err(String::from)
+        .and_then(|home| crate::clients::sender(&i.workspace, &home, &i.task))
+        .and_then(|from| {
+            let limit = Duration::from_secs(45);
+            crate::mail::notify(i, &from, "handoff", subject, &text, limit)
+        })
+        .unwrap_or_else(|e| json!({"sent":false,"error":e}));
+    out["mail"] = match receipt["sent"].as_bool() {
+        Some(true) => "sent",
+        Some(false) => "not-sent",
+        None => "unconfirmed",
     }
+    .into();
+    if receipt["sent"] != true {
+        out["mailError"] = receipt["error"].clone();
+    }
+    receipt["sent"] != false
 }
 
 /// True when neither Orca nor the process list shows anything that runs in the workspace.
@@ -310,8 +325,13 @@ fn evaluate(
     let plot = data["plot"].as_str().ok_or("missing plot")?;
     let binding = match verify(i, inventory, "") {
         Ok(v) => v,
-        Err("background-open") => return background(i, handled, file, dry).map(Some),
-        Err(s) => return Ok(Some(row(i, s))),
+        Err(s) => {
+            let mut out = row(i, s);
+            if s == BACKGROUND {
+                out["kind"] = i.background().into();
+            }
+            return Ok(Some(out));
+        }
     };
     if dry {
         let held = crate::node::check(plot, data["manager_run"].as_str()).is_err();
@@ -338,33 +358,83 @@ fn evaluate(
     start(i, &data, mode, handled, file).map(Some)
 }
 
-/// Name what keeps an ended turn open. The manager hears about it once, after 30 minutes.
-fn background(
+/// Results that end by themselves, that somebody ordered or that `start` has reported.
+/// Every other one keeps a worker without its restart until a person looks.
+const NORMAL: [&str; 13] = [
+    "turn-not-ended",
+    "wait-not-clear",
+    "question-not-clear",
+    "open-question-or-window",
+    "other-owner",
+    "owner-held",
+    "state-changed",
+    "stale-session",
+    "already-handled",
+    "would-redispatch",
+    "redispatched",
+    "launch-failed",
+    "launch-unconfirmed",
+];
+
+/// The manager hears once about a refusal that lasts for 30 minutes.
+fn patience(
     i: &Identity,
+    inventory: &Value,
+    out: Option<&mut Value>,
     handled: &mut Handled,
     file: &Path,
-    dry: bool,
-) -> Result<Value, String> {
-    let mut out = row(i, "background-open");
-    let kind = i.background();
-    if !dry {
-        let due = handled.overdue(&i.session_id, worker::now());
-        // Saved first, so a job that dies here never sends a second mail.
+) -> Result<(), String> {
+    let why = out.as_ref().map(|v| {
+        let key = if v["action"] == "skipped" {
+            "reason"
+        } else {
+            "action"
+        };
+        v[key].as_str().unwrap_or_default().to_owned()
+    });
+    let ws = i.workspace.to_str().unwrap_or_default();
+    // A bad line in the notes is found before anything looks at the turn.
+    let busy = redispatch::live(inventory, ws, &i.tool, "", i.tool == "agy").is_ok_and(|a| {
+        let action = redispatch::wait(a, &i.tool);
+        matches!(action, "turn-not-ended" | "wait-not-clear")
+    });
+    let why = why.filter(|s| !busy && !NORMAL.contains(&s.as_str()));
+    if why.as_deref().is_none_or(|s| s == BACKGROUND) && handled.calm(&i.session_id) {
         handled.save(file)?;
-        if due {
-            let text = format!(
-                "This worker waits for an automatic restart with a fresh context. Its turn has ended, but background work is still open: {kind}.\nNext step: wait until it ends, or ask the worker to end it. The restart then follows by itself. Nothing was stopped.\nThis notice grants no authority."
-            );
-            let mail = tell(i, "Restart waits for background work", &text);
-            if mail == "not-sent" {
-                handled.unsent(&i.session_id);
-                handled.save(file)?;
-            }
-            out["mail"] = mail.into();
-        }
     }
-    out["kind"] = kind.into();
-    Ok(out)
+    let (Some(why), Some(out)) = (why, out) else {
+        return Ok(());
+    };
+    let due = handled.overdue(&i.session_id, &why, worker::now());
+    // Saved first, so a job that dies here never sends a second mail.
+    handled.save(file)?;
+    if !due {
+        return Ok(());
+    }
+    let (subject, state) = if why == BACKGROUND {
+        let kind = out["kind"].as_str().unwrap_or("unknown");
+        (
+            "Restart waits for background work",
+            format!(
+                "Its turn has ended, but background work is still open: {kind}.\nNext step: wait until it ends, or ask the worker to end it."
+            ),
+        )
+    } else {
+        (
+            "Restart check refuses a worker",
+            format!(
+                "The check has refused it for 30 minutes.\nReason: {why}\nNext step: look at the worker and correct the cause. The page host-meter.md in the docs explains the reasons."
+            ),
+        )
+    };
+    let text = format!(
+        "This worker waits for an automatic restart with a fresh context. {state} The restart then follows by itself. Nothing was stopped.\nThis notice grants no authority."
+    );
+    if !tell(i, out, subject, &text) {
+        handled.unsent(&i.session_id, &why);
+        handled.save(file)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn run(dry: bool) -> Result<Value, String> {
@@ -397,9 +467,12 @@ fn sweep(dir: &Path, dry: bool) -> Result<Value, String> {
         if !tree["agents"].as_array().unwrap().is_empty()
             && checked.insert(ws)
             && let Ok(i) = Identity::read(ws)
-            && let Some(v) = evaluate(&i, &inventory, &mut handled, &file, dry)?
         {
-            actions.push(v)
+            let mut out = evaluate(&i, &inventory, &mut handled, &file, dry)?;
+            if !dry {
+                patience(&i, &inventory, out.as_mut(), &mut handled, &file)?;
+            }
+            actions.extend(out);
         }
     }
     Ok(json!({"status":"ok","checked":checked.len(),"actions":actions}))
