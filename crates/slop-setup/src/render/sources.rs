@@ -145,7 +145,10 @@ pub(super) fn skills(
                 let desc = field(&meta, "codex_description")
                     .or_else(|| field(header, "description"))
                     .unwrap_or_default();
-                let id = field(&meta, "codex_name").unwrap_or(&name);
+                // A renamed skill keeps its present name, because the hidden second one has the older.
+                let own = field(&meta, "codex_name")
+                    .filter(|_| target.is_some() || workspace::old_name(&name).is_none());
+                let id = own.unwrap_or(&name);
                 let mut interface = String::new();
                 for key in ["display_name", "short_description", "default_prompt"] {
                     if let Some(value) = field(&meta, &format!("codex_{key}")) {

@@ -10,7 +10,7 @@ use std::time::Duration;
 const PUBLIC: &[(&str, &[u8], u32)] = include!(concat!(env!("OUT_DIR"), "/public.rs"));
 
 /// The folder of each shared skill by its older name, which its `name:` line keeps.
-fn former() -> &'static BTreeMap<&'static str, &'static str> {
+pub(crate) fn former() -> &'static BTreeMap<&'static str, &'static str> {
     static FORMER: LazyLock<BTreeMap<&str, &str>> = LazyLock::new(|| {
         let skill = |(name, bytes, _): &(&'static str, &'static [u8], u32)| {
             let folder = name
@@ -45,7 +45,9 @@ pub(crate) fn twice(first: &str, second: &str) -> io::Error {
 fn relink(text: &str, skill: bool) -> String {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         let old: Vec<_> = former().keys().map(|v| regex::escape(v)).collect();
-        Regex::new(&format!(r"(\bskills/|\.\./)({})/", old.join("|"))).unwrap()
+        // Another folder or a web address before `skills/` is not a skill of this program.
+        let root = r#"(?:^|[\s(<\[`"'])(?:(?:\.\.?|~|\.claude|\.agents|src|assets)/)*skills/"#;
+        Regex::new(&format!(r"({root}|\.\./)({})/", old.join("|"))).unwrap()
     });
     LINK.replace_all(text, |c: &regex::Captures| {
         // Outside a skill, `../` leads to a folder of the project.
@@ -439,12 +441,14 @@ mod tests {
     #[test]
     fn only_a_private_skill_and_its_links_take_the_present_names() {
         let link = "[a](../harvest/x) [b](skills/harvest/SKILL.md)";
+        let other = "docs/skills/harvest/a.md https://example.test/skills/harvest/";
         let head = "---\nname: other\n---\n";
         let rows = [
             ("src/skills/harvest/SKILL.md", head),
             ("src/skills/harvest/sub/SKILL.md", head),
             ("src/skills/harvest/more.md", link),
             ("plots/example/project.md", link),
+            ("plots/example/target.md", other),
         ];
         let files = rows.map(|(path, text)| (PathBuf::from(path), (text.into(), 0o600)));
         let out = modern(files.into_iter().collect()).unwrap();
@@ -459,10 +463,11 @@ mod tests {
                 "plots/example/project.md",
                 "[a](../harvest/x) [b](skills/dock/SKILL.md)",
             ),
+            ("plots/example/target.md", other),
         ] {
             let (bytes, _) = &out[Path::new(path)];
             assert_eq!(std::str::from_utf8(bytes).unwrap(), text, "{path}");
         }
-        assert_eq!(out.len(), 4);
+        assert_eq!(out.len(), 5);
     }
 }

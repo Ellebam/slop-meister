@@ -584,7 +584,9 @@ fn steps(
         && !o.slot
         && !directory
         && plot.get("slots").is_some_and(|s| s.get("ports").is_some())
-        && kickoff.lines().any(|l| l.trim() == "Mode: spine")
+        && kickoff
+            .lines()
+            .any(|l| crate::kickoff::mode(l) == Some("spine"))
     {
         return Err(format!(
             "resource planet needs slot up {} {} with the same repository, options and kickoff",

@@ -217,6 +217,12 @@ impl<'a> Roster<'a> {
             return Ok(inventory.clone());
         };
         let overlay = bots::overlay(home)?.join("skills");
+        // A start of a worker refuses two folders of one skill, whether a bot selects it or not.
+        for (old, new) in workspace::former() {
+            if overlay.join(old).try_exists()? && overlay.join(new).try_exists()? {
+                return Err(workspace::twice(new, old));
+            }
+        }
         let mut selected = BTreeMap::new();
         for field in &bot.skills {
             let id = field.get_ref();
@@ -232,9 +238,6 @@ impl<'a> Roster<'a> {
                 let dir = overlay.join(name);
                 parents(&dir, false)?;
                 if dir.try_exists()? {
-                    if private.is_some() {
-                        return Err(workspace::twice(names[0], name));
-                    }
                     read(&dir.join("SKILL.md"), false)?;
                     private = Some(dir);
                 }

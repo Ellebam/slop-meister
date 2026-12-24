@@ -237,10 +237,18 @@ fn a_renamed_skill_answers_to_both_names() {
     t.ok(&["install"]);
     assert_eq!(links(), ["dock"]);
     assert_eq!(text(bot.join("skills/dock/SKILL.md")), private);
+    // Metadata that names the older word does not hide the present one from Codex.
+    let meta = overlay.join("skills/harvest/skill.meta.yaml");
+    put(&meta, "codex_name: harvest\n");
+    t.ok(&["render"]);
+    assert!(head("codex/skills/dock/SKILL.md").contains("\nname: dock\n"));
+    fs::remove_file(meta).unwrap();
     put(overlay.join("skills/dock/SKILL.md"), private);
     let twice = "dock and harvest are two names of one skill, keep one folder";
     t.check(&["render"], twice);
     // An install from a checkout takes the rendered folder and reads the private one itself.
+    t.check(&["install"], twice);
+    list(r#"["launch-agent"]"#);
     t.check(&["install"], twice);
 }
 

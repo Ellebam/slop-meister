@@ -131,7 +131,6 @@ fs.writeFileSync(path.join(os.homedir(), 'observed'), JSON.stringify([
 fn gate_prepares_slot_and_workspace_dependencies() {
     let name = "slopmeister-deps";
     let mut t = World::new(name);
-    t.kickoff = "Mode: spine\n\nCheck the workspace.";
     t.env.insert("TEST_TOOL", "codex".into());
     t.env
         .insert("SLOT_STATE_DIR", path(&t.home.join("slots")).into());
@@ -151,6 +150,15 @@ fn gate_prepares_slot_and_workspace_dependencies() {
         "[plot.slopmeister.gate]\nsetup=['node','prepare.cjs']\ncommand=['node','check.cjs']\ntimeout_s=8\n",
     );
     t.origin(&t.repo);
+    for kickoff in [
+        "Mode: spine (ticket 5)\n\nCheck the workspace.",
+        "Mode: spine\n\nCheck the workspace.",
+    ] {
+        t.kickoff = kickoff;
+        let refused = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("needs slot up"), "{kickoff}: {error}");
+    }
     t.ok(
         &t.home,
         &[
