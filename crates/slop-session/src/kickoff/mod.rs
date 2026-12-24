@@ -187,6 +187,29 @@ pub(crate) fn order(text: &str, order: &str) -> String {
     text.trim_end_matches('\n').into()
 }
 
+/// The ways a session can work. A kickoff names one in its first lines.
+const MODES: [&str; 2] = ["spine", "freeform"];
+
+fn modes() -> String {
+    MODES.map(|m| format!("'Mode: {m}'")).join(" or ")
+}
+
+/// Refuses a mode that no session knows. A kickoff without the line is a freeform one.
+pub(crate) fn known(text: &str) -> Result<(), String> {
+    let word = |l: &str| Some(l.trim().strip_prefix("Mode:")?.trim().to_owned());
+    for mode in text.lines().take(3).filter_map(word) {
+        let name = mode.split(|c: char| !c.is_alphanumeric()).next();
+        if !MODES.iter().any(|m| name == Some(m)) {
+            let mode: String = mode.escape_default().take(40).collect();
+            return Err(format!(
+                "unknown mode '{mode}' in the kickoff, use {}",
+                modes()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn check(name: &str, raw: &str) -> ResultData {
     let normalized = raw.replace('\r', "");
     let text = normalized.trim_end_matches('\n');
@@ -198,11 +221,13 @@ pub(crate) fn check(name: &str, raw: &str) -> ResultData {
     if !lines
         .iter()
         .take(3)
-        .any(|s| matches!(*s, "Mode: spine" | "Mode: freeform"))
+        .filter_map(|s| s.strip_prefix("Mode: "))
+        .any(|mode| MODES.contains(&mode))
     {
-        issues.push(
-            "line 1: no 'Mode: spine' or 'Mode: freeform' line within the first 3 lines".into(),
-        );
+        issues.push(format!(
+            "line 1: no {} line within the first 3 lines",
+            modes()
+        ));
     }
     let rules = RegexSetBuilder::new(RULES.iter().map(|row| row.1))
         .case_insensitive(true)
@@ -284,6 +309,25 @@ fn empty_entry_points_to_the_item_after_continuations() {
             .unwrap()
             .ends_with("line 6: Goal block: an empty '- ' entry")
     );
+}
+
+#[test]
+fn only_a_named_mode_that_nobody_knows_is_refused() {
+    for text in [
+        "Mode: spine\n\nGo.",
+        "Mode: freeform",
+        "/sow\nMode: spine (ticket 5)",
+        "Check it.",
+        "One\nTwo\nThree\nMode: warp",
+        "The mode: warp is a word in a sentence.",
+    ] {
+        assert_eq!(known(text), Ok(()), "{text}");
+    }
+    for mode in ["warp", "Spine", "autopilot", "hypergrowth", ""] {
+        let error = known(&format!("\nMode: {mode}\n\nGo.")).unwrap_err();
+        let wanted = "in the kickoff, use 'Mode: spine' or 'Mode: freeform'";
+        assert_eq!(error, format!("unknown mode '{mode}' {wanted}"));
+    }
 }
 
 #[test]
