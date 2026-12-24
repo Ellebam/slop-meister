@@ -1,6 +1,6 @@
 # Star Map
 
-Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light that circles its planet, each real action flies across the page as a short beam, and agents that need you glow until you look. Star Map is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer. The page itself still shows the name Ikarus.
+Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light, and in the **Planet** view it circles its planet. Actions fly across the page as short beams. Agents waiting for you glow. You also answer open questions from the remote [decision board](../../docs/board.md) there, on your phone or on your computer. The page itself still shows the name Ikarus.
 
 In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
@@ -152,6 +152,6 @@ The goal is that 95 percent of actions fly within five seconds. To measure it on
 task host:test
 ```
 
-This checks the syntax of every file of the Star Map, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all its tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+This checks the syntax of every `.mjs` file in `host/ikarus/`, verifies that the served files there match `assets/web/ikarus/` byte for byte, and runs the Rust tests, the Node tests and the browser tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
 Use the [deployment checks](docs/test-guide.md#checks-on-a-real-deployment) to verify a running host.

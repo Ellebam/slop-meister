@@ -32,7 +32,7 @@ A middle planet keeps exactly the markers its `open-points` names and has no ren
 
 ## Declaration
 
-Each composing planet has exactly one plot.toml. A `[target]` table makes it launchable. The shipped inventory has nine directories: `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `home`, `inject`, `slopmeister` and `vault`. The five directories `code`, `freeform`, `home`, `inject` and `vault` are non-launchable. `ikarus plots list` includes all planet directories. A non-launchable directory has `template` in its second column and `-` in the remaining columns. The table name is only technical, it names no second concept beside the planet.
+Each composing planet has exactly one plot.toml. A `[target]` table makes it launchable. The source checkout has eight planet directories. They are `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `inject`, `slopmeister`, and `vault`. You cannot launch `code`, `freeform`, `inject`, or `vault`. `ikarus plots list` shows all eight. A directory you cannot launch has `template` in the second column and `-` in the other columns. The table name is only technical, it names no second concept beside the planet.
 
 ```toml
 [plot]
