@@ -1,81 +1,134 @@
-<div align="center">
-
-<picture>
-  <source media="(max-width: 1099px)" srcset="assets/slopmeister-hero-phone.webp" width="420">
-  <img src="assets/slopmeister-hero.webp" width="838" alt="Three small robots in a garden. An orange one digs: One builds. A blue one finds a bug with a magnifier: Another one checks. A third one in a straw hat holds out a finished box next to a cart with the sign main: You decide.">
-</picture>
-
-# Slopmeister
-
-**Your agent says it's done. Is it?**
+# Ikarus
 
 [![Checks](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml/badge.svg)](https://github.com/Ellebam/slop-meister/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square&color=35654d)](https://github.com/Ellebam/slop-meister/releases/latest)
-[![MIT license](https://img.shields.io/badge/license-MIT-9b6639?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square)](https://github.com/Ellebam/slop-meister/releases/latest)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
-[Website](https://slopmeister.dev) · [Try it](#try-it) · [See one task](docs/session-walkthrough.md) · [Docs](docs/README.md) · [Newest release](https://github.com/Ellebam/slop-meister/releases/latest)
+Ikarus is a command line program with instructions for coding agents. When you give it a task for a Git repository, an agent works on the task on its own branch and a second agent tests the change. The result is a pull request. It runs on your computer, on macOS and Linux.
 
-</div>
+[Install](#install) · [First task](#first-task) · [Docs](docs/README.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md)
 
-Slopmeister is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
+Ikarus was formerly Slopmeister. The old `slop` command still works.
 
-It is a terminal program, `slop`, with instructions for your agents. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
+<picture>
+  <source media="(max-width: 767px)" srcset="assets/live-view-phone.webp" width="390">
+  <img src="assets/live-view.webp" width="838" alt="The live view with demo data. Five groups of agents in different colors on a dark background, each group is a project. Labels name the agents and mark the ones that need you. At the top the page counts how many agents need you, how much is done and how many work.">
+</picture>
 
-## Why not just one agent?
+This is the optional [live view](host/ikarus/README.md) with invented demo data. Each small light is an agent. Each group is a project.
 
-An agent on its own is the only one who checks its work. That is like asking the rabbit to count the carrots. Four things differ here.
+## What you get
 
-- **A plan first.** You see it and answer before anything is built.
-- **Room to grow.** Every task gets its own branch and copy of the project, so several can run side by side.
-- **A second look.** A fresh agent tests the result, then the other tool reviews it. When Claude builds, that is Codex. `slop` does not open the pull request after a failed test run. A review is advice.
-- **Your rules.** Every agent starts with the rules, permissions and test commands of your project.
+- **Own worktree.** Each task gets its own branch and Git worktree. Several tasks can run at the same time.
+- **Plan first.** The agent writes a plan before changing code and asks when a decision is open. Otherwise it goes on without waiting.
+- **Test gate.** You set a test command for each project. `ikarus deliver` pushes the branch and opens the pull request, but refuses when that test did not run or failed.
+- **Second agent.** A second agent checks the plan and tests the change. Its opinion does not block the pull request, but the project test does.
+- **Fixed rules.** Each task gets a fixed copy of the project's rules, instructions and permissions.
+- **Notes.** The agent keeps notes in a file in the worktree. After a restart, a new agent continues from them.
 
-## Read this first
+## Supported agents
 
-- By default, agents run commands with your user rights and **do not ask each time**. Some commands are blocked, like printing a stored password. You can [have risky ones checked first](docs/permissions.md).
-- Anthropic and OpenAI can receive parts of your code. Google can too if you add its agent tool, [Antigravity](docs/agy.md).
-- You use your own accounts and plans. Several agents use them up faster than one.
-- Things still go wrong. The report names what failed and what nobody tested.
+Ikarus starts the agent tools that you have installed and signed in to.
 
-## Try it
+- [Claude Code](https://code.claude.com/docs/en/setup)
+- [Codex](https://developers.openai.com/codex/cli)
+- [Antigravity](docs/agy.md)
+- [OpenCode](docs/opencode.md), experimental
 
-For a first look you need macOS or Linux, Git, curl, a C compiler, [Rust](https://rustup.rs) and [Claude Code](https://code.claude.com/docs/en/setup), signed in. On Ubuntu or Debian start with `sudo apt install git curl build-essential`, on Fedora with `sudo dnf install git curl gcc`.
+One is enough to look around. The full setup needs the first two. By default, the final review runs on a different tool than the one that wrote the change.
+
+## Limits and rights
+
+- Agents that Ikarus starts run commands with the rights of your user account and do not ask before each one, unless you [change the permissions](docs/permissions.md).
+- There is no sandbox by default. A blocked command list stops actions like printing a stored token. Because it checks the start of a command, a script can get around it.
+- The instructions tell an agent to merge only on your order. You can switch on automatic merges for a project.
+- Ikarus uses your accounts and plans for the agent tools.
+- Ikarus has no hosted service and sends no usage data.
+- Windows is not supported.
+
+<a id="try-it"></a>
+
+## Install
+
+You need macOS or Linux, Git and a signed-in [supported agent tool](#supported-agents). To run tasks, you also need [Orca](https://github.com/stablyai/orca), a separate app where the agents run. Clone the repository because it holds the agent instructions.
 
 ```sh
 git clone https://github.com/Ellebam/slop-meister.git
 cd slop-meister
-cargo build --locked -p slop
-export PATH="$PWD/target/debug:$PATH"   # again in each new terminal
-slop render               # writes the instructions for your agents into dist/
-claude "onboard me"       # or: codex "onboard me"
 ```
 
-Claude asks if you trust this folder. Say yes, and it checks your computer, tells you what is missing and asks before installing anything.
+### Build from source
 
-No Rust or administrator rights? After `cd`, [install the finished program](docs/releases.md#install-or-update-from-a-release), return to the `slop-meister` folder and continue with `slop render`.
+You need [Rust](https://rustup.rs) and a C compiler. `rustup` picks the right version automatically. On Ubuntu or Debian, `sudo apt install git curl build-essential` installs the rest.
 
-For real work you need the installed program, Claude Code, [Codex](https://developers.openai.com/codex/cli) and Orca, which an administrator installs on Linux. Then [add your own project](docs/context-layer.md#onboard-a-project), let your agent [create a bot](docs/orca.md#bots) for it in Orca and give the bot an issue.
+```sh
+cargo build --locked -p slop
+ln -sf slop target/debug/ikarus
+export PATH="$PWD/target/debug:$PATH"   # again in each new terminal
+ikarus --version
+```
 
-> Launch issue 12 with Claude.
+The second line gives the built file `slop` the name `ikarus`.
 
-## How one task grows
+### Use a ready file
 
-<picture>
-  <source media="(max-width: 1099px)" srcset="assets/five-steps-phone.webp" width="420">
-  <img src="assets/five-steps.webp" width="838" alt="A task grows in five steps. 1 Plan: you say yes first. 2 Build: the small part first. 3 Test: it tries to break it. 4 Review: the other tool looks. 5 Harvest: you say merge.">
-</picture>
+Each release has a signed file for Apple silicon Macs and Linux x86-64. It needs no compiler. [Install or update from a release](docs/releases.md#install-or-update-from-a-release) has the commands to download, check and install it. Then go back to the repository folder. For other Macs and Linux computers, build from source. No automatic test covers them.
 
-1. **Plan.** The agent reads the issue and sends you a plan with any open questions. You answer.
-2. **Build.** The smallest part that works comes first, then the rest.
-3. **Test.** The agent uses the result like a user would and tries to break it. A fresh agent does the same.
-4. **Review.** The other tool looks at the change. Real mistakes are fixed and tested again. Then the pull request opens.
-5. **Harvest.** You try the result and say merge. The agent merges and tidies up.
+## First task
 
-[Follow a search box from the first message to the merge.](docs/session-walkthrough.md)
+Run this in the repository folder.
 
-## Where to go next
+```sh
+ikarus render
+```
 
-- [Find the right guide](docs/README.md) for bots, passwords, your phone and more.
-- [Help out](CONTRIBUTING.md) with a bug, an idea or a better sentence.
+It writes the instructions into `dist/` and changes nothing else. Then start your agent in the repository folder and type this.
 
-Free under the [MIT license](LICENSE), as is.
+```text
+onboard me
+```
+
+The agent checks your computer, lists what is missing and asks before installing anything into your home folder. Then follow these three steps.
+
+1. [Add your project](docs/context-layer.md#onboard-a-project) with its rules and test command.
+2. [Create a bot](docs/orca.md#bots) in Orca. A bot is an agent that you chat with and that starts your tasks.
+3. Tell the bot which issue to start, for example "Launch issue 12".
+
+## One task in five steps
+
+1. **Plan.** The agent reads the issue and the code and writes a plan. A second agent checks it.
+2. **Build.** The agent builds the smallest working part first. Then it builds the rest.
+3. **Test.** The agent uses the result like a user and runs the project test command.
+4. **Review.** A second agent tests the same version. The agent fixes what is broken and opens the pull request.
+5. **Merge.** You read the report and order the merge. Then the agent removes the worktree.
+
+[One session, start to finish](docs/session-walkthrough.md) shows these steps with an example.
+
+## Folders
+
+| Folder | Content |
+| --- | --- |
+| `assets/` | Agent instructions, skills, permissions and web pages |
+| `crates/` | Rust code |
+| `docs/` | Guides |
+| `examples/` | Example settings to copy |
+| `fixtures/` | Test data |
+| `host/` | Guides for optional Linux services, and the browser tests |
+| `taskfiles/` | Parts of `Taskfile.yml` |
+| `xtask/` | Ikarus developer tools |
+
+`ikarus render` generates `dist/`. Edit `assets/`, not `dist/`. [Architecture](docs/architecture.md) names each crate's task.
+
+## Build and test
+
+```sh
+cargo build --locked -p slop
+cargo test --locked -p slop-core      # one crate
+cargo test --locked --workspace       # all Rust tests
+```
+
+On Linux, the workspace tests also need bubblewrap, Node and jq. `task check` runs every local check and needs the [full setup](CONTRIBUTING.md#set-up).
+
+## License
+
+[MIT](LICENSE).

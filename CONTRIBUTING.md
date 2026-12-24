@@ -1,40 +1,89 @@
 # Contributing
 
-Good that you are here. A garden needs more than one pair of hands, and small changes are welcome.
+This page explains how to report a problem and how to send a change. The [README](README.md) explains what Ikarus is and how to build it.
 
-- **Found a bug?** [Open an issue](https://github.com/Ellebam/slop-meister/issues/new?template=bug.yml). Say what you did, what you expected and what you got. Leave out passwords, private names and private paths.
-- **Have an idea?** [Open an issue too](https://github.com/Ellebam/slop-meister/issues/new?template=idea.yml) and tell us which problem it solves. Please do this before you write a lot of code.
-- **Want to fix a sentence?** Edit the file and open a pull request. For a text change you need no build.
-- **Want to change the program?** Follow the four steps below.
+## Report something
+
+- **Bug.** [Open a bug report](https://github.com/Ellebam/slop-meister/issues/new?template=bug.yml). Say what you did, what you expected and what happened. Leave out passwords, private names and private paths, because issues are public.
+- **Security problem.** [Use the private report form](https://github.com/Ellebam/slop-meister/security/advisories/new), not an issue. [SECURITY.md](SECURITY.md) says what to include.
+- **Idea.** [Open an idea](https://github.com/Ellebam/slop-meister/issues/new?template=idea.yml) before you write a lot of code. Say which problem it solves.
+
+## Send a change
+
+For a text change, edit the file and open a pull request without a build. To change the program, follow these steps.
 
 1. Fork the repository, clone your fork and make a branch.
-2. Build and try it. This needs Git and Rust with a C compiler.
+2. Build the program and run the tests for the part you change. You need Git, Rust from [rustup](https://rustup.rs) and a C compiler. Rustup reads the Rust version from `rust-toolchain.toml`.
 
    ```sh
    cargo build --locked -p slop
    target/debug/slop --version
+   cargo test --locked -p slop-core
    ```
 
-3. Make one small change with a test that fails without it. Run the tests of the part you changed, for example `cargo test --locked -p slop-core`.
-4. Open a pull request. Say what is different for a user and how you tested it. The automatic checks run there.
+   The crate that builds the program is still called `slop`. Replace `slop-core` with the crate you change.
+3. Make one small change with a test that fails without it.
+4. Open a pull request. Say what changes for a user and how you tested it. Pull requests from a fork run the Linux checks. The macOS job does not run for a fork.
 
-[Architecture](docs/architecture.md) shows which part does what, and [Testing](docs/testing.md) explains the checks. The rest of this page is for people who run every check or build releases.
+## Where things are
+
+| You want to change | Look in |
+| --- | --- |
+| A program command | The crate that owns it in `crates/`. [Architecture](docs/architecture.md) lists the crates. `crates/slop` connects the commands, and its tests are in `crates/slop/tests`. |
+| An agent instruction | `assets/skills`, `assets/plots` and `assets/home` |
+| Allowed and blocked commands | `assets/permissions.toml` |
+| A web page | `assets/web`, with browser tests in `host/` |
+| A developer task | `xtask/` and `taskfiles/` |
+| A guide | `docs/` |
+
+`dist/`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills` and `.agents/skills` come from `ikarus render` or link to its output. Change the source in `assets/` and run `ikarus render` again. The [size limits](docs/budgets.md) apply to agent instructions.
+
+## Rules for code
+
+- Crates use each other only through the `api` module. `cargo run --locked -p xtask -- graph` refuses any dependency not on its list.
+- Types shared across crates are in `slop-core`. Test helpers are in `slop-testkit`.
+- Start other programs with the process helpers in `slop-core`. They limit time and output. Never write a secret to a log.
+- Delete old code your change makes useless. Do not add an abstraction with only one caller. Comment why, not what changed.
+- Tests cover what a user or caller can see. For a refusal, also check that nothing changed. Use a temporary home folder and made-up data. Never use your own services or logins. The [test purpose rule](assets/skills/implement/SKILL.md#test-purpose) says when a test is worth adding.
+- Keep private names, addresses and passwords out of code, examples, commits and pull requests.
 
 ## Set up
 
-This is the full setup for all local checks. Use rustup, Git, Task, ShellCheck and Node from [the host version file](host/.node-version). On Linux install bubblewrap for sandbox checks. Set up [private patterns](docs/context-layer.md#private-identifier-patterns) outside the checkout. Install the locked browser dependencies and Chromium before running the full checks.
+This setup covers all local checks. You need it only to run `task check` yourself. The checks on GitHub run for each pull request.
+
+You need Git, Rust, [Task](https://taskfile.dev), ShellCheck, jq and Node at the version in [host/.node-version](host/.node-version). On Linux you also need bubblewrap.
+
+`task check` stops without a private patterns file. It lists words that must never appear in the project, such as your computer name. [Private identifier patterns](docs/context-layer.md#private-identifier-patterns) explains the rules. If you have no such words, these lines create a file with one made-up pattern and leave an existing file alone.
+
+```sh
+(
+    umask 077
+    mkdir -p ~/.config/slopmeister
+    [ -e ~/.config/slopmeister/private-patterns ] ||
+        echo '[m]ade-up-private-name' > ~/.config/slopmeister/private-patterns
+)
+```
+
+Then install the browser for page tests and run the checks.
 
 ```sh
 npm --prefix host ci --ignore-scripts
-(cd host && npx playwright install chromium)
-cargo build --locked -p slop
-export PATH="$PWD/target/debug:$PATH"
-slop render
-slop render --check
+(cd host && npx playwright install --with-deps chromium)   # on a Mac without --with-deps
 task check
 ```
 
-This runs from the source checkout. [Workstation setup](assets/skills/workstation/SKILL.md) covers installation and sign-in separately.
+`task check` runs four groups, and you can run each alone.
+
+| Command | What it checks |
+| --- | --- |
+| `task lint` | Shell scripts, Rust format, Clippy, crate dependencies and the file list in `assets/` |
+| `task quality` | Private words, the Git history you would push and the agent instructions |
+| `task test:portable` | All Rust tests. On Linux it waits while another full test of yours runs. |
+| `task host:test` | Web pages in a browser |
+
+[Testing](docs/testing.md) explains the checks.
+
+The rest of this page is for maintainers.
 
 ## Rust candidate
 
@@ -60,9 +109,9 @@ cargo build --locked --release --target aarch64-apple-darwin -p slop
 target/aarch64-apple-darwin/release/slop --version
 ```
 
-Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.1.0 (<commit>)`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
+Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop <version> (<commit>)`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
 
-The [Rust workflow](.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pushes to `main` and pull requests from this repository, retained for 7 days. Use the matching attested candidate in an isolated environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, commit and source (`main` or pull request number) from the reviewed build. For a pre-merge pull request candidate, manually confirm the test merge's parents and tree match the reviewed base, head and candidate before installing.
+The [Rust workflow](.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pushes to `main` and pull requests from this repository, retained for 7 days. Use the matching attested candidate in an isolated environment. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, commit and source (`main` or pull request number) from the reviewed build. For a pre-merge pull request candidate, manually confirm the test merge's parents and tree match the reviewed base, head and candidate before installing.
 
 ```sh
 cargo build --locked -p xtask
@@ -71,7 +120,7 @@ target/debug/xtask install "$artifact_dir" "$root" "$sha256" "$commit_sha" main
 "$root/current/slop" --version
 ```
 
-Replace `main` with `$pr_number` to verify a pull request candidate. Expect `slop 1.1.0 (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
+Replace `main` with `$pr_number` to verify a pull request candidate. Expect `slop <version> (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
 
 ### Fix a blocked worker
 
@@ -99,18 +148,6 @@ Use two isolated accounts with a working previous release selected, Rust install
 
 For an emergency candidate, skip waiting for the full PR checks and full Mac tests before installation. After signing, `followup` runs the full Rust checks against the same revision and tests the uploaded binary. Complete the Mac checks above and the independent and maintainer reviews before merging. Wait for all checks, including the ordinary PR checks. On any failure stop, roll back each switched host once and verify the original behavior. A second rollback would select the failed build again.
 
-## Where things go
-
-Keep behavior in the owning library crate. Wire it through `crates/slop` and test the public command in `crates/slop/tests`. Keep shared client instructions in `assets/skills`, plot rules in `assets/plots`, globals and bot templates in `assets/home`, and the central command policy in `assets/permissions.toml`. Never commit local renders or launcher copies.
-
-## Rules the gate enforces
-
-Run `task check` once before the pull request. On Linux its tests wait until no other full test of yours runs. A launched worker follows the gate in its agreement instead. Inspect diagnostics and correct the cause. The [size limits](docs/budgets.md) apply to the delivered text. Keep private identifiers and credentials out of sources, examples, Git history and review text.
-
-## Writing tests
-
-Use the [test purpose rule](assets/skills/implement/SKILL.md#test-purpose). Cover the observable consequence of each changed boundary with the smallest test that reaches it. For a refusal, prove that the correct check ran and that protected state did not change. Use isolated homes, repositories and local peers. Never borrow a running user service.
-
 ## Releases
 
 Read [release maintenance](docs/releases.md#publishing). A passing candidate does not publish a release.
@@ -118,11 +155,3 @@ Read [release maintenance](docs/releases.md#publishing). A passing candidate doe
 ## Hand-port maintenance
 
 Port changes by hand into the owning modules, tests and documents. Preserve established interfaces and trust boundaries, select only the required files, and remove environment-specific values before admission. Do not add a synchronization generator or copy generated output. Regenerate `dist/` from the reviewed sources and rerun the affected checks.
-
-## Child processes
-
-Use the bounded process helpers in `slop-core`. Give commands such as `gh` closed standard input unless the caller supplies data. Enforce time and output limits and never log secrets.
-
-## Bias toward less code
-
-When new code makes old code dead, delete the old. When an abstraction has one caller, inline it. Extract after the third duplication. Comment the why of a non-obvious decision, never the history.
