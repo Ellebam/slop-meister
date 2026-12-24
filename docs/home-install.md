@@ -1,6 +1,6 @@
 # Install the chosen home entries
 
-These files give every agent on this computer the Slopmeister rules, permissions and hooks. `~/.local/bin/slop --version` must work first, because the hooks call that program and Codex can refuse commands without it. After a source build, do the [First install](releases.md#install-or-update-from-a-release) with your own file.
+These files give every agent on this computer the Ikarus rules, permissions and hooks. `~/.local/bin/slop --version` must work first, because the hooks call that program and Codex can refuse commands without it. After a source build, do the [First install](releases.md#install-or-update-from-a-release) with your own file.
 
 Run the commands from `~/.local/share/slop/current`, or from a rendered checkout of the same version. In another folder the preview can miss files. On a first install the preview often offers a merge for `.claude/settings.json`, because Claude Code has already written that file. That is normal, and your own settings stay. Use the `--adopt` command from the preview. A plain install skips that file. If the preview asks for `chmod go-w`, run it on the named file in your home folder, for example `chmod go-w ~/.claude/settings.json`. On Ubuntu your group can change new files, and the install refuses that.
 
@@ -26,6 +26,8 @@ The preview shows only known field names, selected settings, digests and recogni
 If the preview shows only plain install, merge or link actions, use `slop install` with the same selection after approval. No adoption digest is needed. For example, run `slop install .claude/CLAUDE.md .codex/AGENTS.md` for the selection above. When the preview offers `--adopt`, use `slop install --adopt <digest>` with the same selection only after reviewing the replacements and merges. Repeat the preview if the files change.
 
 With a release installed, `slop install --diff .local/bin/op` previews the Rust [1Password wrapper](1password-access.md). A full install or `slop install .local/bin/op` links a missing entry to the active release. For the original Python launcher, review the preview and run `slop install --adopt <digest> .local/bin/op` to back it up and replace it. Other files and links stay in place with `preserve foreign`. Use `slop install --rollback .local/bin/op` to restore the previous launcher or undo a new link.
+
+A full `slop install` or `slop install .local/bin/ikarus` links `~/.local/bin/ikarus` to the active release. It leaves any other file or link there untouched and prints `preserve foreign`. Debian and Ubuntu have a Scheme compiler package with the same name. `slop doctor` warns you when another `ikarus` comes first in `PATH`. Run `slop install --rollback .local/bin/ikarus` to undo a new link.
 
 Use `task home:install` only for an approved full installation. It checks the render before invoking `slop install --all`. Review the [permissions](permissions.md) and [bot definitions](orca.md#bots) separately.
 

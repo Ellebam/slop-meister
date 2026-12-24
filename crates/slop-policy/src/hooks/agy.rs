@@ -83,7 +83,7 @@ pub(super) fn decision(
     let deny = |reason: String| {
         Some(json!({
             "decision":"deny",
-            "reason":format!("The Slopmeister guard refuses every command because {reason}.")
+            "reason":format!("The Ikarus guard refuses every command because {reason}.")
         }))
     };
     let home_rules = match settings(home) {
@@ -145,7 +145,7 @@ pub(super) fn decision(
     if let Some(rule) = refused {
         return Some(json!({
             "decision": "deny",
-            "reason": format!("Slopmeister's deny list refuses {rule}, see the global instructions.")
+            "reason": format!("Ikarus's deny list refuses {rule}, see the global instructions.")
         }));
     }
     if (line.contains("apply_patch") || line.contains("applypatch"))

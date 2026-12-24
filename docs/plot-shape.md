@@ -64,7 +64,7 @@ none = true
 | `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../assets/skills/launch-agent/swarm-mode.md) for this planet's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |
 | `[autopilot] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when an Autopilot grant accepts this plot's work, see [Autopilot](../assets/skills/launch-agent/hypergrowth.md#acceptance). Session rules name the value. The older table name `[hypergrowth]` means the same, and a file with both tables is refused. |
-| `[plot] seed` | `true` records that outside configuration was reviewed into Slopmeister. It changes nothing at runtime. |
+| `[plot] seed` | `true` records that outside configuration was reviewed into Ikarus. It changes nothing at runtime. |
 
 The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `slop plots show <name>` reads one planet, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field. Use `slop plots list` for the source directory inventory as TSV. Template rows cannot launch a session.
 

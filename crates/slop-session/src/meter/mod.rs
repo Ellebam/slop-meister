@@ -215,8 +215,7 @@ fn start(
         } else {
             "The job does not try again."
         };
-        // The running manager may know only the old command.
-        let shown = reason.replace("ikarus ", "slop ");
+        let shown = handled::old_command(&reason);
         let command: Vec<_> = arguments(i, data)?
             .iter()
             .map(|s| crate::clients::quote(s))

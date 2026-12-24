@@ -65,8 +65,8 @@ Read the bug tickets created in either week. For each one, search the local clon
 List the configuration exposure times in both weeks, so each change has a clean before and after.
 
 - Global installs: the directory names under `~/.slopmeister-backup/` on each host, in local time `YYYYMMDD-HHMMSS`.
-- Session copies: a launched session received the configuration of the Slopmeister checkout at its launch.
-- Merges to Slopmeister's main branch: `git log --first-parent --format='%cI %s' main` in the two weeks, as a separate column.
+- Session copies: a launched session received the configuration of the Ikarus checkout at its launch.
+- Merges to Ikarus's main branch: `git log --first-parent --format='%cI %s' main` in the two weeks, as a separate column.
 
 When no evidence shows an exposure time, write `unknown`. Do not keep a record of installs.
 

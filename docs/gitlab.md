@@ -66,7 +66,7 @@ Orca's Tasks view runs on `glab` and uses the same login. No second credential a
 
 Orca finds GitLab work through a registered repository whose Git remote points at the host. No settings file can hold these steps.
 
-1. Clone the project that holds the issues, over SSH, outside every Slopmeister worktree.
+1. Clone the project that holds the issues, over SSH, outside every Ikarus worktree.
 2. Register it with `orca repo add --path <clone>`.
 3. Open Tasks, choose GitLab, and select only GitLab repositories in the repository selector. One selected GitHub repository fails the whole list with `None of the git remotes configured for this repository point to a known GitLab host`.
 

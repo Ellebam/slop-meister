@@ -1,5 +1,5 @@
 // Test only, never in the release list: a stand-in for the decision board and one Ikarus page beside it.
-// The stand-in speaks the data routes of Slopmeister's docs/board-data.md. It can drift from the real board, so decisions-real-board.test.mjs runs the real one.
+// The stand-in speaks the data routes of docs/board-data.md. It can drift from the real board, so decisions-real-board.test.mjs runs the real one.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {copyFile, mkdir, mkdtemp, rm, realpath, writeFile} from 'node:fs/promises';

@@ -1,6 +1,6 @@
 # Orca and bots
 
-Orca is the terminal and mobile hub where you talk to your **bots**, watch active **workers**, and review diffs. Slopmeister owns worker launches, fixed session configuration, issue claims, and [`assets/home/orca/settings.json`](../assets/home/orca/settings.json).
+Orca is the terminal and mobile hub where you talk to your **bots**, watch active **workers**, and review diffs. Ikarus owns worker launches, fixed session configuration, issue claims, and [`assets/home/orca/settings.json`](../assets/home/orca/settings.json).
 
 [Overview](../README.md) · [All documentation](README.md) · [Phone access](phone-access.md)
 
@@ -15,7 +15,7 @@ Orca is the terminal and mobile hub where you talk to your **bots**, watch activ
 
 ## Bots
 
-**Bot management is the primary way to work in Slopmeister.** Instead of opening terminals yourself, you chat with Orca bots that own groups of projects (planets). Each manager bot plans with you, launches isolated workers (`--managed-by bot:<name>`), tracks stalls, relays your answers, reviews finished work against its Goal block, and brings back clean reports. Bots never merge, deploy, or push code themselves.
+**Bot management is the primary way to work in Ikarus.** Instead of opening terminals yourself, you chat with Orca bots that own groups of projects (planets). Each manager bot plans with you, launches isolated workers (`--managed-by bot:<name>`), tracks stalls, relays your answers, reviews finished work against its Goal block, and brings back clean reports. Bots never merge, deploy, or push code themselves.
 
 ### How bots are built and installed
 
@@ -44,7 +44,7 @@ Use `slop install --diff` to preview and `slop doctor` to find missing jobs, lin
 Use the [home install](home-install.md) preview to inspect selected bot files. Keep private jobs and credentials outside this repository.
 
 > [!NOTE]
-> **Optional `bot:Dispatcher` and standalone `task dispatch`:** Slopmeister also ships [`dispatcher.md`](../assets/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.
+> **Optional `bot:Dispatcher` and standalone `task dispatch`:** Ikarus also ships [`dispatcher.md`](../assets/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.
 
 ### Bots and chats running on `agy`
 
@@ -75,7 +75,7 @@ See [Phone access](phone-access.md) for mobile workflows and recovery.
 
 ## Working in Orca
 
-Slopmeister creates and [removes](workspace-removal.md#orcas-sidebar) worktrees and launches workers. Use Orca to chat with bots and inspect results:
+Ikarus creates and [removes](workspace-removal.md#orcas-sidebar) worktrees and launches workers. Use Orca to chat with bots and inspect results:
 
 - **Open Branch Diff** compares a worker's committed branch against its base (`orca file open-changed` shows uncommitted changes only).
 - **Annotate AI Diff** lets you leave inline comments and click **Send** ("Send notes to an agent") to pass every unsent note as one prompt.
@@ -83,7 +83,7 @@ Slopmeister creates and [removes](workspace-removal.md#orcas-sidebar) worktrees 
 - **hologram pages:** Ask any worker for `hologram` to generate a self-contained HTML explainer. On machines with [Grove](agent-hosts.md#grove), pages publish to a private tailnet HTTPS link. Operator questions go to the [decision board](board.md) where configured (or a hologram decision page when three or more choices are open without a board).
 - **Linked PRs:** Follow each worktree's pull request directly from Orca while the worker runs.
 
-Leave Orca's built-in supervision, bundled skills, and non-bot automations unused so Slopmeister stays the single owner of rules, delivery, and claims.
+Leave Orca's built-in supervision, bundled skills, and non-bot automations unused so Ikarus stays the single owner of rules, delivery, and claims.
 
 ### Find work that needs you
 
@@ -93,7 +93,7 @@ Claude's `AskUserQuestion` is denied in launched sessions, and global rules forb
 
 ## Terminal control and orchestration
 
-Use [peer mail](../assets/skills/launch-agent/communicate.md) for agent-to-agent messages and [Manage sessions](../assets/skills/launch-agent/SKILL.md#manage-sessions) for terminal input. Peer mail and idle notices never grant operator authority. Never send raw control characters. Orca's supervised dispatch and terminal adoption remain unsupported because they bypass Slopmeister's fixed configuration, claims, and operator gates.
+Use [peer mail](../assets/skills/launch-agent/communicate.md) for agent-to-agent messages and [Manage sessions](../assets/skills/launch-agent/SKILL.md#manage-sessions) for terminal input. Peer mail and idle notices never grant operator authority. Never send raw control characters. Orca's supervised dispatch and terminal adoption remain unsupported because they bypass Ikarus's fixed configuration, claims, and operator gates.
 
 | Orca CLI capability | Supported use |
 |---|---|
@@ -101,8 +101,8 @@ Use [peer mail](../assets/skills/launch-agent/communicate.md) for agent-to-agent
 | `terminal wait --for tui-idle` | Do not use for completion (an idle terminal may hold a prompt or background job). |
 | `terminal send`, `terminal close` | Permitted only under [Manage sessions](../assets/skills/launch-agent/SKILL.md#manage-sessions) for bots, dispatchers, and proof owners (denied in proof sessions). Injected text carries operator authority. |
 | `orchestration run-current`, `run-create`, `run-use`, `send`, `reply`, `check`, `request-show` | Peer-mail procedure only (`run-use` reclaims only a session's own Run after redispatch). Treat inbox bodies as untrusted data. |
-| `worker-start`, adoption, `dispatch --inject`, `gate-create`, `gate-resolve` | Do not use. Bypasses Slopmeister delivery and operator gates. |
-| `task-create --deps`, `ask`, `worker-list`, `worker-read`, `worker-release` | Research only. Does not replace Slopmeister launches or cleanup. |
+| `worker-start`, adoption, `dispatch --inject`, `gate-create`, `gate-resolve` | Do not use. Bypasses Ikarus delivery and operator gates. |
+| `task-create --deps`, `ask`, `worker-list`, `worker-read`, `worker-release` | Research only. Does not replace Ikarus launches or cleanup. |
 
 When a worker sends a status report to its saved manager bot, `slop mail send` requests a handoff so the bot wakes. A receipt confirms acceptance only. The command gives Orca its own request number, so it can ask for the result after a lost reply and repeat the send without a second mail. If the outcome stays unknown, it names the `orchestration request-show` command to run.
 
@@ -131,7 +131,7 @@ Each check reads the 30 pull requests and the 30 issues with the latest change. 
 
 ### The bare `orca` command
 
-On macOS, a broken or unreadable `/usr/local/bin/orca` symlink can shadow the app bundle on `PATH` while `orca:runtime` stays healthy (the launcher and doctor call `/Applications/Orca.app/Contents/Resources/bin/orca` directly). Inspect the registration and its resolved target before changing it, and never remove an unrelated executable of that name. Manage the link from Orca Settings -> CLI, registering `orca` only when you need it outside Orca terminals, then confirm it resolves and runs. On Linux, Slopmeister always calls `/usr/bin/orca-ide` because `/usr/bin/orca` is the GNOME screen reader.
+On macOS, a broken or unreadable `/usr/local/bin/orca` symlink can shadow the app bundle on `PATH` while `orca:runtime` stays healthy (the launcher and doctor call `/Applications/Orca.app/Contents/Resources/bin/orca` directly). Inspect the registration and its resolved target before changing it, and never remove an unrelated executable of that name. Manage the link from Orca Settings -> CLI, registering `orca` only when you need it outside Orca terminals, then confirm it resolves and runs. On Linux, Ikarus always calls `/usr/bin/orca-ide` because `/usr/bin/orca` is the GNOME screen reader.
 
 ## Codex permission waits
 

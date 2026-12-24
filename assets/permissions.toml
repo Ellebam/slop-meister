@@ -365,7 +365,7 @@ why = "Login changes stored credentials for every later session, and status and 
 [[command]]
 prefixes = ["op run", "op tier-two"]
 decision = "allow"
-why = "In a launched session op is Slopmeister's own. It resolves a tier-one reference with the task as intent and releases a tier-two reference only under op tier-two after the operator's Home Assistant approval, which shows the exact command. The value-printing op forms below stay denied. Selected service actions retain their native approval and service-account route, and each service write also waits for the operator's Home Assistant tap."
+why = "In a launched session op is Ikarus's own. It resolves a tier-one reference with the task as intent and releases a tier-two reference only under op tier-two after the operator's Home Assistant approval, which shows the exact command. The value-printing op forms below stay denied. Selected service actions retain their native approval and service-account route, and each service write also waits for the operator's Home Assistant tap."
 
 [[command]]
 prefix = "op desktop"
@@ -375,7 +375,7 @@ why = "The desktop 1Password route needs the operator's own message ordering thi
 [[command]]
 prefixes = ["op read", "op item get", "op item share", "op items get", "op items share", "op document get", "op documents get", "op inject", "op run --no-masking"]
 decision = "deny"
-why = "Slopmeister baseline: do not render secret values"
+why = "Ikarus baseline: do not render secret values"
 
 [[command]]
 prefixes = ["defaults write -g", "defaults write -globalDomain", "defaults write NSGlobalDomain", "defaults delete -g", "defaults delete -globalDomain", "defaults delete NSGlobalDomain", "defaults -currentHost write -g", "defaults -currentHost write -globalDomain", "defaults -currentHost write NSGlobalDomain", "defaults -currentHost delete -g", "defaults -currentHost delete -globalDomain", "defaults -currentHost delete NSGlobalDomain"]

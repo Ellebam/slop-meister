@@ -100,6 +100,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
                 || (line.contains("], decision=\"allow\",")
                     && [
                         r#"prefix_rule(pattern=["slop", "action","#,
+                        r#"prefix_rule(pattern=["ikarus", "action","#,
                         r#"prefix_rule(pattern=["az","#,
                         r#"prefix_rule(pattern=["op", "run"]"#,
                     ]

@@ -24,7 +24,8 @@ if (args[0] === 'session') {
     assert.ok(!fs.existsSync(skill+'scripts'))
   }
   const ships = process.env.TEST_SHIPS === '1'
-  const gates = ['git push *','slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *']
+  const gates = ['git push *','slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *',
+    'ikarus deliver *','*/ikarus deliver *','ikarus --json deliver *','*/ikarus --json deliver *']
   if (TEST_TOOL === 'opencode') {
     assert.deepEqual(args.slice(0,-1),[ws,'-m','fixture/model','--prompt'])
     const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)

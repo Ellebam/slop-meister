@@ -11,7 +11,7 @@ Redispatch stops the old worker and its descendants, verifies they are gone, wai
 
 Abandon needs a saved nonempty handoff inside the workspace. It uses the same child-first stop and exit check, keeping the workspace, branch, notes and companions. Without an issue association, including manual-task, vault-task and directory planets, it touches no tracker and writes no claim. For a claimed GitHub issue it checks ownership before stopping the worker, then runs the same release as `claims release`. The issue stays open. For a directory session use `ikarus launch <plot> <name> --directory --abandon --handoff <absolute-notes>`. Add `--host <alias>` for a remote stop with a handoff on that host. After a closure refusal, inspect the worker and retry the same abandon command. Each claim-free abandon acts on the current worker, so check the session before repeating it.
 
-For operator-requested removal of a retired or orphaned workspace, follow `docs/workspace-removal.md` in the invoking Slopmeister checkout. Use its `ikarus workspace remove <absolute-workspace>` command on the machine that owns the workspace.
+For operator-requested removal of a retired or orphaned workspace, follow `docs/workspace-removal.md` in the invoking Ikarus checkout. Use its `ikarus workspace remove <absolute-workspace>` command on the machine that owns the workspace.
 
 ## Re-pin a workspace
 
@@ -56,7 +56,7 @@ ikarus launch <repo> <plot> <name> --reload
 ikarus launch <plot> <name> --directory --reload
 ```
 
-`<repo>` is the main checkout. The reload first checks the saved copies, so a hand-edited copy refuses. It refuses unless that Slopmeister checkout is clean, has no ignored files under `dist/` and is at origin main. Report that refusal rather than update the shared checkout. It keeps the launch role from saved state, and a weekly session refuses. It replaces only the root agreements and the skills. Native settings, permission rules, service actions, terminal, Run, kickoff, notes, branch, claim and inbox stay as they are, and a failure restores the launch copies. After `rules reloaded`, read `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex) again, follow it over the launch rules and reread each skill before you use it. A settings or permission change still needs a fresh session.
+`<repo>` is the main checkout. The reload first checks the saved copies, so a hand-edited copy refuses. It refuses unless that Ikarus checkout is clean, has no ignored files under `dist/` and is at origin main. Report that refusal rather than update the shared checkout. It keeps the launch role from saved state, and a weekly session refuses. It replaces only the root agreements and the skills. Native settings, permission rules, service actions, terminal, Run, kickoff, notes, branch, claim and inbox stay as they are, and a failure restores the launch copies. After `rules reloaded`, read `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex) again, follow it over the launch rules and reread each skill before you use it. A settings or permission change still needs a fresh session.
 
 ## Worker context check
 

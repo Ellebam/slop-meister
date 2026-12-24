@@ -52,7 +52,7 @@ End `## Plan` with one `Live check:` line, which `execute-plan` runs as the last
 
 Select permanent tests by the shared [test-purpose rule](../implement/SKILL.md#test-purpose). Name the caller or input, observable consequence, coverage gap and ladder rung (`_system/guidelines/code-and-repos.md`) for each new check in the plan. Name each paid live check, its exact command and cost in sessions, plus access or operator-only install prerequisites before work starts. For an attended check, name the action only the operator can take, what work can proceed meanwhile and the first step that needs its result. Start it when its step comes. Use the existing authorized sign-in route for checks the worker can perform. Keep its secret and account approvals.
 
-Read the session's repository list through `repository status` in the invoking Slopmeister. Name every touched repository in `## Scope`. A repository that the order does not name needs the operator's answer. After the operator agrees, use the launch-agent add command and read the member's agreement before editing. Keep the session's planet and approval rules. A different planet or policy is a scope halt, not a reason to design a permission system for ordinary work.
+Read the session's repository list through `repository status` in the invoking Ikarus. Name every touched repository in `## Scope`. A repository that the order does not name needs the operator's answer. After the operator agrees, use the launch-agent add command and read the member's agreement before editing. Keep the session's planet and approval rules. A different planet or policy is a scope halt, not a reason to design a permission system for ordinary work.
 
 ## Send the one message
 

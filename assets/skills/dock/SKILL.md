@@ -104,7 +104,7 @@ A multi-repository session follows [multi-repository removal](multi-repository.m
 
 Finished removal skips the check for files Git ignores. It refuses uncommitted tracked changes, other untracked files, a live worker, a claim, a lock and an unrecorded nested worktree. Any refusal not over notes means not finished, so keep the worktree and report the retry. Add `--force` only when the operator explicitly accepted losing the changes it names. It keeps the local branch.
 
-A directory session runs the same two commands with its absolute session directory as the path. Its finished form starts with `cd <saved-absolute-Slopmeister> &&`, because it has no main checkout. Removal checks only the nested repositories inside before it deletes the directory.
+A directory session runs the same two commands with its absolute session directory as the path. Its finished form starts with `cd <saved-absolute-Ikarus> &&`, because it has no main checkout. Removal checks only the nested repositories inside before it deletes the directory.
 
 ### Result log
 

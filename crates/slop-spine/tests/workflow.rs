@@ -3,7 +3,7 @@ use slop_core::api::{release::Digest, state};
 use slop_spine::{lock::pin, profile::Resolved};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::OnceLock,
@@ -546,4 +546,70 @@ echo "Build $$ passed" | tee target/result
         passed &= ran && verified && out.status.success();
     }
     assert!(passed, "guided reviewer did not complete the test");
+}
+
+/// A session from before the second name has saved rules that hold back `slop deliver` alone.
+#[test]
+fn the_second_name_cannot_deliver_past_older_rules() {
+    let w = World::new("");
+    let other = w.home.join("ikarus");
+    std::os::unix::fs::symlink(binary(), &other).unwrap();
+    let deliver = || {
+        let out = w.cmd(&other).arg("--json").args(DELIVER).output().unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["commit"] = json!("deny");
+    state::save(&path, &launch).unwrap();
+    let access = w.repo.join(".claude/access-settings.json");
+    let ask = |rules: &str| {
+        let text =
+            format!(r#"{{"permissions":{{"ask":[{rules}],"deny":["Bash(test-denied *)"]}}}}"#);
+        fs::write(&access, text).unwrap();
+    };
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    let folder = r#""Bash(git -C /ikarus push *)""#;
+    for rules in ["", r#""Bash(slop deliver *)""#, folder] {
+        ask(rules);
+        let reply = deliver();
+        assert!(
+            reply["error"]
+                .as_str()
+                .unwrap()
+                .contains("do not know ikarus, use slop deliver"),
+            "{reply}"
+        );
+        w.absent();
+    }
+    ask(r#""Bash(slop deliver *)","Bash(ikarus deliver *)""#);
+    // A session from before the update cannot go through this workspace, and no invented name helps it.
+    let old = w.home.join("old");
+    fs::create_dir_all(old.join(".claude")).unwrap();
+    fs::write(
+        old.join(".claude/access-settings.json"),
+        r#""Bash(slop deliver *)""#,
+    )
+    .unwrap();
+    for name in ["ikarus", "slop"] {
+        let out = w
+            .cmd(&other)
+            .arg0(name)
+            .env("SLOPMEISTER_SESSION_WORKSPACE", &old)
+            .arg("--json")
+            .args(DELIVER)
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            reply["error"]
+                .as_str()
+                .unwrap()
+                .contains("do not know ikarus, use slop deliver"),
+            "{name} {reply}"
+        );
+        w.absent();
+    }
+    assert_eq!(deliver()["result"]["pushed"], true);
 }

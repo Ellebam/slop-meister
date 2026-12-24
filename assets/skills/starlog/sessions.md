@@ -1,6 +1,6 @@
 # Session measurements
 
-Run the census once per host from the Slopmeister checkout. The end is exclusive. W1 is the week before and W2 the measured week.
+Run the census once per host from the Ikarus checkout. The end is exclusive. W1 is the week before and W2 the measured week.
 
 ```
 ikarus meter census --since <W1 start Sunday>T18:00:00Z --until <W2 end Sunday>T18:00:00Z --host <host label>
@@ -18,7 +18,7 @@ From each output take:
 
 ## Session speed and cost
 
-For each week on paired hosts run `task measure -- START END PEER PLOT=OWNER/REPO` from the trusted Slopmeister checkout. Use those UTC bounds, the pinned alias and one argument per selected planet. Append `=OWNER/REPO` per additional GitHub repository. Omit repositories for other forges. Report counts and timings only, by host and combined. Mark null or unread sources as unknown. Compare with about 70 minutes to PR and over 10 merges per day.
+For each week on paired hosts run `task measure -- START END PEER PLOT=OWNER/REPO` from the trusted Ikarus checkout. Use those UTC bounds, the pinned alias and one argument per selected planet. Append `=OWNER/REPO` per additional GitHub repository. Omit repositories for other forges. Report counts and timings only, by host and combined. Mark null or unread sources as unknown. Compare with about 70 minutes to PR and over 10 merges per day.
 
 ## Acceptance wait
 
