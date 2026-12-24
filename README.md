@@ -19,21 +19,21 @@ This is the optional [live view](host/ikarus/README.md) with demo data. Each lig
 
 ## What you can do
 
-- **Run many tasks at once.** Each task gets its own agent, branch and Git worktree, in one project or many. A worktree can have its own [ports and Docker services](docs/slots.md), so tests run side by side. `--host` starts a task on [another of your computers](docs/remote-dispatch.md). On 24 December 2026, 35 agents ran on one computer, 23 of them working at that moment.
+- **Run many tasks at once.** Each task gets its own agent, branch and Git worktree, in one project or many. A worktree can have its own [ports and Docker services](docs/slots.md), so tests run side by side. `--host` starts a task on [another of your computers](docs/remote-dispatch.md). On 24 December 2026, 35 agents ran on one computer, 23 working at that moment.
 - **Build a memory.** You set up a folder of notes once. Each agent reads the [notes of its project](docs/context-layer.md) and updates them when the task closes, so the next one knows more. An optional [weekly run](docs/weekly-sessions.md) lists recurring problems and proposes one improvement for you to accept.
-- **Let bots manage.** You chat with a [bot](docs/orca.md#bots) that leads agents of several projects. It plans with you, starts agents, watches for stuck ones and checks finished work.
+- **Let bots manage.** A [bot](docs/orca.md#bots) is an agent that you chat with. It leads agents of several projects, starts them, watches for stuck ones and checks finished work.
 - **Let agents work alone.** An agent goes from plan to pull request and asks you when a real decision is open. To save time, routine tasks can go to a lighter model, and instructions have a [size limit](docs/budgets.md).
-- **Choose models per role.** One agent builds, one checks, one does the final review. You [set tool and model](#choose-the-models) for each and change them whenever you want.
+- **Choose models per role.** One agent builds, one checks, one does the final review. You [set tool and model](#choose-the-models) for each and change them any time.
 
 ## Supported agents
 
-Ikarus works with [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://developers.openai.com/codex/cli), [agy](docs/agy.md) and [OpenCode](docs/opencode.md). One is enough to look around. The full setup needs the first two. The last one is experimental and can build or run a bot.
+Ikarus works with [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://developers.openai.com/codex/cli), [agy](docs/agy.md) and [OpenCode](docs/opencode.md). One is enough to look around. The full setup needs the first two, so that one can review the other. The last one is experimental and can build or run a bot.
 
 <a id="try-it"></a>
 
 ## Install
 
-You need macOS or Linux, Git and a signed-in [supported agent](#supported-agents). Running tasks needs [Orca](https://github.com/stablyai/orca), the app where the agents run, and the GitHub CLI. The repository holds the agent instructions.
+You need macOS or Linux, Git and a signed-in [supported agent](#supported-agents). Running tasks needs the GitHub CLI and [Orca](https://github.com/stablyai/orca), the app with the terminals for your agents.
 
 ```sh
 git clone https://github.com/Ellebam/slop-meister.git
@@ -63,31 +63,31 @@ Run this in the repository folder.
 ikarus render
 ```
 
-It writes the instructions into `dist/`, and links such as `AGENTS.md` lead there. Then start your agent in the same folder and type this.
+It writes the agent instructions into `dist/`. Links such as `AGENTS.md` lead there. Start your agent in the same folder and type this.
 
 ```text
 onboard me
 ```
 
-The agent checks your computer, lists what is missing and asks before installing anything into your home folder. Then do this.
+The agent checks your computer, lists what is missing and asks before it installs anything. Then do this.
 
 1. [Add your project](docs/context-layer.md#onboard-a-project). Set its [test command](docs/testing-rust.md#prove-a-delivery) and allow [pull requests](docs/plot-shape.md#declaration), which are off by default.
 2. [Create a bot](docs/orca.md#bots) in Orca.
-3. Tell the bot which issue to start, for example "Launch issue 12".
+3. Tell the bot which issue to start, for example "Launch issue 12". Ikarus prepares the worktree and the rules and starts an agent in Orca.
 
 ## One task in five steps
-
-See [an example](docs/session-walkthrough.md).
 
 1. **Plan.** The agent reads the issue and writes a plan. A second agent checks it.
 2. **Build.** The agent builds the smallest working part, then the rest.
 3. **Test.** The agent uses the result like a user and runs your tests.
 4. **Review.** A second agent tests the change, and the first one repairs. `ikarus deliver` opens the pull request once your tests have passed.
-5. **Merge.** You order the merge, or switch on automatic merges for a project.
+5. **Merge.** You order the merge, or switch on automatic merges.
+
+[Full example](docs/session-walkthrough.md)
 
 ## Choose the models
 
-Set the two checking roles in `~/.config/slop/spine.toml`. The [shipped settings](assets/spine.toml) list the models.
+Set the two checking roles in `~/.config/slop/spine.toml` and run `chmod 600` on it. [This file](assets/spine.toml) lists the models.
 
 ```toml
 [profile.default.support]        # checks the plan and the change
@@ -112,14 +112,14 @@ ikarus spine resolve --plot example-app
 
 ## Work on the code
 
-`crates/` holds the Rust code, `assets/` the agent instructions and `examples/` settings to copy. Edit `assets/` and run `ikarus render` to update `dist/`. [Architecture](docs/architecture.md) explains each crate.
+`crates/` holds the Rust code, `assets/` the agent instructions and `examples/` settings to copy. After an edit in `assets/`, run `ikarus render`. [Architecture](docs/architecture.md) explains each crate.
 
 ```sh
 cargo test --locked -p slop-core      # one crate
 cargo test --locked --workspace       # all Rust tests
 ```
 
-On Linux, the workspace tests also need bubblewrap, Node and jq. [Contributing](CONTRIBUTING.md) has the full setup and the way to a pull request.
+On Linux, the workspace tests also need bubblewrap, Node and jq. [Contributing](CONTRIBUTING.md) has the full setup.
 
 ## License
 
