@@ -24,7 +24,7 @@ Follow the [short agent setup guide](approval.md). Use the existing managed Home
 
 ## Decision board
 
-Use the [board guide](../docs/board.md) for a local board. For a remote board, run `slop serve board --config FILE` as a dedicated account. Give the service a private store, separate agent and web sockets, the expected agent and proxy user IDs, the operator login and the exact board and Ikarus origins. Keep device identities and private settings outside Git. Only the trusted proxy may set identity headers. Run `slop serve board-notify` under the account that sends notices. Verify a test answer from each permitted device and check that another login cannot read or change it.
+Use the [board guide](../docs/board.md) for a local board. For a remote board, run `slop serve board --config FILE` as a dedicated account. Give the service a private store, separate agent and web sockets, the expected agent and proxy user IDs, the operator login and the exact board and Ikarus origins. Keep device identities and private settings outside Git. Only the trusted proxy may set identity headers. Run `ikarus serve board-notify` under the account that sends notices. Verify a test answer from each permitted device and check that another login cannot read or change it.
 
 ## Grove operation and recovery
 
