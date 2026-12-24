@@ -363,6 +363,7 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
     w.aged(7200);
     assert_eq!(w.look(), format!("wait {sha} status-set\n"));
     assert!(!w.script(&["run", &sha]).status.success());
+    assert!(!w.home.join("ran").exists() && w.writes().is_empty());
     // Main has another change of the same line.
     let w = World::plain();
     let sha = w.sha("change");
