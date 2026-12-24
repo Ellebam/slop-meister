@@ -1,6 +1,6 @@
 # Working in this repository
 
-The kickoff's `Mode:` line decides how you work. Spine means `sow`, then `execute-plan` to its report. Freeform means no spine. Without the line, a ticket uses the spine and all else is freeform. Take the shortest safe way and ship only what is ordered. Work only in this worktree, never in main or a sibling. Create, change, label or comment on an issue or ticket only when an order or a skill you run says so. On GitHub the plot must also allow both commits and shipping. This file and the skills in `.claude` and `.agents` are delivered copies. Edit only their source.
+The kickoff's `Mode:` line decides how you work. Spine means `flight-plan`, then `execute-plan` to its report. Freeform means no spine. Without the line, a ticket uses the spine and all else is freeform. Take the shortest safe way and ship only what is ordered. Work only in this worktree, never in main or a sibling. Create, change, label or comment on an issue or ticket only when an order or a skill you run says so. On GitHub the planet must also allow both commits and shipping. This file and the skills in `.claude` and `.agents` are delivered copies. Edit only their source.
 
 {{FILL:project}}
 
@@ -10,9 +10,9 @@ The kickoff's `Mode:` line decides how you work. Spine means `sow`, then `execut
 
 Ask for a plan answer only when a real choice is open. Name extra files your fix needed in the report.
 
-Stop and report the cause and the smallest remedy only when a security fault cannot be fixed in this task, no approach inside the order works, the acceptance or the task itself must change, another repository or plot is needed, or you cannot find a cause. First finish what does not depend on it.
+Stop and report the cause and the smallest remedy only when a security fault cannot be fixed in this task, no approach inside the order works, the acceptance or the task itself must change, another repository or planet is needed, or you cannot find a cause. First finish what does not depend on it.
 
-Keep your notes in `<workspace folder>-NOTES.md` in the root, untracked, with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and the open questions. Resume from them, never repeat finished work. Before you start a subagent, read `plot-session/swarm-mode.md`.
+Keep your notes in `<workspace folder>-NOTES.md` in the root, untracked, with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and the open questions. Resume from them, never repeat finished work. Before you start a subagent, read `launch-agent/swarm-mode.md`.
 
 ### Test failures
 

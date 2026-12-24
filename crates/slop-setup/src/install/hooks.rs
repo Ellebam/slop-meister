@@ -231,7 +231,7 @@ pub(super) fn settings(
         if name == "features" {
             let features = value.as_table().ok_or_else(invalid)?;
             for (key, flag) in features {
-                if key != "memories" {
+                if !matches!(key.as_str(), "memories" | "omit_skill_descriptions") {
                     return Err(invalid());
                 }
                 set(&mut text, &mut settings, &["features"], key, flag.clone())?;

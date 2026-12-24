@@ -55,7 +55,7 @@ fn tool_body(text: &str, tool: &str, source: &Path) -> io::Result<String> {
     Ok(out)
 }
 
-fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines()
         .find_map(|s| s.strip_prefix(key)?.strip_prefix(':').map(str::trim))
 }
@@ -85,7 +85,8 @@ pub(super) fn skills(
     } else {
         BTreeSet::new()
     };
-    for name in names {
+    for name in &names {
+        let name = name.clone();
         let dir = parent.join(&name);
         let source = if target.is_some() && !dir.join("SKILL.md").is_file() {
             shared.join(&name)
@@ -144,7 +145,10 @@ pub(super) fn skills(
                 let desc = field(&meta, "codex_description")
                     .or_else(|| field(header, "description"))
                     .unwrap_or_default();
-                let id = field(&meta, "codex_name").unwrap_or(&name);
+                // A renamed skill keeps its present name, because the hidden second one has the older.
+                let own = field(&meta, "codex_name")
+                    .filter(|id| target.is_some() || workspace::old_name(&name) != Some(*id));
+                let id = own.unwrap_or(&name);
                 let mut interface = String::new();
                 for key in ["display_name", "short_description", "default_prompt"] {
                     if let Some(value) = field(&meta, &format!("codex_{key}")) {
@@ -182,6 +186,24 @@ pub(super) fn skills(
                 }
             }
         }
+        // Codex reads no second name from a header. A hidden skill leads the older name there.
+        if target.is_none()
+            && let Some(old) = field(header, "name")
+            && old != name
+            && safe_name(old)
+            && !names.iter().any(|n| n == old)
+        {
+            let prefix = format!("codex/{base}/{old}");
+            out.add(
+                &format!("{prefix}/SKILL.md"),
+                format!("---\nname: {old}\ndescription: Older name of {name}.\n---\n\nRead [{name}](../{name}/SKILL.md) and follow it with the same text. It is this skill under its present name.\n"),
+            )?;
+            out.add(
+                &format!("{prefix}/agents/openai.yaml"),
+                "policy:\n  allow_implicit_invocation: false\n",
+            )?;
+            out.record("alias", old, "shared");
+        }
         if let Some(t) = target {
             out.record("target-skill", &format!("{t}/{name}"), t)
         } else {
@@ -195,7 +217,7 @@ pub(super) fn compose(plots: &Path, name: &str, depth: u8) -> io::Result<String>
     let dir = plots.join(name);
     if depth > 2 || !safe_name(name) {
         return Err(io::Error::other(format!(
-            "{}: invalid plot base",
+            "{}: invalid planet base",
             dir.display()
         )));
     }
@@ -207,7 +229,7 @@ pub(super) fn compose(plots: &Path, name: &str, depth: u8) -> io::Result<String>
         .get("plot")
         .and_then(|v| v.get("base"))
         .and_then(|v| v.as_str())
-        .ok_or_else(|| io::Error::other("missing plot base"))?;
+        .ok_or_else(|| io::Error::other("missing planet base"))?;
     let text = compose(plots, base, depth + 1)?;
     let mut seen = BTreeSet::new();
     let mut lines = vec![];
@@ -217,7 +239,7 @@ pub(super) fn compose(plots: &Path, name: &str, depth: u8) -> io::Result<String>
             .and_then(|s| s.strip_suffix("}}"))
         {
             if !safe_name(key) || !seen.insert(key) {
-                return Err(io::Error::other("invalid plot marker"));
+                return Err(io::Error::other("invalid planet marker"));
             }
             let fragment = fs::read_to_string(dir.join(format!("{key}.md")))?;
             if !fragment.trim_end().is_empty() {

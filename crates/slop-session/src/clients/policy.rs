@@ -211,14 +211,14 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
     let settings = workspace::read(&root.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .ok_or_else(|| format!("~/{AGY_SETTINGS} is not valid JSON, run slop install"))?;
+        .ok_or_else(|| format!("~/{AGY_SETTINGS} is not valid JSON, run ikarus install"))?;
     // Install drops a false useG1Credits and adds its own denies, so absent counts as off and extra denies only tighten.
     if settings
         .get("useG1Credits")
         .is_some_and(|value| value != false)
     {
         return Err(format!(
-            "~/{AGY_SETTINGS} lets agy spend paid credits, run slop install"
+            "~/{AGY_SETTINGS} lets agy spend paid credits, run ikarus install"
         ));
     }
     let missing = policy["permissions"]["deny"]
@@ -229,7 +229,7 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
         .count();
     if missing > 0 {
         return Err(format!(
-            "~/{AGY_SETTINGS} missing required deny rules ({missing}), run slop install"
+            "~/{AGY_SETTINGS} missing required deny rules ({missing}), run ikarus install"
         ));
     }
     let hooks: Value = workspace::read(&home.join(".gemini/config/hooks.json"))
@@ -239,13 +239,13 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
     for (name, hook) in agy_home() {
         if hooks[name] != hook {
             return Err(format!(
-                "~/.gemini/config/hooks.json lacks the current {name} hook, run slop install"
+                "~/.gemini/config/hooks.json lacks the current {name} hook, run ikarus install"
             ));
         }
     }
     let handler = AGY_GUARD;
     const PROBE: &str = "slopmeister-agy-guard-probe";
-    const FAILED: &str = "~/.local/bin/slop hook agy-guard failed its probe, run slop install";
+    const FAILED: &str = "~/.local/bin/slop hook agy-guard failed its probe, run ikarus install";
     for (rules, decision) in [
         (json!([]), "allow"),
         (json!([format!("command({PROBE})")]), "deny"),

@@ -62,7 +62,7 @@ task slot:up -- '<remote-repository>' <plot> <name> \
   --host agent-host --managed-by bot:Lead --tool claude --issue-id <ticket> < kickoff.md
 ```
 
-Pick the tool with `--tool`. `agy` works unless the remote host sets it to [ask first](permissions.md). Pass `slot:up` only for plots declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
+Pick the tool with `--tool`. `agy` works unless the remote host sets it to [ask first](permissions.md). Pass `slot:up` only for planets declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
 
 To test a trusted receiver without installing it, add `--remote-binary /absolute/path/to/slop` with `--host` on that launch. Both preflight and launch run that executable over the usual SSH route. Use an owned path with only letters, digits, dots, underscores, slashes and hyphens. The worker keeps its installed release pin. Omit the option for the installed receiver.
 
@@ -90,14 +90,14 @@ orca=/Applications/Orca.app/Contents/Resources/bin/orca
 "$orca" terminal read --environment agent-host --terminal term_123 --screen
 ```
 
-Only an explicit operator order or a [manager's permitted send](../assets/skills/plot-session/SKILL.md#manage-sessions) allows typing into a remote terminal ([automatic context recovery](../assets/skills/plot-session/dispatcher.md#automatic-context-redispatch) uses `--redispatch` and never types into terminals):
+Only an explicit operator order or a [manager's permitted send](../assets/skills/launch-agent/SKILL.md#manage-sessions) allows typing into a remote terminal ([automatic context recovery](../assets/skills/launch-agent/dispatcher.md#automatic-context-redispatch) uses `--redispatch` and never types into terminals):
 
 ```bash
 "$orca" terminal send --environment agent-host --terminal term_123 \
   --text='The exact operator text' --enter
 ```
 
-Confirm the terminal handle on that host immediately before sending, use `--text=...` so prompts starting with `--` stay intact, report which host and worker received the text, and never retry an uncertain send blindly. Agent-to-agent messages use [peer mail](../assets/skills/plot-session/communicate.md) instead.
+Confirm the terminal handle on that host immediately before sending, use `--text=...` so prompts starting with `--` stay intact, report which host and worker received the text, and never retry an uncertain send blindly. Agent-to-agent messages use [peer mail](../assets/skills/launch-agent/communicate.md) instead.
 
 ### Set up the reverse pairing
 

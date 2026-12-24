@@ -188,7 +188,7 @@ pub(super) fn apply(
     let plot = s["plot"]
         .as_str()
         .filter(|v| crate::plots::name(v))
-        .ok_or("missing plot")?;
+        .ok_or("missing planet")?;
     let mut servers = json!({});
     let mut agy_servers = json!({});
     let agy = s["tool"] == "agy";

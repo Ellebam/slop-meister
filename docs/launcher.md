@@ -1,10 +1,10 @@
 # The launcher
 
-The launcher starts each task in its own Git worktree, so many agents work side by side on one or many projects. `task plot-session` prepares the worktree, or a plain directory, with fixed rules, skills and permissions. It opens the worker in Orca with its task and confirms from the session records that the task arrived. The worker runs on Claude Code, Codex, `agy` or OpenCode. Bots use this command for their workers, and you can run it yourself. The [launcher procedure](../assets/skills/plot-session/SKILL.md) owns launch and recovery commands.
+The launcher starts each task in its own Git worktree, so many agents work side by side on one or many projects. `task plot-session` prepares the worktree, or a plain directory, with fixed rules, skills and permissions. It opens the worker in Orca with its task and confirms from the session records that the task arrived. The worker runs on Claude Code, Codex, `agy` or OpenCode. Bots use this command for their workers, and you can run it yourself. The [launcher procedure](../assets/skills/launch-agent/SKILL.md) owns launch and recovery commands.
 
-For fresh workers, follow [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). An unslotted repository spine launch with declared resources refuses before creating a worktree, worker or claim. It may create an issue lock. Run its quoted slot retry with the same repository, name, options and kickoff source. Re-pipe stdin and append original native arguments after `--` when instructed. Their values are not printed. No cleanup or new name is needed. Freeform, directory and redispatch routes remain available.
+For fresh workers, follow [Choose the worker command](../assets/skills/launch-agent/dispatcher.md#choose-the-worker-command). An unslotted repository spine launch with declared resources refuses before creating a worktree, worker or claim. It may create an issue lock. Run its quoted slot retry with the same repository, name, options and kickoff source. Re-pipe stdin and append original native arguments after `--` when instructed. Their values are not printed. No cleanup or new name is needed. Freeform, directory and redispatch routes remain available.
 
-[Overview](../README.md) · [All documentation](README.md) · [Plot composition](plot-shape.md)
+[Overview](../README.md) · [All documentation](README.md) · [Planet composition](plot-shape.md)
 
 ## Contents
 
@@ -28,13 +28,13 @@ Use `--host <alias>` for a remote launch. The [remote-dispatch process](remote-d
 
 Fresh launches and slot starts default to Claude Code. Use `--tool` to select another client. Recovery keeps the saved tool unless an operator-ordered `--redispatch --repin` changes it. If the workspace predates that record, specify the tool explicitly.
 
-Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, a worker starts with the default model and effort of its tool in `assets/spine.toml`. An ordinary redispatch keeps the worker's saved pin while the tool can use it, and an operator-ordered `--redispatch --repin` re-resolves the tool, model, effort, reviewers and gate from current settings. `--kind <kind>` and `--tier default|light <reason>` pick the model tier instead. [Swarm mode](../assets/skills/plot-session/swarm-mode.md) owns the tiers, the model check and short-term overrides. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
+Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, a worker starts with the default model and effort of its tool in `assets/spine.toml`. An ordinary redispatch keeps the worker's saved pin while the tool can use it, and an operator-ordered `--redispatch --repin` re-resolves the tool, model, effort, reviewers and gate from current settings. `--kind <kind>` and `--tier default|light <reason>` pick the model tier instead. [Swarm mode](../assets/skills/launch-agent/swarm-mode.md) owns the tiers, the model check and short-term overrides. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
 
 `--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line. `--issue` and `--note` refuse text on stdin before any write, also with `--preflight`, because that text would be lost. To start with your own text, put it in a file and use `--issue-id <n> < kickoff.md`. The launcher never waits for input here, so an open pipe that has sent nothing by the end of the checks counts as empty. With `--host` that point comes before the request goes to the other host, so its own checks give a slow producer no extra time.
 
 `--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager, unless that manager [moves the worker to another bot](#transfer-a-worker). The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
 
-`--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. Without an order an owner may launch one, only for the free test and only when support cannot reach the product. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
+`--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. Without an order an owner may launch one, only for the free test and only when support cannot reach the product. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/launch-agent/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
 
 ## Choose the tool and model for each role
 
@@ -87,7 +87,7 @@ profile = "careful"
 
 Add choices before `--` in the start command. Use `--tool` and `--model` for the worker. Use `--set support.tool=codex` for support and `--set end_reviewer.enabled=false` to skip the end review. Add `--preflight` first to see all `roles` without starting anything. `ikarus spine resolve` takes `--tool`, `--kind` and `--set` too, and works outside a worktree.
 
-When a bot starts your workers, tell it which role to change. For a change with an end date, use [short-term overrides](../assets/skills/plot-session/swarm-mode.md#short-term-overrides).
+When a bot starts your workers, tell it which role to change. For a change with an end date, use [short-term overrides](../assets/skills/launch-agent/swarm-mode.md#short-term-overrides).
 
 ### When a change counts
 
@@ -124,7 +124,7 @@ ikarus launch <repo> <plot> <name> --redispatch --managed-by bot:<new> < kickoff
 ikarus launch <repo> <plot> <name> --confirm --managed-by bot:<new>
 ```
 
-The launcher writes nothing when another bot runs the first command, the new bot is not registered, its host is not in the `bots` group of the `hosts.json` on the worker's host, the turn still runs or the [owner roster](host-meter.md#transfer-plot-ownership) gives the plot a fixed manager. `--preflight` makes the same checks.
+The launcher writes nothing when another bot runs the first command, the new bot is not registered, its host is not in the `bots` group of the `hosts.json` on the worker's host, the turn still runs or the [owner roster](host-meter.md#transfer-planet-ownership) gives the planet a fixed manager. `--preflight` makes the same checks.
 
 When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. It names itself as in step 4, also when the error prints another retry command. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms, also when the new session runs but was not confirmed.
 
@@ -145,7 +145,7 @@ ikarus launch <repo> <plot> <name> --redispatch --take-over --managed-by bot:<ne
 3. The bot runs the same command again. It does not pick the answer up, and `ikarus board pickup` refuses to do so while the answer counts.
 4. The launcher saves the new manager and `taken` with `from`, `by` and `at` in the worker's `state.json`, puts the worker on the new bot's stall watch and starts it again. No `--confirm` is needed. The kickoff tells the worker not to act on unread mail of the old manager.
 
-The old manager counts as gone only when Orca on its host does not answer a direct call and no connected computer lists that bot. The launcher checks this before the question and again after the answer. A manager that answers keeps its worker, also when its chat is stuck. An unclear error, a manager on the worker's own host, a running turn, a fixed plot manager and a board that cannot be reached are refusals. Each worker needs its own question.
+The old manager counts as gone only when Orca on its host does not answer a direct call and no connected computer lists that bot. The launcher checks this before the question and again after the answer. A manager that answers keeps its worker, also when its chat is stuck. An unclear error, a manager on the worker's own host, a running turn, a fixed planet manager and a board that cannot be reached are refusals. Each worker needs its own question.
 
 The launcher cannot tell a computer that is off from one that sleeps or has lost its network. The operator judges that. A process of the same user can still edit `state.json` directly, so this protects against mistakes and not against a hostile program.
 
@@ -161,12 +161,12 @@ Rust workers with shipping permission need a reviewed gate before launch. Run `i
 
 Startup prepares local inboxes and delivers the invoking checkout's configuration, fixed for the session's life unless the operator orders a [rule reload](launcher-recovery.md#reload-rules). A failed inbox setup adds a fixed notice to the end of the session's first prompt, and delivery confirmation accepts exactly that notice.
 
-- `ikarus install` writes each tool's plot and permission paragraph as regular root `AGENTS.md` and `CLAUDE.md` files. Codex uses a 65,536-byte instruction limit.
+- `ikarus install` writes each tool's planet and permission paragraph as regular root `AGENTS.md` and `CLAUDE.md` files. Codex uses a 65,536-byte instruction limit.
 - It copies the skills and native settings into `.claude`, `.codex` and `.agents`, replacing whatever agent configuration the repository carried there, including `.mcp.json` and tracked nested native namespaces.
 - Taskfiles, Makefiles, scripts, ordinary documents and nested instruction files stay editable. Native launch controls keep nested instruction files from being loaded.
 - Original configuration stays in Git history and the upstream checkout. Installation excludes the upstream checkout and vault.
 
-New worktrees exclude root `*-NOTES.md` files. Ikarus's `.gitignore` covers clones. Plot ignore rules can override exclusion, and `git add -f` can stage notes.
+New worktrees exclude root `*-NOTES.md` files. Ikarus's `.gitignore` covers clones. Planet ignore rules can override exclusion, and `git add -f` can stage notes.
 
 The home layer installs Claude's skill hooks and status line from `assets/home/claude/`.
 
@@ -174,13 +174,13 @@ The home layer installs Claude's skill hooks and status line from `assets/home/c
 
 [Native worker startup](launcher-native.md) owns the client arguments, delivery evidence, protected selectors and write-tool preflight. Existing model, effort and disable-only options remain available. Every Claude start reads the [Claude account](claude-accounts.md) selected in Orca again.
 
-Fresh workers, proof sessions, dispatchers and guided reviewers default to [full permission](permissions.md). To opt out for a plot, set `permissions.claude.slopmeister.mode = "ask-first"` in the host or overlay `config.toml`, replacing the tool and plot names as needed. Redispatch keeps its saved mode. A manager bot gets its helper rules from its rendered [bot settings](orca.md#bots). An optional standalone dispatcher keeps its full MCP surface, its delivered `autoMode.allow` for operator-requested launches and automatic context recovery, and its Claude launch and removal helper rules ([role rules](permissions.md)). Follow the delivered agreement for launch authority.
+Fresh workers, proof sessions, dispatchers and guided reviewers default to [full permission](permissions.md). To opt out for a planet, set `permissions.claude.slopmeister.mode = "ask-first"` in the host or overlay `config.toml`, replacing the tool and planet names as needed. Redispatch keeps its saved mode. A manager bot gets its helper rules from its rendered [bot settings](orca.md#bots). An optional standalone dispatcher keeps its full MCP surface, its delivered `autoMode.allow` for operator-requested launches and automatic context recovery, and its Claude launch and removal helper rules ([role rules](permissions.md)). Follow the delivered agreement for launch authority.
 
 Workers receive [browser-login](browser-login.md) without a native browser flag.
 
 ## File access and trust
 
-The primary task branch starts at the target checkout’s current HEAD. The operator or dispatcher must refresh that checkout before launch when the task requires a current upstream base. See [session repositories](launcher-recovery.md#repositories) for initial and later additions. Companions use the existing workspace access and plot rules.
+The primary task branch starts at the target checkout’s current HEAD. The operator or dispatcher must refresh that checkout before launch when the task requires a current upstream base. See [session repositories](launcher-recovery.md#repositories) for initial and later additions. Companions use the existing workspace access and planet rules.
 
 Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Ikarus worker also gets the Ikarus checkout it was launched for, and a standalone dispatcher gets the invoking checkout. Claude receives grants in `.claude/access-settings.json` (`permissions.additionalDirectories`), Codex receives `writable_roots` in `.codex/config.toml`, and `agy` receives `read_file`/`write_file` allow rules in its inline `--settings` (never `--add-dir`). A grant is file access, never permission to load vault configuration as instructions.
 
@@ -211,7 +211,7 @@ Launch and delivery leave global Git configuration unchanged. The launcher sets 
 
 ## Directory sessions
 
-`--directory` starts a Git-free session in `~/.slopmeister/sessions/<name>` with the plot, its skills and an empty `<name>-NOTES.md`. Orca shows it as its own folder workspace named after the session, on the host where it runs, and redispatch reuses that workspace. Competing ancestor configuration refuses preparation. Empty regular native control directories are allowed. Files, nonempty directories and non-global symlinks refuse. Cleanup removes the session directory. A later launch removes its kickoff, command file and trust entry.
+`--directory` starts a Git-free session in `~/.slopmeister/sessions/<name>` with the planet, its skills and an empty `<name>-NOTES.md`. Orca shows it as its own folder workspace named after the session, on the host where it runs, and redispatch reuses that workspace. Competing ancestor configuration refuses preparation. Empty regular native control directories are allowed. Files, nonempty directories and non-global symlinks refuse. Cleanup removes the session directory. A later launch removes its kickoff, command file and trust entry.
 
 Remove retired worktrees and directory sessions through [workspace removal](workspace-removal.md). It checks ownership and handles locked service-action trees.
 

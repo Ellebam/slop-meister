@@ -3,7 +3,7 @@ name: groom
 description: "Maintain affected docs and vault notes or audit a requested scope."
 ---
 
-# Groom
+# Recalibrate
 
 ## Knowledge and documents
 
@@ -11,23 +11,23 @@ Read `fields/<plot>/CONTEXT.md`, `_system/guidelines/README.md`, relevant topic 
 
 Keep durable facts in owning notes, tooling, renders and Git metadata outside per `docs/vault-version-control.md`. Before pause or handoff fix authorized links, headings and routes. Leave and report protected, dirty, foreign or out-of-scope repairs.
 
-Before editing a vault note, run `slop cellar status --porcelain -- <path>`. With `cellar.sync = "drive"`, run `slop cellar adopt -- <path>` on a change. On every other host, macOS and Linux, compare the note's hash with the one its sender names and commit the note on a match. Leave and report another session's other changes. After editing, commit by name with `slop cellar commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
+Before editing a vault note, run `ikarus cellar status --porcelain -- <path>`. With `cellar.sync = "drive"`, run `ikarus cellar adopt -- <path>` on a change. On every other host, macOS and Linux, compare the note's hash with the one its sender names and commit the note on a match. Leave and report another session's other changes. After editing, commit by name with `ikarus cellar commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
 
 Read local mirrors with filesystem tools and use the signed-in browser for Drive. Overwrites, deletions and sharing changes need the specific action and target through native approval. Follow the owning vault note and `docs/drive-access.md`. Query folders live for filing and drafts. Preserve references and authorized audiences. Google-native pointers are not payloads. Failed or incomplete reads are unknown.
 
-Groom takes a target: by default the current change (planned work and harvest), or a wider target (one note, a field, a folder or the whole vault). Repository and plot documentation rules win. Outside harvest, this adds no mandatory duty to plots that do not require it and grants no new edit, commit or external-write authority.
+`recalibrate` takes a target: by default the current change (planned work and docking), or a wider target (one note, a field, a folder or the whole vault). Repository and planet documentation rules win. Outside docking, this adds no mandatory duty to planets that do not require it and grants no new edit, commit or external-write authority.
 
 ## The current change
 
-Maintain only the documents the current change affects, plus one harvest case: moving a used field test route's last-worked date and confirming any surgical field-note test-route update is committed cleanly. Read changed behavior and its owning documents, follow the vault context to affected notes, keep one owner per fact and link instead of copying.
+Maintain only the documents the current change affects, plus one docking case: moving a used field test route's last-worked date and confirming any surgical field-note test-route update is committed cleanly. Read changed behavior and its owning documents, follow the vault context to affected notes, keep one owner per fact and link instead of copying.
 
 List every affected repository document and vault note with one action (`update`, `cut`, `merge` or `move`, naming destinations) in `## Plan` (spine) or session notes (freeform), and include the paths in scope. If none apply, write `none` with a one-sentence reason.
 
 When edits are authorized, apply the list before proof and review (or freeform handback): replace wrong content in place, cut stale or repeated claims, merge useful detail into its owner and repair direct links, headings and entry routes. Preserve unique decisions with reasons, safety gates and evidence needed for pending review. Follow the global writing standard and global vault commit rules (check status before editing, commit by name when done, never fold foreign changes, report protected or out-of-scope repairs). Read the result as its user, follow affected links and run applicable [checks](#checks).
 
-Reviews check the same list and content. A conflict is an edit that removes a decision with its reason or a safety gate, contradicts a binding document such as an ADR, chooses between two owners that disagree, or touches a protected, dirty or foreign note. Stop before a conflicting edit and before any remote write, keep the notes and ask the operator. A groom edit to an executed instruction (skill, plot or global source) is not routine and stops for existing review rules before any remote write.
+Reviews check the same list and content. A conflict is an edit that removes a decision with its reason or a safety gate, contradicts a binding document such as an ADR, chooses between two owners that disagree, or touches a protected, dirty or foreign note. Stop before a conflicting edit and before any remote write, keep the notes and ask the operator. An edit of `recalibrate` to an executed instruction (skill, planet or global source) is not routine and stops for existing review rules before any remote write.
 
-Other document gaps are routine: harvest finishes them within scope and authority without a question, reconstructs a missing list or unjustified `none`, runs checks and commits eligible named paths via the existing repository or vault route (a repository with no authorized unmerged delivery path stays protected, report its gaps). Name changed documents or why none changed in the handback.
+Other document gaps are routine: docking finishes them within scope and authority without a question, reconstructs a missing list or unjustified `none`, runs checks and commits eligible named paths via the existing repository or vault route (a repository with no authorized unmerged delivery path stays protected, report its gaps). Name changed documents or why none changed in the handback.
 
 ## A wider target
 
@@ -35,7 +35,7 @@ Audit the target read-only without editing, moving or deleting anything. Run [ch
 
 Report one line per finding grouped by check, naming file, finding and proposed fix (showing what survives for collapse/delete, where corrections and 🛑 gates always survive). End with trend numbers: unresolved links, markdown orphans and target size. WORKLOGs, dated `comms/` drafts, templates, To-Do files and intended leaf-name tag collisions are not findings.
 
-Apply only items the operator picked as a separate step (an order naming fixes, such as weekly housekeeping, counts as the pick). Follow the global vault guard per picked note: leave foreign changes, commit an adopted change before editing, edit and commit by name (`slop cellar commit "<one line>" -- <path>...`), committing a merge destination before deleting and committing its source. Conflicts stop the edit. Repository docs follow the task's repo route. Never retrofit tags vault-wide unasked, and always propose map-of-content retirements.
+Apply only items the operator picked as a separate step (an order naming fixes, such as weekly housekeeping, counts as the pick). Follow the global vault guard per picked note: leave foreign changes, commit an adopted change before editing, edit and commit by name (`ikarus cellar commit "<one line>" -- <path>...`), committing a merge destination before deleting and committing its source. Conflicts stop the edit. Repository docs follow the task's repo route. Never retrofit tags vault-wide unasked, and always propose map-of-content retirements.
 
 ## Checks
 
@@ -49,10 +49,10 @@ Apply only items the operator picked as a separate step (an order naming fixes, 
 The Markdown filesystem is authoritative. Optional read-only Obsidian queries enrich whole-vault audits and never block file checks on failure. Run from the prepared workspace, setting `VAULT_SCOPE` to the target's absolute vault folder (or vault root) in the same shell invocation (for one note, pass that note path to `grep`):
 
 ```
-slop cellar obsidian -- vault=obsidian unresolved verbose   # broken links and referrer
-slop cellar obsidian -- vault=obsidian unresolved total     # number to track over time
-slop cellar obsidian -- vault=obsidian orphans | grep '\.md$'  # unlinked markdown
-slop cellar obsidian -- vault=obsidian tags counts sort=count  # tag census
+ikarus cellar obsidian -- vault=obsidian unresolved verbose   # broken links and referrer
+ikarus cellar obsidian -- vault=obsidian unresolved total     # number to track over time
+ikarus cellar obsidian -- vault=obsidian orphans | grep '\.md$'  # unlinked markdown
+ikarus cellar obsidian -- vault=obsidian tags counts sort=count  # tag census
 ```
 
 ```

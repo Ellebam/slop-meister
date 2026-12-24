@@ -84,7 +84,7 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
             .as_array()
             .is_some_and(|all| all.iter().any(|q| q["number"] == n && takeover::held(q)))
     {
-        return Err("this answer belongs to a take-over, repeat slop launch with --take-over");
+        return Err("this answer belongs to a take-over, repeat ikarus launch with --take-over");
     }
     let q = client.ask(req.clone())?;
     if q["answer"].is_null() {

@@ -31,7 +31,7 @@ For an existing GitLab task branch with a different name, add `--push-branch /pa
 
 ## Ship a branch
 
-Launch the worker with a branch belonging to the selected repository. With the plot's commit and shipping grants, its fixed deliver helper can push the saved non-default branch. Use the forge's normal merge-request route for review. The [delivery procedure](../assets/skills/deliver/SKILL.md) lists the allowed targets and required checks.
+Launch the worker with a branch belonging to the selected repository. With the planet's commit and shipping grants, its fixed deliver helper can push the saved non-default branch. Use the forge's normal merge-request route for review. The [delivery procedure](../assets/skills/deliver/SKILL.md) lists the allowed targets and required checks.
 
 ## Write
 
@@ -39,7 +39,7 @@ Use `glab` writes only on the operator's order, including mutations through `gla
 
 The existing [operator-order exception](../assets/claude/settings.json) covers External System Writes. [The permission contract](launcher.md#the-permission-contract) keeps GitLab writes behind operator intent. `glab auth` and `glab config` remain refused because they change the stored login or can print the token. Prefix matching is not a security boundary. [assets/permissions.toml](../assets/permissions.toml) owns the command decisions.
 
-Every outward text goes through `rinse` first.
+Every outward text goes through `filter` first.
 
 Save the exact comment or replacement description in a file and show its contents before the order. Pass that file with `-F "body=@<body-file>"` or `-F "description=@<description-file>"`. The [API command](https://docs.gitlab.com/cli/api/) reads the file as the field value. Specify `-X` explicitly because adding a field otherwise changes the default method to `POST`.
 
@@ -78,11 +78,11 @@ Orca finds GitLab work through a registered repository whose Git remote points a
 | Work items | Shown as issues only |
 | Epics, boards, iterations | Not shown. Read epics and iterations with `glab`, and boards in the browser |
 
-Leave Orca's start-a-workspace action on a GitLab item unused, as [Orca onboarding](orca.md#working-in-orca) says for every Orca launch. A worker starts through the launcher. Orca does not link a GitLab item to a launcher workspace, because that workspace belongs to the plot's repository and `orca worktree set` links GitHub and Linear items only. Name the item in the kickoff instead.
+Leave Orca's start-a-workspace action on a GitLab item unused, as [Orca onboarding](orca.md#working-in-orca) says for every Orca launch. A worker starts through the launcher. Orca does not link a GitLab item to a launcher workspace, because that workspace belongs to the planet's repository and `orca worktree set` links GitHub and Linear items only. Name the item in the kickoff instead.
 
 ## Tasks from GitLab
 
-No plot declares GitLab as its task source. A plot whose work is tracked there keeps `tasks = "manual"`, and its vault context note names the project. Start a worker from a work item with a kickoff file that opens with the mode chosen for the work and carries the item's text. The example below is for a change to ship. [Task briefs](contracts.md) owns what a kickoff needs.
+No planet declares GitLab as its task source. A planet whose work is tracked there keeps `tasks = "manual"`, and its vault context note names the project. Start a worker from a work item with a kickoff file that opens with the mode chosen for the work and carries the item's text. The example below is for a change to ship. [Task briefs](contracts.md) owns what a kickoff needs.
 
 ```bash
 { printf 'Mode: spine\n\n'; glab issue view <n> -R <host>/<group>/<project>; } > <kickoff file>

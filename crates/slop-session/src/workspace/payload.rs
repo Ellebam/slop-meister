@@ -76,7 +76,7 @@ pub(super) fn continuation(body: &str) -> Option<String> {
     Some(format!("# Agreement (continued)\n{}", &body[start..]))
 }
 
-fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
+fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> Result<String, String> {
     let commit = if s["directory"] == true {
         DIRECTORY_COMMIT
     } else if s["commit"] == "allow" {
@@ -85,13 +85,9 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
         DENY_COMMIT
     };
     let ship = shipping(s);
-    let acceptance = plot
-        .get("hypergrowth")
-        .and_then(|v| v.get("acceptance"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("proof");
+    let acceptance = crate::plots::acceptance(plot)?;
     text.truncate(text.trim_end_matches('\n').len());
-    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with slop cellar commit, also when this plot denies commits.\nHypergrowth acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
+    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with ikarus cellar commit, also when this plot denies commits.\nAutopilot (old name Hypergrowth) acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
     text.push_str(if s["unattended"] == true {
         BYPASS
     } else {
@@ -111,7 +107,7 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
         }
     }
     text.push('\n');
-    text
+    Ok(text)
 }
 
 pub(super) fn agreements(
@@ -123,18 +119,24 @@ pub(super) fn agreements(
     let key = s["plot"]
         .as_str()
         .filter(|v| crate::plots::name(v))
-        .ok_or("invalid plot")?;
+        .ok_or("invalid planet")?;
     let read = |file: &str| {
         String::from_utf8(super::check::read(&dist.join(file))?)
             .map_err(|_| String::from("invalid rendered text"))
     };
     let mut names = BTreeSet::new();
     let mut varied = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
     let manifest = read("manifest.tsv")?;
     for line in manifest.lines() {
         let fields = line.split('\t').collect::<Vec<_>>();
         let name = match fields.as_slice() {
             ["skill", name, _] => *name,
+            // The older name of a skill, for Codex only. Claude reads it from the header.
+            ["alias", name, _] if crate::plots::name(name) => {
+                aliases.insert(*name);
+                continue;
+            }
             ["target-skill", name, target] if *target == key => {
                 let name = name
                     .strip_prefix(&format!("{key}/"))
@@ -160,7 +162,7 @@ pub(super) fn agreements(
         add(
             &mut files,
             entry,
-            agreement(read(&format!("{tool}/plots/{key}.md"))?, s, plot),
+            agreement(read(&format!("{tool}/plots/{key}.md"))?, s, plot)?,
         );
         for name in &names {
             let mut root = dist.join(tool);
@@ -172,6 +174,12 @@ pub(super) fn agreements(
                 return Err("incomplete skill".into());
             }
             copy(dist, &src, &format!("{dir}/skills/{name}"), &mut files)?;
+        }
+        if tool == "codex" {
+            for name in aliases.difference(&names) {
+                let src = dist.join("codex/skills").join(name);
+                copy(dist, &src, &format!("{dir}/skills/{name}"), &mut files)?;
+            }
         }
     }
     let body =
@@ -326,7 +334,7 @@ pub fn build(
         .collect::<Vec<_>>()
         .join(", ");
     let mut codex = format!(
-        "project_root_markers = [\"AGENTS.md\"]\nproject_doc_fallback_filenames = []\nproject_doc_max_bytes = 65536\n[sandbox_workspace_write]\nwritable_roots = [{roots}]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n"
+        "project_root_markers = [\"AGENTS.md\"]\nproject_doc_fallback_filenames = []\nproject_doc_max_bytes = 65536\n[sandbox_workspace_write]\nwritable_roots = [{roots}]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n[features]\nomit_skill_descriptions = false\n"
     );
     if let Some(servers) = plot["target"].get("mcp_servers").and_then(|v| v.as_table()) {
         add(

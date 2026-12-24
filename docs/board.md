@@ -35,8 +35,8 @@ After a lost reply, `ikarus board post` lists the same Run on the same board. On
 
 ## How a question travels
 
-1. A session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session plot. It gets a number and belongs to the asking Orca Run, the task's mailbox, on the asking machine. A number is never issued twice.
-2. The operator opens Decisions in the Star Map, or the local board's page in local mode. It shows the open questions, newest first, with each plot, through the [board data routes](board-data.md). The first answer is stored. A later answer changes nothing and gets the outcome `taken`.
+1. A session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session planet. It gets a number and belongs to the asking Orca Run, the task's mailbox, on the asking machine. A number is never issued twice.
+2. The operator opens Decisions in the Star Map, or the local board's page in local mode. It shows the open questions, newest first, with each planet, through the [board data routes](board-data.md). The first answer is stored. A later answer changes nothing and gets the outcome `taken`.
 3. In remote mode, the notifier mails the question number through Orca. On the board's machine it addresses the asking Run directly. For a question from another machine it looks up the Run's current coordinator in that machine's paired Orca environment before sending. The mail never carries the answer. If the mail fails, the board tries again after five minutes, and the answer stays available meanwhile.
 4. The asking session picks up the answer by its number. Ordinary pickup prints the answer first and removes the question and the answer afterwards, so a lost reply can be repeated. The board keeps no history.
 5. Withdraw a question if the operator answered in chat or it no longer applies. If the board already has an answer, withdrawal fails. Pick up that answer. To change an open question, withdraw it and post another.
@@ -44,7 +44,7 @@ After a lost reply, `ikarus board post` lists the same Run on the same board. On
 
 ## Question and answer formats
 
-Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the plot. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../assets/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
+Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the planet. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../assets/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
 
 On a Rust board, put `#!opendil/v1` on the first line of `context`. Keep a readable title and use the normal answer fields. This question returns the selected integer in `value`.
 
@@ -56,7 +56,7 @@ On a Rust board, put `#!opendil/v1` on the first line of `context`. Keep a reada
 }
 ```
 
-See [OpenDIL documents](board-data.md#opendil-documents) for images, other controls and Bloom.
+See [OpenDIL documents](board-data.md#opendil-documents) for images, other controls and holograms.
 
 ## Action buttons
 
