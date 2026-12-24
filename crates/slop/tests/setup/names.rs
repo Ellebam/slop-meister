@@ -187,3 +187,32 @@ fn doctor_warns_when_another_program_has_the_second_name() {
     assert!(warning.contains("put ~/.local/bin before it"), "{warning}");
     assert!(row(&[&tools]).contains("add ~/.local/bin to PATH"));
 }
+
+#[test]
+fn doctor_reports_two_settings_folders() {
+    let t = Setup::new();
+    let config = t.home.join(".config");
+    let _ = fs::remove_dir_all(config.join("ikarus"));
+    fs::create_dir_all(config.join("slop")).unwrap();
+    let report = || {
+        let mut cmd = t.cmd(&t.slop);
+        cmd.arg("doctor");
+        t.run(cmd, "", "")
+    };
+    let row = "settings: problem, both folders exist, ~/.config/ikarus counts and ~/.config/slop is not read";
+    assert!(!report().contains("settings: problem"));
+    fs::create_dir(config.join("ikarus")).unwrap();
+    assert!(report().lines().any(|line| line == row));
+}
+
+#[test]
+fn a_source_build_makes_the_same_program_under_both_names() {
+    let version = |bin: &str| {
+        let out = Command::new(bin).arg("--version").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let [slop, ikarus] = [env!("CARGO_BIN_EXE_slop"), env!("CARGO_BIN_EXE_ikarus")].map(version);
+    let rest = |text: &str| text.split_once(' ').unwrap().1.to_owned();
+    assert_eq!(rest(&slop), rest(&ikarus));
+}

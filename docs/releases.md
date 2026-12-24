@@ -95,7 +95,7 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Trust choices
 
-- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `~/.config/slop/config.toml`, omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
+- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `~/.config/ikarus/config.toml`, omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
 - For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the embedded [release key](../crates/slop-setup/src/update/release.pub) or [trial key](#the-trial-key) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
 - For unsigned development in a trusted checkout, use `slop update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
 

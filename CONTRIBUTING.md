@@ -16,8 +16,8 @@ For a text change, edit the file and open a pull request without a build. To cha
 2. Build the program and run the tests for the part you change. You need Git, Rust from [rustup](https://rustup.rs) and a C compiler. Rustup reads the Rust version from `rust-toolchain.toml`.
 
    ```sh
-   cargo build --locked -p slop
-   target/debug/slop --version
+   cargo build --locked --bin ikarus
+   target/debug/ikarus --version
    cargo test --locked -p slop-core
    ```
 
@@ -36,7 +36,7 @@ For a text change, edit the file and open a pull request without a build. To cha
 | A developer task | `xtask/` and `taskfiles/` |
 | A guide | `docs/` |
 
-`dist/`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills` and `.agents/skills` come from `target/debug/slop render` or link to its output. Change the source in `assets/` and run that command again. The [size limits](docs/budgets.md) apply to agent instructions.
+`dist/`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills` and `.agents/skills` come from `target/debug/ikarus render` or link to its output. Change the source in `assets/` and run that command again. The [size limits](docs/budgets.md) apply to agent instructions.
 
 ## Rules for code
 
@@ -135,7 +135,7 @@ Use two isolated accounts with a working previous release selected, Rust install
 1. Review the diff and record the full base and head commits. Start one timer immediately before pushing a `hotfix/` branch and open a pull request against `main` in this repository. Include queue time. Only Rust source files under one crate's `src/` qualify. Use a regular branch for other changes.
 2. Manually confirm the test merge has those parents in order and the same tree as the head before installing, since CI no longer blocks on a merge-tree diff step. Stop if either commit changes. Linux CI runs the changed crate's tests, builds the static binary and checks its version. The dependency check and these steps must pass before signing. The signed candidate is available when `attest` succeeds. This creates no tag or public release.
 3. On Apple silicon, check out the same test merge in a clean trusted tree. Run `bash .github/scripts/hotfix.sh "$base"` with the full base commit. Confirm that the Mac attestation and Linux attestation both passed.
-4. On each host set the following fields in `~/.config/slop/config.toml` using the reviewed run. Use the commit SHA and Actions run ID, and include `pr` only for a pull request build (omit `pr` for a `main` build). Replace the example values.
+4. On each host set the following fields in `config.toml` in the [settings folder](docs/home-install.md#the-settings-folder) using the reviewed run. Use the commit SHA and Actions run ID, and include `pr` only for a pull request build (omit `pr` for a `main` build). Replace the example values.
 
    ```toml
    [update]
