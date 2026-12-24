@@ -135,7 +135,7 @@ chmod 755 "$file" &&
     slop --version
 ```
 
-After you update, `ikarus` runs the same program with the same rules. `slop` keeps working. Any other program at `~/.local/bin/ikarus` stays untouched, so only `slop` starts this program. When an older installed version runs `slop update --to`, the link comes with the next `slop install`.
+After you update, `ikarus` runs the same program with the same rules. `slop` keeps working. Any other program at `~/.local/bin/ikarus` stays untouched, so only `slop` starts this program. When an older installed version runs `slop update --signed` or `slop update --to` itself, run `slop install .local/bin/ikarus` afterwards.
 
 **First install.** Continue in the same terminal. To install your own build instead, for example on ARM Linux, run `cargo build --locked --release -p slop` in your clone, then `file=$PWD/target/release/slop` and only the commands below. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 

@@ -94,11 +94,16 @@ fn every_shipped_rule_has_both_names() {
     ] {
         let text = text(t.cwd.join(file));
         let mut rules = ["slop", "ikarus"].map(|_| std::collections::BTreeSet::new());
+        let mut list = "";
         for line in text.lines() {
+            // Allowed under one name and denied under the other is no twin.
+            if line.ends_with('[') {
+                list = line.trim();
+            }
             let Some(name) = rule.captures(line).and_then(|c| c.get(1)) else {
                 continue;
             };
-            let same = format!("{}NAME{}", &line[..name.start()], &line[name.end()..]);
+            let same = format!("{list}{}NAME{}", &line[..name.start()], &line[name.end()..]);
             rules[usize::from(name.as_str() == "ikarus")]
                 .insert(same.trim_end_matches(',').to_owned());
         }
