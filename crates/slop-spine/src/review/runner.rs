@@ -157,8 +157,8 @@ pub fn redact(text: &str) -> String {
             let rule = rule.replace("NESTED", NESTED).replace("LABEL", LABEL);
             let rule = rule.replace("QUOTED", QUOTED).replace("WORD", WORD);
             // A longer gap ends with the sentence or the code span, but not inside of quotes.
-            let far = r"(?:[^\n|;&`.,]|[.,][^\s']|[ \t=](?:-[A-Za-z])?CLOSED|\\\n|\.SPACE+-)*?";
-            let gap = format!(r"SPACE(?:(?:(?:[^\n|;&]|\\\n){{0,100}}?|{far}\.?)SPACE)??");
+            let far = r"(?:[^\n|;&`.,]|[.,][^\s']|[ \t=](?:-[A-Za-z])?CLOSED|\\\n|[.,]SPACE+-)*?";
+            let gap = format!(r"SPACE(?:(?:(?:[^\n|;&]|\\\n){{0,100}}?|{far}[.,]?)SPACE)??");
             let rule = rule.replace("GAP", &gap).replace("START", r"(?:\b|\\[nrt])");
             let closed =
                 r#"(?:\\*(?:"[^"\n]*"|'[^'\n]*')|"(?:\\.|[^"\\\n])*")"#;
@@ -1030,6 +1030,8 @@ fn redact_masks_values_in_long_commands() {
             ),
             format!("mysql -h db.example.invalid.{gap} -pQQ shop"),
             format!("mysql -u root{gap} -h db.example.invalid. -pQQ shop"),
+            format!("mysql -u root{gap} --prompt=shop, -pQQ shop"),
+            format!("mysql -u root{gap} --prompt=shop, -h db -pQQ shop"),
             "sshpass -vpQQ ssh host".into(),
             r#"sshpass -P "Say \"code\" now:" -pQQ ssh host"#.into(),
         ] {
