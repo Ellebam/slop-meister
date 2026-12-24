@@ -101,7 +101,7 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Timing the loop
 
-On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch. The installed Mac preview stopped at an unknown plot, so the old complete workstation loop has no successful time.
+On 20 December the [previous PR run](https://github.com/Ellebam/ikarus/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch. The installed Mac preview stopped at an unknown plot, so the old complete workstation loop has no successful time.
 
 In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. A 20× result would require 28.45 seconds. Clean builds and transfer alone took almost that long. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
 
@@ -116,7 +116,7 @@ case $(uname -sm) in
     'Linux x86_64') file=slop-x86_64-unknown-linux-musl ;;
     *) file= && echo 'There is no ready file for this system. Stop here.' ;;
 esac
-repo=Ellebam/slop-meister
+repo=Ellebam/ikarus
 from=https://github.com/$repo/releases/download/v$version
 dir=$(mktemp -d) && cd "$dir" &&
     curl -fL --fail-early --remote-name-all "$from/$file" "$from/$file.sig" \
@@ -158,7 +158,7 @@ export PATH="$HOME/.local/bin:$PATH"
 grep -qs 'HOME/.local/bin:' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 ```
 
-For a first look, go back to your clone of Ikarus now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
+For a first look, go back to your clone now and continue with `slop render` in [Try it](../README.md#try-it). Your agent offers the home files later.
 
 **Home files.** Do this after an update, or after a first install without an agent. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices. A clone that is newer than your program can show other changes there, so compare from this folder.
 
@@ -180,63 +180,64 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 
 ### New for you
 
+- The program is now called Ikarus and its command is `ikarus`. Your scripts that call `slop` keep working.
 - Agents ask about a plan only when you have a real choice to make, and they can install and test deploy their own task without asking. Production, releases, secrets, and deleting the work of others still require your order.
 - Another bot can take over a running worker, even when the first bot's computer is gone.
-- When a worker stops, `slop` tells it about unread mail and notes that are too long.
-- `slop ci watch` wakes a bot for GitHub updates even without the Orca GitHub app.
+- When a worker stops, Ikarus tells it about unread mail and notes that are too long.
+- `ikarus ci watch` wakes a bot for GitHub updates even without the Orca GitHub app.
 - On Linux, full test runs wait in a queue so they do not slow each other down, and wait time does not count against their time limit.
 - Change reviews first test the running program. Each pull request gets at most two plan checks, two change reviews, and two final reviews, and you can allow one more. Security reviews have no limit.
 - You now have 30 minutes instead of 10 to approve a secret request on your phone.
-- In Ikarus, you can swipe between questions and screenshots, follow one agent, and replay its last 30 seconds.
+- In the Star Map, the live picture of your agents, you can swipe between questions and screenshots, follow one agent, and replay its last 30 seconds.
 - TestFlight feedback now includes its screenshots, build, and tester.
 
 ### Fixed
 
-- If a launch, upgrade, or removal stops partway through, run the same command again. `slop` continues, starts over, or tells you which command you need.
+- If a launch, upgrade, or removal stops partway through, run the same command again. Ikarus continues, starts over, or tells you which command you need.
 - A lost reply no longer hides whether a message arrived.
 - The final test run now compares against the server branches from your last `git fetch` instead of old local branches.
-- `slop` no longer reports a running CI retry as failed.
+- Ikarus no longer reports a running CI retry as failed.
 - Stopping a review also ends its reviewer and removes that reviewer's copy of your code.
-- Review findings stay readable, and `slop` hides only the private part.
-- The agent browser no longer saves a second copy of each download on disk when no other session uses the same browser profile. A browser that an earlier version of slop started still saves second copies until its last session closes, so close every open browser session once after the update with `slop browser close <state>`, where `<state>` is the state path of the session. Closing deletes the downloads and screenshots of that session, so copy the files you still need first. Run the command in the folder that the file `owner.json` inside `<state>` names as `worktree`. The easiest way is to ask the agent that opened the browser to run the command there. That agent got `<state>` from `slop browser start`.
+- Review findings stay readable, and Ikarus hides only the private part.
+- The agent browser no longer saves a second copy of each download on disk when no other session uses the same browser profile. A browser that an earlier version started still saves second copies until its last session closes, so close every open browser session once after the update with `ikarus browser close <state>`, where `<state>` is the state path of the session. Closing deletes the downloads and screenshots of that session, so copy the files you still need first. Run the command in the folder that the file `owner.json` inside `<state>` names as `worktree`. The easiest way is to ask the agent that opened the browser to run the command there. That agent got `<state>` from `ikarus browser start`.
 - Workspace removal now stops when it finds edits hidden from Git or an unfinished merge or rebase.
 - Starting an `agy` worker no longer fails while `agy` checks for its own update.
-- After you switch your Claude account, your bot restarts stopped agents from their notes. Without a bot, run `slop account status` and restart each agent that shows `needs-redispatch` with `--redispatch --upgrade`.
+- After you switch your Claude account, your bot restarts stopped agents from their notes. Without a bot, run `ikarus account status` and restart each agent that shows `needs-redispatch` with `--redispatch --upgrade`.
 - You can now change the push branch of a repository that you added to a session.
-- `slop doctor` now shows how to install each missing tool, and setup on a new Linux computer needs less guessing.
-- Large Grove pages now open on slow connections, and Ikarus no longer marks all agents on a computer as out of date when one reading fails.
+- `ikarus doctor` now shows how to install each missing tool, and setup on a new Linux computer needs less guessing.
+- Large Grove pages now open on slow connections, and the Star Map no longer marks all agents on a computer as out of date when one reading fails.
 
 ### What you must do
 
 1. Updating now deletes old versions that no workspace uses. If any of your scripts calls an old version, copy that version to another folder before you update.
-2. If you approve secret requests through Home Assistant, update your service before you update `slop`. Your service must keep a question open for the time in `seconds` and take it back when `withdraw` is `true`, as the [access guide](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/1password-access.md#home-assistant-route) describes. Without this change, a question still ends after 10 minutes while the command waits for up to 30. Give your own scripts that call `op tier-two` more than 30 minutes.
-3. If you run Ikarus on more than one machine, complete this step first on the machine that runs the viewer. Update Orca on each computer because Ikarus and the mail between agents use newer Orca commands. Then [download and check the file](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release) and update as the guide shows.
-4. Run `cd ~/.local/share/slop/current` and then `./slop install --diff`. Review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/home-install.md) the ones you want. `agy` workers do not start without the new entry in `~/.gemini/config/hooks.json`. `slop` refuses that file as a single choice. Only `./slop install` without file names adds the entry. That command skips all changes that `./slop install --diff` marks with `review` or `preserve`, because you edited those files. To apply the `review` changes, run `./slop install` with `--adopt` and the value that `./slop install --diff` shows. If you want to approve every plan, say so in your project rules.
-5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. `slop` refuses a second session with the same name while the first workspace exists.
+2. If you approve secret requests through Home Assistant, update your service before you update Ikarus. Your service must keep a question open for the time in `seconds` and take it back when `withdraw` is `true`, as the [access guide](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/1password-access.md#home-assistant-route) describes. Without this change, a question still ends after 10 minutes while the command waits for up to 30. Give your own scripts that call `op tier-two` more than 30 minutes.
+3. If you use the Star Map with more than one machine, complete this step first on the machine that serves it. Update Orca on each computer because the Star Map and the mail between agents use newer Orca commands. Then [download and check the file](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release) and update as the guide shows.
+4. Run `cd ~/.local/share/slop/current` and then `ikarus install --diff`. Review the changes and [install](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/home-install.md) the ones you want. `agy` workers do not start without the new entry in `~/.gemini/config/hooks.json`. Ikarus refuses that file as a single choice. Only `ikarus install` without file names adds the entry. That command skips all changes that `ikarus install --diff` marks with `review` or `preserve`, because you edited those files. To apply the `review` changes, run `ikarus install` with `--adopt` and the value that `ikarus install --diff` shows. If you want to approve every plan, say so in your project rules.
+5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. Ikarus refuses a second session with the same name while the first workspace exists.
 6. If you installed the weekly jobs without setting them up, they now fail. Create `weekly-paused` and `glean-paused` in `~/.config/slopmeister/` to switch them off.
 7. If you choose your Claude account with `CLAUDE_CONFIG_DIR`, check which account is active in Orca because that account now comes first.
-8. If your own scripts read results from `slop`, check these changes. `slop ci rerun` exits with 3 while the run continues. `slop review run` can exit with 0 and `"started": false`. `slop meter census` exits with 1 when it cannot read a log. `asc-read` puts linked records under `related` and accepts a `--limit` of at most 50. `slop launch` with `--issue` or `--note` refuses piped text, so add `< /dev/null` in scripts. `slop node gc` exits with an error when it cannot tell which versions are in use.
+8. If your own scripts read results from Ikarus, check these changes. `ikarus ci rerun` exits with 3 while the run continues. `ikarus review run` can exit with 0 and `"started": false`. `ikarus meter census` exits with 1 when it cannot read a log. `asc-read` puts linked records under `related` and accepts a `--limit` of at most 50. `ikarus launch` with `--issue` or `--note` refuses piped text, so add `< /dev/null` in scripts. `ikarus node gc` exits with an error when it cannot tell which versions are in use.
 
-To go back to 1.1.0, first finish any workers that you started or restarted with 1.2.0 because 1.1.0 may not restart them. Run `slop update --rollback`. Then remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json` and the table `[orders]` from `~/.config/slop/spine.toml` if you have them. Rolling back does not restore your rules and settings in the home folder, so run `slop install --diff` as in step 4 and install the old ones you want.
+To go back to 1.1.0, first finish any workers that you started or restarted with 1.2.0 because 1.1.0 may not restart them. Run `ikarus update --rollback`. Then remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json` and the table `[orders]` from `~/.config/slop/spine.toml` if you have them. Rolling back does not restore your rules and settings in the home folder, so do step 4 again with `slop` instead of `ikarus`, the only command that 1.1.0 knows, and install the old ones you want.
 
 ### Where these files come from
 
-GitHub built and tested the Mac file and the Linux file from the source of slop 1.2.0. After that, the owner approved the signature on GitHub, and a separate job on GitHub signed both files with the release key. You can check three things after you download a file.
+GitHub built and tested the Mac file and the Linux file from the source of Ikarus 1.2.0. After that, the owner approved the signature on GitHub, and a separate job on GitHub signed both files with the release key. You can check three things after you download a file.
 
-- Check the signature with the [guide](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release). This proves that the release key signed this exact file for this exact commit.
-- Check where the build ran with `gh attestation verify FILE --repo Ellebam/slop-meister`. You need the GitHub CLI and a GitHub login in it. Replace `FILE` with the file you downloaded. This shows that a workflow of this repository on GitHub made this file.
-- Check the SHA-256 by comparing the file with `checksums` on the [release page](https://github.com/Ellebam/slop-meister/releases/tag/v1.2.0). This finds a damaged download, but it does not prove who made the file.
+- Check the signature with the [guide](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release). This proves that the release key signed this exact file for this exact commit.
+- Check where the build ran with `gh attestation verify FILE --repo Ellebam/ikarus`. You need the GitHub CLI and a GitHub login in it. Replace `FILE` with the file you downloaded. This shows that a workflow of this repository on GitHub made this file.
+- Check the SHA-256 by comparing the file with `checksums` on the [release page](https://github.com/Ellebam/ikarus/releases/tag/v1.2.0). This finds a damaged download, but it does not prove who made the file.
 
 ### Known problems
 
 GitHub lists some of these issues as closed, but these limits still remain in this version.
 
-- `slop update --signed` with `--trial` refuses signed test builds because this version has no key for them yet ([#249](https://github.com/Ellebam/slop-meister/issues/249)).
-- `slop` can still report a healthy worker as stuck when its command only waits for more than 20 minutes ([#324](https://github.com/Ellebam/slop-meister/issues/324)).
-- If your project has its own `AGENTS.md` or `CLAUDE.md` and `main` changes that file, a running workspace cannot take in the new `main`. Start a new workspace instead ([#289](https://github.com/Ellebam/slop-meister/issues/289)).
-- If the gate setup command leaves a process running, that process can still change files after the gate checks them ([#367](https://github.com/Ellebam/slop-meister/issues/367)).
-- Ikarus Live includes the fixes for slow pages and wrong counts, but nobody has tried the page that `slop` serves on a real phone yet ([#340](https://github.com/Ellebam/slop-meister/issues/340)). The old collector `host/ikarus/collect.mjs` shows no agent as working, so use `slop collect` instead.
-- `slop spine-timing --since` can leave out a task that started before the time you give, so ask for an earlier time. It ends with `Session history incomplete` when it cannot read a session file ([#373](https://github.com/Ellebam/slop-meister/issues/373)).
+- `ikarus update --signed` with `--trial` refuses signed test builds because this version has no key for them yet ([#249](https://github.com/Ellebam/ikarus/issues/249)).
+- Ikarus can still report a healthy worker as stuck when its command only waits for more than 20 minutes ([#324](https://github.com/Ellebam/ikarus/issues/324)).
+- If your project has its own `AGENTS.md` or `CLAUDE.md` and `main` changes that file, a running workspace cannot take in the new `main`. Start a new workspace instead ([#289](https://github.com/Ellebam/ikarus/issues/289)).
+- If the gate setup command leaves a process running, that process can still change files after the gate checks them ([#367](https://github.com/Ellebam/ikarus/issues/367)).
+- The Star Map includes the fixes for slow pages and wrong counts, but nobody has tried its page on a real phone yet ([#340](https://github.com/Ellebam/ikarus/issues/340)). The old collector `host/ikarus/collect.mjs` shows no agent as working, so use `ikarus collect` instead.
+- `ikarus spine-timing --since` can leave out a task that started before the time you give, so ask for an earlier time. It ends with `Session history incomplete` when it cannot read a session file ([#373](https://github.com/Ellebam/ikarus/issues/373)).
 
 ## Upgrading to 1.1.0
 
@@ -471,7 +472,7 @@ The parts share the folder `~/.local/state/slop/release/<tag>`. Delete it to bui
 
 Every release file has a signature from the release key for its exact target and commit. [Install or update](#install-or-update-from-a-release) shows how to check the signature, and `slop update --signed` checks it too.
 
-For a release that GitHub built, such as 1.1.0 and 1.2.0, you can also check where the build ran. `gh attestation verify FILE --repo Ellebam/slop-meister` shows that a workflow of this repository on GitHub made the file. From 1.2.0 on, the notes of a version say where its files come from. A release that our own Mac built is weaker in three ways.
+For a release that GitHub built, such as 1.1.0 and 1.2.0, you can also check where the build ran. `gh attestation verify FILE --repo Ellebam/ikarus` shows that a workflow of this repository on GitHub made the file. The proof keeps the name that the project had when the file was built, so use `--repo Ellebam/slop-meister` for 1.1.0. From 1.2.0 on, the notes of a version say where its files come from. A release that our own Mac built is weaker in three ways.
 
 - **No proof of origin from GitHub.** `gh attestation verify` finds nothing for the Mac file. It works for the Linux file only when GitHub had a Mac for that tag. Nobody outside can check that the Mac file comes from the source of the tag. You trust the owner of the key for that.
 - **One Mac for test and signature.** GitHub signs on a separate machine. Here tests, build and signature run as the same user on one Mac. Harmful code in the tag or in a dependency could change the files and the record before the owner signs, or use the key while it is unlocked. Reading each change is the only protection from it.

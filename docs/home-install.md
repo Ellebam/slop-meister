@@ -6,7 +6,7 @@ Run the commands from `~/.local/share/slop/current`, or from a rendered checkout
 
 ## The settings folder
 
-Your own settings for Ikarus are in `~/.config/ikarus`. A computer that has only `~/.config/slop` keeps using that folder. There, read `~/.config/slop` wherever a guide says `~/.config/ikarus`, and do not create the new folder beside it. As soon as `~/.config/ikarus` exists, only that folder counts and `slop doctor` reports that both exist. Versions up to 1.2.0 read only `~/.config/slop`, so rename the folder only when no worker runs one of them. The folder `~/.config/slopmeister` is a different one and stays.
+Your own settings for Ikarus are in `~/.config/ikarus`. A computer that has only `~/.config/slop` keeps using that folder. There, read `~/.config/slop` wherever a guide says `~/.config/ikarus`, and do not create the new folder beside it. As soon as `~/.config/ikarus` exists, only that folder counts and `slop doctor` reports that both exist. Versions before 1.2.0 read only `~/.config/slop`, so rename the folder only when no worker runs one of them. The folder `~/.config/slopmeister` is a different one and stays.
 
 ## Preview and install
 
