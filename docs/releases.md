@@ -8,7 +8,7 @@ Merge a reviewed fix, update local `main`, then run this command in an operator 
 bash .github/scripts/release.sh --try main "$HOST"
 ```
 
-Both hosts need Rust, OpenSSH and an installed version that contains the [trial key](#the-trial-key). An older version first needs an [attested `main` build](#trust-choices) or a release. Keep the existing current and previous links on an installed host. The Mac needs GitHub CLI for pull requests, a verified SSH host key, batch SSH access and the 1Password desktop CLI. Local main works without fetching from GitHub when dependencies are cached.
+Both hosts need Rust, OpenSSH and an installed version that contains the [trial key](#the-trial-key). For an older version follow step 6 there. Keep the existing current and previous links on an installed host. The Mac needs GitHub CLI for pull requests, a verified SSH host key, batch SSH access and the 1Password desktop CLI. Local main works without fetching from GitHub when dependencies are cached.
 
 Confirm the exact commit before building. Build scripts execute on both hosts as your account. Only use code you trust, including dependencies. Never use an unreviewed fork. The command builds the same archive on both hosts in parallel, brings the Linux binary back to the Mac and shows both hashes. Type `sign` to approve them. The Mac uses `op run` with a short-lived SSH agent and the [trial key](#the-trial-key), never the release key. No private key file or signing token goes to Linux. Both updaters verify the signature before running the version check and changing the link.
 
@@ -62,22 +62,23 @@ The owner creates the trial key once, in their own terminal on the Mac. The priv
    op read "op://slop-signing/slop-release-signing/public key" | ssh-keygen -lf -
    ```
 
-5. If step 1 listed `slop-release-signing`, archive that copy, because the trial route could still read the release key. Take its ID from the first command. To undo this, restore the item from the archive in the 1Password app.
+5. Remove every copy of the release key from `Business` before any trial, because the trial route could read it and sign a release. An archived copy counts too, because its ID still opens it.
 
    ```sh
-   op item list --vault Business | grep -F slop-release-signing
-   op item delete <ID> --vault Business --archive
+   op item list --vault Business --include-archive | grep -F slop-
    ```
 
-   An archived item can still be read by its ID. After a good trial, delete it for good in the app. A copy that was there may have been read before. Decide then if the release key needs a replacement.
-6. Merge `trial.pub` in a normal pull request. Install that commit on both hosts as an [attested `main` build](#trust-choices) or a release, and compare `readlink ~/.local/share/slop/current` with its digest. A trial cannot be this first install, because the installed version makes the check.
+   Go on when it lists `slop-trial-signing` and no `slop-release-signing`. Otherwise delete each `slop-release-signing` in the 1Password app, also from the Archive, and run the command again. A deleted item stays in Recently Deleted for 30 days, where you can restore it or choose **Destroy permanently**.
+
+   A copy that was there may have been read before. Decide now, before step 6, if the release key needs a replacement.
+6. Merge `trial.pub` in a normal pull request. Install that commit on both hosts as an [attested `main` build](#trust-choices) or a release, and compare `readlink ~/.local/share/slop/current` with its digest. A trial cannot be this first install, because the installed version makes the check. A host on 1.0.0 first [installs the 1.1.0 release file by hand](#install-or-update-from-a-release), because its own updater cannot read signed files and takes `main` builds only on Linux.
 7. Run one trial through a [worker](#approve-a-worker-trial-by-phone). The phone question must name `slop-trial-signing`. `this build has no key for trials`, or `signature refused` on a version from before the split, means that step 6 is missing on that host.
 
 The installed version decides what a host accepts.
 
 | Installed version | Release | New trial | Trial from before the split |
 |---|---|---|---|
-| Before the split | Accepted | Refused | Accepted |
+| 1.1.0, before the split | Accepted | Refused | Accepted |
 | After the split, with the trial key | Accepted | Accepted | Refused |
 
 `slop update --rollback` works in both directions, because it checks the saved digest and no signature. After a rollback to a version from before the split, the first row applies again.
