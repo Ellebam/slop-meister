@@ -5,7 +5,7 @@
 # so only the head of the notes is printed and the rest is named for the session to read.
 limit=8000
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
-# Keep the threshold in sync with slop redispatch.
+# Keep the threshold in sync with ikarus redispatch.
 compactions=3
 # A larger log would hold the session up, so its count stays unknown.
 log_bytes=268435456
@@ -41,11 +41,11 @@ found="$(count)"
 # A client that cuts long output keeps its head, so this text sits above the notes.
 check=
 if [ "${found:-0}" -ge "$compactions" ]; then
-  check="This session was compacted $found times and the limit is $compactions. If you are a launched worker, save your notes now, stop at the next safe point and request the redispatch as the plot-session skill says. While an operator question or a lab or deploy window is open, do not request it. Write \`Restart blocked: <what>\` in your notes and end the turn."
+  check="This session was compacted $found times and the limit is $compactions. If you are a launched worker, save your notes now, stop at the next safe point and request the redispatch as the launch-agent skill says. While an operator question or a lab or deploy window is open, do not request it. Write \`Restart blocked: <what>\` in your notes and end the turn."
 elif [ "${found:-0}" -eq 0 ]; then
   check="The compaction count is unknown, so do not assume that you are below the limit of $compactions."
 fi
-# Outside Git nothing shows who wrote a file, so only a session or bot that Slopmeister set up reads notes.
+# Outside Git nothing shows who wrote a file, so only a session or bot that Ikarus set up reads notes.
 [ -f "$dir/.slopmeister-config/state.json" ] || [ -f "$dir/.slop/bot.json" ] ||
   git -c core.fsmonitor=false -C "$dir" rev-parse --git-dir > /dev/null 2>&1 || dir=/dev/null
 # The recovery checks read only the notes named after the workspace, so an older file of another name

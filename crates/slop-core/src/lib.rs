@@ -7,6 +7,7 @@ pub mod hex;
 pub mod hosts;
 pub mod ledger;
 pub mod lock;
+pub mod names;
 pub mod paths;
 pub mod process;
 pub mod release;

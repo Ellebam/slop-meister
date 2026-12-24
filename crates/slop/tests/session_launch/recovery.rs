@@ -596,7 +596,7 @@ fn repin_changes_tool_profile_and_gate() {
         json!(["/usr/bin/true"])
     );
 
-    // Branch, notes, state.json, companion state, and slop spine explain reflect the re-pin.
+    // Branch, notes, state.json, companion state, and ikarus spine explain reflect the re-pin.
     assert_eq!(t.git(ws, &["branch", "--show-current"]), name);
     assert_eq!(t.git(ws, &["rev-parse", "HEAD"]), head);
     assert_eq!(text(&note), "keep these notes across tool switch\n");
@@ -1003,7 +1003,7 @@ fn repin_picks_up_gate_set_later() {
         json!(["/usr/bin/true"])
     );
 
-    // The newly picked-up gate actually runs via `slop spine gate`.
+    // The newly picked-up gate actually runs via `ikarus spine gate`.
     t.ok(ws, &["candidate", "freeze"]);
     t.ok(ws, &["spine", "gate"]);
 
@@ -1238,7 +1238,7 @@ fn post_write_start_failure_names_state_and_retry() {
             "state.json",
             "pending.json",
             "no terminal observed in Orca",
-            "retry: slop launch",
+            "retry: ikarus launch",
             "--redispatch",
             "--tool codex",
             "--managed-by bot:sample",
@@ -1254,7 +1254,7 @@ fn post_write_start_failure_names_state_and_retry() {
         let retry_args: Vec<&str> = retry_str
             .strip_suffix(" < <kickoff-file>")
             .unwrap()
-            .strip_prefix("slop ")
+            .strip_prefix("ikarus ")
             .unwrap()
             .split_whitespace()
             .collect();
@@ -1320,7 +1320,7 @@ fn post_write_start_failure_names_state_and_retry() {
 
         let retry_str = msg.split_once("retry: ").unwrap().1;
         let retry_args: Vec<&str> = retry_str
-            .strip_prefix("slop ")
+            .strip_prefix("ikarus ")
             .unwrap()
             .split_whitespace()
             .collect();
@@ -1414,7 +1414,7 @@ fn post_write_start_failure_names_state_and_retry() {
         drop(control);
         let retry_str = msg.split_once("retry: ").unwrap().1;
         let retry_args: Vec<&str> = retry_str
-            .strip_prefix("slop ")
+            .strip_prefix("ikarus ")
             .unwrap()
             .split_whitespace()
             .collect();
@@ -2317,7 +2317,10 @@ fn acceptance(t: &World, plot: &str, value: &str) {
 
 /// The arguments of the command that a refused reload prints.
 fn next_worker(error: &str) -> Vec<String> {
-    let command = error.split_once("start a new worker with slop ").unwrap().1;
+    let command = error
+        .split_once("start a new worker with ikarus ")
+        .unwrap()
+        .1;
     let command = command.strip_suffix(" < <kickoff-file>").unwrap();
     let command = command.replace("<new-name>", "next");
     command.split_whitespace().map(String::from).collect()
@@ -2327,7 +2330,20 @@ fn next_worker(error: &str) -> Vec<String> {
 #[test]
 fn a_reload_refuses_a_changed_acceptance() {
     let plot = |t: &World, value: &str| acceptance(t, PLOT, value);
-    let line = |value: &str| format!("\nHypergrowth acceptance for this plot is {value}.\n");
+    let line = |value: &str| {
+        format!("\nAutopilot (old name Hypergrowth) acceptance for this plot is {value}.\n")
+    };
+    // Another text in the delivered agreement, with the hash that the launch would have saved.
+    let rewrite = |t: &World, tree: &Path, from: &str, to: &str| {
+        let agreement = tree.join("AGENTS.md");
+        let changed = text(&agreement).replace(from, to);
+        assert_ne!(changed, text(&agreement));
+        fs::write(&agreement, &changed).unwrap();
+        let state = t.config(tree).join("state.json");
+        let mut row = read(&state);
+        row["files"]["AGENTS.md"][0] = sha256(&changed).into();
+        fs::write(&state, row.to_string()).unwrap();
+    };
     let refused = |t: &World, trees: &[PathBuf], old: &str, new: &str| {
         let files = || -> Vec<_> {
             let file = |tree: &PathBuf| {
@@ -2385,32 +2401,42 @@ fn a_reload_refuses_a_changed_acceptance() {
         plot(&t, old);
         assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
         for tree in &trees {
-            let agreement = tree.join("AGENTS.md");
-            let delivered = text(&agreement);
-            let state = t.config(tree).join("state.json");
-            let saved = text(&state);
             // One member has another value, or its program was too old to name one.
-            for (value, shown) in [(line("proof"), "proof"), ("\n".into(), "unknown")] {
-                let changed = delivered.replace(&line(old), &value);
-                assert_ne!(changed, delivered);
-                fs::write(&agreement, &changed).unwrap();
-                let mut row = read(&state);
-                row["files"]["AGENTS.md"][0] = sha256(&changed).into();
-                fs::write(&state, row.to_string()).unwrap();
+            for (value, shown) in [
+                (line("proof"), "proof"),
+                ("\nNo value.\n".into(), "unknown"),
+            ] {
+                rewrite(&t, tree, &line(old), &value);
                 let error = refused(&t, &trees, shown, old);
                 assert!(error.contains(path(tree)), "{error}");
+                rewrite(&t, tree, &value, &line(old));
             }
-            fs::write(&agreement, delivered).unwrap();
-            fs::write(&state, saved).unwrap();
         }
         assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
+
+        // The program before the new name wrote the line with the old one only. The table with the
+        // new name and the same value changes nothing.
+        let older = format!("\nHypergrowth acceptance for this plot is {old}.\n");
+        let renamed = format!("{PLOT}\n[autopilot]\nacceptance = \"{old}\"\n");
+        for (rules, value) in [(PLOT, old), (&renamed, "")] {
+            for tree in &trees {
+                rewrite(&t, tree, &line(old), &older);
+            }
+            plot(&t, new);
+            refused(&t, &trees, old, named);
+            acceptance(&t, rules, value);
+            assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
+            for tree in &trees {
+                assert!(text(tree.join("AGENTS.md")).contains(&line(old)));
+            }
+        }
     }
 }
 
 /// The printed command starts the same kind of worker, so it needs its slot, manager and role.
 #[test]
 fn a_refused_reload_names_a_worker_of_the_same_kind() {
-    let line = "Hypergrowth acceptance for this plot is live.";
+    let line = "Autopilot (old name Hypergrowth) acceptance for this plot is live.";
     let next = |t: &mut World, cwd: &Path, reload: &[&str], old: &str| {
         let error = t.error(cwd, reload, old)["error"].clone();
         fs::remove_file(t.state.join("live")).unwrap();

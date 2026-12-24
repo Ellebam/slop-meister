@@ -2,15 +2,15 @@
 
 What would you like to do? Pick a bed. You do not have to read the whole garden.
 
-[I am new here](#i-am-new-here) · [Set up my computer](#set-up-my-computer) · [Give agents a task](#give-agents-a-task) · [Add my own project](#add-my-own-project) · [Decide what agents may do](#decide-what-agents-may-do) · [Answer and watch from anywhere](#answer-and-watch-from-anywhere) · [Fix something that is stuck](#fix-something-that-is-stuck) · [Change Slopmeister itself](#change-slopmeister-itself)
+[I am new here](#i-am-new-here) · [Set up my computer](#set-up-my-computer) · [Give agents a task](#give-agents-a-task) · [Add my own project](#add-my-own-project) · [Decide what agents may do](#decide-what-agents-may-do) · [Answer and watch from anywhere](#answer-and-watch-from-anywhere) · [Fix something that is stuck](#fix-something-that-is-stuck) · [Change Ikarus itself](#change-ikarus-itself)
 
 ## I am new here
 
-1. [What Slopmeister is and how to try it](../README.md) takes a few minutes.
+1. [What Ikarus is and how to try it](../README.md) takes a few minutes.
 2. [One session, start to finish](session-walkthrough.md) follows a search box from the first message to the merge.
 3. [Orca and bots](orca.md) explains the chat in which you hand out the work.
 
-Four words come up everywhere. A **bot** talks to you and starts agents. A **worker** is an agent with one task. A **plot** is the set of rules for one project. The **vault** is an optional folder of notes that every agent can read.
+Four words come up everywhere. A **bot** talks to you and starts agents. A **worker** is an agent with one task. A **planet** is the set of rules for one project. Its files, its settings, the commands and the picture below call it plot. The **vault** is an optional folder of notes that every agent can read.
 
 <picture>
   <source media="(max-width: 1099px)" srcset="../assets/who-is-who-phone.webp" width="420">
@@ -23,7 +23,7 @@ The short way is [Try it](../README.md#try-it). Its last command starts the [set
 
 | I want to… | Guide |
 |---|---|
-| Install Slopmeister or update it | [Install or update from a release](releases.md#install-or-update-from-a-release) |
+| Install Ikarus or update it | [Install or update from a release](releases.md#install-or-update-from-a-release) |
 | See what goes into my home folder before it does | [Install the chosen home entries](home-install.md) |
 | Know what a computer needs, or add a second one | [Agent machines](agent-hosts.md) |
 | Add Google's Gemini models | [Antigravity](agy.md) |
@@ -48,7 +48,7 @@ The short way is [Try it](../README.md#try-it). Its last command starts the [set
 | I want to… | Guide |
 |---|---|
 | Add a project and its notes | [Onboard a project](context-layer.md#onboard-a-project) |
-| Write the rules for a project | [Compose a plot](plot-shape.md) |
+| Write the rules for a project | [Compose a planet](plot-shape.md) |
 | Keep the history of my notes | [Save and recover vault notes](vault-version-control.md) |
 | Save that history on a schedule | [Scheduled vault history](vault-history-scheduled.md) and [macOS access](vault-history-macos.md) |
 | Share notes through Google Drive | [Document access](drive-access.md) |
@@ -76,7 +76,7 @@ The short way is [Try it](../README.md#try-it). Its last command starts the [set
 | Know what my answer allows | [What a board answer means](board-answers.md) |
 | Approve one exact action with a button | [Board action buttons](board-actions.md) |
 | Control who can use the board, or read its data | [Board access](board-access.md) and [data routes](board-data.md) |
-| Watch my agents live | [Ikarus](../host/ikarus/README.md) |
+| Watch my agents live | [The view](../host/ikarus/README.md) |
 
 ## Fix something that is stuck
 
@@ -90,7 +90,7 @@ First ask your agent or run `slop doctor`. It lists what is missing or broken.
 | A slot stays taken | [Release a slot](slot-release.md) |
 | Codex warns about a changed plugin hook | [Codex plugin hook warnings](codex-plugin-hooks.md) |
 
-## Change Slopmeister itself
+## Change Ikarus itself
 
 Start with [Contributing](../CONTRIBUTING.md). It is short at the top.
 

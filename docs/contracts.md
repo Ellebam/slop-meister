@@ -8,7 +8,7 @@ The issue says what must be true when the work is done. The kickoff gives one se
 
 | Surface | Owns | Example |
 |---|---|---|
-| Plot and procedures | Working rules | How to plan, test and ask for decisions. |
+| Planet and procedures | Working rules | How to plan, test and ask for decisions. |
 | Issue | Problem and acceptance criteria | The behaviour the finished change must provide. |
 | Kickoff | This session's task and circumstances | Live siblings, saved state and constraints no loaded rule covers. |
 
@@ -24,21 +24,21 @@ Repeating a rule in the kickoff creates a second version to keep current. Keep t
 
 For an issue another team maintains, put missing details in the kickoff brief. State unresolved acceptance criteria as questions.
 
-Use the existing [weekly glean report](../assets/skills/glean/SKILL.md) to measure the results.
+Use the existing [weekly starlog report](../assets/skills/starlog/SKILL.md) to measure the results.
 
 ## Write the kickoff
 
-Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff. The launching bot (or standalone dispatcher) chooses the mode from the kind of work, as the [session procedure](../assets/skills/plot-session/SKILL.md#compose-the-kickoff) explains.
+Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff. The launching bot (or standalone dispatcher) chooses the mode from the kind of work, as the [session procedure](../assets/skills/launch-agent/SKILL.md#compose-the-kickoff) explains.
 
 Include:
 
 - The task and the outcome being pursued.
 - Live sibling sessions and any overlapping files.
-- Owning repositories when the user result crosses repository boundaries. The session keeps one plot and its approval rules.
-- Constraints the global rules, plot or launch flags don't already cover.
+- Owning repositories when the user result crosses repository boundaries. The session keeps one planet and its approval rules.
+- Constraints the global rules, planet or launch flags don't already cover.
 - For a temporary rule, the issue that will remove the need for it.
 
-Use the [launcher procedure](../assets/skills/plot-session/SKILL.md) (and [Manage sessions](../assets/skills/plot-session/manage.md) for bots) to prepare and launch it.
+Use the [launcher procedure](../assets/skills/launch-agent/SKILL.md) (and [Manage sessions](../assets/skills/launch-agent/manage.md) for bots) to prepare and launch it.
 
 ## Give the task one checkable goal
 
@@ -52,7 +52,7 @@ Done when:
   for each helper.
 ```
 
-Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../assets/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../assets/skills/plot-session/manage.md#review-a-done-result) says. Once no operator decision is open, a Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. While a goal is active, Codex starts further turns by itself, and since 0.178.0 `codex exec` follows them too. Claude Code and `agy` have no native goal tool and keep the block in the task notes. Do not write the [standing order](launcher.md#standing-order-for-a-model) of a model into the kickoff. The launcher adds it below this block.
+Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../assets/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../assets/skills/launch-agent/manage.md#review-a-done-result) says. Once no operator decision is open, a Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. While a goal is active, Codex starts further turns by itself, and since 0.178.0 `codex exec` follows them too. Claude Code and `agy` have no native goal tool and keep the block in the task notes. Do not write the [standing order](launcher.md#standing-order-for-a-model) of a model into the kickoff. The launcher adds it below this block.
 
 ## Authorize bounded selection
 
@@ -81,4 +81,4 @@ The [checker](../crates/slop-session/src/kickoff/mod.rs) accepts a file or stdin
 
 ## Finish or pause
 
-You end a session with one order, in any words, and it runs [harvest](../assets/skills/harvest/SKILL.md): groom, the ticket and pull request actions the plot allows and the state calls for, the report, then its own worktree removal. An unfinished ticket stays open with the handoff, and its session ends while its worktree stays. A stop at a gate, on request or out of context is a pause. The notes file and a handoff stay, nothing is closed and the claim stays. See [pause and resume](session-walkthrough.md#pause-and-resume) for the relaunch command.
+You end a session with one order, in any words, and it runs [dock](../assets/skills/dock/SKILL.md): recalibrate, the ticket and pull request actions the planet allows and the state calls for, the report, then its own worktree removal. An unfinished ticket stays open with the handoff, and its session ends while its worktree stays. A stop at a gate, on request or out of context is a pause. The notes file and a handoff stay, nothing is closed and the claim stays. See [pause and resume](session-walkthrough.md#pause-and-resume) for the relaunch command.

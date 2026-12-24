@@ -246,7 +246,7 @@ fn worker_uses_but_never_stops_the_desktop_that_the_operator_started() {
         gone["next"]
             .as_str()
             .unwrap()
-            .contains("slop desktop ready")
+            .contains("ikarus desktop ready")
     );
 
     let ready = ["ready", "--image", "fixture:local", "--wait", "20"];
@@ -280,7 +280,7 @@ fn worker_uses_but_never_stops_the_desktop_that_the_operator_started() {
 
     run(
         &["stop"],
-        "DESKTOP_STARTED_BY_ANOTHER: give it back with slop desktop handover",
+        "DESKTOP_STARTED_BY_ANOTHER: give it back with ikarus desktop handover",
     );
     run(&["handover"], "");
     assert_eq!(fs::read(&running).unwrap(), desktop);

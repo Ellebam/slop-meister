@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 pub(super) fn harvest(text: &str) -> bool {
     static END: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:<command-name>)?[/\$]?(?:harvest|finalize)\b|^(?:please,? )?(?:wrap it up|we are done|we['’]re done)(?:,? please)?[.!]*$").unwrap()
+        Regex::new(r"(?i)^(?:<command-name>)?(?:[/\$]?(?:harvest|finalize)\b|[/\$]dock[.,;:!]*(?:[\s<]|$)|dock the session(?:,? (?:please|now))?[.!]*$)|^(?:please,? )?(?:wrap it up|we are done|we['’]re done)(?:,? please)?[.!]*$").unwrap()
     });
     END.is_match(text)
 }
@@ -78,7 +78,10 @@ impl Reader {
         if args.iter().any(|a| matches!(*a, "--help" | "-h")) {
             return;
         }
-        let program = program.rsplit('/').next().unwrap();
+        let program = match program.rsplit('/').next().unwrap() {
+            "ikarus" => "slop",
+            name => name,
+        };
         let tested = rank(self.result.stage()) >= rank("tester");
         let target = match (program, args) {
             ("gh", ["pr", "merge", ..])
@@ -262,5 +265,34 @@ impl Reader {
             },
             _ => (),
         }
+    }
+}
+
+#[test]
+fn both_names_of_the_skill_end_a_session() {
+    for text in [
+        "harvest",
+        "/harvest",
+        "$harvest now",
+        "/dock",
+        "$dock",
+        "/dock, please",
+        "Dock the session",
+        "Dock the session now.",
+        "<command-name>/dock</command-name>",
+        "wrap it up",
+    ] {
+        assert!(harvest(text), "{text}");
+    }
+    for text in [
+        "dock",
+        "Dock the panel left",
+        "/docker",
+        "/dock-icon.svg is too dark",
+        "/dock.svg is too dark",
+        "Dock the session panel on the left",
+        "the /dock command",
+    ] {
+        assert!(!harvest(text), "{text}");
     }
 }

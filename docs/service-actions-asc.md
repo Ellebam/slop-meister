@@ -22,7 +22,7 @@ Store the key in one 1Password item in the vault that the profile's service acco
 
 ## Profile
 
-Each host that launches the plot holds `~/.config/slopmeister/access/<plot>/asc-read.json`, owned by the operator with mode `0600`. Admission refuses a declared action without its profile, so provision every such host before the declaration merges.
+Each host that launches the planet holds `~/.config/slopmeister/access/<plot>/asc-read.json`, owned by the operator with mode `0600`. Admission refuses a declared action without its profile, so provision every such host before the declaration merges.
 
 ```json
 {

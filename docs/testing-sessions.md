@@ -32,7 +32,7 @@ The release command checks the tag and supplies lowercase SHA-256 digests. The l
 
 ### Live read matrix
 
-Selected reads need real sessions, because a scripted model cannot show that a worker reads on the first try. Use a sample plot declaration kept outside the repository that selects `jira-read` and `confluence-read`, with the machine-local sample profile. Run proof sessions with `--proof-for` from a worktree of the pushed branch on each workstation. Each row is one fresh session that runs one `--issue` read and one Confluence page or search read with no human input:
+Selected reads need real sessions, because a scripted model cannot show that a worker reads on the first try. Use a sample planet declaration kept outside the repository that selects `jira-read` and `confluence-read`, with the machine-local sample profile. Run proof sessions with `--proof-for` from a worktree of the pushed branch on each workstation. Each row is one fresh session that runs one `--issue` read and one Confluence page or search read with no human input:
 
 - Codex, default and light model, reasoning high.
 - Claude Code, default and light model, effort high.

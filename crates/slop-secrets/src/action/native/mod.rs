@@ -315,7 +315,7 @@ fn call(
     if pre_id.tool != tool || profile::load_for(&pre_id, action)? != *data {
         return Err(DENIED);
     }
-    let mut shown = vec!["slop".into(), "action".into(), action.into()];
+    let mut shown = vec!["ikarus".into(), "action".into(), action.into()];
     shown.extend_from_slice(&args);
     let mut references = vec![("JIRA_PAT".into(), field(data, "pat_ref")?.into())];
     if let Some(password) = data["password_ref"].as_str() {

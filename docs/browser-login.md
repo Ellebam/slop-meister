@@ -33,7 +33,7 @@ Chrome asks a person to choose a client certificate, and no agent can answer tha
 
 Profiles live outside repositories and the vault in `~/.local/state/slopmeister/browsers/<name>`. Use at most 32 lowercase letters, digits or dashes. The parent and profiles are owner-only. `start` rejects links, foreign owners and shared permissions. On Mac, `tmutil addexclusion` excludes profiles from Time Machine.
 
-The skill defaults to the plot name. Use `--profile` to share a profile across plots. Sign-ins persist after Chrome closes.
+The skill defaults to the planet name. Use `--profile` to share a profile across planets. Sign-ins persist after Chrome closes.
 
 A new profile copies from the operator's `Default` Chrome profile the `Bookmarks` file, the `Extensions` folder and, of `Preferences` and `Secure Preferences`, only the settings keys for extensions, protection, the browser, the bookmark bar, the search provider, language and spelling. Account, sign-in, sync and Google keys stay behind, and so do cookies, passwords, history and extension storage. A copied password manager therefore starts signed out. A profile that exists is never copied again. With no operator profile, the new profile starts empty.
 

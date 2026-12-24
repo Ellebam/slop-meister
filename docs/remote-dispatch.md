@@ -1,6 +1,6 @@
 # Work on a remote agent host
 
-You can run Slopmeister across multiple workstations. A **manager bot** (or standalone dispatcher) on one machine can launch, inspect, and steer workers on a paired remote machine over SSH and paired Orca environments. Every remote worker lives inside the remote host's own Orca runtime, and both machines remain full workstations.
+You can run Ikarus across multiple workstations. A **manager bot** (or standalone dispatcher) on one machine can launch, inspect, and steer workers on a paired remote machine over SSH and paired Orca environments. Every remote worker lives inside the remote host's own Orca runtime, and both machines remain full workstations.
 
 The examples below use `agent-host` as the remote machine's [alias](agent-hosts.md#set-the-machine-alias). Replace it with your actual alias (used as both the SSH `Host` name and the paired Orca environment name).
 
@@ -10,7 +10,7 @@ The examples below use `agent-host` as the remote machine's [alias](agent-hosts.
 
 Remote commands use a dedicated, owner-only SSH config at `~/.ssh/slopmeister-remote.conf` (typically on your Mac or bots host). Give each target its own explicit `Host <alias>` block. A final `Host *` block can supply shared defaults. It grants no target access. Keep all settings in this file. Both launchers refuse `Include` directives.
 
-Every Slopmeister client checks that no group or other user can write `~/.ssh/slopmeister-remote.conf` or any parent directory back to home (including through symlinks, which must belong to you or root, while root-owned sticky directories like `/tmp` are accepted). Keep `~/.ssh` at mode `700` and `~/.ssh/slopmeister-remote.conf` at mode `600`.
+Every Ikarus client checks that no group or other user can write `~/.ssh/slopmeister-remote.conf` or any parent directory back to home (including through symlinks, which must belong to you or root, while root-owned sticky directories like `/tmp` are accepted). Keep `~/.ssh` at mode `700` and `~/.ssh/slopmeister-remote.conf` at mode `600`.
 
 The config pins a dedicated local private key, public-key auth only, IPv4, a verified host-key file, and no SSH agent, forwarding, or shared connections. Store the private key in 1Password and as a `0600` file on the controller, and place only its public key on `agent-host` prefixed with `from="<client-tailnet-IPv4>",restrict` (using the exact Tailscale IPv4, never a subnet, while preserving existing keys and any emergency key). After rebuilding a remote host, verify the new host-key fingerprint on its console before replacing the pin.
 
@@ -48,7 +48,7 @@ ssh -F ~/.ssh/slopmeister-remote.conf agent-host true
 
 ## Launching remote workers
 
-Complete [workstation setup](../assets/skills/workstation/SKILL.md) on the target machine first (repositories, logins, `zsh`, optional vault, and a Slopmeister checkout with its [home link](home-install.md) installed). Admit your controller to the target's SSH port in your Tailscale policy ([host HTTPS policy](../host/README.md#home-assistant-and-private-https) does not grant SSH). The remote checkout supplies each worker's fixed configuration, delivery evidence, and claim records.
+Complete [workstation setup](../assets/skills/workstation/SKILL.md) on the target machine first (repositories, logins, `zsh`, optional vault, and a Ikarus checkout with its [home link](home-install.md) installed). Admit your controller to the target's SSH port in your Tailscale policy ([host HTTPS policy](../host/README.md#home-assistant-and-private-https) does not grant SSH). The remote checkout supplies each worker's fixed configuration, delivery evidence, and claim records.
 
 Hidden external worktrees prevent Orca from showing agent status rows. The launcher enables visibility automatically when it registers a repo. For pre-existing repos, run `orca-ide repo set --repo path:<absolute-repository> --external-worktree-visibility show` on the remote host.
 
@@ -62,7 +62,7 @@ task slot:up -- '<remote-repository>' <plot> <name> \
   --host agent-host --managed-by bot:Lead --tool claude --issue-id <ticket> < kickoff.md
 ```
 
-Use `--tool claude`, `--tool codex`, or `--tool agy` (unless the remote host sets it to [ask first](permissions.md)). Pass `slot:up` only for plots declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
+Use `--tool claude`, `--tool codex`, or `--tool agy` (unless the remote host sets it to [ask first](permissions.md)). Pass `slot:up` only for planets declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
 
 To test a trusted receiver without installing it, add `--remote-binary /absolute/path/to/slop` with `--host` on that launch. Both preflight and launch run that executable over the usual SSH route. Use an owned path with only letters, digits, dots, underscores, slashes and hyphens. The worker keeps its installed release pin. Omit the option for the installed receiver.
 
@@ -90,14 +90,14 @@ orca=/Applications/Orca.app/Contents/Resources/bin/orca
 "$orca" terminal read --environment agent-host --terminal term_123 --screen
 ```
 
-Only an explicit operator order or a [manager's permitted send](../assets/skills/plot-session/SKILL.md#manage-sessions) allows typing into a remote terminal ([automatic context recovery](../assets/skills/plot-session/dispatcher.md#automatic-context-redispatch) uses `--redispatch` and never types into terminals):
+Only an explicit operator order or a [manager's permitted send](../assets/skills/launch-agent/SKILL.md#manage-sessions) allows typing into a remote terminal ([automatic context recovery](../assets/skills/launch-agent/dispatcher.md#automatic-context-redispatch) uses `--redispatch` and never types into terminals):
 
 ```bash
 "$orca" terminal send --environment agent-host --terminal term_123 \
   --text='The exact operator text' --enter
 ```
 
-Confirm the terminal handle on that host immediately before sending, use `--text=...` so prompts starting with `--` stay intact, report which host and worker received the text, and never retry an uncertain send blindly. Agent-to-agent messages use [peer mail](../assets/skills/plot-session/communicate.md) instead.
+Confirm the terminal handle on that host immediately before sending, use `--text=...` so prompts starting with `--` stay intact, report which host and worker received the text, and never retry an uncertain send blindly. Agent-to-agent messages use [peer mail](../assets/skills/launch-agent/communicate.md) instead.
 
 ### Set up the reverse pairing
 

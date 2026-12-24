@@ -1086,7 +1086,7 @@ pub(super) fn execute(
                 if let Some(lost) = lost.or(slot_file) {
                     slots::settled(repo, ws).map_err(|line| format!("missing {lost}. {line}"))?;
                     return Err(format!(
-                        "missing {lost}, add --slot <n>. slop slot status <repo> names the number."
+                        "missing {lost}, add --slot <n>. ikarus slot status <repo> names the number."
                     ));
                 }
             }
@@ -1122,7 +1122,7 @@ pub(super) fn execute(
         (vec![json!({"worktree":ws})], vec![])
     };
     let slot = if retiring.is_some() && s["allocation"] == ".slot.env" {
-        Some((s["plot"].as_str().ok_or("missing plot")?, None))
+        Some((s["plot"].as_str().ok_or("missing planet")?, None))
     } else {
         slot
     };

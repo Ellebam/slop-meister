@@ -116,7 +116,7 @@ pub(super) fn mode() -> Result<Option<String>> {
             .is_empty(),
     };
     if remote {
-        return Err("legacy remote board detected, run slop onboard --adopt-existing");
+        return Err("legacy remote board detected, run ikarus onboard --adopt-existing");
     }
     Ok(None)
 }

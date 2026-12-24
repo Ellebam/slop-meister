@@ -135,6 +135,8 @@ chmod 755 "$file" &&
     slop --version
 ```
 
+After you update, `ikarus` runs the same program with the same rules. `slop` keeps working. Any other program at `~/.local/bin/ikarus` stays untouched, so only `slop` starts this program. When an older installed version runs `slop update --signed` or `slop update --to` itself, run `slop install .local/bin/ikarus` afterwards.
+
 **First install.** Continue in the same terminal. To install your own build instead, for example on ARM Linux, run `cargo build --locked --release -p slop` in your clone, then `file=$PWD/target/release/slop` and only the commands below. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
@@ -145,6 +147,7 @@ digest=$({ sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } | cut -d' '
         ln -sn "releases/$digest" ~/.local/share/slop/current; } &&
     { [ "$(readlink ~/.local/bin/slop)" = ../share/slop/current/slop ] ||
         ln -s ../share/slop/current/slop ~/.local/bin/slop; } &&
+    { [ -e ~/.local/bin/ikarus ] || ln -s ../share/slop/current/slop ~/.local/bin/ikarus; } &&
     ~/.local/bin/slop --version
 ```
 
@@ -164,7 +167,7 @@ cd ~/.local/share/slop/current
 ./slop install --diff
 ```
 
-**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one. Right after a first install there is no earlier version. To return to a program you moved to `slop.old`, run this instead.
+**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one. If you return to a version that does not recognize `ikarus`, going back removes the `~/.local/bin/ikarus` link because the older rules only cover `slop`. Back on the new version, `slop install` restores the link. Right after a first install there is no earlier version. To return to a program you moved to `slop.old`, run this instead.
 
 ```sh
 mv ~/.local/bin/slop.old ~/.local/bin/slop &&
@@ -357,7 +360,7 @@ This release fixes the restricted Claude review limitation in 0.14.0. The review
 
 Workers report browser startup errors, check for listeners that exited and keep track of work across compactions. [Automatic worker recovery](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/host-meter.md) is optional. Only a named install enables or updates it. A full install leaves it off or on as you set it.
 
-Review results keep file locations. Board questions can carry up to four screenshots for compatible clients. Use `groom` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
+Review results keep file locations. Board questions can carry up to four screenshots for compatible clients. Use `recalibrate` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
 
 Pull the release, run `task tools`, inspect `task home:diff` and [reinstall your chosen entries](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/home-install.md). Start fresh sessions.
 

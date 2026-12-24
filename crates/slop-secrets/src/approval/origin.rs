@@ -12,7 +12,7 @@ use std::{
 pub(crate) const WORKSPACE: &str = "SLOPMEISTER_SESSION_WORKSPACE";
 pub(crate) const NO_RECORD: &str =
     "launcher identity unavailable: no record; retry after launch confirms or relaunch";
-pub(crate) const NOT_CONFIRMED: &str = "launcher identity unavailable: record not confirmed; retry after launch confirms or run slop launch --confirm";
+pub(crate) const NOT_CONFIRMED: &str = "launcher identity unavailable: record not confirmed; retry after launch confirms or run ikarus launch --confirm";
 pub(crate) const WRONG_WORKSPACE: &str =
     "launcher identity unavailable: record for another workspace; run from the launched session";
 pub(crate) const INVALID: &str =

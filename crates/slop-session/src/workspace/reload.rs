@@ -151,7 +151,7 @@ pub(crate) fn same_acceptance(
     plot: &toml::Table,
     next: &str,
 ) -> Result<(), String> {
-    let new = payload::acceptance(plot);
+    let new = crate::plots::acceptance(plot)?;
     for path in repository::worktrees(ws, s)? {
         let text = String::from_utf8(read(&path.join("AGENTS.md"))?)
             .map_err(|_| "invalid agent instructions")?;

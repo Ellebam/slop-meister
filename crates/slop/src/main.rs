@@ -35,7 +35,7 @@ fn add(
             "In the proof session send tester or recheck with --candidate DIGEST --verdict pass|fail --evidence-file FILE. In the owner workspace pick up the same kind with --run RUN.",
         ),
         ("spine", "gate") => Some(
-            "Run the pinned gate on the frozen candidate from its workspace. Use slop spine explain to inspect settings.",
+            "Run the pinned gate on the frozen candidate from its workspace. Use ikarus spine explain to inspect settings.",
         ),
         ("slop", "update") => Some(
             "Verify an attested CI build (--to DIGEST) or --signed FILE --revision SHA with FILE.sig. Add --trial for a signed trial. Unsigned --local PATH needs --allow-unsigned and desktop approval. --rollback restores the previous binary.",
@@ -160,7 +160,9 @@ fn cli() -> Command {
             }
         }
     }
+    // The help texts above are found by the first name.
     root.subcommand(Command::new("remote-stdio").about("Read one JSON request from standard input"))
+        .name(slop_core::api::names::called())
 }
 
 fn main() -> ExitCode {
@@ -278,7 +280,7 @@ fn main() -> ExitCode {
             serde_json::json!({"v":1,"ok":false,"exit_code":78,"error":"unavailable","command":name})
         );
     } else {
-        eprintln!("slop {name} is unavailable in this build");
+        eprintln!("ikarus {name} is unavailable in this build");
     }
     ExitCode::from(78)
 }

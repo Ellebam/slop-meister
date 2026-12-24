@@ -231,7 +231,12 @@ fn reset_preserves_owner_settings_and_does_not_register_hooks() {
     let home = temp.path().canonicalize().unwrap();
     let dist = home.join("dist");
     let source = dist.join("codex/config.toml");
-    atomic(&source, b"[features]\nmemories=false", None).unwrap();
+    atomic(
+        &source,
+        b"[features]\nmemories=false\nomit_skill_descriptions=false",
+        None,
+    )
+    .unwrap();
     let name = ".codex/config.toml";
     let config = home.join(name);
     let initial = b"model='custom'\n[features]\nother=true\nmemories = true # keep note";
@@ -246,6 +251,10 @@ fn reset_preserves_owner_settings_and_does_not_register_hooks() {
     assert_eq!(after["model"].as_str(), Some("custom"));
     assert_eq!(after["features"]["other"].as_bool(), Some(true));
     assert_eq!(after["features"]["memories"].as_bool(), Some(false));
+    assert_eq!(
+        after["features"]["omit_skill_descriptions"].as_bool(),
+        Some(false)
+    );
     assert!(!home.join(".codex/hooks.json").exists());
     install(&home, &dist, false, None, Some(name)).unwrap();
     assert_eq!(fs::read(&config).unwrap(), initial);
@@ -303,7 +312,7 @@ fn empty_home_matches_shipped_jobs_and_settings() {
             )
             .unwrap()
         );
-        assert!(dir.join("skills/plot-session/SKILL.md").is_file());
+        assert!(dir.join("skills/launch-agent/SKILL.md").is_file());
     }
     for file in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
         let hook = home.join(".claude").join(file);
@@ -547,7 +556,7 @@ fn agy_merge_refuses_a_deny_the_guard_cannot_evaluate() {
     let error = super::settings::merge(home, path, build, Some(held)).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "dist/agy/settings.json of this build has invalid deny rule #2. In a checkout run slop render again, or run the command in ~/.local/share/slop/current"
+        "dist/agy/settings.json of this build has invalid deny rule #2. In a checkout run ikarus render again, or run the command in ~/.local/share/slop/current"
     );
 }
 
@@ -576,5 +585,60 @@ fn agy_install_names_settings_file_on_malformed_deny_list_and_keeps_file_unchang
             String::from_utf8_lossy(bad)
         );
         assert_eq!(fs::read(&target).unwrap(), bad);
+    }
+}
+
+#[test]
+fn an_old_home_keeps_its_guarded_actions_under_the_new_name() {
+    let merge = |held: Option<&[u8]>| -> serde_json::Value {
+        let source = br#"{"autoMode":{"soft_deny":["Ikarus guarded actions: new"]}}"#;
+        let path = Path::new(".claude/settings.json");
+        let bytes = super::settings::merge(Path::new("/home/x"), path, source, held).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["autoMode"]["soft_deny"]
+            .clone()
+    };
+    let held = br#"{"autoMode":{"soft_deny":["mine","Slopmeister guarded actions: older","Slopmeister guarded actions: new","about Slopmeister"]}}"#;
+    assert_eq!(
+        merge(Some(held)),
+        serde_json::json!([
+            "mine",
+            "Ikarus guarded actions: older",
+            "Ikarus guarded actions: new",
+            "about Slopmeister"
+        ])
+    );
+    assert_eq!(
+        merge(None),
+        serde_json::json!(["Ikarus guarded actions: new"])
+    );
+}
+
+#[test]
+fn an_old_home_shows_its_codex_rules_once_under_the_new_name() {
+    let rule = |words: &str, decision: &str, name: &str| {
+        format!(
+            "prefix_rule(pattern={words}, decision=\"{decision}\", justification=\"{name} baseline\")\n"
+        )
+    };
+    let read = r#"["op", "read"]"#;
+    let new = rule(read, "forbidden", "Ikarus");
+    let merge = |held: &str| {
+        let path = Path::new(".codex/rules/permissions.rules");
+        let old = Some(held.as_bytes());
+        let bytes = super::settings::merge(Path::new("/home/x"), path, new.as_bytes(), old);
+        String::from_utf8(bytes.unwrap()).unwrap()
+    };
+    let own = "# mine\n";
+    let held = format!("{own}{}{own}", rule(read, "forbidden", "Slopmeister"));
+    let renamed = format!("{own}{new}{own}");
+    assert_eq!(merge(&held), renamed);
+    assert_eq!(merge(&renamed), renamed);
+    // A rule that differs in more than the name is not ours to change.
+    for other in [
+        rule(read, "allow", "Slopmeister"),
+        rule(r#"["op"]"#, "forbidden", "Slopmeister"),
+        rule(read, "forbidden", "About Slopmeister"),
+    ] {
+        assert_eq!(merge(&other), format!("{other}{new}"));
     }
 }

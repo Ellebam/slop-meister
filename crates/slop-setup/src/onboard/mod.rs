@@ -51,7 +51,7 @@ pub(crate) fn browser(home: &Path, apply: bool) -> io::Result<()> {
         m.is_dir() && m.mode() & 0o777 == 0o700 && m.uid() == rustix::process::getuid().as_raw()
     }) {
         return Err(io::Error::other(
-            "run slop onboard --step browser with a private profile directory",
+            "run ikarus onboard --step browser with a private profile directory",
         ));
     }
     if apply {
@@ -77,7 +77,7 @@ pub(crate) fn browser(home: &Path, apply: bool) -> io::Result<()> {
     }
     if !profile.join("Default/Preferences").is_file() {
         return Err(io::Error::other(
-            "open the agent profile with slop onboard --step browser",
+            "open the agent profile with ikarus onboard --step browser",
         ));
     }
     Ok(())
@@ -127,7 +127,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
             } else if interactive {
                 loop {
                     let name = ask(
-                        "Which bot should manage plots? Use Dispatcher for the main bot. Enter to finish.",
+                        "Which bot should manage planets? Use Dispatcher for the main bot. Enter to finish.",
                     )?;
                     if name.is_empty() {
                         break;
@@ -136,7 +136,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
                         &home,
                         &dist,
                         &name,
-                        &ask("Which plots? Separate names with commas.")?,
+                        &ask("Which planets? Separate names with commas.")?,
                         true,
                     )?;
                 }
@@ -156,7 +156,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
             interactive,
         )?);
         if !checks.is_empty() {
-            results.push("After bot creation repeat slop install.".into());
+            results.push("After bot creation repeat ikarus install.".into());
             results.extend(checks);
         }
     }
@@ -192,7 +192,7 @@ fn jobs_survive_creation_order_and_custom_souls() {
     assert!(
         fs::read_to_string(&soul)
             .unwrap()
-            .contains("Managed plots: shop")
+            .contains("Managed planets: shop")
     );
     fs::write(&soul, "mine").unwrap();
     install::install(&home, &dist, false, None, None).unwrap();

@@ -88,7 +88,7 @@ fn session_command(
     };
     let s = open(repo).map_err(|error| {
         if command == ["spine", "explain"] && error == "missing session state" {
-            format!("{error}. Run slop spine explain in a session worktree. Before launch, use slop spine resolve --plot <plot> --tool <tool> --json.")
+            format!("{error}. Run ikarus spine explain in a session worktree. Before launch, use ikarus spine resolve --plot <plot> --tool <tool> --json.")
         } else {
             error
         }
