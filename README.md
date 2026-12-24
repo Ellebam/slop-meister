@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/Ellebam/slop-meister?style=flat-square)](https://github.com/Ellebam/slop-meister/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
-Ikarus is a command line program with instructions for coding agents. It runs many of them in parallel across your projects and computers, on macOS and Linux. Bots lead them, and a memory of notes grows with each task. You give it a task, such as a GitHub issue, and get a tested pull request.
+Ikarus runs many coding agents in parallel over your projects and computers, with bots that lead them and a memory that grows with use. You give it a task, such as a GitHub issue, and get a tested pull request. It is a command line program for macOS and Linux.
 
 [Install](#install) · [First task](#first-task) · [Docs](docs/README.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md)
 
@@ -22,7 +22,7 @@ This is the optional [live view](host/ikarus/README.md) with demo data. Each lig
 - **Run many tasks at once.** Each task gets its own agent, branch and Git worktree, in one project or many. A worktree can have its own [ports and Docker services](docs/slots.md), so tests run side by side. `--host` starts a task on [another of your computers](docs/remote-dispatch.md). On 24 December 2026, 35 agents ran on one computer, 23 working at that moment.
 - **Build a memory.** You set up a folder of notes once. Each agent reads the [notes of its project](docs/context-layer.md) and updates them when the task closes, so the next one knows more. An optional [weekly run](docs/weekly-sessions.md) lists recurring problems and proposes one improvement for you to accept.
 - **Let bots manage.** A [bot](docs/orca.md#bots) is an agent that you chat with. It leads agents of several projects, starts them, watches for stuck ones and checks finished work.
-- **Let agents work alone.** An agent goes from plan to pull request and asks you when a real decision is open. To save time, routine tasks can go to a lighter model, and instructions have a [size limit](docs/budgets.md).
+- **Let agents work alone.** Agents go from plan to pull request and ask you when a real decision is open. Tasks and their test services run in parallel. Routine tasks can use a lighter model. Each agent loads instructions with a [size limit](docs/budgets.md).
 - **Choose models per role.** One agent builds, one checks, one does the final review. You [set tool and model](#choose-the-models) for each and change them any time.
 
 ## Supported agents
