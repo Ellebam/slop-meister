@@ -679,3 +679,77 @@ printf '%s\n' '{output}'"#
     );
     assert_eq!(w.slop(&end)["model"], "claude-opus-5-6");
 }
+
+#[test]
+fn reading_commands_answer_while_a_gate_runs_and_all_others_wait() {
+    let w = World::new(
+        r#"mutation={command=['sh','-c','touch "$HOME/started"; until test -e "$HOME/go"; do sleep 0.05; done'],timeout_s=60}
+[profile.default]
+stability='high'
+"#,
+    );
+    fs::write(w.repo.join("change"), "two").unwrap();
+    let frozen = w.slop(&["candidate", "freeze"]);
+    let mut gate = w.cmd(binary());
+    let gate = gate.arg("--json").args(["spine", "gate"]);
+    let gate = gate.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    for _ in 0..1000 {
+        if w.home.join("started").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(w.home.join("started").exists());
+    let records = || {
+        let files = fs::read_dir(&w.dir).unwrap().map(|e| e.unwrap().path());
+        files
+            .map(|p| (p.clone(), fs::read(p).unwrap()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = records();
+    let here = w.repo.to_str().unwrap();
+    assert_eq!(w.slop(&["spine", "explain", "--cwd", here])["plot"], "code");
+    let rows = w.slop(&["spine", "timing", "--live", "--cwd", here]);
+    assert_eq!(rows[0]["stage"], "proof");
+    assert_eq!(w.slop(&["candidate", "status"]), frozen);
+    w.git(&["commit", "-qam", "Change more"]);
+    let head = w.git(&["rev-parse", "HEAD"]);
+    let verify = ["candidate", "verify-commit", "--commit", &head];
+    assert_eq!(w.slop(&verify), frozen);
+    w.git(&["reset", "-q", "--soft", "HEAD^"]);
+    for args in [
+        &["spine", "gate"][..],
+        &["spine", "bench", "--cwd", here],
+        &["spine", "receipt", "tester", "--run", "other"],
+        &["candidate", "freeze"],
+        &["review", "council", "--prompt-file", "demo-NOTES.md"],
+        &["deliver", "--check"],
+        PLAN,
+        DIFF,
+        DELIVER,
+    ] {
+        w.fails(args, "still running");
+    }
+    for command in ["explain", "timing", "bench"] {
+        let elsewhere = ["spine", command, "--cwd", w.home.to_str().unwrap()];
+        w.fails(&elsewhere, "session workspace");
+    }
+    assert_eq!(records(), before);
+    fs::write(w.home.join("go"), "").unwrap();
+    let done = ok(gate.wait_with_output().unwrap());
+    assert!(done.contains(r#""code":0"#), "{done}");
+
+    // A re-pin replaces the profile before the state that names it.
+    let held = slop_core::api::lock::Lock::acquire(&w.dir.join("spine.guard")).unwrap();
+    let tool = || w.slop(&["spine", "explain"])["roles"]["worker"]["tool"].clone();
+    assert_eq!(tool(), "codex");
+    let next = w.slop(&["spine", "resolve", "--plot", "code", "--tool", "claude"]);
+    let next: Resolved = serde_json::from_value(next).unwrap();
+    let digest = slop_spine::lock::replace(&w.dir, &next).unwrap();
+    w.fails(&["spine", "explain"], "still running");
+    let mut state: Value = state::load(&w.dir.join("state.json")).unwrap();
+    state["spine_digest"] = json!(digest);
+    state::save(&w.dir.join("state.json"), &state).unwrap();
+    assert_eq!(tool(), "claude");
+    drop(held);
+}
