@@ -88,6 +88,8 @@ fn removal_names_forgotten_notes_once() {
         "| 12 | sort the shelf | open |\n",
     );
     note(&t, &format!("{own}/named.md"), "Demo 21 is open.\n");
+    let long = "word ".repeat(60);
+    note(&t, &format!("{own}/long.md"), &format!("{long}demo 21\n"));
     note(
         &t,
         &format!("{own}/calm.md"),
@@ -124,20 +126,26 @@ fn removal_names_forgotten_notes_once() {
     assert_eq!(
         listed,
         [
-            "fields/slopmeister/list.md:1: | 12 | sort the shelf | open |",
-            "fields/slopmeister/plan.md:2: The shelf waits for `#17`.",
-            "fields/slopmeister/plan.md:4: ABC-5 is open.",
-            "fields/slopmeister/shelf.md:1: Ask demoshelf#44 first.",
-            "knowledge/tools.md:1: Start `old-shelf.sh` first.",
-            "knowledge/tools.md:3: Not tools/kept.sh.",
-            "knowledge/tools.md:5: Then moved.sh.",
-            "knowledge/tools.md:6: Demo 21 is open.",
-            "_system/rules.md:1: See https://github.com/example/demo-shelf/issues/17\\u{1b}[31m now.",
+            "fields/slopmeister/list.md:1: | 12 | sort the shelf | open | (names 12)",
+            &format!(
+                "fields/slopmeister/long.md:1: {} (names demo 21)",
+                &long[..210]
+            ),
+            "fields/slopmeister/plan.md:2: The shelf waits for `#17`. (names #17)",
+            "fields/slopmeister/plan.md:4: ABC-5 is open. (names ABC-5)",
+            "fields/slopmeister/shelf.md:1: Ask demoshelf#44 first. (names demoshelf#44)",
+            "knowledge/tools.md:1: Start `old-shelf.sh` first. (names old-shelf.sh)",
+            "knowledge/tools.md:3: Not tools/kept.sh. (names tools/kept.sh)",
+            "knowledge/tools.md:5: Then moved.sh. (names moved.sh)",
+            "knowledge/tools.md:6: Demo 21 is open. (names Demo 21)",
+            "_system/rules.md:1: See https://github.com/example/demo-shelf/issues/17\\u{1b}[31m now. (names demo-shelf/issues/17)",
         ],
         "{error}"
     );
     assert!(
-        error.contains("The next call goes through") && !error.contains("north"),
+        error.contains("Let a fresh helper check each note")
+            && error.contains("The next call goes through")
+            && !error.contains("north"),
         "{error}"
     );
     assert!(t.ws.exists() && t.state.join("live").exists());
