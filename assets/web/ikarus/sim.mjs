@@ -145,7 +145,7 @@ export function createWorld(opts) {
     later(2.8, () => launch(a, W.hubs.github, 'world', 'delete · branch', {noReturn: true, onArrive() { erase(W.hubs.github); die(a, 'harvest'); }})); }
   function stop(a) { a.busy = true; launch(W.hubs.you, a, 'you', 'stop · you', {hero: true, onArrive() { const L = local(a); launch(a, L, 'run', 'remove · worktree', {noReturn: true, onArrive() { erase(L); }}); die(a, 'delete'); }}); }
   // word names an end that is neither a harvest nor a deletion
-  function die(a, end, word) { const hv = end === 'harvest'; a.end = end; a.endWord = word || (hv ? 'harvested' : 'deleted'); a.phase = 'dying'; a.phaseT = W.t; a.state = 'gone'; if (W.onAdd) W.onAdd(null); a.why = ''; a.resolving = false; a.rateNow = 0; a.stateT = 1e9; W.life[end]++;
+  function die(a, end, word) { const hv = end === 'harvest'; a.end = end; a.endWord = word || (hv ? 'docked' : 'deleted'); a.phase = 'dying'; a.phaseT = W.t; a.state = 'gone'; if (W.onAdd) W.onAdd(null); a.why = ''; a.resolving = false; a.rateNow = 0; a.stateT = 1e9; W.life[end]++;
     W.fx.push({type: hv ? 'nova' : 'dissolve', o: a, kc: hv ? 'ok' : 'gone', t0: W.t, life: hv ? 9 : 4}); note(a, hv ? 'ok' : 'gone', a.endWord, 2.6);
     W.pending.push({at: W.t + (hv ? .9 : 2.6), fn() { a.tvis = 0; a.phase = 'gone'; if (W.onGone) W.onGone(a); }}); }
   function birth(a) { const P = a.project; if (P.done >= P.total) P.done = floor(P.total * .3); a.ticket = ++P.tick; a.name = P.name + '-' + a.ticket; a.progress = 0; a.over = 0; a.overP = 0; a.merged = false; a.end = ''; a.recent = []; for (const k in a.cnt) a.cnt[k] = 0;
@@ -171,7 +171,7 @@ export function createWorld(opts) {
   W.projText = p => p.done + ' of ' + p.total + ' tickets';
   W.fleetProgress = () => { let d = 0, n = 0; for (const p of W.projects) { d += W.projProgress(p) * p.total; n += p.total; } return n ? d / n : 0; };
   W.groupProgress = list => list.length ? list.reduce((s, a) => s + a.progress, 0) / list.length : 0;
-  W.stateWord = a => a.state === 'wait' ? 'needs you · ' + NEED_WORDS[a.why] : a.state === 'gone' ? a.endWord : {work: 'working', think: 'thinking', idle: 'idle', done: 'task done', harvest: 'harvest'}[a.state] + (a.over && a.state !== 'harvest' ? ' · overage ' + a.over : '');
+  W.stateWord = a => a.state === 'wait' ? 'needs you · ' + NEED_WORDS[a.why] : a.state === 'gone' ? a.endWord : {work: 'working', think: 'thinking', idle: 'idle', done: 'task done', harvest: 'docking'}[a.state] + (a.over && a.state !== 'harvest' ? ' · overage ' + a.over : '');
   // default flight path: a curved arc. Themes can replace W.path.
   W.path = function (f, k, o) { const a = f.from, b = f.to, dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = hypot(dx, dy, dz), l = hypot(dx, dz) || 1, side = (f.seed - .5) * d * .34, lift = d * (.12 + .16 * f.seed2);
     const cx = (a.x + b.x) / 2 - dz / l * side, cy = (a.y + b.y) / 2 + lift, cz = (a.z + b.z) / 2 + dx / l * side, u = 1 - k;

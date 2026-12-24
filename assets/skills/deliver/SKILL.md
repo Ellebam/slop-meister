@@ -16,7 +16,7 @@ Use supplied message or PR hints, else infer from the changes.
 
 ### 1. Assess
 
-List the primary and companions with the invoking Slopmeister's `slop workspace repository status --workspace <primary>`. Apply this procedure to each changed repository under its own saved permission and remote. Run the fixed helper inside each member with that member’s absolute path as `--cwd`. Check every member’s test records before the first push. The helper refuses foreign sessions and mismatched permissions.
+List the primary and companions with the invoking Ikarus's `slop workspace repository status --workspace <primary>`. Apply this procedure to each changed repository under its own saved permission and remote. Run the fixed helper inside each member with that member’s absolute path as `--cwd`. Check every member’s test records before the first push. The helper refuses foreign sessions and mismatched permissions.
 
 Run a companion's direct Git history writes and any push outside the fixed helper as `cd <companion> && git <command>`, never through `git -C <companion>`. This keeps the bare Git command spelling for clients that check it.
 

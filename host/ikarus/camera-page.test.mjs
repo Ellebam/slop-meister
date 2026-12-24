@@ -99,7 +99,8 @@ test('Auto fits once and then rests while the agents circle, zoom out stops at o
     const beforeHide = await clockState();
     const hideAt = await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); return performance.now(); });
     await page.waitForFunction(t0 => performance.now() - t0 >= 2000, hideAt);
-    const hiddenFrames = await page.evaluate(() => { const f = window.__ikarus.frames; delete document.hidden; return f; });
+    // A browser says when a page comes back, and only that starts the drawing loop again.
+    const hiddenFrames = await page.evaluate(() => { const f = window.__ikarus.frames; delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); return f; });
     await page.waitForFunction(f => window.__ikarus.frames > f, hiddenFrames);
     const afterHide = await clockState();
     assert.ok(afterHide.now - beforeHide.now >= 2, `hidden window did not advance wall time: ${afterHide.now - beforeHide.now} s`);

@@ -4,6 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "slop"
+
+# The same program under its second name, for a build from source. A release ships one file.
+[[bin]]
+name = "ikarus"
+path = "src/bin/ikarus.rs"
+test = false
 
 [dependencies]
 slop-core.workspace = true

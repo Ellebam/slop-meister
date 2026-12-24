@@ -1,6 +1,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use slop_core::api::names;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -65,7 +66,8 @@ fn settings(claude: &Value, policy: &slop_policy::rules::Policy) -> io::Result<S
         "cellar adopt",
         "cellar status",
     ] {
-        allow.push(format!("Bash(slop {cmd} *)"));
+        let forms = names::both(&format!("slop {cmd}"));
+        allow.extend(forms.iter().map(|form| format!("Bash({form} *)")));
     }
     let housekeeping = |verb: &str| Action {
         r#type: "command".into(),

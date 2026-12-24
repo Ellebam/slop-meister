@@ -233,7 +233,7 @@ fn one_removal_finishes_one_task_and_a_merge_alone_none() {
     removed(&twice, 15);
     // The same name is launched again, first with one tool and then with the other.
     session(2, "claude", &twice, "slop deliver && gh pr merge 1");
-    session(3, "codex", &twice, "slop deliver");
+    session(3, "codex", &twice, "ikarus deliver");
     removed(&twice, 35);
     // A later session without the launch text belongs to the task, also after a merge
     // and when another workspace is removed between the two.

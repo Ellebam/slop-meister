@@ -1,5 +1,6 @@
 use super::{probe, read};
 use serde_json::Value;
+use slop_core::{names, paths::Paths};
 use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Duration};
 
 pub(super) fn row(name: &str, ok: bool, fix: &str) -> String {
@@ -218,8 +219,39 @@ pub(super) fn uses_secrets(home: &Path, config: &slop_core::config::Config) -> b
             .any(|dir| !super::missing(&home.join(".config/slopmeister").join(dir)))
 }
 
+// Debian and Ubuntu have a Scheme compiler with this name.
+fn second_name(home: &Path) -> String {
+    let ours = home.join(".local/bin/ikarus").canonicalize().ok();
+    let ours = ours.filter(|file| {
+        home.join(".local/share/slop/current/slop")
+            .canonicalize()
+            .is_ok_and(|release| release == *file)
+    });
+    let first = super::on_path("ikarus").into_iter().next();
+    match (ours, first) {
+        (Some(ours), Some(first)) if first.canonicalize().is_ok_and(|file| file == ours) => {
+            "command:ikarus: ok".into()
+        }
+        (ours, Some(first)) => format!(
+            "command:ikarus: problem, {} is another program and comes first in PATH, use slop{}",
+            first.display().to_string().escape_default(),
+            ours.map_or("", |_| " or put ~/.local/bin before it")
+        ),
+        (Some(_), None) => "command:ikarus: problem, add ~/.local/bin to PATH".into(),
+        (None, None) => "command:ikarus: problem, run slop install".into(),
+    }
+}
+
 pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
     let mut rows = orca().to_vec();
+    let config = home.join(".config");
+    let [old, new] = names::NAMES.map(|name| config.join(name));
+    if !super::missing(&old) && !super::missing(&new) {
+        rows.push(
+            "settings: problem, both folders exist, ~/.config/ikarus counts and ~/.config/slop is not read"
+                .into(),
+        );
+    }
     // Only the plot knows which of these tools its scripts need.
     for tool in ["cargo", "rustc", "node", "npm", "flock", "GNU tar"] {
         let available = if tool == "GNU tar" {
@@ -241,6 +273,7 @@ pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
             && home.join(".local/bin/slop").is_file(),
         "follow First install in docs/releases.md",
     ));
+    rows.push(second_name(home));
     rows.push(row(
         "op:tokens",
         private_files(home),
@@ -362,7 +395,7 @@ pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
             |p| row("power:sleep", p == "0", "check AC sleep settings"),
         ));
         rows.push(
-            if home.join(".config/slop/grove.toml").exists() {
+            if Paths::new(home).is_ok_and(|p| p.config().join("grove.toml").exists()) {
                 "grove: unknown, check Mac settings"
             } else {
                 "grove: optional"

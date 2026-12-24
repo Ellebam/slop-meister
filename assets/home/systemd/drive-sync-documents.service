@@ -1,6 +1,6 @@
 # One run, started by drive-sync-documents.timer. See docs/drive-access.md, Sync on Linux.
 [Unit]
-Description=Slopmeister documents sync with Drive
+Description=Ikarus documents sync with Drive
 
 [Service]
 Type=oneshot

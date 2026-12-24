@@ -78,7 +78,10 @@ impl Reader {
         if args.iter().any(|a| matches!(*a, "--help" | "-h")) {
             return;
         }
-        let program = program.rsplit('/').next().unwrap();
+        let program = match program.rsplit('/').next().unwrap() {
+            "ikarus" => "slop",
+            name => name,
+        };
         let tested = rank(self.result.stage()) >= rank("tester");
         let target = match (program, args) {
             ("gh", ["pr", "merge", ..])
