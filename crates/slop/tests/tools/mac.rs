@@ -11,6 +11,8 @@ use std::{
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/scripts");
 const DROPPED: &str =
     "The job was not acquired by Runner of type hosted even after multiple attempts";
+/// What mac-job.sh calls.
+const JOB_TOOLS: [&str; 5] = ["cargo", "rustc", "rustdoc", "node", "npm"];
 struct World {
     sandbox: Sandbox,
     home: PathBuf,
@@ -48,18 +50,24 @@ echo "$answer" | jq --arg sha "$sha" --arg event "$event" "$wanted" | jq "$pages
         );
         w.program("fake/sw_vers", "echo 15.7");
         w.program("fake/uname", "echo Darwin");
+        for tool in JOB_TOOLS {
+            w.program(&format!("fake/{tool}"), "");
+        }
         w.program(
             "fake/git",
             r#"if { true >&9; } 2> /dev/null; then echo "$*" >> "$HOME/git-has-lock"; fi
+[ ! -e "$HOME/git-hook" ] || . "$HOME/git-hook"
 PATH=${PATH#*:} exec git "$@""#,
         );
         w.program(
             "free",
             r#"[ ! -e "$HOME/busy" ] || exit 75
-if [ "$1" = true ] && { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi
+echo 'the computer is reserved'
+export code=75
 [ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
-# This program keeps the lock of the run as long as the test runs.
-[ "$1" != bash ] || { true >&9; } || exit 1
+# This program keeps the lock of the run as long as the test runs, and only then.
+case $* in *mac-job.sh*) { true >&9; } || exit 1 ;;
+    *) if { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi ;; esac
 exec "$@""#,
         );
         w.put("origin/a", "1\n");
@@ -331,7 +339,7 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
             v["workflow_runs"][100][key] = value.clone()
         })
     };
-    let cases: [(&str, &dyn Fn()); 14] = [
+    let cases: [(&str, &dyn Fn()); 15] = [
         ("a branch whose name is the same number", &|| {
             pulls(&|p| p["head"]["ref"] = "01".into());
             runs("head_branch", "1".into())
@@ -366,6 +374,13 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
         ("a job that passed", &|| {
             with("conclusion", "success".into())
         }),
+        ("a job that ran and failed", &|| {
+            let mut job = w.mac(1, 11);
+            job["conclusion"] = "failure".into();
+            job["runner_id"] = 5.into();
+            w.jobs(vec![job]);
+            w.aged(7200)
+        }),
         ("a build that a person stopped", &|| {
             w.note(12, "The run was canceled by @someone.")
         }),
@@ -374,7 +389,13 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
         reset();
         case();
         assert_eq!(w.look(), "", "{why}");
-        assert!(!w.script(&["run", &sha]).status.success(), "{why}");
+        let out = w.script(&["run", &sha]);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{why}: {error}");
+        assert_eq!(
+            error, "GitHub shows no dropped build for this head\n",
+            "{why}"
+        );
     }
     reset();
     w.edit("actions_runs_7_jobs", |v| {
@@ -399,12 +420,10 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
     w.aged(7200);
     assert_eq!(w.look(), format!("wait {sha} failed-before\n"));
     assert!(!w.script(&["run", &sha]).status.success());
-    // A person stopped the first try, then GitHub dropped two.
+    // A person stopped the first try, then GitHub dropped the second.
     let w = World::plain();
     let sha = w.sha("change");
-    w.jobs(vec![w.mac(1, 11), w.mac(2, 12), w.mac(3, 13)]);
     w.note(11, "The run was canceled by @someone.");
-    w.note(13, DROPPED);
     assert_eq!(w.look(), format!("run {sha}\n"));
     // Somebody already ran this head by hand.
     let w = World::plain();
@@ -472,6 +491,11 @@ fn busy_mac_waits_and_tells_once_after_an_hour() {
     w.put("busy", "");
     assert_eq!(w.script(&["run", &sha]).status.code(), Some(75));
     fs::remove_file(w.home.join("busy")).unwrap();
+    // A broken program is not a busy computer.
+    w.program("faulty", "exit 3");
+    let mut broken = w.command(&["run", &sha]);
+    broken.env("MAC_LOCAL_FREE", w.home.join("faulty"));
+    assert_eq!(broken.output().unwrap().status.code(), Some(3));
     let said = fs::File::open(w.home.join(format!("state/{sha}.said"))).unwrap();
     for (minutes, news) in [(20, String::new()), (31, format!("run {sha}\n"))] {
         let then = SystemTime::now() - Duration::from_secs(minutes * 60);
@@ -485,14 +509,34 @@ fn busy_mac_waits_and_tells_once_after_an_hour() {
             "a quiet look must not start the time again"
         );
     }
-
     let w = World::plain();
-    w.jobs(vec![w.mac(1, 11)]);
     w.aged(3700);
+    w.program("free", "exit 3");
     let sha = w.sha("change");
-    assert_eq!(w.look(), format!("wait {sha} one-try\n"));
-    assert!(!w.script(&["run", &sha]).status.success());
-    assert!(!w.home.join("ran").exists() && w.writes().is_empty());
+    assert_eq!(w.look(), format!("wait {sha} free-failed\n"));
+}
+
+#[test]
+fn one_dropped_job_is_enough() {
+    let w = World::plain();
+    let sha = w.sha("change");
+    w.jobs(vec![w.mac(1, 11)]);
+    assert_eq!(w.look(), format!("run {sha}\n"));
+    // The test ends only when the process that it leaves behind ignores the usual signal.
+    w.put(
+        "during",
+        r#"(trap '' TERM; : > "$HOME/ready"; exec sleep 300) &
+echo $! > "$HOME/pid"
+while [ ! -e "$HOME/ready" ]; do sleep 0.05; done
+"#,
+    );
+    let out = w.script(&["run", &sha]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(w.writes().lines().count(), 2);
+    let left = fs::read_to_string(w.home.join("pid")).unwrap();
+    w.wait_for("a green test leaves nothing running", || {
+        !alive(left.trim())
+    });
 }
 
 #[test]
@@ -543,6 +587,29 @@ sed -i.old 's/"id":12/"id":13/' actions_runs_7_jobs"#,
             r#"cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
 echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
         ),
+        (
+            "main moved and a tag with its name shows the old one",
+            r#"old=$(git rev-parse HEAD^1)
+cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
+git tag main $old && echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
+        ),
+        (
+            "main moved and a tag with the name of our own branch shows the old one",
+            r#"old=$(git rev-parse HEAD^1)
+cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
+git -C "$HOME/state/git" tag main-run $old && echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
+        ),
+        (
+            "main moved and a look of the timer writes the old one again",
+            r#"old=$(git rev-parse HEAD^1)
+cat > "$HOME/git-hook" <<END
+case "\$*" in '-C git rev-parse '*)
+    for ref in main main-look; do PATH=\${PATH#*:} command git -C git update-ref refs/heads/\$ref $old; done ;;
+esac
+END
+cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
+echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
+        ),
     ] {
         let w = World::plain();
         w.put("during", &format!("{during}\n"));
@@ -562,9 +629,48 @@ echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
             assert_eq!(w.look(), format!("wait {sha} busy\n"), "it is told later");
         }
         if why == "a red command" {
+            let red = format!("state/{}.red", w.sha("change"));
+            assert!(w.home.join(red).exists());
             assert_eq!(w.look(), "", "a red run does not come again");
         }
     }
+}
+
+#[test]
+fn missing_program_is_named_and_is_no_red_test() {
+    let w = World::plain();
+    let sha = w.sha("change");
+    // Only what this folder holds is in the PATH of the job, as with a timer that starts without a login.
+    w.put(
+        "free-hook",
+        r#"case $1 in bash)
+    PATH=${PATH#*:}; rm -rf "$HOME/few"; mkdir "$HOME/few"
+    for p in sh bash git; do printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v $p)" > "$HOME/few/$p"; done
+    for p in cargo rustc rustdoc node npm; do [ "$p" = "$(cat "$HOME/missing")" ] || cp "$HOME/fake/$p" "$HOME/few/"; done
+    chmod 755 "$HOME/few/"*; PATH=$HOME/few ;;
+esac
+"#,
+    );
+    w.put("during", "cargo && rustc && rustdoc && node && npm\n");
+    for tool in JOB_TOOLS {
+        w.put("missing", tool);
+        let out = w.script(&["run", &sha]);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            error.starts_with(&format!("not in the PATH: {tool}\nnothing started")),
+            "{error}"
+        );
+        assert_eq!(out.status.code(), Some(69), "{error}");
+        for left in ["red", "log"] {
+            assert!(!w.home.join(format!("state/{sha}.{left}")).exists());
+        }
+        assert!(!w.home.join("state/work").exists() && !w.home.join("ran").exists());
+    }
+    assert_eq!(w.look(), format!("run {sha}\n"), "the head stays in sight");
+    w.put("missing", "");
+    let out = w.script(&["run", &sha]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(w.writes().lines().count(), 2);
 }
 
 #[test]

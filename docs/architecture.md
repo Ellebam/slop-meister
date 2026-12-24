@@ -9,7 +9,7 @@ The workspace builds one command, `slop`. The [binary](../crates/slop/src/main.r
 | Shared types, state, bounded processes and paths | [slop-core](../crates/slop-core) |
 | Agent policy and native command guards | [slop-policy](../crates/slop-policy) |
 | Rendering, checks, installation and rollback | [slop-setup](../crates/slop-setup) |
-| Launch, workspaces, plots, slots, claims and recovery | [slop-session](../crates/slop-session) |
+| Launch, workspaces, planets, slots, claims and recovery | [slop-session](../crates/slop-session) |
 | Proof, review and delivery | [slop-spine](../crates/slop-spine) |
 | Approval and service actions | [slop-secrets](../crates/slop-secrets) |
 | Note history and synchronization | [slop-cellar](../crates/slop-cellar) |
@@ -19,7 +19,7 @@ The workspace builds one command, `slop`. The [binary](../crates/slop/src/main.r
 
 ## Global agent configuration
 
-Read [plot composition](plot-shape.md) and [command policy](permissions.md) before changing instructions. The public renderer stages [assets](../assets) privately. It composes global rules, plot fragments and skills for each client. Generated files under `dist/` stay local. The [installer](home-install.md) previews the managed entries and records recoverable changes.
+Read [planet composition](plot-shape.md) and [command policy](permissions.md) before changing instructions. The public renderer stages [assets](../assets) privately. It composes global rules, planet fragments and skills for each client. Generated files under `dist/` stay local. The [installer](home-install.md) previews the managed entries and records recoverable changes.
 
 ## Delivered code
 

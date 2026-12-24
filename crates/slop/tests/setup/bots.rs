@@ -34,7 +34,7 @@ fn install_and_onboard_preserve_local_edits() {
     let before = text(&manifest);
     assert!(before.contains("Build | Manager") && before.contains("alpha"));
     assert!(text(&soul).contains("--managed-by 'bot:Build | Manager'"));
-    assert!(text(&soul).contains("Managed plots: alpha, beta"));
+    assert!(text(&soul).contains("Managed planets: alpha, beta"));
     assert!(bot.join("skills/prepare/SKILL.md").is_file());
     put(&soul, "private job");
     t.ok(&args);
@@ -70,8 +70,8 @@ job = "bots/shop.md"
         "[plot]\nopen-points = [\"target\"]\n",
     );
     for (old, new, error) in [
-        ("alpha", "missing", "9: unknown plot"),
-        ("alpha", "template", "9: template plot"),
+        ("alpha", "missing", "9: unknown planet"),
+        ("alpha", "template", "9: template planet"),
         ("prepare", "missing", "10: unknown skill"),
         ("shop.md", "missing.md", "13: missing or unsafe job"),
         ("shop.md", "../shop.md", "13: missing or unsafe job"),
@@ -91,7 +91,7 @@ job = "bots/shop.md"
                 .replace("shopbot", "other")
         ),
     );
-    t.check(&["check"], "bots.toml:18: duplicate plot owner");
+    t.check(&["check"], "bots.toml:18: duplicate planet owner");
     put(&path, source);
     t.lean_check();
     put(cfg.join("host"), "mac\n");
@@ -196,11 +196,11 @@ job = "bots/shop.md"
     put(other.join("SOUL.md"), "Personal job");
     t.ok(&["install"]);
     doctor(&[
-        "bot chief: undeclared, run slop onboard --step bots",
+        "bot chief: undeclared, run ikarus onboard --step bots",
         "bots: problem",
     ]);
     assert!(!other.join("skills").exists());
     assert_eq!(text(other.join("SOUL.md")), "Personal job");
     put(other.join("SOUL.md"), "Describe chief here");
-    doctor(&["placeholder job for chief, run slop onboard --step bots"]);
+    doctor(&["placeholder job for chief, run ikarus onboard --step bots"]);
 }

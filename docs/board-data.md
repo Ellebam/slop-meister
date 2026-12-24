@@ -42,13 +42,13 @@ Start single choices unselected. Give each option its position as a string, star
 
 Add `<AsyncImage query="Map" attachment="1"/>` for the first image. A radio can wrap the image and its caption. The agent route takes base64 PNG or JPEG files in `question.images`. The local page and Decisions fetch each image through its authenticated route. They give only the document and image data to the isolated frame. The parent holds the form token and sends the ordinary answer fields. The server checks them against the stored question.
 
-### Bloom
+### Hologram
 
-Run `node host/dil/bloom.mjs < question.json > bloom-map.html` in a private workspace with the HTML file ignored. Use the same checked question object and inline base64 images. Review the text and images before publishing through Bloom. The page includes its own renderer and a copy of the images. It has no answer channel. Grove serves the page in its scripts-only sandbox.
+Run `node host/dil/bloom.mjs < question.json > bloom-map.html` in a private workspace with the HTML file ignored. Use the same checked question object and inline base64 images. Review the text and images before publishing through `hologram`. The page includes its own renderer and a copy of the images. It has no answer channel. Grove serves the page in its scripts-only sandbox.
 
 ### Updating the renderer
 
-The local board and Decisions load the same renderer as Bloom. Rust serves `host/dil/bloom.js.gz` at `/dil/renderer.js`. The board opens it in a sandboxed frame with a private message channel. Grove already supplies its own sandbox, so Bloom includes the renderer directly.
+The local board and Decisions load the same renderer as `hologram`. Rust serves `host/dil/bloom.js.gz` at `/dil/renderer.js`. The board opens it in a sandboxed frame with a private message channel. Grove already supplies its own sandbox, so `hologram` includes the renderer directly.
 
 Build the matching OpenDIL revision with Node 24, `npm ci`, `node rust/generate.mjs --check` and `npm run build:package` in its checkout. From this checkout run `node host/dil/build.mjs /path/to/opendil --check` to verify the Rust source and vocabulary, browser assets, notices and hashes. Omit `--check` only when updating them together. Ordinary Rust builds use the committed files.
 

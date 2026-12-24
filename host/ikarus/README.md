@@ -107,7 +107,7 @@ The code names no machine, account or bot. Each process reads its names from the
 | `IKARUS_ORIGIN` | The viewer's own HTTPS address |
 | `IKARUS_BOARD_ORIGIN` | The remote decision board's HTTPS address, for Decisions |
 | `IKARUS_DISPATCHER` | The name of your dispatcher bot, if you have one |
-| `IKARUS_COLOURS`, `IKARUS_OVERSEES` | Optional JSON objects, from bot name to colour index and from bot name to the plots it looks after |
+| `IKARUS_COLOURS`, `IKARUS_OVERSEES` | Optional JSON objects, from bot name to colour index and from bot name to the planets it looks after |
 | `IKARUS_SLOPMEISTER` | The absolute path to `slop`, for the progress bars and Done today |
 
 The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.

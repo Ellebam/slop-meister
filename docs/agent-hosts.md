@@ -22,7 +22,7 @@ Run `ikarus doctor` anytime to verify local prerequisites without modifying file
 
 | Requirement | Why |
 |---|---|
-| **Claude Code and Codex installed and signed in** (`agy` and OpenCode optional) | Every plot can use Claude Code or Codex. Workers can also use [OpenCode](opencode.md), and [Antigravity (`agy`)](agy.md) unless you set them to [ask first](permissions.md). Reviews and council can use `agy` too. |
+| **Claude Code and Codex installed and signed in** (`agy` and OpenCode optional) | Every planet can use Claude Code or Codex. Workers can also use [OpenCode](opencode.md), and [Antigravity (`agy`)](agy.md) unless you set them to [ask first](permissions.md). Reviews and council can use `agy` too. |
 | **`jq` installed** | Claude hooks use it for skill tracking and the status line. |
 | **Home install matches this checkout** | Machines share reviewed configuration sources without sharing live sessions. |
 | **Workers open inside local Orca** | One launch path delivers fixed rules, kickoff evidence, and issue claims. |
@@ -93,9 +93,9 @@ Use [host setup](../host/README.md) to check the collector and receiver. On a sh
 
 ## Grove
 
-**Grove** serves [Bloom](../assets/skills/bloom/SKILL.md) HTML explainer pages from a Linux host over private tailnet HTTPS on port `8443` using a confined Caddy reader, a root-owned intake binary, and an hourly cleanup timer.
+**Grove** serves [Hologram](../assets/skills/hologram/SKILL.md) HTML explainer pages from a Linux host over private tailnet HTTPS on port `8443` using a confined Caddy reader, a root-owned intake binary, and an hourly cleanup timer.
 
-Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes Bloom pages for all plots automatically. Machines without Grove settings keep pages as local worktree files.
+Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes hologram pages for all planets automatically. Machines without Grove settings keep pages as local worktree files.
 
 `/usr/local/bin/grove receive` reads bounded UTF-8 HTML on stdin and prints an HTTPS URL with a random 128-bit filename (called locally on Linux, or via `~/.ssh/slopmeister-remote.conf` from macOS). `grove cleanup` deletes pages older than 7 days and trims the oldest pages to stay within 64 MiB under the same lock, flagging any unknown files for manual inspection. See the [host guide](../host/README.md#grove-operation-and-recovery) for deployment and rollback.
 

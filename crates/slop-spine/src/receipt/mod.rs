@@ -476,7 +476,7 @@ pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_j
     }
     s.save(&file, &record)?;
     record.check(s, kind, &c.id).map_err(|e| {
-        let message = format!("{e} ({phase} exit {}). Inspect slop spine explain and retry slop spine {kind} after fixing the cause.", record.code);
+        let message = format!("{e} ({phase} exit {}). Inspect ikarus spine explain and retry ikarus spine {kind} after fixing the cause.", record.code);
         if kind == "gate" {
             crate::gate::failure(s, &c, &message, Some(&out))
         } else {
@@ -496,7 +496,7 @@ fn kind(args: &clap::ArgMatches) -> Result<&str> {
     {
         return Ok(kind);
     }
-    Err("expected tester or recheck, see slop spine receipt --help".into())
+    Err("expected tester or recheck, see ikarus spine receipt --help".into())
 }
 
 pub fn submit(
@@ -510,7 +510,7 @@ pub fn submit(
         return Err("--run is only for pickup in the owner workspace".into());
     }
     let id = arg(args, "candidate")
-        .ok_or("supply --candidate from slop candidate status in the owner workspace")?;
+        .ok_or("supply --candidate from ikarus candidate status in the owner workspace")?;
     let code = match arg(args, "verdict") {
         Some("pass") => 0,
         Some("fail") => 1,
@@ -558,16 +558,17 @@ pub fn submit(
         s.save(&format!("proof-{run}-{kind}.json"), &proof)?;
         return Ok(
             serde_json::json!({"run":run,"kind":kind,"candidate":id,"code":code,
-            "next":format!("slop spine receipt {kind} --run {run}")}),
+            "next":format!("ikarus spine receipt {kind} --run {run}")}),
         );
     }
-    Err("unknown candidate, check slop candidate status in the owner's worktree".into())
+    Err("unknown candidate, check ikarus candidate status in the owner's worktree".into())
 }
 
 pub fn accept(s: &Session, args: &clap::ArgMatches) -> Result<serde_json::Value> {
     let kind = kind(args)?;
-    let run = crate::arg(args, "run")
-        .ok_or("supply --run from the confirmed proof launch, or see slop spine receipt --help")?;
+    let run = crate::arg(args, "run").ok_or(
+        "supply --run from the confirmed proof launch, or see ikarus spine receipt --help",
+    )?;
     if !crate::valid_id(run) || run == s.launch.run || !s.launch.proof_runs.iter().any(|r| r == run)
     {
         return Err("foreign proof Run, launch an independent tester with --proof-for".into());

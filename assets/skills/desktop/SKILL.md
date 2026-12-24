@@ -11,7 +11,7 @@ Prefer a command, a file, an API or the `browser-login` skill whenever one reach
 
 ## Limits
 
-- Act only on the task's own window or app, one the task opened or the operator named. Never target a terminal window. The only Orca exception is [Bot setup](#bot-setup). Terminal input keeps its own route in the `plot-session` skill.
+- Act only on the task's own window or app, one the task opened or the operator named. Never target a terminal window. The only Orca exception is [Bot setup](#bot-setup). Terminal input keeps its own route in the `launch-agent` skill.
 - Bind every command to the task's window. Take its window ID from `list-windows` and pass the same `--window-id` to every capture, click and typing command until the target window changes.
 - Read the accessibility tree first, with `--no-screenshot`. Take a screenshot only when the tree does not show what you need. A screenshot you read also stays in your client's local session record, so never take one of a window that shows a secret.
 - Keep screenshots in Orca's owner-only temporary folder, `$TMPDIR/orca-computer-use`. Read each one from `result.screenshot.path` and delete it right after reading. Never copy a screenshot into notes, evidence, mail, a pull request or Git.

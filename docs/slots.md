@@ -2,7 +2,7 @@
 
 Many agents can work on one project at the same time, and each agent tests its own running copy of the app. A slot gives each worktree its own ports and, when the project needs them, its own Docker Compose services.
 
-Dispatch using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
+Dispatch using [Choose the worker command](../assets/skills/launch-agent/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
 
 [Overview](../README.md) · [All documentation](README.md) · [Slot procedure](../assets/skills/slot/SKILL.md)
 
@@ -16,7 +16,7 @@ task slot:down -- <repo> <plot> <name> [--force] [--slot <n>]
 
 A same-plot session can pass repeated `--repository <checkout>` launcher arguments. The primary holds the one session allocation. Companion source repositories do not each consume a slot. The combined acceptance command uses that allocation, and teardown checks and removes the recorded companions before the primary. A task needing another resource policy follows the existing scope decision.
 
-Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them near twenty characters. `slot:up` checks the full plot prefix before claiming resources. `slot:down` keeps accepting existing names. Recover a saved slot through [launcher redispatch](../assets/skills/plot-session/SKILL.md) with its exact name.
+Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them near twenty characters. `slot:up` checks the full planet prefix before claiming resources. `slot:down` keeps accepting existing names. Recover a saved slot through [launcher redispatch](../assets/skills/launch-agent/SKILL.md) with its exact name.
 
 > [!IMPORTANT]
 > Every slot hands off to the same launcher preparation, with the kickoff and launcher arguments. The declaration independently selects agent commit permission.
@@ -25,7 +25,7 @@ Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them nea
 
 ## The definition
 
-Each repository plot declares its resources in `[slots]` inside plot.toml. A plot without a repository has no slots table. A repository without resources declares only `none = true`.
+Each repository planet declares its resources in `[slots]` inside plot.toml. A planet without a repository has no slots table. A repository without resources declares only `none = true`.
 
 ```toml
 [target.readiness]
@@ -55,9 +55,9 @@ Read the project's compose files and environment examples first. Reuse its varia
 | `setup` | Optional nonempty argument array, executed directly after worker stack readiness with the slot environment. No shell parsing. |
 | Compose path | A nonempty relative path with no `..` segment or control character. Spaces are literal. It must name a readable file at allocation time. Its resolved path must remain inside the checkout, including through symlinks. |
 
-`task slot:status` reports permitted cross-plot overlap because plots may run separately. Allocation checks live listeners before using ports.
+`task slot:status` reports permitted cross-planet overlap because planets may run separately. Allocation checks live listeners before using ports.
 
-Run `ikarus plots list` to validate and list every plot declaration. `task check` covers the command through the [layered slot tests](../crates/slop/tests/session_launch/clients.rs). The [shared validator](../crates/slop-session/src/plots/mod.rs) supplies normalised rows through `ikarus plots show <name>`. Resources are never rendered into session instructions.
+Run `ikarus plots list` to validate and list every planet declaration. `task check` covers the command through the [layered slot tests](../crates/slop/tests/session_launch/clients.rs). The [shared validator](../crates/slop-session/src/plots/mod.rs) supplies normalised rows through `ikarus plots show <name>`. Resources are never rendered into session instructions.
 
 ## Allocate a slot
 
@@ -80,7 +80,7 @@ Older slots may have no preparation record. If Compose or setup is configured, c
 
 ## Worker readiness
 
-Each plot can list what it needs in the optional `[target.readiness]` table. Use up to 32 unique entries per list. Leave out unused lists.
+Each planet can list what it needs in the optional `[target.readiness]` table. Use up to 32 unique entries per list. Leave out unused lists.
 
 - `tools` names programs on PATH. Use `gnu-tar` for GNU tar, or pin a numeric version prefix for node, npm, python3, rustc or cargo. Prefix setup-built executables with `./`.
 - `files` names nonempty readable setup outputs relative to the workspace. Files and local executables must be regular files without symlinks. The check never reads their contents.
@@ -101,7 +101,7 @@ An independent check runs in its own clean checkout. It can use its own slot or 
 
 | Command | Shows |
 |---|---|
-| `task slot:status` | Definitions expanded for every slot and ports shared by plots. |
+| `task slot:status` | Definitions expanded for every slot and ports shared by planets. |
 | `task slot:status -- <repo>` | Live slots with number and name, and leftovers of a stopped removal with the command that [releases them](slot-release.md#finish-a-stopped-release). |
 
 Status runs on demand, never in a loop.

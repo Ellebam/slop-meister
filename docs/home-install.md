@@ -14,7 +14,7 @@ Use the [two-host trial](releases.md#try-a-fix-before-release) for binary fixes.
 
 Use a verified release. Check the target home and review the intended files before installing.
 
-Outside a source checkout, if your overlay has a [bot manifest](orca.md#bots), run `ikarus install --diff` to preview the combined built-in and private plots. Preview, install, `ikarus install drift` and `ikarus doctor` can save and reuse a private copy under `~/.local/share/slop/dist/<hash>/`. Preview leaves installed settings unchanged. Keep copies that supply linked bot skills. Deleting them breaks those links. `ikarus update` refreshes existing bot folders' delivered skill links from the newly selected release while leaving local files, own skills and unreviewed roster edits untouched. If `paths.skills` is configured in `config.toml`, bot links continue pointing to that custom directory.
+Outside a source checkout, if your overlay has a [bot manifest](orca.md#bots), run `ikarus install --diff` to preview the combined built-in and private planets. Preview, install, `ikarus install drift` and `ikarus doctor` can save and reuse a private copy under `~/.local/share/slop/dist/<hash>/`. Preview leaves installed settings unchanged. Keep copies that supply linked bot skills. Deleting them breaks those links. `ikarus update` refreshes existing bot folders' delivered skill links from the newly selected release while leaving local files, own skills and unreviewed roster edits untouched. If `paths.skills` is configured in `config.toml`, bot links continue pointing to that custom directory.
 
 To install from [matching sources](testing-rust.md#stage-the-rust-workspace), render and preview from the checkout root.
 
@@ -63,7 +63,7 @@ Before enabling or updating generated jobs such as `slop-meter`, `slop-weekly` a
 
 ## Optional weekly sessions
 
-On macOS, check the [job logs](#macos-job-logs) before setup or updates. Use `ikarus node schedule weekly` for updates or `ikarus node schedule glean` for a recap. These commands can start workers. Each requires an owner-only file in `~/.config/slopmeister/` named `weekly.json` or `glean.json`. Use absolute directories and a declared plot.
+On macOS, check the [job logs](#macos-job-logs) before setup or updates. Use `ikarus node schedule weekly` for updates or `ikarus node schedule glean` for a recap. These commands can start workers. Each requires an owner-only file in `~/.config/slopmeister/` named `weekly.json` or `glean.json`. Use absolute directories and a declared planet.
 
 ```json
 {"checkout":"/Users/demo/dev/ikarus","repository":"/Users/demo/dev/shop","plot":"example-app"}

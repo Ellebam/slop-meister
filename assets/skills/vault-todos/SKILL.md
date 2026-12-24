@@ -33,7 +33,7 @@ Determine today's date, `TODAY`.
 Use dry-run first unless the operator explicitly asked to update files. From the prepared repository worktree or directory session, pass the vault root explicitly. Root discovery requires `_system/` and `To-Do/`, including when searching upward from a nested directory.
 
 ```
-slop cellar todos --help
-slop cellar todos --root "/absolute/path/to/vault" --fields self personal
-slop cellar todos --root "/absolute/path/to/vault" --add "self: Review the draft" --apply
+ikarus cellar todos --help
+ikarus cellar todos --root "/absolute/path/to/vault" --fields self personal
+ikarus cellar todos --root "/absolute/path/to/vault" --add "self: Review the draft" --apply
 ```

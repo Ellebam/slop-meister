@@ -82,7 +82,7 @@ fn status(
         "bot {id}: linked {linked}, missing {missing}, duplicated {duplicated}, collisions {collisions}"
     );
     if missing > 0 {
-        row.push_str(", run slop install")
+        row.push_str(", run ikarus install")
     }
     if duplicated > 0 || collisions > 0 {
         row.push_str(", review Bot settings and local skills")
@@ -106,7 +106,7 @@ pub(super) fn rows(home: &Path, source: &crate::install::Distribution) -> io::Re
     let mut problem = !roster.pending.is_empty();
     for spec in roster.pending.iter() {
         rows.push(format!(
-            "bot {}: missing registration, run slop onboard --step bots",
+            "bot {}: missing registration, run ikarus onboard --step bots",
             spec.name
         ));
     }
@@ -140,7 +140,7 @@ pub(super) fn rows(home: &Path, source: &crate::install::Distribution) -> io::Re
                     name.escape_default()
                 ));
             }
-            row.push_str(", run slop onboard --step bots");
+            row.push_str(", run ikarus onboard --step bots");
             rows.push(row);
             continue;
         }
@@ -161,7 +161,7 @@ pub(super) fn rows(home: &Path, source: &crate::install::Distribution) -> io::Re
             )?,
             None => (
                 format!(
-                    "bot {}: skill inventory unknown, run slop render",
+                    "bot {}: skill inventory unknown, run ikarus render",
                     name.escape_default()
                 ),
                 true,
@@ -171,7 +171,7 @@ pub(super) fn rows(home: &Path, source: &crate::install::Distribution) -> io::Re
         if missing {
             problem = true;
             row.push_str(&format!(
-                ", missing or placeholder job for {}, run slop onboard --step bots",
+                ", missing or placeholder job for {}, run ikarus onboard --step bots",
                 name.escape_default()
             ));
         }

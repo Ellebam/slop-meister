@@ -87,7 +87,7 @@ const START: &str = "DESKTOP_NOT_STARTED";
 const SHOT: &str = "DESKTOP_LOOK_FIRST";
 const CONNECTION: &str = "DESKTOP_DISCONNECTED";
 const OPERATOR: &str = "operator";
-const STARTER: &str = "DESKTOP_STARTED_BY_ANOTHER: give it back with slop desktop handover";
+const STARTER: &str = "DESKTOP_STARTED_BY_ANOTHER: give it back with ikarus desktop handover";
 struct Desktop {
     root: PathBuf,
     data: Value,
@@ -224,7 +224,7 @@ fn dispatch(action: &str, args: &ArgMatches) -> Result<Value> {
         matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound);
     if action == "status" && missing {
         return Ok(json!({"result":"DESKTOP_GONE",
-            "next":"slop started no desktop. The operator starts one with slop desktop ready"}));
+            "next":"ikarus started no desktop. The operator starts one with ikarus desktop ready"}));
     }
     container::local()?;
     // Without a session, a person at a terminal may only start and stop their own desktop.

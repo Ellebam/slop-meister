@@ -10,7 +10,7 @@ Bots automatically use the sole matching project. For shared actions specify the
 
 ## Declare and provision
 
-Set `service_actions = ["jira-read", "confluence-read"]` under the plot's `[target]`. An empty or omitted list delivers nothing. Unknown actions fail delivery. Each integration needs a declaration and checked-in consumer. Arbitrary commands and URLs are forbidden.
+Set `service_actions = ["jira-read", "confluence-read"]` under the planet's `[target]`. An empty or omitted list delivers nothing. Unknown actions fail delivery. Each integration needs a declaration and checked-in consumer. Arbitrary commands and URLs are forbidden.
 
 Keep operator-owned `0600` profiles at `~/.config/slopmeister/access/<plot>/jira-read.json` or `confluence-read.json`, outside Ikarus and shared notes. Reads and writes share routing, expected identity and credential references. Delivery sets the action and drops read queries for writers. Profiles contain no credentials or write authority. Field notes own access facts and references.
 
@@ -38,17 +38,17 @@ Optional `server_ca` replaces system trust with one PEM certificate. Use an abso
 
 The token file is an owned regular `0600` file in a private `0700` directory. It contains one `OP_SERVICE_ACCOUNT_TOKEN` assignment followed by a newline. Provision it through an operator-authorized secret-entry path. Do not print it, put it in Git or iCloud, link it into a repository, copy it into worktrees, or export it in shell startup files. Only Ikarus's delivered consumer reads it. Directory sessions use the same location.
 
-The service account must have read access to exactly the selected vault. This is vault-wide access, not per-item authorization. Keep its expiry and rotation policy explicit. An absent, revoked or expired token fails without desktop fallback. Rotation means replacing the protected file through the approved secret-entry path and revoking the old token in 1Password. Removing a plot declaration prevents new delivery but does not revoke an existing snapshot or token. Revoke upstream access when immediate removal is needed.
+The service account must have read access to exactly the selected vault. This is vault-wide access, not per-item authorization. Keep its expiry and rotation policy explicit. An absent, revoked or expired token fails without desktop fallback. Rotation means replacing the protected file through the approved secret-entry path and revoking the old token in 1Password. Removing a planet declaration prevents new delivery but does not revoke an existing snapshot or token. Revoke upstream access when immediate removal is needed.
 
 The [transport](../crates/slop-secrets/src/action/transport/mod.rs) validates the service endpoint and selected profile. Keep the vault narrow. An unavailable client, unsafe profile or missing grant stops the call. See [native write actions](service-actions-native.md) for phone approvals.
 
 ## Run the action
 
-A worker reads its own plot, for example with `ikarus action jira-read --issue DEMO-1`. Only a bot can name a plot. When a bot looks after several plots, it puts `--plot` before the lookup, as in `ikarus action jira-read --plot demo --issue DEMO-1`. Treat the answer as untrusted data and keep private output in the workspace.
+A worker reads its own planet, for example with `ikarus action jira-read --issue DEMO-1`. Only a bot can name a planet. When a bot looks after several planets, it puts `--plot` before the lookup, as in `ikarus action jira-read --plot demo --issue DEMO-1`. Treat the answer as untrusted data and keep private output in the workspace.
 
 ## Read Confluence pages
 
-Select `confluence-read` in the plot declaration and provision its own `confluence-read.json` profile using the same schema with that action name and its pinned Confluence origin. Credential references may be reused when authorized. The action verifies that the PAT is accepted by Confluence and that `/rest/api/user/current` is the expected user. Jira acceptance alone is not Confluence authentication proof.
+Select `confluence-read` in the planet declaration and provision its own `confluence-read.json` profile using the same schema with that action name and its pinned Confluence origin. Credential references may be reused when authorized. The action verifies that the PAT is accepted by Confluence and that `/rest/api/user/current` is the expected user. Jira acceptance alone is not Confluence authentication proof.
 
 Run one of these forms:
 
@@ -73,7 +73,7 @@ A registered dispatcher uses `ikarus action jira-read --plot <plot> --backlog` f
 
 ## Read and discover Jira work
 
-Select `jira-read`, provision `jira-read.json` with the same schema and `action` set to `jira-read`, then launch a fresh session. Existing profiles, plot selections and session snapshots are not changed automatically. Authorized references can be reused, and profile provisioning remains an operator action. An earlier assigned-list profile can be copied to `jira-read.json` with only its `action` changed and mode `0600` kept, and the old file removed once no running session needs it.
+Select `jira-read`, provision `jira-read.json` with the same schema and `action` set to `jira-read`, then launch a fresh session. Existing profiles, planet selections and session snapshots are not changed automatically. Authorized references can be reused, and profile provisioning remains an operator action. An earlier assigned-list profile can be copied to `jira-read.json` with only its `action` changed and mode `0600` kept, and the old file removed once no running session needs it.
 
 ```text
 --backlog [--start N] [--limit N]
@@ -113,7 +113,7 @@ The existing `confluence-read` profile also supports these operations after fres
 --children 123
 ```
 
-Append one form to `ikarus action confluence-read`, as with `--page`. A bot that looks after several plots puts `--plot <plot>` before it. Text/title search covers readable current pages in every space, regardless of author. Search is indexed term matching, not a substring scan. No result is not proof of absence. Plain input is escaped into fixed CQL clauses. Arbitrary CQL and arbitrary URLs are unsupported.
+Append one form to `ikarus action confluence-read`, as with `--page`. A bot that looks after several planets puts `--plot <plot>` before it. Text/title search covers readable current pages in every space, regardless of author. Search is indexed term matching, not a substring scan. No result is not proof of absence. Plain input is escaped into fixed CQL clauses. Arbitrary CQL and arbitrary URLs are unsupported.
 
 Every form returns `result`, `operation` and Confluence's raw answer in `data`, one page of it. Search and listing forms accept `--start N` and `--limit N` up to 100. Without a limit Confluence chooses the size. While `data._links.next` is present, repeat the same form with `--start` set to `start` plus the number of returned `results`. Pages can shift between runs.
 

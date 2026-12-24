@@ -254,9 +254,9 @@ pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value
         }
         let data = plots
             .get(plot)
-            .ok_or("CONFIG_INVALID: unknown plot for bot action")?;
+            .ok_or("CONFIG_INVALID: unknown planet for bot action")?;
         if data["plot"] != plot {
-            return Err("CONFIG_INVALID: bot profile plot mismatch");
+            return Err("CONFIG_INVALID: bot profile planet mismatch");
         }
         validate(data, action)?;
         return Ok((data.clone(), args));
@@ -360,7 +360,7 @@ fn worker_with_state(
     let exe = env::current_exe().map_err(|_| "CONFIG_INVALID: cannot locate current binary")?;
     let current = Digest::of(&exe).map_err(|_| "CONFIG_INVALID: cannot hash current binary")?;
     if state["release"] != current.as_str() {
-        // Keep the session release pin: after `slop update`, PATH resolves to the new release,
+        // Keep the session release pin: after `ikarus update`, PATH resolves to the new release,
         // so transparently re-exec the verified binary recorded in state.json for read actions.
         if reexec
             && let Some(expected) = state["release"].as_str()
@@ -389,7 +389,7 @@ fn worker_with_state(
     let data: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "CONFIG_INVALID: worker action config.json is invalid JSON")?;
     if data["plot"] != state["plot"] {
-        return Err("CONFIG_INVALID: worker action plot mismatch");
+        return Err("CONFIG_INVALID: worker action planet mismatch");
     }
     validate(&data, action)?;
     Ok(data)

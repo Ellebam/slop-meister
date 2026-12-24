@@ -196,11 +196,19 @@ fn a_failed_check_names_itself_and_its_reason() {
     assert!(start.elapsed() < Duration::from_secs(4));
     // The call to Orca is its own process group, and none of it may outlive the hook.
     let group = fs::read_to_string(t.w.home.join("calls.slow")).unwrap();
-    let alive = std::process::Command::new("/bin/sh")
-        .args(["-c", "kill -s 0 -- \"-$1\" 2>/dev/null", "sh", group.trim()])
-        .status()
-        .unwrap();
-    assert!(!alive.success(), "Orca call {group} still runs");
+    let alive = || {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -s 0 -- \"-$1\" 2>/dev/null", "sh", group.trim()])
+            .status()
+            .unwrap()
+            .success()
+    };
+    // A killed process still answers until the system has cleared it away, on a busy computer a few milliseconds.
+    let end = Instant::now() + Duration::from_secs(1);
+    while alive() {
+        assert!(Instant::now() < end, "Orca call {group} still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     let notes = t.ws.join("demo-NOTES.md");
     fs::remove_file(&notes).unwrap();

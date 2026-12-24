@@ -242,3 +242,40 @@ fn standing_order_reaches_only_its_model() {
     let refused = t.launch(&["--redispatch", "--tool", "claude", "--preflight"]);
     assert!(refused.to_string().contains("one line"), "{refused}");
 }
+
+#[test]
+fn an_unknown_mode_stops_a_new_launch_but_not_a_restart() {
+    let mut t = World::new("slopmeister-mode");
+    let args = ["--tool", "codex", "--model", "fixture-model"];
+    let good = t.kickoff;
+    t.kickoff = "Mode: warp\n\nCheck it.";
+    let refused = t.launch(&args);
+    assert!(
+        refused.to_string().contains("unknown mode 'warp'"),
+        "{refused}"
+    );
+    assert!(!t.ws.exists());
+    // A note is a kickoff too.
+    let overlay = t
+        .home
+        .join(".config/slop/overlay/plots/slopmeister/plot.toml");
+    put(
+        &overlay,
+        PLOT.replace("tasks = \"github\"", "tasks = \"vault\""),
+    );
+    put(
+        t.root.join("vault/task.md"),
+        "Mode: spine-warp\n\nCheck it.\n",
+    );
+    let mut call = vec!["launch", path(&t.repo), "slopmeister", "slopmeister-mode"];
+    call.extend(args);
+    call.extend(["--note", "task.md"]);
+    t.error(&t.home, &call, "unknown mode 'spine-warp'");
+    assert!(!t.ws.exists());
+    put(&overlay, PLOT);
+    t.kickoff = good;
+    assert_eq!(t.launch(&args)["ok"], true);
+    t.kickoff = "Mode: warp\n\nCheck it.";
+    let again = t.launch(&["--redispatch", "--tool", "codex"]);
+    assert_eq!(again["ok"], true, "{again}");
+}

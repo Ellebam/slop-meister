@@ -1,4 +1,4 @@
-// One fill over three pages. The code arrives through the real `slop browser code` while it waits.
+// One fill over three pages. The code arrives through the real `ikarus browser code` while it waits.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomInt } from 'node:crypto'

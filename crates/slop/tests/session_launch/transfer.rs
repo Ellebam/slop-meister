@@ -325,7 +325,7 @@ fn plot_with_a_fixed_manager_refuses_a_transfer() {
     let state = t.config(&t.ws).join("state.json");
     let before = text(&state);
     let reply = call(&t, &bots.old, "bot:other", &["--redispatch"]);
-    refused(&reply, "plot owner held or changed");
+    refused(&reply, "planet owner held or changed");
     assert_eq!(text(&state), before);
     assert!(t.state.join("live").exists());
 }

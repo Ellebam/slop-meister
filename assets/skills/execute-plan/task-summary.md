@@ -1,6 +1,6 @@
 # Task summary
 
-Use this guidance for the `sow` message, freeform opening and closing, testing handoff, halt, blocked exit, harvest report and tracker closing comment. Turn end alone is not a handoff.
+Use this guidance for the `flight-plan` message, freeform opening and closing, testing handoff, halt, blocked exit, docking report and tracker closing comment. Turn end alone is not a handoff.
 
 ## The operator summary
 
@@ -48,7 +48,7 @@ At testing handoff, lead Result with any failed or blocked check and its effect.
 
 ## Ticket updates
 
-When the session worked a ticket and the vault has `fields/<plot>/tickets.md` for its plot, the spine testing handoff and the freeform closing propose that ticket's updates. Read the definition and the ticket fresh through its read route. After Details, add **Ticket updates** with one numbered item per update the definition maps to the point this work reached. Each item names the ticket and its last-update time, then the field with its current and new value, or the exact comment text. An item built on a fact or mapping the definition marks unverified says so. The list is outside the word limits. Keep it with its exact texts in the task notes. The operator approves all, some by number, an edited version or none. Record the answer verbatim in the notes. No answer means none. A proposal is not consent. Approval of an item is consent for that exact update, which harvest sends. Without a definition, the handoff stays as above.
+When the session worked a ticket and the vault has `fields/<plot>/tickets.md` for its planet, the spine testing handoff and the freeform closing propose that ticket's updates. Read the definition and the ticket fresh through its read route. After Details, add **Ticket updates** with one numbered item per update the definition maps to the point this work reached. Each item names the ticket and its last-update time, then the field with its current and new value, or the exact comment text. An item built on a fact or mapping the definition marks unverified says so. The list is outside the word limits. Keep it with its exact texts in the task notes. The operator approves all, some by number, an edited version or none. Record the answer verbatim in the notes. No answer means none. A proposal is not consent. Approval of an item is consent for that exact update, which docking sends. Without a definition, the handoff stays as above.
 
 A halt or a blocked exit uses the closing shape. **Result** states the blocker and its diagnosis, and **Your move** opens with the recommendation.
 
@@ -56,6 +56,6 @@ The tracker closing comment has a different reader and survives cleanup. It open
 
 ## Evidence
 
-Preserve actual review verdicts, scenario statuses and uncertainty. The operator can reopen any finding from its line. Link evidence near the claim it supports and retain unchanged originals with their producers. Missing evidence stays unproven. Never infer approval, regrade a scenario or claim later cleanup has happened. At harvest, cite evidence that survives cleanup.
+Preserve actual review verdicts, scenario statuses and uncertainty. The operator can reopen any finding from its line. Link evidence near the claim it supports and retain unchanged originals with their producers. Missing evidence stays unproven. Never infer approval, regrade a scenario or claim later cleanup has happened. At docking, cite evidence that survives cleanup.
 
 Record each fact once, from the notes, Git state and existing producer receipts. Carry results into the handoff, not another report file, copied logs, phase or milestone table. At testing acceptance or a halt, give the report in the same response before the request. A completion notice, receipt list or test invitation is insufficient. After a fix or fresh review, replace stale facts and refresh the next handoff instead of repeating history. This guidance changes no workflow action or permission.
