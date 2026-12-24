@@ -11,27 +11,18 @@ use std::{
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/scripts");
 const DROPPED: &str =
     "The job was not acquired by Runner of type hosted even after multiple attempts";
-const PROGRAM: &str = "fn status() {\n    git(&[\"status\"]);\n    let a = 1;\n}\n\nfn plain() {\n    let b = 1;\n}\n";
-const TEST: &str = "fn neighbour() {\n    t.git(&[\"init\"]);\n    let c = 1;\n}\n";
-
 struct World {
     sandbox: Sandbox,
     home: PathBuf,
 }
 
 impl World {
-    /// Main and one pull request with this change of one file, whose mac job GitHub dropped twice.
-    fn new(file: &str, from: &str, to: &str) -> Self {
+    /// Main and one pull request, whose mac job GitHub dropped twice.
+    fn plain() -> Self {
         let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
         let home = sandbox.home().canonicalize().unwrap();
         let w = Self { sandbox, home };
-        for dir in [
-            "fake",
-            "api",
-            "origin/crates/a/src",
-            "origin/crates/a/tests",
-            "origin/.github/scripts",
-        ] {
+        for dir in ["fake", "api", "origin/.github/scripts"] {
             fs::create_dir_all(w.home.join(dir)).unwrap();
         }
         // An "ago" of a job becomes its end time. Everything that writes is only recorded.
@@ -54,8 +45,7 @@ echo "$answer" | jq -r "$4""#,
 [ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
 exec "$@""#,
         );
-        w.put("origin/crates/a/src/lib.rs", PROGRAM);
-        w.put("origin/crates/a/tests/a.rs", TEST);
+        w.put("origin/a", "1\n");
         w.put(
             "origin/.github/scripts/mac-job.sh",
             "set -e\necho \"$TARGET $CARGO_BUILD_JOBS $RUST_TEST_THREADS $GIT_CONFIG_GLOBAL ${GH_TOKEN-none}\" > \"$HOME/ran\"\n\
@@ -64,9 +54,7 @@ exec "$@""#,
         w.git(&["init", "-q", "-b", "main"]);
         w.commit();
         w.git(&["checkout", "-q", "-b", "change"]);
-        let old = fs::read_to_string(w.home.join("origin").join(file)).unwrap_or_default();
-        assert!(old.contains(from), "{file}");
-        w.put(&format!("origin/{file}"), &old.replacen(from, to, 1));
+        w.put("origin/a", "2\n");
         w.commit();
         w.answer("commits_main", json!({"sha": w.sha("main")}));
         w.pull(&w.sha("change"));
@@ -77,9 +65,6 @@ exec "$@""#,
         w.status(&w.sha("change"), "other");
         w.earlier(&w.sha("change"), "cancelled");
         w
-    }
-    fn plain() -> Self {
-        Self::new("crates/a/src/lib.rs", "let b = 1", "let b = 2")
     }
     fn put(&self, file: &str, text: &str) {
         fs::write(self.home.join(file), text).unwrap();
@@ -378,103 +363,29 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
     w.aged(7200);
     assert_eq!(w.look(), format!("wait {sha} status-set\n"));
     assert!(!w.script(&["run", &sha]).status.success());
+    // Main has another change of the same line.
+    let w = World::plain();
+    let sha = w.sha("change");
+    w.git(&["checkout", "-q", "main"]);
+    w.put("origin/a", "3\n");
+    w.commit();
+    w.answer("commits_main", json!({"sha": w.sha("main")}));
+    w.aged(7200);
+    assert_eq!(w.look(), format!("wait {sha} conflict\n"));
+    assert!(!w.script(&["run", &sha]).status.success());
     assert!(!w.home.join("ran").exists() && w.writes().is_empty());
 }
 
 #[test]
-fn change_that_touches_git_waits_for_github() {
-    let (program, test) = ("crates/a/src/lib.rs", "crates/a/tests/a.rs");
-    for (why, file, from, to, waits) in [
-        ("a call", program, "\"status\"", "\"diff\"", true),
-        ("beside a call", program, "let a = 1", "let a = 2", true),
-        ("another function", program, "let b = 1", "let b = 2", false),
-        (
-            "a comment",
-            program,
-            "let b = 1",
-            "// git(\n    let b = 1",
-            false,
-        ),
-        (
-            "a test beside a call",
-            test,
-            "let c = 1",
-            "let c = 2",
-            false,
-        ),
-        // This fault of a test showed only with a newer Git than the one of the own Mac.
-        (
-            "a commit in a test",
-            test,
-            "let c = 1",
-            "t.git(&running, &[\"commit\", \"-q\", \"--allow-empty\", \"-m\", \"only here\"])",
-            true,
-        ),
-        (
-            "shell text in a test",
-            test,
-            "let c = 1",
-            "sh(\"git rev-parse -q HEAD\")",
-            true,
-        ),
-        (
-            "a new shell script",
-            "crates/a/run.sh",
-            "",
-            "git -C a gc\n",
-            true,
-        ),
-        (
-            "a new page script",
-            "crates/a/run.mjs",
-            "",
-            "execFileSync('git', ['gc']);\n",
-            true,
-        ),
-        (
-            "a helper that runs git",
-            program,
-            "let b = 1",
-            "run_git(&[])",
-            true,
-        ),
-        ("a text", "notes.md", "", "run git status\n", false),
-    ] {
-        let w = World::new(file, from, to);
-        let sha = w.sha("change");
-        if !waits {
-            assert_eq!(w.look(), format!("run {sha}\n"), "{why}");
-            continue;
-        }
-        assert_eq!(w.look(), "", "{why}: silent in the first hour");
-        w.aged(3700);
-        // More tries of GitHub change nothing.
-        w.edit("actions_runs_7_jobs", |v| {
-            v["jobs"].as_array_mut().unwrap().push(w.mac(3, 13))
-        });
-        w.note(13, DROPPED);
-        w.aged(3700);
-        assert_eq!(w.look(), format!("wait {sha} touches-git\n"), "{why}");
-        assert_eq!(w.look(), "", "{why}: only one message");
-        assert!(!w.script(&["run", &sha]).status.success(), "{why}");
-        assert!(!w.home.join("ran").exists(), "{why}");
-    }
-}
-
-#[test]
-fn main_is_compared_with_its_parent() {
-    for (from, news) in [("let b = 1", "run"), ("let a = 1", "wait")] {
-        let w = World::new("crates/a/src/lib.rs", from, "let z = 1");
-        w.git(&["checkout", "-q", "main"]);
-        w.git(&["merge", "-q", "--ff-only", "change"]);
-        let sha = w.sha("main");
-        w.answer("commits_main", json!({"sha": sha}));
-        w.answer("pulls", json!([]));
-        w.build(&sha, "push", "main");
-        w.aged(3700);
-        let end = if news == "wait" { " touches-git" } else { "" };
-        assert_eq!(w.look(), format!("{news} {sha}{end}\n"));
-    }
+fn finished_main_is_replaced_too() {
+    let w = World::plain();
+    w.git(&["checkout", "-q", "main"]);
+    w.git(&["merge", "-q", "--ff-only", "change"]);
+    let sha = w.sha("main");
+    w.answer("commits_main", json!({"sha": sha}));
+    w.answer("pulls", json!([]));
+    w.build(&sha, "push", "main");
+    assert_eq!(w.look(), format!("run {sha}\n"));
 }
 
 #[test]

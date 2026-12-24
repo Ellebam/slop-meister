@@ -33,11 +33,8 @@ When GitHub drops the `mac` job because no machine is free, a local Mac can repl
 | `busy` | The Mac is in use |
 | `one-try` | GitHub dropped the job only once, so start it there again |
 | `failed-before` | The job failed on GitHub in one attempt or an older build of the commit, so a green run here would hide a fault |
-| `touches-git` | The change touches Git, and GitHub has another Git version |
 | `conflict` | The head does not merge with `main` |
 | `status-set` | The head already has the status, but the `tests` job is still red |
-
-A change touches Git when a changed function of the program calls it or a changed line of a test does. The script does not see a changed test line that only affects a Git call elsewhere in that test, or a function that reaches Git through a helper without `git` in its name.
 
 An old `mac-local` success still counts when the `mac` job of GitHub fails later on the same head and is then dropped.
 

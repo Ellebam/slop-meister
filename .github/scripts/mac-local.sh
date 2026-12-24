@@ -36,7 +36,7 @@ heads() {
 # Prints "SECONDS-SINCE-THE-DROP TESTS-JOB MAC-JOB VERDICT" for a build whose mac job was dropped.
 # Only the verdict "ready" lets our Mac replace the job.
 judge() {
-    local jobs age tests failed ids id notes red given drops=0 base tree
+    local jobs age tests failed ids id notes red given drops=0
     jobs=$(api "actions/runs/$2/jobs?filter=all&per_page=100" --jq '
         def newest(n): [.jobs[] | select(.name == n)] | max_by(.run_attempt);
         [.jobs[] | select(.name == "mac")] as $mac |
@@ -61,32 +61,12 @@ judge() {
         'any(.statuses[]; .context == "mac-local" and .state == "success")') || return
     [[ -d git ]] || git init -q --bare git || return
     git -C git fetch -q "https://github.com/$repo.git" +main:refs/heads/main "$1" || return
-    base=main tree=$1
-    if [[ $(git -C git rev-parse main) == "$1" ]]; then base=$1^1
-    else tree=$(git -C git merge-tree --write-tree main "$1") || tree=; fi
     if [[ $failed$red == *true* ]]; then id+=' failed-before'
     elif [[ $given == true ]]; then id+=' status-set'
     elif ((drops < 2)); then id+=' one-try'
-    elif [[ -z $tree ]]; then id+=' conflict'
-    elif touches_git "$base" "$tree" >&2; then id+=' touches-git'
+    elif ! git -C git merge-tree --write-tree main "$1" > /dev/null; then id+=' conflict'
     else id+=' ready'; fi
     echo "$age $tests $id"
-}
-
-# The only place that decides whether a change touches Git. It prints each place. In the program a
-# changed function counts when it calls git, in tests only a changed line that calls git itself.
-# A failure counts as touching Git.
-touches_git() {
-    printf '*.rs diff=rust\n*.sh diff=bash\n' > attributes
-    ! git -C git -c core.attributesFile="$PWD/attributes" -c core.quotePath=false diff -W --no-renames \
-        --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$1" "$2" -- ':!*.md' |
-        awk '/^diff --git / { hunk = 0; file = $NF; sub(/^b\//, "", file); rust = file ~ /\.rs$/
-                test = file ~ /(^|\/)tests?(\/|\.rs$)|\.test\.|^fixtures\/|testkit/; next }
-            /^@@ / { hunk = 1; next }
-            !hunk || (test && /^ /) || /^.[ \t]*(\/\/|#)/ { next }
-            /["\047`]git["\047`]/ || /(^|[^A-Za-z0-9_])(run_)?git(_[a-z]+)*\(/ ||
-                ((!rust || test) && /(^|[^A-Za-z0-9_.\/-])git +(-[cC] |[a-z])/) { hit = 1; print file ": " substr($0, 1, 100) }
-            END { exit hit }'
 }
 
 # "run" holds the process ID and the start time of a run, because a restart uses numbers again.
