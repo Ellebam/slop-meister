@@ -354,6 +354,8 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
             rows.push(r)
         }
     }
+    // A worker can save a file while the read above runs.
+    let t = now();
     let proofs = proof.as_object().into_iter().flatten();
     let answered = proofs.filter_map(|(_, v)| stamp(&v["login"]["answered"], t));
     let answered = answered.max();

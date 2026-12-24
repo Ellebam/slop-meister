@@ -220,14 +220,27 @@ fn redact(bytes: &[u8]) -> String {
         regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n]]").unwrap()
     });
     static PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)password|passwd|passphrase|token|secret|credential|api[ _-]?key|authorization|cookie|bearer\s|private[ _-]?key|://|gh[pousr]_|github_pat_|glpat-|sk-[a-z0-9]{16}|[A-Z_]{3,}\s*=[^=]").unwrap()
+        regex::Regex::new(r"(?i)password|passwd|passphrase|token|secret|credential|api[ _-]?key|authorization|cookie|bearer\s|private[ _-]?key|gh[pousr]_|github_pat_|glpat-|sk-[a-z0-9]{16}|[A-Z_]{3,}\s*=[^=]").unwrap()
+    });
+    // An address of this computer names no other place. Without a path, a later `@` can make it the
+    // user name of another host.
+    static LOCAL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"://(?:127\.0\.0\.1|(?i-u:localhost))(?::[0-9]+)?(?:[/?#]|["')]*(?:\s[^@]*)?$)"#,
+        )
+        .unwrap()
     });
     let decoded = String::from_utf8_lossy(bytes);
     let clean = CONTROLS.replace_all(&decoded, "");
     clean
         .lines()
         .map(|line| {
-            if PRIVATE.is_match(line) {
+            let shown = match line.matches("://").count() {
+                0 => true,
+                1 => LOCAL.is_match(line),
+                _ => false,
+            };
+            if !shown || PRIVATE.is_match(line) {
                 "[REDACTED]"
             } else {
                 line
@@ -377,6 +390,48 @@ mod tests {
         let tainted = format_dirs(&[PathBuf::from("/tmp/a\x1bb/\u{202e}c")]);
         assert!(!tainted.contains('\x1b') && !tainted.contains('\u{202e}'));
         assert!(tainted.contains("\\u{1b}") && tainted.contains("\\u{202e}"));
+    }
+
+    #[test]
+    fn a_local_address_shows_its_line() {
+        for line in [
+            "Failed to fetch dynamically imported module: http://127.0.0.1:41873/frames.mjs",
+            "GET http://localhost/ failed",
+            "open 'http://localhost:8080'",
+            "listens on http://127.0.0.1",
+            "server (http://localhost:80) stopped",
+            "GET http://LOCALHOST:80/@vite/client",
+        ] {
+            assert_eq!(redact(line.as_bytes()), line);
+        }
+    }
+
+    #[test]
+    fn every_other_address_hides_its_line() {
+        for line in [
+            "GET https://example.org/a",
+            "GET http://127.0.0.2/a",
+            "GET http://user:word@127.0.0.1/a",
+            "GET http://user@localhost:80/a",
+            "GET http://127.0.0.1:word@example.org/a",
+            "GET http://localhost:80@example.org/a",
+            "GET http://127.0.0.1'a@example.org/a",
+            "GET http://localhost)@example.org/a",
+            "GET http://localhost\"a:word@example.org/a",
+            "GET http://localhost a:word@example.org/a",
+            "GET http://localhost\u{a0}a@example.org/a",
+            "GET http://localho\u{17f}t/a",
+            "GET http://127.0.0.1.example.org/a",
+            "GET http://localhost.example.org/a",
+            "GET http://localhost-a.example.org",
+            "GET http://127.0.0.1/a from https://example.org/b",
+            "GET http://127.0.0.1/a from http://localhost/b",
+            "GET http://127.0.0.1/a?next=https://example.org",
+            "GET http://127.0.0.1/token/a",
+            "GET http://localhost:80/a?api_key=a",
+        ] {
+            assert_eq!(redact(line.as_bytes()), "[REDACTED]", "{line}");
+        }
     }
 
     #[test]
