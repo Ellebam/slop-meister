@@ -43,14 +43,14 @@ One is enough to look around. The full setup needs the first two. By default, th
 - There is no sandbox by default. A blocked command list stops actions like printing a stored token. Because it checks the start of a command, a script can get around it.
 - The instructions tell an agent to merge only on your order. You can switch on automatic merges for a project.
 - Ikarus uses your accounts and plans for the agent tools.
-- Ikarus has no hosted service and sends no usage data. [Security](SECURITY.md) has the details.
+- Ikarus has no hosted service and sends no usage data to its makers. [Security](SECURITY.md) has the details.
 - Windows is not supported.
 
 <a id="try-it"></a>
 
 ## Install
 
-You need macOS or Linux, Git and a signed-in [supported agent tool](#supported-agents). To run tasks, you also need [Orca](https://github.com/stablyai/orca), a separate app where the agents run. Clone the repository because it holds the agent instructions.
+You need macOS or Linux, Git and a signed-in [supported agent tool](#supported-agents). To run tasks, you also need [Orca](https://github.com/stablyai/orca), a separate app where the agents run, and the GitHub CLI. Clone the repository because it holds the agent instructions.
 
 ```sh
 git clone https://github.com/Ellebam/slop-meister.git
@@ -68,11 +68,9 @@ export PATH="$PWD/target/debug:$PATH"   # again in each new terminal
 ikarus --version
 ```
 
-The second line gives the built file `slop` the name `ikarus`.
-
 ### Use a ready file
 
-Each release has a signed file for Apple silicon Macs and Linux x86-64. [Install or update from a release](docs/releases.md#install-or-update-from-a-release) has the commands to download, check and install it. Then go back to the repository folder. For other Macs and Linux computers, build from source. No automatic test covers them.
+Each release since 1.1.0 has a signed file for Apple silicon Macs and Linux x86-64. [Install or update from a release](docs/releases.md#install-or-update-from-a-release) has the commands to download, check and install it. For other Macs and Linux computers, build from source. No automatic test covers them.
 
 ## First task
 
@@ -90,7 +88,7 @@ onboard me
 
 The agent checks your computer, lists what is missing and asks before installing anything into your home folder. Then follow these steps.
 
-1. [Add your project](docs/context-layer.md#onboard-a-project) with its rules and test command.
+1. [Add your project](docs/context-layer.md#onboard-a-project). Set its [test command](docs/testing-rust.md#prove-a-delivery) and allow [pull requests](docs/plot-shape.md#declaration), which are off by default.
 2. [Create a bot](docs/orca.md#bots) in Orca. A bot is an agent that you chat with and that starts your tasks.
 3. Tell the bot which issue to start, for example "Launch issue 12". The bot runs `ikarus launch` for you.
 
