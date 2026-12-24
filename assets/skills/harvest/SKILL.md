@@ -46,7 +46,7 @@ Retry a failed claims command unchanged and stop dependent steps while it fails.
 
 | Tracker | Finished | Not finished |
 |---|---|---|
-| Managed GitHub issue, both allows | Run `slop claims close --workspace <absolute-worker-root>`, with `--reason not-planned` when the operator says the task is dropped. Then post the closing comment. | Post progress and the next step. Keep the issue open and the claim in place. Report the pending hand-back and use stop-only shutdown in step 6. Never release a live worker’s claim. |
+| Managed GitHub issue, both allows | Run `ikarus claims close --workspace <absolute-worker-root>`, with `--reason not-planned` when the operator says the task is dropped. Then post the closing comment. | Post progress and the next step. Keep the issue open and the claim in place. Report the pending hand-back and use stop-only shutdown in step 6. Never release a live worker’s claim. |
 | Tracker stored in the repository | The close is a file change. Commit it in one imperative line before step 3 so `deliver` pushes it with the code. | Leave it and name it in the report. |
 | The plot's own tracker outside the repository | The plot's commands, then its comment. | The status stays. The comment carries the handoff. |
 | A tracker someone else owns | The same content is the report to the operator, who carries it in. | The same. |
@@ -77,12 +77,12 @@ Then clean up. A task that keeps its worktree stops its resources, mails the han
 
 For every command, replace the placeholder with the full report, naming unfinished state, retained work and next action. Quote paths and use a delimiter absent from the report. Run outside the sandbox as the last action.
 
-For a pending hand-back, the manager or dispatcher must first verify the stop-only result log and stopped worker. Keep the claim if work is unsaved, a pull request is open or the issue state is uncertain. For a clean, stopped worker with an open issue and no open pull request, run `slop claims release --workspace <absolute-worker-root>` from outside, verify release, then run `slop workspace remove <absolute-worker-root>`. A closed issue needs close reconciliation.
+For a pending hand-back, the manager or dispatcher must first verify the stop-only result log and stopped worker. Keep the claim if work is unsaved, a pull request is open or the issue state is uncertain. For a clean, stopped worker with an open issue and no open pull request, run `ikarus claims release --workspace <absolute-worker-root>` from outside, verify release, then run `ikarus workspace remove <absolute-worker-root>`. A closed issue needs close reconciliation.
 
 For a worktree that stays, the worker runs:
 
 ```
-slop workspace remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
+ikarus workspace remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
 <complete report from step 5>
 HARVEST_REPORT
 ```
@@ -92,7 +92,7 @@ This also ends a harvest whose earlier step stayed failed and has no pending ope
 For a finished worktree, with or without a slot, run:
 
 ```
-cd <main-checkout> && slop workspace remove --self -- <absolute-worktree> <<'HARVEST_REPORT'
+cd <main-checkout> && ikarus workspace remove --self -- <absolute-worktree> <<'HARVEST_REPORT'
 <complete report from step 5>
 HARVEST_REPORT
 ```

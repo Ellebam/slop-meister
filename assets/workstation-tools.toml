@@ -1,5 +1,5 @@
 # Single source of truth for daily workstation tools, apps, plugins and sign-ins.
-# Both `slop doctor` and the workstation onboarding skill read this file.
+# Both `ikarus doctor` and the workstation onboarding skill read this file.
 
 [[tool]]
 id = "git"

@@ -8,7 +8,7 @@ Linux starts headless when no display is set. If stderr says `retrying headless`
 
 | Result | Meaning | Next |
 |---|---|---|
-| `BROWSER_PAGE_TOOL_FAILED` | For `start`, read the Playwright step and cause on stderr | If a Linux window timed out before the page opened, try `slop browser start --profile <name> --private-display <url>` once. If headless startup already failed, report it. Report a locked profile. Never delete locks or stop another session. For other launch failures, check Chrome and the pinned Playwright installation against `docs/browser-login.md`. For an unknown page action, never repeat a submission |
+| `BROWSER_PAGE_TOOL_FAILED` | For `start`, read the Playwright step and cause on stderr | If a Linux window timed out before the page opened, try `ikarus browser start --profile <name> --private-display <url>` once. If headless startup already failed, report it. Report a locked profile. Never delete locks or stop another session. For other launch failures, check Chrome and the pinned Playwright installation against `docs/browser-login.md`. For an unknown page action, never repeat a submission |
 | `BROWSER_STATE_REFUSED` | The runtime, config or state did not pass a safety check | Report the file and reason that stderr names. Never change permissions or remove locks yourself |
 | `BROWSER_PROFILE_REFUSED` | The profile name is not lowercase letters, digits and dashes, or its folder is not an owner-only folder of this user | Correct the name. Report a refused folder, and never change its permissions yourself |
 | `BROWSER_TAB_LOST` | This session's own tab is gone, for example because the page closed itself | Close the state and report the result, the address and the time. The start limit applies |
