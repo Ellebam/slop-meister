@@ -110,14 +110,15 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
     if (open && !wasSide) {
       wasSide = true; panelEaseUntil = E.now + .55;
       if (!cardActive) {
-        panelSaved = panelGoal ? {...panelGoal} : snapCam();
+        // A camera on its way home has no place of its own to come back to, so it goes home after the panel closes.
+        panelSaved = panelGoal ? {...panelGoal} : !cs.manual && (cs.auto || cs.home) ? 'home' : snapCam();
         const yaw = cs.auto && !cs.manual ? baseYaw() : cam.yaw, pitch = cs.auto && !cs.manual ? basePitch() : cam.pitch;
         panelGoal = {...fit(yaw, pitch)};
       }
     } else if (!open && wasSide) {
       wasSide = false; panelEaseUntil = E.now + .55;
-      if (panelSaved && !cardActive && !cs.drag) panelGoal = panelSaved; else panelGoal = null;
-      panelSaved = null;
+      const back = !cardActive && !cs.drag && panelSaved; panelSaved = null;
+      if (back === 'home') goHome(); else panelGoal = back || null;
     } else if (changed) {
       panelEaseUntil = E.now + .55;
       if (open && !cardActive && panelGoal) {

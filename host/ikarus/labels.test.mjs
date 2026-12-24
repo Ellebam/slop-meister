@@ -225,14 +225,14 @@ test('a live bot with a drawn picture skips its particle cloud, and a bot that e
   draw('gone'); assert.equal(clouds, 1);
 });
 
-test('two agents that need you at almost the same place in a crowd both show their need, and the chips stay apart', () => {
+test('in a crowd two agents that need you at almost the same place and one that works all show their name, and the labels stay apart', () => {
   Object.assign(globalThis, {innerWidth: 390, innerHeight: 844, getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}});
   const g2 = new Proxy({measureText: txt => ({width: 6 * txt.length})}, {get: (t, k) => k in t ? t[k] : () => {}, set: () => true});
   // A carpet of idle agents leaves no free place around the two.
   const crowd = Array.from({length: 150}, (_, i) => boss('i' + i, 60 + i % 10 * 30, 200 + Math.floor(i / 10) * 24, {r: 3, state: 'idle'}));
-  const needs = [boss('w00', 210, 330, {r: 1.6, state: 'wait', why: 'approval'}), boss('w01', 200, 333, {r: 1.6, state: 'wait', why: 'question'})], agents = [...needs, ...crowd];
+  const needs = [boss('w00', 210, 330, {r: 1.6, state: 'wait', why: 'approval'}), boss('w01', 200, 333, {r: 1.6, state: 'wait', why: 'question'}), boss('w05', 90, 450, {r: 1.6, state: 'work'})], agents = [...needs, ...crowd];
   const E = {W: {mode: 'project', agents, projects: [], objs: agents, fx: [], flights: [], sel: null, maxHero: 2, t: 0}, cam: {up: [0, 1, 0], project: (x, y) => ({x, y, w: 1, s: 12})}, THEME: makeMix(), phone: true};
   addLabels(E, g2, {cs: {m: {t: 80, b: 100, l: 12, r: 12}}, ui: {labels: true}, icons: () => {}}).draw();
-  const [a, b] = ['w00 · approval', 'w01 · question'].map(text => E.placed.find(r => r[4] === text)); assert.ok(a && b, 'an agent that needs you has no name');
-  assert.ok(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1], 'the two chips cover each other');
+  const tags = ['w00 · approval', 'w01 · question', 'w05'].map(text => E.placed.find(r => r[4] === text)); assert.ok(tags.every(Boolean), 'an agent that needs you or works has no name');
+  tags.forEach((a, i) => { for (const b of tags.slice(i + 1)) assert.ok(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1], `${a[4]} and ${b[4]} cover each other`); });
 });

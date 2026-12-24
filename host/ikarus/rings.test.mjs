@@ -78,6 +78,16 @@ test('in Boss no outside service stands on the Vault, a computer or a plot, from
   const {W, gap} = windowOf(820, 1180, 'boss'); assert.ok(gap(W.hubs.claude, W.hubs.vault) > 10, 'Claude is not clear of the Vault');
 });
 
+test('a panel that opens again while the camera still flies home does not leave the picture small, but keeps a place that somebody chose', () => {
+  Object.assign(globalThis, {innerWidth: 1280, innerHeight: 800}); const {W} = windowOf(1280, 800), cam = createCamera(), dz = {hidden: true, dataset: {}}, cs = {m: {l: 12, r: 12, t: 70, b: 91}, auto: true, userUntil: 0};
+  const E = {W, THEME: {}, now: 1, drawnFrames: 1, bossK: 0}, rig = createCameraRig({E, W, cam, cs, ptrs: new Map(), isPhoneScene: () => false, dz, board: {hidden: true, dataset: {}}, OK: 1});
+  const panel = open => { dz.hidden = !open; cs.m = {...cs.m, l: open ? 644 : 12}; rig.onMargins(); }, run = s => { for (let i = 0; i < s * 60; i++) { E.now += 1 / 60; rig.camStep(1 / 60); cam.update(1280, 800); } };
+  cam.update(1280, 800); rig.goHome(); run(2); const home = cam.dist; panel(true); run(2); const small = cam.dist; assert.ok(small > home * 1.3, 'the panel moves the camera');
+  rig.goHome(); run(2); // a card closed beside the open panel, so the camera went home in the narrow space
+  panel(false); run(.02); panel(true); run(2); cs.auto = false; panel(false); run(2); assert.ok(Math.abs(cam.dist - home) < 1, `the picture stays at ${cam.dist} in place of ${home}`);
+  cs.manual = true; cam.dist = 62; panel(true); run(2); panel(false); run(2); assert.ok(Math.abs(cam.dist - 62) < 1, 'the chosen place is lost');
+});
+
 // a fleet of any size: every plot has a lead and two workers
 function fleet(plots, computers) {
   const W = createWorld({seed: 3}); addPlatform(W, () => 0, () => null); W.setMachines(Array.from({length: computers}, (_, i) => ({id: 'host-' + i, role: i ? 'sender' : 'viewer'})));

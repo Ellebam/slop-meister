@@ -4,7 +4,7 @@ import {NEED_WORDS, attention, stateKey} from './sim.mjs';
 
 // How many agent names a frame may carry. Agents that wait for the operator come first, then those that work, then the rest.
 const NAMES = 18, NAMES_PHONE = 9, NAMES_BOSS = 28, NAMES_BOSS_PHONE = 18;
-// A need chip tries its own place and three rings further out, each by a chip's height and its air. In a full picture it may cover other agents, but never another label.
+// A need chip tries its own place and three rings further out, each by a chip's height and its air. In a full picture it may cover other agents and a plot, but never a block or another label.
 const NEED_RINGS = 4, RING = 28;
 const SIGNS = 8, SIGN_COLOR = {queued: 'gone', running: 'run', passed: 'ok', failed: 'fail'};
 export const nameQueue = (agents, budget) => agents.slice().sort((a, b) => attention(a) - attention(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).slice(0, budget);
@@ -37,7 +37,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     g2.globalAlpha = 1; }
   // a label keeps clear of other labels and of every other object's disc (and its own avatar/core disc when anchor is outside)
   const free = (x, y, w, h, own, over) => { if (x < 3 || y < 3 || x + w > iw - 3 || y + h > ih - 3) return false; for (const r of placed) if (x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]) return false;
-    if (!over) for (const d of discs) {
+    for (const d of discs) { if (over && !d.hw) continue;
       if (stands(own) && (d.a.turn || d.a.anchor)) continue; // a name that stands never dodges what passes
       if (d.hw && d.a !== own) { if (x < d.x + d.hw && x + w > d.x - d.hw && y < d.y + d.hh && y + h > d.y - d.hh) return false; continue; }
       if (d.a === own || d.x + d.r <= x || d.x - d.r >= x + w || d.y + d.r <= y || d.y - d.r >= y + h) continue;
@@ -51,9 +51,9 @@ export function addLabels(E, g2, {cs, ui, icons}) {
       if (mem) mem.ci = i; placed.push([cx - 3, cy - 3, w + 6, h + 6, txt]); g2.font = font; g2.globalAlpha = alpha; g2.fillStyle = 'rgba(5,8,16,.78)'; rr(cx, cy, w, h, THEME.chipR === undefined ? 11 : THEME.chipR); g2.fill(); g2.strokeStyle = col; g2.lineWidth = strong ? 1.5 : 1; g2.globalAlpha = alpha * (strong ? .95 : .5); g2.stroke();
       g2.globalAlpha = alpha; g2.fillStyle = col; g2.beginPath(); g2.arc(cx + 11, cy + h / 2, 3, 0, TAU); g2.fill(); g2.fillStyle = '#eef3ff'; g2.textBaseline = 'middle'; g2.textAlign = 'left'; g2.fillText(txt, cx + 19, cy + h / 2 + .5); g2.globalAlpha = 1; return true; }
     return false; }
-  function nameTag(txt, x, y, size, alpha, weight, dot, own, leader, width) {
+  function nameTag(txt, x, y, size, alpha, weight, dot, own, leader, width, over) {
     const font = weight + ' ' + size + 'px ' + fam, w = width || textWidth(font, txt) + 10 + (dot ? 10 : 0), facts = factLine(own), h = size + 4 + factH(own), cx = clamp(x - w / 2, 3, iw - 3 - w);
-    if (!free(cx, y, w, h, own)) return null;
+    if (!free(cx, y, w, h, own, over)) return null;
     placed.push([cx, y, w, h, txt]);
     // Subtle dark scrim behind labels keeps text legible over bright geometry and blooms.
     g2.save(); g2.globalAlpha = min(1, alpha + .15); g2.fillStyle = 'rgba(4,7,16,.62)'; rr(cx, y - 1, w, h + 2, 5); g2.fill();
@@ -158,17 +158,13 @@ export function addLabels(E, g2, {cs, ui, icons}) {
       return nameTag(t, p.x + rad + 6 + wEst / 2, p.y - 8, 10.5, alpha, weight, col, a) ||
         nameTag(t, p.x - rad - 6 - wEst / 2, p.y - 8, 10.5, alpha, weight, col, a);
     }
-    if (nameTag(t, p.x, p.y + d, 10.5, alpha, weight, col, a)) return true;
+    const below = over => nameTag(t, p.x, p.y + d, 10.5, alpha, weight, col, a, undefined, undefined, over); if (below()) return true;
     if (a.route) return false;
     if (a.drawn) return nameTag(t, p.x, p.y - d - 12, 10.5, alpha, weight, col, a);
-    const wEst = textWidth(weight + ' 10.5px ' + fam, t) + 20;
-    return nameTag(t, p.x + rad + 6 + wEst / 2, p.y - 8, 10.5, alpha, weight, col, a) ||
-      nameTag(t, p.x - rad - 6 - wEst / 2, p.y - 8, 10.5, alpha, weight, col, a) ||
-      nameTag(t, p.x, p.y - d - 16, 10.5, alpha, weight, col, a) ||
-      nameTag(t, p.x, p.y + d + 14, 10.5, alpha, weight, col, a) ||
-      nameTag(t, p.x, p.y - d - 32, 10.5, alpha, weight, col, a) ||
-      nameTag(t, p.x, p.y + d + 32, 10.5, alpha, weight, col, a) ||
-      nameTag(t, p.x, p.y - d - 50, 10.5, alpha, weight, col, a);
+    const side = rad + 16 + textWidth(weight + ' 10.5px ' + fam, t) / 2, spots = [[side, -8], [-side, -8], [0, -d - 16], [0, d + 14], [0, -d - 32], [0, d + 32], [0, -d - 50]];
+    const around = over => spots.some(([x, y]) => nameTag(t, p.x + x, p.y + y, 10.5, alpha, weight, col, a, undefined, undefined, over));
+    // In a crowd the name of an agent that works may cover other agents and a plot, but never a block or another label.
+    return around() || attention(a) === 2 && (below(true) || around(true));
   }
   const proj = new Map();
   let lastDrawAt = -1e9, iw, ih;
