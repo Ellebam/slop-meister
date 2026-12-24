@@ -6,4 +6,4 @@
 
 <!-- Name the commands you ran and what you saw. -->
 
-<!-- This page is public. Leave out passwords, private names, and private paths. Report security problems through the private report form at https://github.com/Ellebam/slop-meister/security/advisories/new, not in a pull request. -->
+<!-- This page is public. Leave out passwords, private names, and private paths. Report security problems through the private report form at https://github.com/Ellebam/ikarus/security/advisories/new, not in a pull request. -->

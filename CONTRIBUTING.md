@@ -2,9 +2,9 @@
 
 Good that you are here. A garden needs more than one pair of hands, and small changes are welcome.
 
-- **Found a bug?** [Open an issue](https://github.com/Ellebam/slop-meister/issues/new?template=bug.yml). Say what you did, what you expected and what you got. Leave out passwords, private names and private paths.
-- **Found a security problem?** [Use the private report form](https://github.com/Ellebam/slop-meister/security/advisories/new). Do not open a public issue. See [SECURITY.md](SECURITY.md) for what to include.
-- **Have an idea?** [Open an issue too](https://github.com/Ellebam/slop-meister/issues/new?template=idea.yml) and tell us which problem it solves. Please do this before you write a lot of code.
+- **Found a bug?** [Open an issue](https://github.com/Ellebam/ikarus/issues/new?template=bug.yml). Say what you did, what you expected and what you got. Leave out passwords, private names and private paths.
+- **Found a security problem?** [Use the private report form](https://github.com/Ellebam/ikarus/security/advisories/new). Do not open a public issue. See [SECURITY.md](SECURITY.md) for what to include.
+- **Have an idea?** [Open an issue too](https://github.com/Ellebam/ikarus/issues/new?template=idea.yml) and tell us which problem it solves. Please do this before you write a lot of code.
 - **Want to fix a sentence?** Edit the file and open a pull request. For a text change you need no build.
 - **Want to change the program?** Follow the four steps below.
 
