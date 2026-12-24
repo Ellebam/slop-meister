@@ -135,6 +135,8 @@ chmod 755 "$file" &&
     slop --version
 ```
 
+After you update, `ikarus` runs the same program with the same rules. `slop` keeps working. Any other program at `~/.local/bin/ikarus` stays untouched, so only `slop` starts this program. When an older installed version runs `slop update --to`, the link comes with the next `slop install`.
+
 **First install.** Continue in the same terminal. To install your own build instead, for example on ARM Linux, run `cargo build --locked --release -p slop` in your clone, then `file=$PWD/target/release/slop` and only the commands below. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
@@ -145,6 +147,7 @@ digest=$({ sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } | cut -d' '
         ln -sn "releases/$digest" ~/.local/share/slop/current; } &&
     { [ "$(readlink ~/.local/bin/slop)" = ../share/slop/current/slop ] ||
         ln -s ../share/slop/current/slop ~/.local/bin/slop; } &&
+    { [ -e ~/.local/bin/ikarus ] || ln -s ../share/slop/current/slop ~/.local/bin/ikarus; } &&
     ~/.local/bin/slop --version
 ```
 
@@ -164,7 +167,7 @@ cd ~/.local/share/slop/current
 ./slop install --diff
 ```
 
-**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one. Right after a first install there is no earlier version. To return to a program you moved to `slop.old`, run this instead.
+**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one. If you return to a version that does not recognize `ikarus`, going back removes the `~/.local/bin/ikarus` link because the older rules only cover `slop`. Back on the new version, `slop install` restores the link. Right after a first install there is no earlier version. To return to a program you moved to `slop.old`, run this instead.
 
 ```sh
 mv ~/.local/bin/slop.old ~/.local/bin/slop &&

@@ -411,7 +411,22 @@ fn short_reason(stderr: &[u8]) -> String {
     }
 }
 
+/// Whether a release knows this name for itself. A release from before the second name answers with the first one.
+pub(crate) fn answers(root: &Path, link: &str, name: &str) -> io::Result<bool> {
+    use std::os::unix::process::CommandExt;
+    let Some(release) = release(root, link)? else {
+        return Ok(false);
+    };
+    let mut cmd = std::process::Command::new(root.join(release).join("slop"));
+    cmd.arg0(name).arg("--version");
+    // The first start of a new program can take long, and no answer would drop the link.
+    Ok(process::run(&mut cmd, Duration::from_secs(60), 4096)
+        .is_ok_and(|out| out.code == 0 && out.stdout.starts_with(format!("{name} ").as_bytes())))
+}
+
 fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String> {
+    // Before any step that can stop here, because an older release must not keep the second name.
+    let named = install::link_name(home);
     let refresh = install::refresh_bot_releases(home).map_err(|e| {
         io::Error::other(format!(
             "release selected but bot refresh failed: {e}. Review slop install --diff"
@@ -436,7 +451,12 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             }
         }
     }
-    let mut notes = vec![];
+    let mut notes = match named {
+        Ok(changes) => changes,
+        Err(e) => vec![format!(
+            "~/.local/bin/ikarus not checked: {e}, run slop install --diff"
+        )],
+    };
     // This comes first, because the notes below end with a command to copy.
     match crate::gc::collect(home) {
         Ok((_, 0)) => (),

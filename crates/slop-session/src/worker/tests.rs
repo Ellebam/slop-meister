@@ -1188,6 +1188,7 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
             "/opt/x/slop review run --mode end --prompt x",
             Some("slop review run"),
         ),
+        ("ikarus review run --mode end", Some("slop review run")),
         ("gh run watch 12", Some("gh run watch")),
         (
             "gh run watch 12 --exit-status --interval 60",

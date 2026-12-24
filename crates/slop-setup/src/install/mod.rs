@@ -36,6 +36,9 @@ use std::{
 };
 
 const OP: &str = ".local/bin/op";
+const IKARUS: &str = ".local/bin/ikarus";
+/// Links to the selected release beside `~/.local/bin/slop`.
+const LINKS: [&str; 2] = [OP, IKARUS];
 const TARGETS: &[(&str, &str)] = &[
     ("claude/CLAUDE.md", ".claude/CLAUDE.md"),
     ("codex/AGENTS.md", ".codex/AGENTS.md"),
@@ -243,6 +246,15 @@ fn begin(
     Ok((session, lock))
 }
 
+/// The second name follows the selected release, also without a home install. Reports all but the ordinary new link.
+pub(crate) fn link_name(home: &Path) -> io::Result<Vec<String>> {
+    let (mut session, _lock) = begin(home, false, &Approval::None)?;
+    session.plan_link(IKARUS, false)?;
+    session.finish(&[], Approval::None)?;
+    session.changes.retain(|line| !line.starts_with("link "));
+    Ok(session.changes)
+}
+
 pub(crate) struct BotRefresh {
     pub sync: Vec<PathBuf>,
     pub stale_roster: Vec<PathBuf>,
@@ -427,7 +439,7 @@ fn select(
         generated = roster.plan(home, source, &mut files)?;
         if names.iter().any(|name| {
             name.is_absolute()
-                || *name != Path::new(OP)
+                || !LINKS.iter().any(|link| *name == Path::new(link))
                     && !files.iter().any(|(_, p)| home.join(name) == *p)
                     && !link_bots
                         .iter()
@@ -447,9 +459,12 @@ fn select(
     } else {
         None
     };
-    let mut found = selected.is_none()
-        && (names.is_empty() || names.contains(&Path::new(OP)))
-        && session.plan_op(!names.is_empty())?;
+    let mut found = false;
+    for link in LINKS {
+        if selected.is_none() && (names.is_empty() || names.contains(&Path::new(link))) {
+            found |= session.plan_link(link, !names.is_empty())?;
+        }
+    }
     let config = dist.join("codex/config.toml");
     if selected.is_none() && names.is_empty() && config.is_file() {
         parents(config.parent().unwrap(), false)?;

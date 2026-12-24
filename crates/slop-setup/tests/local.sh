@@ -126,6 +126,7 @@ cp "$scratch/clean" "$file"
 "$slop" update "${signed[@]}"
 slop=$installed
 test "$("$slop" --version)" = "slop 1.0.0-local"
+test "$("$HOME/.local/bin/ikarus" --version)" = "ikarus 1.0.0-local"
 build=$((SECONDS-start))
 candidate=$(digest "$slop")
 test "$candidate" != "$original"
@@ -143,6 +144,7 @@ test "$(digest "$prior")" = "$original"
 start=$SECONDS
 "$slop" update --rollback
 test "$("$slop" --version)" = "$original_version"
+test "$("$HOME/.local/bin/ikarus" --version)" = "${original_version/#slop/ikarus}"
 rollback=$((SECONDS-start))
 links "$original" "$candidate"
 test "$(digest "$data/previous/slop")" = "$candidate"

@@ -218,6 +218,28 @@ pub(super) fn uses_secrets(home: &Path, config: &slop_core::config::Config) -> b
             .any(|dir| !super::missing(&home.join(".config/slopmeister").join(dir)))
 }
 
+// Debian and Ubuntu have a Scheme compiler with this name.
+fn second_name(home: &Path) -> String {
+    let ours = home.join(".local/bin/ikarus").canonicalize().ok();
+    let ours = ours.filter(|file| {
+        home.join(".local/share/slop/current/slop")
+            .canonicalize()
+            .is_ok_and(|release| release == *file)
+    });
+    let first = super::on_path("ikarus").into_iter().next();
+    match (ours, first) {
+        (Some(ours), Some(first)) if first.canonicalize().is_ok_and(|file| file == ours) => {
+            "command:ikarus: ok".into()
+        }
+        (_, Some(first)) => format!(
+            "command:ikarus: problem, {} is another program and comes first in PATH, use slop or put ~/.local/bin before it",
+            first.display().to_string().escape_default()
+        ),
+        (Some(_), None) => "command:ikarus: problem, add ~/.local/bin to PATH".into(),
+        (None, None) => "command:ikarus: problem, run slop install".into(),
+    }
+}
+
 pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
     let mut rows = orca().to_vec();
     // Only the plot knows which of these tools its scripts need.
@@ -241,6 +263,7 @@ pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
             && home.join(".local/bin/slop").is_file(),
         "follow First install in docs/releases.md",
     ));
+    rows.push(second_name(home));
     rows.push(row(
         "op:tokens",
         private_files(home),

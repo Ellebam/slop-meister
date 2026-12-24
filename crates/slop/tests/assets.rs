@@ -2,7 +2,10 @@ use std::{collections::HashMap, fs, path::Path, process::Command};
 
 // Ask the parser for help only. Never run examples supplied by a document.
 fn check(example: &str, cache: &mut HashMap<String, String>) -> Result<(), String> {
-    let Some((_, tail)) = example.split_once("slop ") else {
+    let Some((_, tail)) = ["slop ", "ikarus "]
+        .iter()
+        .find_map(|name| example.split_once(name))
+    else {
         return Ok(());
     };
     if matches!(tail, "--version" | "--help") {

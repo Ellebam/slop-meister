@@ -47,6 +47,21 @@ fn ordered_shipping_covers_one_named_session() {
     ready(&t, &ws, "one");
     ready(&t, &companion, "two");
     t.error(&ws, &push, refused);
+    let ikarus = t.home.join("ikarus");
+    std::os::unix::fs::symlink(SLOP, &ikarus).unwrap();
+    for program in [SLOP, path(&ikarus)] {
+        let out = t.cmd(&ws, program).args(push).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        println!("$ {program} {}\n{said}{}", push.join(" "), out.status);
+        assert!(
+            !out.status.success() && said.contains(refused),
+            "{program} {said}"
+        );
+    }
+    assert_eq!(
+        t.git(&ws, &["ls-remote", "origin", &format!("refs/heads/{name}")]),
+        ""
+    );
     assert_eq!(t.launch(&["--redispatch"])["ok"], true);
     t.error(&ws, &push, refused);
 
@@ -102,10 +117,15 @@ fn ordered_shipping_covers_one_named_session() {
             assert!(!rules.contains("Agent shipping permission for this session is deny."));
         }
         let rules = text(tree.join(".codex/rules/git-permission.rules"));
-        assert!(rules.contains(r#"pattern=["slop","deliver"], decision="allow""#));
+        for name in ["slop", "ikarus"] {
+            assert!(rules.contains(&format!(
+                r#"pattern=["{name}","deliver"], decision="allow""#
+            )));
+        }
         assert!(!rules.contains(r#"pattern=["git","push"]"#));
         let access = text(tree.join(".claude/access-settings.json"));
         assert!(access.contains("Bash(slop deliver *)"));
+        assert!(access.contains("Bash(ikarus deliver *)"));
         t.ok(
             &t.home,
             &["workspace", "check", "--verify-only", path(tree)],
