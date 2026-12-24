@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {inline, linkify} from './decisions-md.mjs';
+import {inline, linkify, md} from './decisions-md.mjs';
 import {standInBoard, startIkarus, launchBrowser, question} from './decisions-board.fixture.mjs';
 
 // Local loopback page server so popup tabs complete real HTTP navigation with zero network calls.
@@ -38,6 +38,17 @@ test('decisions-md linkifies bare URLs, angle autolinks, and Markdown links safe
   const adjCode = inline('https://example.test/pr/`<id>`');
   assert.equal(adjCode.includes('\u0000'), false);
   assert.match(adjCode, /^<a href="https:\/\/example\.test\/pr\/"[^>]*>https:\/\/example\.test\/pr\/<\/a><code>&#60;id&#62;<\/code>$/);
+});
+
+test('a label inside code starts no section, and a label after code does', () => {
+  const html = md('Command: `gh pr comment 1 --body "Done. Risk: none"` Target: `a`. Loss: none.\n`x. Why: y`');
+  assert.deepEqual([...html.matchAll(/<h4>(.*?)<\/h4>/g)].map(m => m[1]), ['Command', 'Target', 'Loss']);
+  assert.deepEqual([...html.matchAll(/<code>(.*?)<\/code>/g)].map(m => m[1]), ['gh pr comment 1 --body &#34;Done. Risk: none&#34;', 'a', 'x. Why: y']);
+  assert.equal(md('Run ``echo `date`. Risk: a`` now. Risk: b'), '<p>Run <code>echo `date`. Risk: a</code> now.</p><h4>Risk</h4><p>b</p>', 'code that holds a backtick');
+});
+
+test('a list keeps its numbers, also when something stands between its items', () => {
+  assert.deepEqual([...md('1. a\n\n2. b\n\n5) c\n6) d').matchAll(/<ol start="(\d+)">/g)].map(m => m[1]), ['1', '2', '5']);
 });
 
 let browser;

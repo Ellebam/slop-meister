@@ -226,7 +226,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 1440, height: 900}]) 
     assert.equal(await button.getAttribute('aria-disabled'), 'true');
     await button.evaluate(b => b.click());
     const body = 'token=token-1&note=Super+cryptic%2C+did+not+understand+anything.';
-    assert.deepEqual(posts, [body]);
+    assert.deepEqual(posts, [body]); assert.equal(await page.locator('#g-dz b').innerText(), '1');
     await first.abort();
     await bar.getByRole('alert').filter({hasText: 'not stored'}).waitFor();
     await bar.locator('[data-q="1"]').click();
