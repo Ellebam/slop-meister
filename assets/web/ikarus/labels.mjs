@@ -144,7 +144,13 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     if (names.length) nameTag(names.length === 1 ? '1 repository' : names.length + ' repositories', x, y, 10, .66, 500, undefined, own); }
   const color = a => THEME.colors[THEME.state[stateKey(a)]];
   // In Boss mode, managers stay strictly below their node (with small lateral offset + leader tick if needed) so subordinates never climb onto a parent node; workers try below then right/left.
-  function agentTag(a, p, alpha, weight) {
+  const agentTag = (a, p, alpha, weight) => besideAgent(a, p, alpha, weight) || W.mode !== 'boss' && attention(a) === 2 && !a.route && inCrowd(a, p, alpha, weight);
+  // In a crowd the name of an agent that works may cover other agents and a planet, but never a block or another label. It takes the free place that is nearest to its agent. In Boss a name never covers an agent.
+  function inCrowd(a, p, alpha, weight) { const t = short(a.name), r = a.drawn ? a.drawn.r : a.r * p.s, half = textWidth(weight + ' 10.5px ' + fam, t) / 2 + 10;
+    for (let d = r; d < r + 60; d += 4) for (const [x, y] of [[0, d + 2], [0, -d - 16], [half + d + 4, -8], [-half - d - 4, -8], [half, d + 2], [-half, d + 2], [half, -d - 16], [-half, -d - 16]])
+      if (nameTag(t, p.x + x, p.y + y, 10.5, alpha, weight, color(a), a, undefined, undefined, true)) return true;
+    return false; }
+  function besideAgent(a, p, alpha, weight) {
     const t = short(a.name), col = color(a), rad = a.drawn ? a.drawn.r : a.r * p.s * (W.mode === 'boss' ? 1.05 : 1.8);
     const d = a.drawn ? a.r * p.s * 2 + 5 : rad + 4;
     if (W.mode === 'boss') {
@@ -158,13 +164,11 @@ export function addLabels(E, g2, {cs, ui, icons}) {
       return nameTag(t, p.x + rad + 6 + wEst / 2, p.y - 8, 10.5, alpha, weight, col, a) ||
         nameTag(t, p.x - rad - 6 - wEst / 2, p.y - 8, 10.5, alpha, weight, col, a);
     }
-    const below = over => nameTag(t, p.x, p.y + d, 10.5, alpha, weight, col, a, undefined, undefined, over); if (below()) return true;
+    if (nameTag(t, p.x, p.y + d, 10.5, alpha, weight, col, a)) return true;
     if (a.route) return false;
     if (a.drawn) return nameTag(t, p.x, p.y - d - 12, 10.5, alpha, weight, col, a);
     const side = rad + 16 + textWidth(weight + ' 10.5px ' + fam, t) / 2, spots = [[side, -8], [-side, -8], [0, -d - 16], [0, d + 14], [0, -d - 32], [0, d + 32], [0, -d - 50]];
-    const around = over => spots.some(([x, y]) => nameTag(t, p.x + x, p.y + y, 10.5, alpha, weight, col, a, undefined, undefined, over));
-    // In a crowd the name of an agent that works may cover other agents and a plot, but never a block or another label.
-    return around() || attention(a) === 2 && (below(true) || around(true));
+    return spots.some(([x, y]) => nameTag(t, p.x + x, p.y + y, 10.5, alpha, weight, col, a));
   }
   const proj = new Map();
   let lastDrawAt = -1e9, iw, ih;
