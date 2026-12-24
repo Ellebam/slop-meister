@@ -14,6 +14,8 @@ umask 077
 mkdir -p "${MAC_LOCAL_STATE:?}"
 cd "$MAC_LOCAL_STATE"
 export GIT_CONFIG_GLOBAL=/dev/null GH_PROMPT_DISABLED=1
+# A look during a run fetches main too, so each command has its own branch for it.
+main=main-${1-}
 
 # A command substitution forgets set -e, so the functions below pass each failure on themselves.
 # Nothing but the program that keeps the computer may inherit file 9, the lock of a run.
@@ -62,10 +64,10 @@ judge() {
     given=$(api "commits/$1/status?per_page=100" --jq \
         'any(.statuses[]; .context == "mac-local" and .state == "success")' --paginate) || return
     [[ -d git ]] || git init -q --bare git || return
-    git -C git fetch -q "https://github.com/$repo.git" +main:refs/heads/main "$1" || return
+    git -C git fetch -q "https://github.com/$repo.git" "+main:refs/heads/$main" "$1" || return
     if [[ $failed$red == *true* ]]; then id+=' failed-before'
     elif [[ $given == *true* ]]; then id+=' status-set'
-    elif ! git -C git merge-tree --write-tree main "$1" > /dev/null; then id+=' conflict'
+    elif ! git -C git merge-tree --write-tree "$main" "$1" > /dev/null; then id+=' conflict'
     else id+=' ready'; fi
     echo "$age $tests $id"
 }
@@ -98,8 +100,8 @@ look() {
                         touch "$sha.said"
                     fi
                     continue
-                fi
-                verdict=busy
+                elif (($? == 75)); then verdict=busy
+                else verdict="free-failed"; fi
             fi
             if ((age >= 3600)) && [[ ! -e $sha.wait && ($verdict != busy || ! -e $sha.log) ]]; then
                 touch "$sha.wait"
@@ -117,18 +119,22 @@ look() {
 snapshot() {
     local list id line
     list=$(heads) && id=$(sed -n "s/^$1 //p" <<< "$list") && [[ -n $id ]] && line=$(judge "$1" "$id") &&
-        echo "$(git -C git rev-parse main) $id ${line#* }"
+        [[ -n $line ]] && echo "$(git -C git rev-parse "$main") $id ${line#* }"
 }
 
 run() {
     # The trap at the end runs after this function, so job is not local.
-    local sha=$1 missing before tests after commit versions code; job=
+    local sha=$1 before tests after commit versions code; job=
     [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "expected a full commit" >&2; return 2; }
     # The test of a killed run can still use the clone, and then the computer is not free.
     # A missing program is no red test, so it is named here. The free program can set another PATH for the job.
-    if ! hold || ! missing=$("$free" sh -c 'for p; do command -v "$p" > /dev/null || printf " %s" "$p"; done' \
-        sh cargo rustc rustdoc node npm 9>&-); then echo "the computer is busy" >&2; return 75; fi
-    [[ -z $missing ]] || { echo "nothing started, not in the PATH:$missing" >&2; return 69; }
+    hold || { echo "the computer is busy with another run" >&2; return 75; }
+    "$free" bash -c 'for p; do command -v "$p" > /dev/null || { echo "not in the PATH: $p" >&2; code=69; }; done
+        exit "${code-0}"' bash cargo rustc rustdoc node npm 9>&- || {
+        code=$?
+        echo "nothing started, MAC_LOCAL_FREE ended with $code (69 is a missing program, 75 a busy computer)" >&2
+        return "$code"
+    }
     before=$(snapshot "$sha" 9>&-) || { echo "GitHub shows no dropped build for this head" >&2; return 1; }
     [[ $before == *' ready' ]] || { echo "refused: ${before##* }" >&2; return 1; }
     trap 'set +e; if [[ -n $job ]]; then kill -- "-$job"; wait "$job"; fi 2> /dev/null; rm -rf work' EXIT
@@ -155,6 +161,8 @@ run() {
         echo "no status, the run ended with $code (75 is a busy computer), log $PWD/$sha.log" >&2
         return "$code"
     }
+    # Ends what a green test left running.
+    kill -- "-$job" 2> /dev/null || true
     job=
     # A part of the job runs with the Git of the system.
     versions=$({ git version; PATH=/usr/bin:/bin git version; } 9>&- | cut -d ' ' -f 3 | sort -u | paste -sd / -)

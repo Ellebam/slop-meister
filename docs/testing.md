@@ -31,6 +31,7 @@ When GitHub drops the `mac` job because no machine is free, a local Mac can repl
 | Reason | Meaning |
 |---|---|
 | `busy` | The Mac is in use |
+| `free-failed` | The program `MAC_LOCAL_FREE` ended with another code than 75 |
 | `failed-before` | The job failed on GitHub in one attempt or an older build of the commit, so a green run here would hide a fault |
 | `conflict` | The head does not merge with `main` |
 | `status-set` | The head already has the status, but the `tests` job is still red |

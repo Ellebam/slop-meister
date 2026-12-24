@@ -56,15 +56,17 @@ echo "$answer" | jq --arg sha "$sha" --arg event "$event" "$wanted" | jq "$pages
         w.program(
             "fake/git",
             r#"if { true >&9; } 2> /dev/null; then echo "$*" >> "$HOME/git-has-lock"; fi
+[ ! -e "$HOME/git-hook" ] || . "$HOME/git-hook"
 PATH=${PATH#*:} exec git "$@""#,
         );
         w.program(
             "free",
             r#"[ ! -e "$HOME/busy" ] || exit 75
-if [ "$1" != bash ] && { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi
+echo 'the computer is reserved'
 [ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
-# This program keeps the lock of the run as long as the test runs.
-[ "$1" != bash ] || { true >&9; } || exit 1
+# This program keeps the lock of the run as long as the test runs, and only then.
+case $* in *mac-job.sh*) { true >&9; } || exit 1 ;;
+    *) if { true >&9; } 2> /dev/null; then echo 'the look at the computer has the lock' >&2; exit 1; fi ;; esac
 exec "$@""#,
         );
         w.put("origin/a", "1\n");
@@ -383,7 +385,13 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
         reset();
         case();
         assert_eq!(w.look(), "", "{why}");
-        assert!(!w.script(&["run", &sha]).status.success(), "{why}");
+        let out = w.script(&["run", &sha]);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{why}: {error}");
+        assert_eq!(
+            error, "GitHub shows no dropped build for this head\n",
+            "{why}"
+        );
     }
     reset();
     w.edit("actions_runs_7_jobs", |v| {
@@ -470,6 +478,11 @@ fn busy_mac_waits_and_tells_once_after_an_hour() {
     w.put("busy", "");
     assert_eq!(w.script(&["run", &sha]).status.code(), Some(75));
     fs::remove_file(w.home.join("busy")).unwrap();
+    // A broken program is not a busy computer.
+    w.program("faulty", "exit 3");
+    let mut broken = w.command(&["run", &sha]);
+    broken.env("MAC_LOCAL_FREE", w.home.join("faulty"));
+    assert_eq!(broken.output().unwrap().status.code(), Some(3));
     let said = fs::File::open(w.home.join(format!("state/{sha}.said"))).unwrap();
     for (minutes, news) in [(20, String::new()), (31, format!("run {sha}\n"))] {
         let then = SystemTime::now() - Duration::from_secs(minutes * 60);
@@ -483,6 +496,11 @@ fn busy_mac_waits_and_tells_once_after_an_hour() {
             "a quiet look must not start the time again"
         );
     }
+    let w = World::plain();
+    w.aged(3700);
+    w.program("free", "exit 3");
+    let sha = w.sha("change");
+    assert_eq!(w.look(), format!("wait {sha} free-failed\n"));
 }
 
 #[test]
@@ -491,9 +509,14 @@ fn one_dropped_job_is_enough() {
     let sha = w.sha("change");
     w.jobs(vec![w.mac(1, 11)]);
     assert_eq!(w.look(), format!("run {sha}\n"));
+    w.put("during", "sleep 300 &\necho $! > \"$HOME/pid\"\n");
     let out = w.script(&["run", &sha]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(w.writes().lines().count(), 2);
+    let left = fs::read_to_string(w.home.join("pid")).unwrap();
+    w.wait_for("a green test leaves nothing running", || {
+        !alive(left.trim())
+    });
 }
 
 #[test]
@@ -544,6 +567,17 @@ sed -i.old 's/"id":12/"id":13/' actions_runs_7_jobs"#,
             r#"cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
 echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
         ),
+        (
+            "main moved and a look of the timer writes the old one again",
+            r#"old=$(git rev-parse HEAD^1)
+cat > "$HOME/git-hook" <<END
+case "\$*" in '-C git rev-parse '*)
+    for ref in main main-look; do PATH=\${PATH#*:} command git -C git update-ref refs/heads/\$ref $old; done ;;
+esac
+END
+cd "$HOME/origin" && git checkout -q main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m next
+echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
+        ),
     ] {
         let w = World::plain();
         w.put("during", &format!("{during}\n"));
@@ -577,7 +611,7 @@ fn missing_program_is_named_and_is_no_red_test() {
     // Only what this folder holds is in the PATH of the job, as with a timer that starts without a login.
     w.put(
         "free-hook",
-        r#"case $1 in sh|bash)
+        r#"case $1 in bash)
     PATH=${PATH#*:}; rm -rf "$HOME/few"; mkdir "$HOME/few"
     for p in sh bash git; do printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v $p)" > "$HOME/few/$p"; done
     for p in cargo rustc rustdoc node npm; do [ "$p" = "$(cat "$HOME/missing")" ] || cp "$HOME/fake/$p" "$HOME/few/"; done
@@ -591,7 +625,7 @@ esac
         let out = w.script(&["run", &sha]);
         let error = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(
-            error.ends_with(&format!("not in the PATH: {tool}\n")),
+            error.starts_with(&format!("not in the PATH: {tool}\nnothing started")),
             "{error}"
         );
         assert_eq!(out.status.code(), Some(69), "{error}");
