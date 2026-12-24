@@ -1,6 +1,6 @@
 # Home Assistant approval setup for agents
 
-Use the existing managed Home Assistant service. Keep one approval service. Slopmeister asks for a decision and runs the command locally only after approval. The service never needs a vault token or the secret.
+Use the existing managed Home Assistant service. Keep one approval service. Ikarus asks for a decision and runs the command locally only after approval. The service never needs a vault token or the secret.
 
 1. Find the host's approved Home Assistant configuration. Confirm that the approval service is enabled, that it names the intended operator and devices, and that only the host administrator can read its settings. Keep credentials and webhook addresses out of chat, Git and logs. Stop if the service or the private settings are missing.
 2. On an independent host, have the host administrator review the [original integration and settings](https://github.com/Ellebam/slop-meister/tree/c374a9ba3637e59a4f3d9b2ad3926a17b2c6fe2b/host/home-assistant) and [installation safeguards](https://github.com/Ellebam/slop-meister/blob/c374a9ba3637e59a4f3d9b2ad3926a17b2c6fe2b/host/approval.md) before adapting them. These links describe a fixed reference version. It closes every question after ten minutes, so the adapted service must add the fields `seconds` and `withdraw` of the [Home Assistant route](../docs/1password-access.md#home-assistant-route). Preserve existing settings, validate before a restart and keep a rollback copy. Never replace a live installation as part of workstation setup.

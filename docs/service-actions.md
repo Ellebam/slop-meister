@@ -12,7 +12,7 @@ Bots automatically use the sole matching project. For shared actions specify the
 
 Set `service_actions = ["jira-read", "confluence-read"]` under the plot's `[target]`. An empty or omitted list delivers nothing. Unknown actions fail delivery. Each integration needs a declaration and checked-in consumer. Arbitrary commands and URLs are forbidden.
 
-Keep operator-owned `0600` profiles at `~/.config/slopmeister/access/<plot>/jira-read.json` or `confluence-read.json`, outside Slopmeister and shared notes. Reads and writes share routing, expected identity and credential references. Delivery sets the action and drops read queries for writers. Profiles contain no credentials or write authority. Field notes own access facts and references.
+Keep operator-owned `0600` profiles at `~/.config/slopmeister/access/<plot>/jira-read.json` or `confluence-read.json`, outside Ikarus and shared notes. Reads and writes share routing, expected identity and credential references. Delivery sets the action and drops read queries for writers. Profiles contain no credentials or write authority. Field notes own access facts and references.
 
 ```json
 {
@@ -36,7 +36,7 @@ For PAT-only HTTPS, omit both `password_ref` and `certificate_document`. This sk
 
 Optional `server_ca` replaces system trust with one PEM certificate. Use an absolute path without symlinks to an operator-owned regular file that group and others cannot write. Use a private `0700` directory because the supervisor checks only file permissions. Linux curl uses OpenSSL with an empty CA directory and loads the legacy provider only for certificate requests. macOS uses SecureTransport for pinned PAT reads and refuses pins with client certificates before credential access. Field profiles omit this setting.
 
-The token file is an owned regular `0600` file in a private `0700` directory. It contains one `OP_SERVICE_ACCOUNT_TOKEN` assignment followed by a newline. Provision it through an operator-authorized secret-entry path. Do not print it, put it in Git or iCloud, link it into a repository, copy it into worktrees, or export it in shell startup files. Only Slopmeister's delivered consumer reads it. Directory sessions use the same location.
+The token file is an owned regular `0600` file in a private `0700` directory. It contains one `OP_SERVICE_ACCOUNT_TOKEN` assignment followed by a newline. Provision it through an operator-authorized secret-entry path. Do not print it, put it in Git or iCloud, link it into a repository, copy it into worktrees, or export it in shell startup files. Only Ikarus's delivered consumer reads it. Directory sessions use the same location.
 
 The service account must have read access to exactly the selected vault. This is vault-wide access, not per-item authorization. Keep its expiry and rotation policy explicit. An absent, revoked or expired token fails without desktop fallback. Rotation means replacing the protected file through the approved secret-entry path and revoking the old token in 1Password. Removing a plot declaration prevents new delivery but does not revoke an existing snapshot or token. Revoke upstream access when immediate removal is needed.
 

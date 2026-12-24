@@ -16,7 +16,7 @@ The operator signs in through `claude auth login`, `~/.local/bin/codex login` an
 
 ## Clone and check
 
-Use the clone in which you were started. Clone `https://github.com/Ellebam/slop-meister.git` only at an absent destination. Run `slop config check` and `slop render --check` there. If `~/.local/bin/slop --version` fails, follow First install in `docs/releases.md` before the home install, also after a source build. Only changes to Slopmeister itself follow `CONTRIBUTING.md`.
+Use the clone in which you were started. Clone `https://github.com/Ellebam/slop-meister.git` only at an absent destination. Run `slop config check` and `slop render --check` there. If `~/.local/bin/slop --version` fails, follow First install in `docs/releases.md` before the home install, also after a source build. Only changes to Ikarus itself follow `CONTRIBUTING.md`.
 
 ## Prepare the vault
 
@@ -57,13 +57,13 @@ For answers on this computer only, set up the local board on `127.0.0.1`.
 1. Run `slop board start`, then `slop board status`, which prints its address.
 2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with `slop board post --board local --run bot:setup < <file>`. Give the operator the printed link. After the answer, `slop board pickup --run bot:setup --number <number> --board local` must print it.
 
-For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
+For answers from the phone too, set up a remote board and the view on Linux. The view is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 
-1. Write each session machine's alias to `~/.config/slop/host` and copy `examples/hosts.json` to `~/.config/slop/hosts.json` with the board's machine in group `board` and the Ikarus machine in group `ikarus`, using the group format in `docs/agent-hosts.md`. Use the paths here for `slop`. Keep both files owner-only.
-2. Follow the Decision board and Ikarus sections of `host/README.md`, including the tailnet policy grants and the approved Mac setup. In both deployment commands set `HOST_INVENTORY="$HOME/.config/slop/hosts.json"`. Each deployment needs administrator rights and the operator's order.
-3. Run the board and Ikarus service checks with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
+1. Write each session machine's alias to `~/.config/slop/host` and copy `examples/hosts.json` to `~/.config/slop/hosts.json` with the board's machine in group `board` and the machine for the view in group `ikarus`, using the group format in `docs/agent-hosts.md`. Use the paths here for `slop`. Keep both files owner-only.
+2. Follow the sections for the Decision board and the view in `host/README.md`, including the tailnet policy grants and the approved Mac setup. In both deployment commands set `HOST_INVENTORY="$HOME/.config/slop/hosts.json"`. Each deployment needs administrator rights and the operator's order.
+3. Run the service checks for the board and the view with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
 4. Give each other machine its SSH route to the board's machine with `docs/remote-dispatch.md`, and pair it in Orca there under its alias.
-5. Post one test question from each machine as above, without `--board local`. The operator answers it in Ikarus Decisions on each named device, and `pickup --board remote` must show the answer with its `answer.source`.
+5. Post one test question from each machine as above, without `--board local`. The operator answers it in the Decisions panel of the view on each named device, and `pickup --board remote` must show the answer with its `answer.source`.
 
 ## Set up Orca
 
