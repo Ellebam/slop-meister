@@ -55,6 +55,7 @@ fn action_config_binds_each_client_and_readonly_mode() {
         ])
     );
     assert!(codex_server.get("env").is_none());
+    assert_eq!(codex_server["tool_timeout_sec"].as_integer(), Some(2160));
     let (claude_mcp, mode) = &files[".claude/service-actions/mcp.json"];
     assert_eq!(*mode, 0o444);
     assert_eq!(
@@ -63,7 +64,8 @@ fn action_config_binds_each_client_and_readonly_mode() {
             "mcpServers": {
                 "jira_write": {
                     "command": "/pinned/slop",
-                    "args": ["action", "jira-write", "--native"]
+                    "args": ["action", "jira-write", "--native"],
+                    "timeout": 2_160_000
                 }
             }
         })
@@ -75,6 +77,23 @@ fn action_config_binds_each_client_and_readonly_mode() {
             .any(|k| k.starts_with(".agents/service-actions/") || k.starts_with(".agents/plugins/")),
         "claude/codex workspaces must not receive agy action files"
     );
+}
+
+#[test]
+fn an_earlier_release_gets_the_present_limits_once() {
+    let old = r#"{"mcpServers":{"jira_write":{"args":["action"],"command":"/slop"}}}"#;
+    let codex = "[mcp_servers.jira_write]\nrequired=true\ntool_timeout_sec=960\n";
+    for (key, text, wanted) in [
+        (CLAUDE_SERVERS, old, "\"timeout\":2160000"),
+        (AGY_SERVERS, old, "\"timeoutSeconds\":2160"),
+        (".codex/config.toml", codex, "\ntool_timeout_sec=2160\n"),
+    ] {
+        let new = limits(key, text.into()).unwrap();
+        assert!(new.contains(wanted), "{new}");
+        assert_eq!(limits(key, new.clone()).unwrap(), new);
+    }
+    let other = limits(".codex/hooks.json", old.into()).unwrap();
+    assert_eq!(other, old);
 }
 
 #[test]
@@ -128,8 +147,34 @@ fn agy_action_config_emits_readonly_profiles_and_plugin() {
     assert_eq!(*mcp_mode, 0o400);
     assert_eq!(
         serde_json::from_slice::<Value>(mcp_bytes).unwrap(),
-        json!({"mcpServers": {"jira_write": {"command": "/pinned/slop", "args": ["action", "jira-write", "--native"]}}})
+        json!({"mcpServers": {"jira_write": {"command": "/pinned/slop", "args": ["action", "jira-write", "--native"], "timeoutSeconds": 2160}}})
     );
+}
+
+// A write waits up to 1810 seconds for the approval and then runs for up to 300. Without a
+// limit of our own agy ends the call after three minutes and Claude after 30.
+const TOOL_SECONDS: u32 = 2160;
+const CLAUDE_SERVERS: &str = ".claude/service-actions/mcp.json";
+const AGY_SERVERS: &str = ".agents/plugins/slop-service-actions/mcp_config.json";
+
+/// Gives the write tools of a session from an earlier release the present limit.
+pub(super) fn limits(key: &str, text: String) -> Result<String, String> {
+    let (field, limit) = match key {
+        ".codex/config.toml" => {
+            let limit = format!("\ntool_timeout_sec={TOOL_SECONDS}\n");
+            return Ok(text.replace("\ntool_timeout_sec=960\n", &limit));
+        }
+        CLAUDE_SERVERS => ("timeout", TOOL_SECONDS * 1000),
+        AGY_SERVERS => ("timeoutSeconds", TOOL_SECONDS),
+        _ => return Ok(text),
+    };
+    let mut config: Value =
+        serde_json::from_str(&text).map_err(|_| "invalid service configuration")?;
+    let servers = config["mcpServers"].as_object_mut();
+    for server in servers.ok_or("invalid service configuration")?.values_mut() {
+        server[field] = json!(limit);
+    }
+    Ok(format!("{config}\n"))
 }
 
 pub(super) fn apply(
@@ -171,13 +216,13 @@ pub(super) fn apply(
             profile.as_object_mut().unwrap().remove("backlog_jql");
             let name = action.replace('-', "_");
             let args = json!(["action", action, "--native"]);
-            let entry = json!({"command":binary,"args":args});
-            servers[&name] = entry.clone();
+            servers[&name] = json!({"command":binary,"args":args,"timeout":TOOL_SECONDS * 1000});
             if agy {
-                agy_servers[&name] = entry;
+                agy_servers[&name] =
+                    json!({"command":binary,"args":args,"timeoutSeconds":TOOL_SECONDS});
             }
             codex.push_str(&format!(
-                "\n[mcp_servers.{name}]\ncommand={}\nargs={args}\nenv_vars=[\"SLOPMEISTER_SESSION_WORKSPACE\",\"CODEX_THREAD_ID\"]\nrequired=true\ntool_timeout_sec=960\n",
+                "\n[mcp_servers.{name}]\ncommand={}\nargs={args}\nenv_vars=[\"SLOPMEISTER_SESSION_WORKSPACE\",\"CODEX_THREAD_ID\"]\nrequired=true\ntool_timeout_sec={TOOL_SECONDS}\n",
                 json!(binary)
             ));
             let policy: toml::Table = source_rules.parse().map_err(|_| "invalid service policy")?;
@@ -219,7 +264,7 @@ pub(super) fn apply(
     }
     if servers != json!({}) {
         files.insert(
-            ".claude/service-actions/mcp.json".into(),
+            CLAUDE_SERVERS.into(),
             (
                 format!("{}\n", json!({"mcpServers":servers})).into_bytes(),
                 0o444,
@@ -235,7 +280,7 @@ pub(super) fn apply(
             ),
         );
         files.insert(
-            ".agents/plugins/slop-service-actions/mcp_config.json".into(),
+            AGY_SERVERS.into(),
             (
                 format!("{}\n", json!({"mcpServers":agy_servers})).into_bytes(),
                 0o400,

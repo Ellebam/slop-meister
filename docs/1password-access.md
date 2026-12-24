@@ -61,7 +61,7 @@ The question shows the reason, session, host, exact command, references, env-fil
 
 Task sessions use the saved launcher identity through `SLOPMEISTER_SESSION_WORKSPACE`, independent of the command directory. Missing or invalid identity refuses the request. Wait for launcher confirmation or relaunch after installation. The phone service sets `SLOPMEISTER_PHONE_SESSION=1` and shows `Phone session` without requiring a task worker. A supplied worker identity takes precedence and cannot fall back to that label.
 
-After Home Assistant accepts the question, the command prints `op: request <id> waits for Home Assistant approval` and waits up to ten minutes. Give the tool call that timeout. Only approval of this ID starts it. Denial and expiry exit 1 with `denied` or `timed out`. An interrupted wait asks again. A press without a waiting request releases nothing.
+After Home Assistant accepts the question, the command prints `op: request <id> waits up to 30 minutes for Home Assistant approval`. Start it as a [background command](#wait-in-the-background), because a foreground call ends earlier. Only approval of this ID starts it. Denial and expiry exit 1 with `denied` or `timed out`. An interrupted wait takes its question back and asks again on the next run. A press without a waiting request releases nothing.
 
 If a confirmed worker cannot connect before sending the question, the wrapper asks the 1Password app for access to the same tiered request. It drops service, Connect and session credentials and requests [desktop app integration](https://www.1password.dev/cli/app-integration-security). The app can reuse authorization in the same terminal, so a new prompt is not guaranteed. If the app refuses, stop.
 
@@ -104,12 +104,25 @@ Only the operator orders this `needs_intent` route, in any session, for any vaul
 
 `~/.config/slopmeister/op/home-assistant.json` holds `ask_url`, `answer_url` and `token`. The [host guide](../host/README.md#home-assistant-approval-route) owns the Linux Home Assistant deployment, the route and its credential. Secret resolution runs locally on either supported workstation. No Linux broker is required. The answer route refuses HTTP 404 immediately and reports a server error after three consecutive failed polls.
 
-- The question is one `POST` to `ask_url` with the JSON fields `id`, `title` and `message`. The `id` is 32 random hex characters. A redirect is refused. Success requires a JSON object with `accepted` set to the boolean `true`, not merely HTTP 200. The host bounds streamed questions before notification.
+- The question is one `POST` to `ask_url` with the JSON fields `id`, `title`, `message` and `seconds`. The `id` is 32 random hex characters. `seconds` is 1800, the time in which a press counts. A redirect is refused. Success requires a JSON object with `accepted` set to the boolean `true`, not merely HTTP 200. The JSON has at most 3500 bytes, because Apple refuses a push above 4096. The command refuses a longer request before it asks, and the host refuses one while it reads.
 - The answer is one `GET` to `answer_url` with the token as bearer credential. It returns JSON with a map `decisions` from request ID to `approved` or `denied`, at the top level or under `attributes` as a Home Assistant state carries it.
-- Home Assistant records the first press of the operator's own user within ten minutes of the question, and nothing else writes a decision.
+- Home Assistant records the first press of the operator's own user within `seconds` after it took the question, and nothing else writes a decision. Without the field a question lives 600 seconds. The command reads ten seconds longer, so Home Assistant always closes first. Time in which the computer sleeps counts too.
+- A wait that ends without a decision sends one `POST` to `ask_url` with `id` and `withdraw` set to `true`. Home Assistant closes that question and removes its notification. The command ignores the reply. A stopped command can need up to seven seconds for this while Home Assistant does not answer. A process killed before that (`SIGKILL`) cannot send it, so that question stays until its time is over and a press releases nothing.
 - The credential can send a question and read answers. Home Assistant must refuse it for every service that operates a device.
 
-Install the updated Home Assistant route before updating requesters that require its receipt. An older route with an empty successful response is refused. Invalid answer JSON or failed answer authentication also refuses before secret resolution. These instructions do not authorize deployment.
+Install the updated Home Assistant route before updating requesters that require its receipt. An older route with an empty successful response is refused. A route that does not know `seconds` closes the question after ten minutes, and the command then waits for nothing until its own end. Invalid answer JSON or failed answer authentication also refuses before secret resolution. These instructions do not authorize deployment.
+
+### Wait in the background
+
+Start `op tier-two` with the background execution of your client, keep the name or number it gives, and go on with work that does not need the secret. Collect the result of that same process. Never start a second one for the same request, because each start asks again. If nothing else is left to do, record `Waiting on: Home Assistant approval, look again HH:MM UTC` in the task notes, so that the manager's watch does not report a stall. To give up, stop the process, which takes the question off the phone.
+
+| Client | Start | While it waits |
+| --- | --- | --- |
+| Claude Code | `run_in_background` | A foreground call moves to the background after ten minutes at most. The end of the command wakes the session. |
+| Codex | `exec_command` once | It returns a `session_id` after at most 30 seconds. Repeat `write_stdin` with that ID, empty `chars` and `yield_time_ms` 300000 until an exit code comes. For `Script running with cell ID`, call `wait` with that ID in the same way. Keep the turn open, because the end of the command does not wake the model. |
+| agy | `run_command` | The call moves to the background after at most ten seconds, and no timeout can be set. End the turn or do other work. The end of the command wakes the session. |
+
+A native write tool waits inside its own call. The launcher gives that call 36 minutes in all three clients. An upgrade with `--redispatch --upgrade` gives a worker from an earlier release the same limit.
 
 ## Set up a machine
 
