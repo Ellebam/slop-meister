@@ -87,12 +87,6 @@ async function operatorProxy(t, remote) {
   return {origin: 'http://127.0.0.1:'+proxy.address().port, peer};
 }
 
-// On a busy computer Chromium takes no picture before the first drawn frame.
-async function picture(page) {
-  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-  return (await page.screenshot()).toString('base64');
-}
-
 test('answers, slider notes, Mac remove, phone source and non-operator refusals work against the real decision board', {timeout: 240000}, async t => {
 
   const {ikarus,call,remote} = await startBoard(t,true);
