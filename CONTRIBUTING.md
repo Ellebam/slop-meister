@@ -68,7 +68,7 @@ Then install the browser for page tests and run the checks.
 
 ```sh
 npm --prefix host ci --ignore-scripts
-(cd host && npx playwright install --with-deps chromium)   # on a Mac without --with-deps
+(cd host && npx playwright install --with-deps chromium)
 task check
 ```
 

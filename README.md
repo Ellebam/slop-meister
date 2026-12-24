@@ -59,7 +59,7 @@ cd slop-meister
 
 ### Build from source
 
-You need [Rust](https://rustup.rs) and a C compiler. `rustup` picks the right version automatically. On Ubuntu or Debian, `sudo apt install git curl build-essential` installs the rest.
+You need [Rust](https://rustup.rs) and a C compiler. `rustup` picks the right version. On Ubuntu or Debian, `sudo apt install git curl build-essential` installs the rest.
 
 ```sh
 cargo build --locked -p slop
@@ -82,13 +82,13 @@ Run this in the repository folder.
 ikarus render
 ```
 
-It writes the instructions into `dist/` and changes nothing else. Then start your agent in the repository folder and type this.
+It writes the instructions into `dist/`. Links such as `AGENTS.md` lead your agent to them. Then start your agent in the repository folder and type this.
 
 ```text
 onboard me
 ```
 
-The agent checks your computer, lists what is missing and asks before installing anything into your home folder. Then follow these three steps.
+The agent checks your computer, lists what is missing and asks before installing anything into your home folder. Then follow these steps.
 
 1. [Add your project](docs/context-layer.md#onboard-a-project) with its rules and test command.
 2. [Create a bot](docs/orca.md#bots) in Orca. A bot is an agent that you chat with and that starts your tasks.
@@ -97,7 +97,7 @@ The agent checks your computer, lists what is missing and asks before installing
 ## One task in five steps
 
 1. **Plan.** The agent reads the issue and the code and writes a plan. A second agent checks it.
-2. **Build.** The agent builds the smallest working part first. Then it builds the rest.
+2. **Build.** The agent builds the smallest working part first, then the rest.
 3. **Test.** The agent uses the result like a user and runs the project test command.
 4. **Review.** A second agent tests the same version. The agent fixes what is broken and opens the pull request.
 5. **Merge.** You read the report and order the merge. Then the agent removes the worktree.
