@@ -203,7 +203,8 @@ exec "$@""#,
         let repo = text.lines().find_map(|l| l.strip_prefix("repo=")).unwrap();
         // A job in the background can pass on an ignored HUP, which bash then cannot catch.
         let mut cmd = self.sandbox.command("perl");
-        let start = "use POSIX (); $SIG{HUP} = 'DEFAULT';
+        // Cargo on macOS can pass on an open file 9 of its own, which the fakes would take for the lock.
+        let start = "use POSIX; POSIX::close(9); $SIG{HUP} = 'DEFAULT';
             POSIX::dup2(0, 9) if $ENV{OPEN_9}; exec @ARGV or die";
         cmd.args(["-e", start, "bash"])
             .arg(script)
