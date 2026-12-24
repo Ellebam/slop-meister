@@ -1,8 +1,8 @@
 # Documentation
 
-Slopmeister runs many coding agents in parallel across your projects and computers. Bots lead the agents, and a memory grows as you work.
+Ikarus runs many coding agents in parallel across your projects and computers. Bots lead the agents, and a memory grows as you work.
 
-You can use Slopmeister with Claude Code, Codex, agy and OpenCode.
+You can use Ikarus with Claude Code, Codex, agy and OpenCode.
 
 - **Many agents at once.** Each task gets its own agent, branch and copy of the project, so tasks run side by side ([launcher](launcher.md)). A task gets its own ports and services when the project needs them ([slots](slots.md)), and tasks also run on your other computers ([remote work](remote-dispatch.md)).
 - **A memory that grows.** Agents read your project's notes before they work and add what they learned when a task closes ([knowledge](context-layer.md)). A weekly run lists problems that came back and proposes one improvement for you to decide on ([weekly sessions](weekly-sessions.md)). Both are optional and need setup.
@@ -29,8 +29,6 @@ Four words come up everywhere. A **bot** is the manager you talk to, and it star
 ## Set up my computer
 
 The short way is [Try it](../README.md#try-it). Its last command starts the [setup procedure](../assets/skills/workstation/SKILL.md). It works only after `slop render`. These guides explain the parts.
-
-The older `slop` command still does the same as `ikarus` in these guides, and a version from before the command `ikarus` knows only `slop`.
 
 | I want to… | Guide |
 |---|---|
@@ -89,7 +87,7 @@ The older `slop` command still does the same as `ikarus` in these guides, and a 
 | Know what my answer allows | [What a board answer means](board-answers.md) |
 | Approve one exact action with a button | [Board action buttons](board-actions.md) |
 | Control who can use the board, or read its data | [Board access](board-access.md) and [data routes](board-data.md) |
-| Watch my agents live | [Ikarus](../host/ikarus/README.md) |
+| Watch my agents live | [Star Map](../host/ikarus/README.md) |
 
 ## Fix something that is stuck
 

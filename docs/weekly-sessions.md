@@ -16,7 +16,7 @@ The worker prepares and tests one eligible batch under the plot’s normal permi
 
 The recap compares the last complete week with the week before. It measures your sessions and deliveries, lists each problem that two or more finished tasks named, and proposes one change for the next week with the number it should move. It writes its report into the vault and leaves your setup as it is. The report also names any source the recap left unread.
 
-To run a recap by hand, start it from your Slopmeister checkout.
+To run a recap by hand, start it from your Ikarus checkout.
 
 ```sh
 ikarus launch /path/to/shop example-app example-app-recap-20261116 < assets/home/launchd/glean-kickoff.md

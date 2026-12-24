@@ -2,7 +2,7 @@
 
 You can run agents on as many of your computers as you like. Each computer runs its own workers, and your bots start and check them across computers through [remote dispatch](remote-dispatch.md). You can start with one computer and add the next one later. Each computer needs its own setup and sign-ins.
 
-Slopmeister runs on **macOS** and **Linux**. Ubuntu is the tested system. The setup up to the first sign-in was also tried on Debian and Fedora. Install commands in the tool list are for Ubuntu and Debian, so use the same tools from your own package manager elsewhere. On Linux an administrator must install Orca (the `.deb` or `.rpm` from its [releases](https://github.com/stablyai/orca/releases/latest)), `lsof` and the build tools. Without administrator rights, unpack [`gh`](https://github.com/cli/cli/releases/latest), [`rg`](https://github.com/BurntSushi/ripgrep/releases/latest), [`jq`](https://github.com/jqlang/jq/releases/latest) and [Node.js](https://nodejs.org/en/download) below `~/.local` and link their programs, also `npm`, in `~/.local/bin`. The optional Linux host layer (Home Assistant approvals, Grove page hosting, and the decision board) requires Linux, and Grove's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
+Ikarus runs on **macOS** and **Linux**. Ubuntu is the tested system. The setup up to the first sign-in was also tried on Debian and Fedora. Install commands in the tool list are for Ubuntu and Debian, so use the same tools from your own package manager elsewhere. On Linux an administrator must install Orca (the `.deb` or `.rpm` from its [releases](https://github.com/stablyai/orca/releases/latest)), `lsof` and the build tools. Without administrator rights, unpack [`gh`](https://github.com/cli/cli/releases/latest), [`rg`](https://github.com/BurntSushi/ripgrep/releases/latest), [`jq`](https://github.com/jqlang/jq/releases/latest) and [Node.js](https://nodejs.org/en/download) below `~/.local` and link their programs, also `npm`, in `~/.local/bin`. The optional Linux host layer (Home Assistant approvals, Grove page hosting, and the decision board) requires Linux, and Grove's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
 
 [Overview](../README.md) · [All documentation](README.md) · [Remote dispatch](remote-dispatch.md)
 
@@ -87,7 +87,7 @@ The doctor's `agent-browser` result is then `ok`. While the page tool and every 
 
 Keep `~/.config/slop/hosts.json` and the machine alias in `~/.config/slop/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `ikarus onboard --adopt-existing` before using its routes.
 
-## Ikarus on one machine or two
+## Star Map on one machine or two
 
 Use [host setup](../host/README.md) to check the collector and receiver. On a shared machine keep traffic local. For a second machine register a separate sender and confirm its identity and transport before accepting snapshots.
 
@@ -103,8 +103,8 @@ Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.con
 
 For G4, use disposable data and test ports. Set the Board and Grove units to read separate settings with `--config FILE`. Run `slop serve grove --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `ikarus bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
 
-For Ikarus, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `ikarus collect` under the agent account, `slop receive DIRECTORY HOST` under the forced SSH command and `slop serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
+For the Star Map, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `ikarus collect` under the agent account, `slop receive DIRECTORY HOST` under the forced SSH command and `slop serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
 
-1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Grove and Ikarus.
+1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Grove and the Star Map.
 2. For C-serve-2, inspect each mount and network view. Record each denial when a role attempts to read files, connect to sockets, signal or trace either other role.
-3. For C-serve-3, check each proxy origin and allowed route in a browser. Verify that a sandboxed Grove page cannot read Ikarus data or post to the Board. Keep live routes unchanged.
+3. For C-serve-3, check each proxy origin and allowed route in a browser. Verify that a sandboxed Grove page cannot read data of the Star Map or post to the Board. Keep live routes unchanged.

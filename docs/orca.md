@@ -15,7 +15,7 @@ Orca is the terminal and mobile hub where you talk to your **bots**, watch activ
 
 ## Bots
 
-**Bot management is the primary way to work in Slopmeister.** Instead of opening terminals yourself, you chat with Orca bots that own groups of projects (plots). Each manager bot plans with you, launches isolated workers (`--managed-by bot:<name>`), tracks stalls, relays your answers, reviews finished work against its Goal block, and brings back clean reports. The workers push and merge, and a production deploy waits for your order.
+**Bot management is the primary way to work in Ikarus.** Instead of opening terminals yourself, you chat with Orca bots that own groups of projects (plots). Each manager bot plans with you, launches isolated workers (`--managed-by bot:<name>`), tracks stalls, relays your answers, reviews finished work against its Goal block, and brings back clean reports. The workers push and merge, and a production deploy waits for your order.
 
 ### How bots are built and installed
 

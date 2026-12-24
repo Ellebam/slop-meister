@@ -42,9 +42,9 @@ The copies of a review share one folder below `TMPDIR`. It goes when the review 
 The review output and the failure log hide private values. The reviewer is told not to quote a secret and the output stays on the host, so these limits are accepted.
 
 - A value that starts before the last 64 KiB of a log stays readable.
-- A value stays readable when only a name that no rule knows marks it, as listed in the comments of [#354](https://github.com/Ellebam/slop-meister/issues/354).
+- A value stays readable when only a name that no rule knows marks it, as listed in the comments of [#354](https://github.com/Ellebam/ikarus/issues/354).
 - The start of the next JSON field after a double backslash is hidden, and so is a public link of 200 or more characters after a name.
-- Points 2 to 7 of [#326](https://github.com/Ellebam/slop-meister/issues/326) need a purpose-made input, such as a verdict with the same key twice.
+- Points 2 to 7 of [#326](https://github.com/Ellebam/ikarus/issues/326) need a purpose-made input, such as a verdict with the same key twice.
 
 A change that a user can see, or that changes an AI reply, waits until support has really used the running product. Do not call it ready or merge it while `free_test` is missing or `could_not_run`. Make the product reachable and run support again. When support still cannot reach it, start one proof session for the free test alone. Its result on the same candidate then counts as the free test, and you record it in your notes. If that fails too, mail your manager, or ask the operator when you have none, and wait. Documentation and other changes with no observable behavior never wait. Their plan says exactly `Live check: none: no observable behavior`.
 
