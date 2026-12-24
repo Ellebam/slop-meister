@@ -23,13 +23,15 @@ heads() {
     local main pulls runs
     main=$(api commits/main --jq .sha) || return
     pulls=$(api 'pulls?state=open&base=main&per_page=100' --jq '.[] | select(.draft == false and
-        .head.repo.id == .base.repo.id and (.head.ref | startswith("hotfix/") | not)) | .head.sha') || return
+        .head.repo.id == .base.repo.id and (.head.ref | startswith("hotfix/") | not)) |
+        .head.sha + " " + .head.ref' --paginate) || return
     runs=$(api 'actions/workflows/slop.yml/runs?per_page=100' --jq '.workflow_runs[] |
-        [.head_sha, .event, .head_branch, .id, .status, .conclusion // "none"] | @tsv') || return
+        select(.head_repository.id == .repository.id) | [.head_sha, .event, .head_branch, .id, .status, .conclusion // "none"] | @tsv') || return
+    # A draft, a fork or a hotfix can hold the same commit, so the branch must be the same too.
     # The awk of macOS takes no line break in -v.
     pulls=$pulls awk -F '\t' -v main="$main" '
         BEGIN { n = split(ENVIRON["pulls"], list, "\n"); for (i = 1; i <= n; i++) open[list[i]] = 1 }
-        ($2 == "push" && $3 == "main" && $1 == main) || ($2 == "pull_request" && $1 in open) {
+        ($2 == "push" && $3 == "main" && $1 == main) || ($2 == "pull_request" && ($1 " " $3) in open) {
             if (!seen[$1 $2]++ && $5 == "completed" && $6 == "failure") print $1, $4 }' <<< "$runs"
 }
 
@@ -37,9 +39,9 @@ heads() {
 # Only the verdict "ready" lets our Mac replace the job.
 judge() {
     local jobs age tests failed ids id notes red given drops=0
-    jobs=$(api "actions/runs/$2/jobs?filter=all&per_page=100" --jq '
-        def newest(n): [.jobs[] | select(.name == n)] | max_by(.run_attempt);
-        [.jobs[] | select(.name == "mac")] as $mac |
+    jobs=$(api "actions/runs/$2/jobs?filter=all&per_page=100" --jq '.jobs[]' --paginate | jq -rs '
+        def newest(n): [.[] | select(.name == n)] | max_by(.run_attempt);
+        [.[] | select(.name == "mac")] as $mac |
         # A job that a later attempt only copied has no runner ID at all.
         ([$mac[] | select(.conclusion == "cancelled" and .runner_id == 0)] | sort_by(.run_attempt)) as $drops |
         select(newest("build").conclusion == "success" and newest("tests").conclusion == "failure" and
@@ -54,24 +56,24 @@ judge() {
     done
     # The last try counts here. A build that a person or a newer push stopped has another note.
     [[ $notes == *'not acquired by Runner'* ]] || return 0
-    # This finds every try in every build of the same commit.
+    # This finds every try in every build of the same commit, with one line for each page.
     red=$(api "commits/$1/check-runs?check_name=mac&filter=all&per_page=100" --jq \
-        'any(.check_runs[]; .conclusion == "failure" or .conclusion == "timed_out")') || return
+        'any(.check_runs[]; .conclusion == "failure" or .conclusion == "timed_out")' --paginate) || return
     given=$(api "commits/$1/status?per_page=100" --jq \
-        'any(.statuses[]; .context == "mac-local" and .state == "success")') || return
+        'any(.statuses[]; .context == "mac-local" and .state == "success")' --paginate) || return
     [[ -d git ]] || git init -q --bare git || return
     git -C git fetch -q "https://github.com/$repo.git" +main:refs/heads/main "$1" || return
     if [[ $failed$red == *true* ]]; then id+=' failed-before'
-    elif [[ $given == true ]]; then id+=' status-set'
+    elif [[ $given == *true* ]]; then id+=' status-set'
     elif ((drops < 2)); then id+=' one-try'
     elif ! git -C git merge-tree --write-tree main "$1" > /dev/null; then id+=' conflict'
     else id+=' ready'; fi
     echo "$age $tests $id"
 }
 
-# "run" holds the process ID and the start time of a run, because a restart uses numbers again.
-started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1"; }
-running() { [[ -s run && $(sed 1d run) == "$(started "$(head -n 1 run)")" ]]; }
+# Only one run or clean-up at a time. The system frees the lock when this shell ends, also after a kill.
+# macOS has no flock command, but perl can lock the open file 9 of this shell.
+hold() { exec 9> lock && perl -e 'use Fcntl ":flock"; open my $f, ">&=", 9 or die; exit !flock $f, LOCK_EX | LOCK_NB'; }
 
 look() {
     local fails list line sha id age verdict
@@ -81,7 +83,7 @@ look() {
         echo "the last $fails looks failed" >> news
     else
         # A run whose shell was killed leaves its clone.
-        if [[ -d work ]] && ! running && "$free" true; then rm -rf work run; fi
+        if [[ -d work ]]; then (if hold && "$free" true; then rm -rf work; fi); fi
         list=$(heads)
         while read -r sha id; do
             [[ -n $sha ]] || continue
@@ -123,15 +125,11 @@ run() {
     # The trap at the end runs after this function, so job is not local.
     local sha=$1 before tests after commit versions code; job=
     [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "expected a full commit" >&2; return 2; }
-    # The test of a killed run can still use the clone. The look at the computer can take long, so it
-    # comes first and another run that started meanwhile is seen.
-    if ! "$free" true || running; then echo "the computer is busy" >&2; return 75; fi
-    # Of two runs that start together the last one stays.
-    printf '%s\n%s\n' $$ "$(started $$)" > "run.$$" && mv "run.$$" run
+    # The test of a killed run can still use the clone, and then the computer is not free.
+    if ! hold || ! "$free" true; then echo "the computer is busy" >&2; return 75; fi
     before=$(snapshot "$sha") || { echo "GitHub shows no dropped build for this head" >&2; return 1; }
     [[ $before == *' ready' ]] || { echo "refused: ${before##* }" >&2; return 1; }
-    [[ $(head -n 1 run) == "$$" ]] || { echo "the computer is busy" >&2; return 75; }
-    trap 'set +e; if [[ -n $job ]]; then kill -- "-$job"; wait "$job"; fi 2> /dev/null; rm -rf work run' EXIT
+    trap 'set +e; if [[ -n $job ]]; then kill -- "-$job"; wait "$job"; fi 2> /dev/null; rm -rf work' EXIT
     trap 'exit 1' HUP INT TERM
     rm -rf work
     git clone -q --no-checkout git work
@@ -140,9 +138,10 @@ run() {
     commit=$(git -C work rev-parse --short=8 HEAD)
     # The job gets its own process group, so the end of this shell can end all of it.
     set -m
-    # Only macOS has sw_vers, so any other computer ends red here.
-    (umask 022; cd work && sw_vers && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK TARGET=aarch64-apple-darwin \
-        CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 "$free" bash .github/scripts/mac-job.sh) \
+    # Any other computer than a Mac ends red here. The program that keeps the computer keeps the lock too,
+    # but nothing that the test leaves running does.
+    (umask 022; cd work && [[ $(uname) == Darwin ]] && sw_vers && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK TARGET=aarch64-apple-darwin \
+        CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 "$free" bash -c 'exec bash .github/scripts/mac-job.sh 9>&-') \
         < /dev/null > "$sha.log" 2>&1 &
     job=$!
     set +m
@@ -153,12 +152,14 @@ run() {
         return "$code"
     }
     job=
-    after=$(snapshot "$sha") || after=
-    [[ $after == "$before" ]] || { echo "no status: main, the head or the build changed" >&2; return 1; }
     # A part of the job runs with the Git of the system.
     versions=$({ git version; PATH=/usr/bin:/bin git version; } | cut -d ' ' -f 3 | sort -u | paste -sd / -)
-    api "statuses/$sha" --silent -f state=success -f context=mac-local -f description="Mac job passed locally on \
-$commit, macOS $(sw_vers -productVersion), Git $versions, $(date -u '+%F %H:%M') UTC"
+    versions="macOS $(sw_vers -productVersion), Git $versions, $(date -u '+%F %H:%M') UTC"
+    # GitHub takes no status that depends on its state, so nothing stands between this check and the status.
+    after=$(snapshot "$sha") || after=
+    [[ $after == "$before" ]] || { echo "no status: main, the head or the build changed" >&2; return 1; }
+    api "statuses/$sha" --silent -f state=success -f context=mac-local \
+        -f description="Mac job passed locally on $commit, $versions"
     read -r _ _ tests _ <<< "$before"
     api "actions/jobs/$tests/rerun" --silent -X POST
     echo "mac-local is set for $sha and the job tests runs again"

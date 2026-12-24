@@ -1,8 +1,8 @@
 use crate::paths::check_file;
 use rustix::fs::OFlags;
 use std::fs::{File, OpenOptions};
-use std::io::{self, ErrorKind};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::io::{self, ErrorKind, Read, Seek};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -67,6 +67,20 @@ impl Lock {
             return Err(io::Error::new(ErrorKind::InvalidData, "lock file changed"));
         }
         Ok(())
+    }
+
+    /// The text of the locked file itself, also when its path leads to another file by now.
+    pub fn read(&self) -> io::Result<Vec<u8>> {
+        let (mut file, mut text) = (&self.file, vec![]);
+        file.rewind()?;
+        file.read_to_end(&mut text)?;
+        Ok(text)
+    }
+
+    /// Replace the text of the locked file itself.
+    pub fn write(&self, text: &[u8]) -> io::Result<()> {
+        self.file.set_len(0)?;
+        self.file.write_all_at(text, 0)
     }
 
     /// Non-locking safety check for an existing lock file (absent is safe).
@@ -158,4 +172,18 @@ fn check_and_acquire_reject_fifo_and_contended_hardlink() {
         Lock::acquire(&fifo).err().unwrap().kind(),
         ErrorKind::PermissionDenied
     );
+}
+
+#[test]
+fn text_stays_in_the_locked_file_when_its_path_leads_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let [path, other] = ["place.lock", "other"].map(|name| dir.path().join(name));
+    let lock = Lock::acquire(&path).unwrap();
+    lock.write(b"a long text").unwrap();
+    std::fs::write(&other, "mine").unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&other, &path).unwrap();
+    lock.write(b"short").unwrap();
+    assert_eq!(lock.read().unwrap(), b"short");
+    assert_eq!(std::fs::read(&other).unwrap(), b"mine");
 }

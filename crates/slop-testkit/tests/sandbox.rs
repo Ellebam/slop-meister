@@ -1,6 +1,6 @@
 use slop_testkit::Sandbox;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
 use std::path::Path;
 
 #[test]
@@ -79,10 +79,11 @@ fn a_killed_test_leaves_no_home_after_the_next_start() {
 fn a_socket_file_alone_is_no_started_server() {
     let sandbox = Sandbox::new(Path::new(env!("CARGO_BIN_EXE_slop-mock"))).unwrap();
     let socket = sandbox.home().join("run/service.sock");
-    // A closed listener leaves its file, which refuses like a socket that is bound but not listening.
-    drop(UnixListener::bind(&socket).unwrap());
-    // A program that another test starts just now can hold the listener for a moment.
-    while UnixStream::connect(&socket).is_ok() {}
+    // Nothing ever listens at this socket, so it refuses, like a server that has only bound its file.
+    let bind = "socket(S, PF_UNIX, SOCK_STREAM, 0) && bind(S, sockaddr_un(shift)) or die $!";
+    let mut perl = std::process::Command::new("perl");
+    let bound = perl.args(["-MSocket", "-e", bind]).arg(&socket).status();
+    assert!(bound.unwrap().success());
     let mut server = None;
     slop_testkit::api::wait_for_socket(&socket, std::time::Duration::from_secs(60), || {
         std::fs::remove_file(&socket).unwrap();

@@ -61,15 +61,15 @@ fn poll_fds(fds: &mut [PollFd<'_>], start: Instant, timeout: Duration) -> io::Re
 
 /// Run argv directly with closed stdin. Each output stream has its own byte limit.
 pub fn run(command: &mut Command, timeout: Duration, limit: usize) -> io::Result<Output> {
-    run_group(command, timeout, limit, |_| ())
+    run_group(command, timeout, limit, |_| Ok(()))
 }
 
-/// `run` that also tells the process group of the command when it has started.
+/// `run` that also tells the process group of the command when it has started. An error there ends it.
 pub fn run_group(
     command: &mut Command,
     timeout: Duration,
     limit: usize,
-    started: impl FnOnce(Pid),
+    started: impl FnOnce(Pid) -> io::Result<()>,
 ) -> io::Result<Output> {
     let start = Instant::now();
     let mut child = command
@@ -79,7 +79,6 @@ pub fn run_group(
         .stderr(Stdio::piped())
         .spawn()?;
     let group = Pid::from_child(&child);
-    started(group);
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     let mut result = Output {
@@ -88,6 +87,7 @@ pub fn run_group(
         stderr: vec![],
     };
     let status = (|| -> io::Result<_> {
+        started(group)?;
         nonblocking(&stdout)?;
         nonblocking(&stderr)?;
         let mut out_eof = false;
@@ -158,4 +158,18 @@ pub fn run_group(
         }
     }
     Ok(result)
+}
+
+#[test]
+fn a_command_whose_start_cannot_be_recorded_is_ended() {
+    let (mut group, start) = (None, Instant::now());
+    let full = |pid| {
+        group = Some(pid);
+        Err(io::Error::other("disk full"))
+    };
+    let limit = Duration::from_secs(60);
+    let out = run_group(Command::new("sleep").arg("60"), limit, 1024, full);
+    assert_eq!(out.err().unwrap().to_string(), "disk full");
+    assert!(start.elapsed() < limit / 2);
+    assert!(rustix::process::test_kill_process_group(group.unwrap()).is_err());
 }

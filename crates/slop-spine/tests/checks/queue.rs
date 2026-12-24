@@ -248,6 +248,69 @@ fn a_place_file_open_to_others_stops_the_gate_instead_of_a_wait_without_end() {
 }
 
 #[test]
+fn a_test_that_cannot_be_ended_keeps_the_next_one_away() {
+    let w = repository("a", BOTH, 601, None);
+    let place = w.home.join(".local/state/slop/full-test-1.lock");
+    fs::create_dir_all(place.parent().unwrap()).unwrap();
+    // It ends at once, but its number stays until this test reaps it, like a process in a dead drive.
+    let mut test = Command::new("sleep")
+        .arg("300")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let id = test.id();
+    let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap();
+    let start = stat.rsplit_once(") ").unwrap().1.split(' ').nth(19);
+    let row = json!({"test":"x","gate":[std::process::id(), "1"],"group":[id, start]});
+    fs::write(&place, row.to_string()).unwrap();
+    fs::set_permissions(&place, fs::Permissions::from_mode(0o600)).unwrap();
+    w.fails(&["spine", "gate"], "cannot be ended");
+    assert!(log(&w).is_empty());
+    assert_eq!(fs::read_to_string(&place).unwrap(), row.to_string());
+    test.wait().unwrap();
+    passes(&w, "a", gate(&w, "a"));
+}
+
+#[test]
+fn a_link_in_place_of_a_queue_file_is_refused_and_not_written() {
+    let w = repository("a", BOTH, 601, None);
+    let state = w.home.join(".local/state/slop");
+    fs::create_dir_all(&state).unwrap();
+    let mine = w.home.join("mine");
+    fs::write(&mine, "text").unwrap();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../taskfiles/full-test.sh");
+    for name in ["full-test.lock", "full-test-1.lock", "full-test-2.lock"] {
+        std::os::unix::fs::symlink(&mine, state.join(name)).unwrap();
+        w.fails(&["spine", "gate"], "no place for the full test");
+        let out = w.cmd("sh").args([script, "touch", "ran"]).output().unwrap();
+        assert!(!out.status.success(), "{name}");
+        assert!(!w.repo.join("ran").exists() && log(&w).is_empty());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "text", "{name}");
+        fs::remove_file(state.join(name)).unwrap();
+    }
+}
+
+#[test]
+fn a_gate_on_github_does_not_wait() {
+    let a = repository("a", BOTH, 601, None);
+    let b = repository("b", BOTH, 601, Some(&a));
+    hold(&a, "a");
+    let first = gate(&a, "a");
+    until("first test", || has(&a, "start a"));
+    let mut cmd = b.cmd(binary());
+    cmd.args(["spine", "gate"]).env("GITHUB_ACTIONS", "true");
+    let mut second = cmd
+        .stdout(File::create(a.home.join("out-b")).unwrap())
+        .spawn()
+        .unwrap();
+    until("second test", || has(&a, "end b"));
+    assert!(!has(&a, "end a"));
+    assert!(second.wait().unwrap().success());
+    release(&a, "a");
+    passes(&a, "a", first);
+}
+
+#[test]
 fn a_version_that_changed_during_the_wait_is_not_tested() {
     let a = repository("a", BOTH, 601, None);
     let b = repository("b", BOTH, 601, Some(&a));

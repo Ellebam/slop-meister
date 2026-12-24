@@ -406,7 +406,7 @@ fn run_gate(
             .env_remove("SLOPMEISTER_SESSION_WORKSPACE")
             .env_remove("INIT_CWD")
             .env_remove("OLDPWD");
-        let started = |group| places.map_or((), |places| places.save(Some(group)));
+        let started = |group| places.map_or(Ok(()), |places| places.save(Some(group)));
         let remaining = Duration::from_secs(hook.timeout_s).saturating_sub(start.elapsed());
         if remaining.is_zero() {
             return Err("gate setup exhausted the gate timeout".to_string());

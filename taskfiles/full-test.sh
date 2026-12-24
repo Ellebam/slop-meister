@@ -6,6 +6,12 @@ if [ "$(uname)" != Linux ] || [ -n "${SLOP_FULL_TEST:-}${GITHUB_ACTIONS:-}" ] ||
 fi
 state="$HOME/.local/state/slop"
 one="$state/full-test-1.lock" two="$state/full-test-2.lock"
+for file in "$state/full-test.lock" "$one" "$two"; do
+  if [ -L "$file" ]; then
+    echo "The full test does not start, because $file is a link. Look where it leads and remove it." >&2
+    exit 1
+  fi
+done
 (umask 077 && mkdir -p "$state" && : >>"$state/full-test.lock" && : >>"$one" && : >>"$two")
 for file in "$state/full-test.lock" "$one" "$two"; do
   if ! flock -n "$file" true; then
@@ -28,7 +34,7 @@ for place in "$1" "$2"; do
     exit 1
   fi
 done
-echo "{\"test\":\"task test:portable\"}" | tee "$1" >"$2"
+echo "{\"test\":\"task test:portable\"}" | tee "$1" >"$2" || exit 1
 shift 3
 exec "$@"'
 # The command can take a build lock and start this script again without waiting for itself.

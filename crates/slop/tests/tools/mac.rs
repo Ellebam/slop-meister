@@ -35,26 +35,37 @@ case " $* " in *' -f '*|*' -X '*) shift; echo "$path $*" >> "$HOME/writes"
     case $path in */rerun) [ ! -e "$HOME/no-rerun" ]; exit ;; *) exit ;; esac ;; esac
 file="$HOME/api/$(echo "$path" | cut -d '?' -f 1 | tr / _)"
 [ -e "$file" ] || { echo "no answer for $path" >&2; exit 1; }
+# Like GitHub it gives 100 entries at once, and the next ones only to a call that asks for all pages.
+pages='(if type == "array" then [] else [keys[] as $k | select(.[$k] | type == "array") | $k] end) as $p |
+    if type == "object" and $p == [] then . else getpath($p) as $all |
+    range(0; [($all | length), 1] | max; 100) as $i | setpath($p; $all[$i:$i + 100]) end'
+case " $* " in *' --paginate '*) ;; *) pages="first($pages)" ;; esac
 answer=$(jq '(.jobs?[]? | select(.ago)) |= (.completed_at = (now - .ago | todate))' "$file") || exit 1
-echo "$answer" | jq -r "$4""#,
+echo "$answer" | jq "$pages" | jq -r "$4""#,
         );
         w.program("fake/sw_vers", "echo 15.7");
+        w.program("fake/uname", "echo Darwin");
         w.program(
             "free",
             r#"[ ! -e "$HOME/busy" ] || exit 75
 [ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
+# This program keeps the lock of the run as long as the test runs.
+[ "$1" != bash ] || { true >&9; } || exit 1
 exec "$@""#,
         );
         w.put("origin/a", "1\n");
         w.put(
             "origin/.github/scripts/mac-job.sh",
-            "set -e\necho \"$TARGET $CARGO_BUILD_JOBS $RUST_TEST_THREADS $GIT_CONFIG_GLOBAL ${GH_TOKEN-none}\" > \"$HOME/ran\"\n\
+            // Something that the test leaves running must not keep the lock.
+            "set -e\nif { true >&9; } 2> /dev/null; then exit 1; fi\necho \"$TARGET $CARGO_BUILD_JOBS $RUST_TEST_THREADS $GIT_CONFIG_GLOBAL ${GH_TOKEN-none}\" > \"$HOME/ran\"\n\
              git rev-parse HEAD^1 HEAD^2 >> \"$HOME/ran\"\n[ ! -e \"$HOME/during\" ] || . \"$HOME/during\"\n",
         );
         w.git(&["init", "-q", "-b", "main"]);
         w.commit();
         w.git(&["checkout", "-q", "-b", "change"]);
+        // A change that calls Git counts like every other one.
         w.put("origin/a", "2\n");
+        w.put("origin/b.sh", "git status\n");
         w.commit();
         w.answer("commits_main", json!({"sha": w.sha("main")}));
         w.pull(&w.sha("change"));
@@ -114,10 +125,16 @@ exec "$@""#,
     }
     fn build(&self, sha: &str, event: &str, branch: &str) {
         let run = json!({"id": 7, "head_sha": sha, "event": event, "head_branch": branch,
-            "status": "completed", "conclusion": "failure"});
+            "status": "completed", "conclusion": "failure",
+            "repository": {"id": 1}, "head_repository": {"id": 1}});
+        // A draft with the same commit has a newer build.
+        let mut draft = run.clone();
+        draft["id"] = 8.into();
+        draft["event"] = "pull_request".into();
+        draft["head_branch"] = "draft".into();
         self.answer(
             "actions_workflows_slop.yml_runs",
-            json!({"workflow_runs": [run]}),
+            json!({"workflow_runs": [draft, run]}),
         );
     }
     fn mac(&self, attempt: u64, id: u64) -> Value {
@@ -131,7 +148,10 @@ exec "$@""#,
                 "conclusion": conclusion, "runner_id": 5}),
             );
         }
-        self.answer("actions_runs_7_jobs", json!({"jobs": jobs}));
+        // The first page holds nothing of interest.
+        let mut all = vec![json!({"name": "other", "run_attempt": 1}); 100];
+        all.append(&mut jobs);
+        self.answer("actions_runs_7_jobs", json!({"jobs": all}));
     }
     fn note(&self, id: u64, text: &str) {
         self.answer(
@@ -147,9 +167,11 @@ exec "$@""#,
     }
     /// The mac job of an older build of the same commit.
     fn earlier(&self, sha: &str, conclusion: &str) {
+        let mut tries = vec![json!({"conclusion": "cancelled"}); 100];
+        tries.push(json!({"conclusion": conclusion}));
         self.answer(
             &format!("commits_{sha}_check-runs"),
-            json!({"check_runs": [{"conclusion": "cancelled"}, {"conclusion": conclusion}]}),
+            json!({"check_runs": tries}),
         );
     }
     fn aged(&self, seconds: u64) {
@@ -237,8 +259,6 @@ fn dropped_job_is_replaced_once_for_the_exact_head() {
     let (main, sha) = (w.sha("main"), w.sha("change"));
     assert_eq!(w.look(), format!("run {sha}\n"));
     assert_eq!(w.look(), "", "the same news does not come twice");
-    // A computer that lost its power can leave this file empty.
-    w.put("state/run", "");
     let out = w.script(&["run", &sha]);
     assert!(
         out.status.success(),
@@ -290,10 +310,16 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
     let pulls = |change: &dyn Fn(&mut Value)| w.edit("pulls", |v| change(&mut v[0]));
     let runs = |key: &str, value: Value| {
         w.edit("actions_workflows_slop.yml_runs", |v| {
-            v["workflow_runs"][0][key] = value.clone()
+            v["workflow_runs"][1][key] = value.clone()
         })
     };
-    let cases: [(&str, &dyn Fn()); 11] = [
+    let cases: [(&str, &dyn Fn()); 13] = [
+        ("a fork with the same commit and branch name", &|| {
+            runs("head_repository", json!({"id": 2}))
+        }),
+        ("a hotfix that got another name later", &|| {
+            runs("head_branch", "hotfix/a".into())
+        }),
         ("a fork", &|| pulls(&|p| p["head"]["repo"]["id"] = 2.into())),
         ("a deleted fork", &|| {
             pulls(&|p| p["head"]["repo"] = Value::Null)
@@ -330,7 +356,9 @@ fn builds_that_are_not_ours_to_replace_start_nothing() {
     }
     reset();
     w.edit("actions_runs_7_jobs", |v| {
-        v["jobs"][2]["conclusion"] = "failure".into()
+        let jobs = v["jobs"].as_array_mut().unwrap();
+        let build = jobs.iter_mut().find(|j| j["name"] == "build").unwrap();
+        build["conclusion"] = "failure".into()
     });
     assert_eq!(w.look(), "", "a red Linux build stays red");
     // The first try found a fault, so a green run here would hide it.
@@ -430,7 +458,10 @@ fn busy_mac_waits_and_tells_once_after_an_hour() {
     let w = World::plain();
     w.jobs(vec![w.mac(1, 11)]);
     w.aged(3700);
-    assert_eq!(w.look(), format!("wait {} one-try\n", w.sha("change")));
+    let sha = w.sha("change");
+    assert_eq!(w.look(), format!("wait {sha} one-try\n"));
+    assert!(!w.script(&["run", &sha]).status.success());
+    assert!(!w.home.join("ran").exists() && w.writes().is_empty());
 }
 
 #[test]
@@ -456,7 +487,25 @@ fn status_needs_a_green_run_and_an_unchanged_github() {
         ),
         (
             "GitHub found a Mac",
-            r#"sed -i.old 's/"completed"/"in_progress"/' "$HOME/api/actions_workflows_slop.yml_runs""#,
+            r#"sed -i.old 's/"completed"/"in_progress"/g' "$HOME/api/actions_workflows_slop.yml_runs""#,
+        ),
+        (
+            "the build was started anew",
+            r#"cd "$HOME/api" && cp actions_runs_7_jobs actions_runs_9_jobs
+sed -i.old 's/"id":7/"id":9/' actions_workflows_slop.yml_runs"#,
+        ),
+        (
+            "the tests job was started again",
+            r#"sed -i.old 's/"id":22/"id":23/' "$HOME/api/actions_runs_7_jobs""#,
+        ),
+        (
+            "GitHub dropped another try",
+            r#"cd "$HOME/api" && cp check-runs_12_annotations check-runs_13_annotations
+sed -i.old 's/"id":12/"id":13/' actions_runs_7_jobs"#,
+        ),
+        (
+            "somebody set the status meanwhile",
+            r#"echo '{"statuses":[{"context":"mac-local","state":"success"}]}' > "$HOME/api/commits_$(git rev-parse HEAD^2)_status""#,
         ),
         (
             "main moved",
@@ -492,7 +541,7 @@ fn killed_run_leaves_no_status_and_no_test_behind() {
     for signal in ["TERM", "HUP", "KILL"] {
         let w = World::plain();
         let sha = w.sha("change");
-        let wait = "echo $$ > \"$HOME/pid\"\nwhile [ ! -e \"$HOME/end\" ]; do sleep 0.05; done\n";
+        let wait = "echo $$ > \"$HOME/pid\"\nwhile [ -e \"$HOME/api\" ] && [ ! -e \"$HOME/end\" ]; do sleep 0.05; done\n";
         w.put("during", wait);
         let mut shell = w
             .command(&["run", &sha])
@@ -519,9 +568,7 @@ fn killed_run_leaves_no_status_and_no_test_behind() {
             w.put("end", "");
             fs::remove_file(w.home.join("busy")).unwrap();
         } else {
-            for left in ["state/work", "state/run"] {
-                assert!(!w.home.join(left).exists(), "{signal}: {left}");
-            }
+            assert!(!w.home.join("state/work").exists(), "{signal}");
         }
         w.wait_for("the test ends", || !alive(&job));
         assert_eq!(w.writes(), "", "{signal}");
@@ -535,34 +582,53 @@ fn killed_run_leaves_no_status_and_no_test_behind() {
 }
 
 #[test]
-fn second_run_at_the_same_time_leaves_the_clone_alone() {
+fn second_run_at_the_same_time_is_refused_and_no_look_clears_the_clone_of_the_first() {
     let w = World::plain();
+    let sha = w.sha("change");
+    // A killed run left its clone. The next run stands still before it has done anything.
     fs::create_dir_all(w.home.join("state/work")).unwrap();
     w.put("state/work/other", "");
-    for (hook, other) in [
-        // The other run starts while this one still asks GitHub.
-        ("hook", "echo 1 > \"$HOME/state/run\"\n"),
-        // It starts while this one still looks whether the computer is free.
-        (
-            "free-hook",
-            "{ echo $PPID; LC_ALL=C TZ=UTC ps -o lstart= -p $PPID; } > \"$HOME/state/run\"\n",
-        ),
-    ] {
-        w.put(hook, other);
-        let out = w.script(&["run", &w.sha("change")]);
-        assert_eq!(out.status.code(), Some(75), "{hook}: {out:?}");
-        assert!(w.home.join("state/work/other").exists(), "{hook}");
-        assert!(!w.home.join("ran").exists() && w.writes().is_empty());
-        fs::remove_file(w.home.join(hook)).unwrap();
-    }
+    // A second run that gets as far as the test ends red. Without the home of this test nothing waits.
+    w.put(
+        "free-hook",
+        r#"mkdir "$HOME/first" 2> /dev/null && while [ -e "$HOME/api" ] && [ ! -e "$HOME/go" ]; do sleep 0.05; done
+"#,
+    );
+    w.put(
+        "during",
+        r#"echo x >> "$HOME/runs"
+[ -e "$HOME/go" ] && [ "$(wc -l < "$HOME/runs")" -eq 1 ]
+while [ -e "$HOME/api" ] && [ ! -e "$HOME/end" ]; do sleep 0.05; done
+"#,
+    );
+    let mut first = w.command(&["run", &sha]).spawn().unwrap();
+    w.wait_for("the first run", || w.home.join("first").exists());
+    let refused = |when: &str| {
+        let out = w.script(&["run", &sha]);
+        assert_eq!(out.status.code(), Some(75), "{when}: {out:?}");
+        w.script(&["look"]);
+        assert!(w.home.join("state/work").exists(), "{when}");
+    };
+    refused("before its clone");
+    assert!(w.home.join("state/work/other").exists());
+    w.put("go", "");
+    w.wait_for("the test", || w.home.join("runs").exists());
+    refused("during its test");
+    w.put("end", "");
+    assert!(first.wait().unwrap().success());
+    assert_eq!(w.writes().lines().count(), 2);
+    assert_eq!(fs::read_to_string(w.home.join("runs")).unwrap(), "x\n");
 }
 
 #[test]
 fn computer_that_is_no_mac_sets_no_status() {
-    let w = World::plain();
-    w.program("fake/sw_vers", "exit 127");
-    assert!(!w.script(&["run", &w.sha("change")]).status.success());
-    assert!(!w.home.join("ran").exists() && w.writes().is_empty());
+    // Another system can have a program with the name sw_vers.
+    for (tool, body) in [("sw_vers", "exit 127"), ("uname", "echo Linux")] {
+        let w = World::plain();
+        w.program(&format!("fake/{tool}"), body);
+        assert!(!w.script(&["run", &w.sha("change")]).status.success());
+        assert!(!w.home.join("ran").exists() && w.writes().is_empty());
+    }
 }
 
 #[test]

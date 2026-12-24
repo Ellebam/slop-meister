@@ -1,11 +1,11 @@
 //! The queue of the full tests of all repositories of this user on a Linux host. It has two places.
 //! A gate that says so takes one, every other full test takes both.
 use crate::{Result, gate::sanitize, lock::Session, profile::Hook, review};
-use rustix::process::{Pid, getpid};
+use rustix::process::{Pid, getpid, test_kill_process_group};
 use serde::Deserialize;
 use slop_core::api::lock::Lock;
-use std::path::{Path, PathBuf};
-use std::{fs, fs::File, io::ErrorKind, thread::sleep, time::Duration};
+use std::path::Path;
+use std::{fs, fs::File, io, io::ErrorKind, thread::sleep, time::Duration};
 
 /// A gate with a longer time limit is a full test and stands in the queue.
 const SHORT: u64 = 600;
@@ -21,7 +21,7 @@ struct Holder {
 }
 
 pub(crate) struct Places {
-    held: Vec<(Lock, PathBuf)>,
+    held: Vec<Lock>,
     _queue: Option<File>,
     test: String,
 }
@@ -42,9 +42,12 @@ fn alive(process: &Option<(i32, String)>) -> Option<Pid> {
     (started(pid) == *process).then_some(pid)
 }
 
-fn holder(path: &Path) -> Holder {
-    let text = fs::read(path).unwrap_or_default();
-    serde_json::from_slice(&text).unwrap_or_default()
+fn holder(text: io::Result<Vec<u8>>) -> Holder {
+    serde_json::from_slice(&text.unwrap_or_default()).unwrap_or_default()
+}
+
+fn no_place(e: io::Error) -> String {
+    format!("no place for the full test: {e}")
 }
 
 /// The command behind `ONE`.
@@ -55,22 +58,22 @@ pub(super) fn one(command: &[String]) -> Option<&[String]> {
 fn take(path: &Path) -> Result<Option<Lock>> {
     match Lock::acquire(path) {
         Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(None),
-        lock => lock
-            .map(Some)
-            .map_err(|e| format!("no place for the full test: {e}")),
+        lock => lock.map(Some).map_err(no_place),
     }
 }
 
 impl Places {
     pub(crate) fn wait(s: &Session, hook: &Hook) -> Result<Option<Self>> {
-        // A gate inside a full test runs in the places of that test.
-        let inside = std::env::var_os("SLOP_FULL_TEST").is_some_and(|v| !v.is_empty());
-        if hook.timeout_s <= SHORT || inside || !cfg!(target_os = "linux") {
+        // A gate inside a full test runs in the places of that test. A computer of GitHub has one job only.
+        let free = ["SLOP_FULL_TEST", "GITHUB_ACTIONS"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+        if hook.timeout_s <= SHORT || free || !cfg!(target_os = "linux") {
             return Ok(None);
         }
         let state = crate::home()?.state();
         // The gate runs with umask 077.
-        fs::create_dir_all(&state).map_err(|e| format!("no place for the full test: {e}"))?;
+        fs::create_dir_all(&state).map_err(no_place)?;
         let places = [1, 2].map(|n| state.join(format!("full-test-{n}.lock")));
         let mut told = false;
         let mut tell = || {
@@ -78,7 +81,7 @@ impl Places {
                 return;
             }
             let busy = places.iter().filter(|p| matches!(take(p), Ok(None)));
-            let mut tests: Vec<_> = busy.map(|p| holder(p).test).collect();
+            let mut tests: Vec<_> = busy.map(|p| holder(fs::read(p)).test).collect();
             tests.retain(|test| !test.is_empty());
             tests.dedup();
             if tests.is_empty() {
@@ -95,25 +98,31 @@ impl Places {
         }
         // Here the system keeps the order of arrival, also with `taskfiles/full-test.sh`.
         let queue = File::open(&path).and_then(|file| file.lock().map(|()| file));
-        let queue = queue.map_err(|e| format!("no place for the full test: {e}"))?;
+        let queue = queue.map_err(no_place)?;
         let mut held = vec![];
         for paths in places.chunks(if one { 2 } else { 1 }) {
-            let (lock, path) = loop {
-                let free = |p: &PathBuf| Some(take(p).transpose()?.map(|lock| (lock, p.clone())));
-                if let Some(place) = paths.iter().find_map(free) {
+            let lock = loop {
+                if let Some(place) = paths.iter().find_map(|p| take(p).transpose()) {
                     break place?;
                 }
                 tell();
                 sleep(Duration::from_millis(50));
             };
             // A killed gate leaves its test running.
-            let old = holder(&path);
+            let old = holder(lock.read());
             let ended = old.gate.is_some() && alive(&old.gate).is_none();
             if let (true, Some(group)) = (ended, alive(&old.group)) {
                 review::runner::stop(group, || ());
+                // The record stays, so nothing starts beside this test as long as it runs.
+                if test_kill_process_group(group).is_ok() {
+                    let group = group.as_raw_nonzero();
+                    return Err(format!(
+                        "no place for the full test: the test of a killed gate still runs as process group {group} and cannot be ended"
+                    ));
+                }
             }
-            let _ = fs::write(&path, "");
-            held.push((lock, path));
+            lock.write(b"").map_err(no_place)?;
+            held.push(lock);
         }
         let test = format!("the full test of {}", s.label());
         let places = Self {
@@ -121,16 +130,14 @@ impl Places {
             _queue: (!one).then_some(queue),
             test,
         };
-        places.save(None);
+        places.save(None).map_err(no_place)?;
         Ok(Some(places))
     }
 
-    // The places are held without this text too. It names the test and lets the next gate end it.
-    pub(crate) fn save(&self, group: Option<Pid>) {
+    /// Names the test and lets the next gate end it. Without this record no test may run.
+    pub(crate) fn save(&self, group: Option<Pid>) -> io::Result<()> {
         let (gate, group) = (started(getpid()), group.and_then(started));
         let text = serde_json::json!({"test": self.test, "gate": gate, "group": group}).to_string();
-        for (_, path) in &self.held {
-            let _ = fs::write(path, &text);
-        }
+        self.held.iter().try_for_each(|p| p.write(text.as_bytes()))
     }
 }
