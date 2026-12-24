@@ -1,5 +1,6 @@
 use super::{AGY, CODEX, fs, read};
 use crate::reader::{agy_tree, codex_thread};
+use std::io::ErrorKind;
 
 const MESSAGES: &str = "CREATE TABLE message(
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL DEFAULT 'a',
@@ -282,27 +283,43 @@ fn agy_binding_keeps_full_workspace_path() {
     assert!(!wal.exists() && !shm.exists());
     // The shared SQLite opener must still refuse this store.
     assert!(crate::reader::sqlite::database(&db).is_none());
-    let refused = || assert!(crate::reader::agy_bindings(&db).is_err());
+    let refused = |kind| assert_eq!(crate::reader::agy_bindings(&db).err(), Some(kind));
     for (path, mode) in [(root, 0o755), (db.as_path(), 0o644)] {
         fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o020)).unwrap();
-        refused();
+        refused(ErrorKind::Other);
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
     let journal = db.with_extension("db-journal");
     fs::write(&journal, []).unwrap();
-    refused();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o644)).unwrap();
+    refused(ErrorKind::ResourceBusy);
     fs::remove_file(journal).unwrap();
     for path in [&wal, &shm] {
         std::os::unix::fs::symlink(&db, path).unwrap();
-        refused();
+        refused(ErrorKind::Other);
         fs::remove_file(path).unwrap();
     }
     let file = fs::File::create(&wal).unwrap();
     fs::set_permissions(&wal, fs::Permissions::from_mode(0o664)).unwrap();
-    refused();
+    refused(ErrorKind::Other);
     fs::set_permissions(&wal, fs::Permissions::from_mode(0o644)).unwrap();
     file.set_len(64 * 1024 * 1024).unwrap();
-    refused();
+    refused(ErrorKind::Other);
     file.set_len(0).unwrap();
     check();
+}
+
+#[test]
+fn a_private_agy_store_that_a_writer_holds_is_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().canonicalize().unwrap().join("agy.db");
+    let writer = private_db(&db);
+    writer
+        .execute_batch("CREATE TABLE conversation_summaries(conversation_id TEXT); BEGIN EXCLUSIVE")
+        .unwrap();
+    let refused = || crate::reader::agy_bindings(&db).err();
+    assert_eq!(refused(), Some(ErrorKind::ResourceBusy));
+    // The writer is gone. A table without the known columns stays unreadable.
+    drop(writer);
+    assert_eq!(refused(), Some(ErrorKind::Other));
 }

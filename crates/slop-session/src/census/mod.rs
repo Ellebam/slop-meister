@@ -142,14 +142,23 @@ struct Log {
     stops: stops::Stops,
 }
 
-pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
+/// The counts, and status 1 when a source exists but could not be read.
+pub(crate) fn run(m: &ArgMatches) -> Result<(u8, Value), String> {
     let root = std::env::var_os("SLOPMEISTER_VAULT")
         .filter(|p| !p.is_empty())
         .map_or_else(
             || Ok::<_, String>(usage::home(m)?.join(".slopmeister/vault")),
             |p| Ok(PathBuf::from(p)),
         )?;
-    count(m, vault::client_fields(&root))
+    let counts = count(m, vault::client_fields(&root))?;
+    let roots = counts["coverage"]["source_roots"].as_object();
+    let roots = roots.into_iter().flatten();
+    let lost = roots.filter(|(_, state)| *state == "unreadable");
+    let lost: Vec<_> = lost.map(|(name, _)| name.as_str()).collect();
+    if !lost.is_empty() {
+        eprintln!("census incomplete, cannot read: {}", lost.join(", "));
+    }
+    Ok((u8::from(!lost.is_empty()), counts))
 }
 
 fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, String> {

@@ -5,3 +5,9 @@ pub use crate::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unavailable;
+
+impl From<Unavailable> for std::io::ErrorKind {
+    fn from(_: Unavailable) -> Self {
+        Self::Other
+    }
+}
