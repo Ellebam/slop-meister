@@ -60,7 +60,7 @@ A repository without a commit goes. So does one that has no remote and shares no
 
 ### Deletion
 
-Git removes the worktree, then the command deletes the rest. The launch files `<name>.md`, `.command`, `.run` and `.orca` go too when the command file names this workspace. The tier record `<name>.tier` stays. Only directories inside the selected tree gain owner write permission. The [delivered service-action lock](service-actions.md) stays unchanged. If Git refuses and still registers the workspace, recursive deletion does not start. After a Git worktree is gone, the command makes Orca forget it, as [Orca's sidebar](#orcas-sidebar) describes.
+Git removes the worktree, then the command deletes the rest. The launch files `<name>.md`, `.command`, `.run` and `.orca` go too when the command file names this workspace. The tier record `<name>.tier` stays. Only directories inside the selected tree gain owner write permission. The [delivered service-action lock](service-actions.md) stays unchanged. If Git refuses and still registers the workspace, recursive deletion does not start. [Orca's sidebar](#orcas-sidebar) shows how to clear the entry that can stay in Orca.
 
 ## Recover a forgotten worktree
 
@@ -70,13 +70,13 @@ The only sweep is the [weekly housekeeping](weekly-sessions.md). Orca trash cont
 
 ## Orca's sidebar
 
-Orca keeps a worktree record after its directory is gone when a tab, saved layout or visit refers to it, so every removed worker would stay in the sidebar with a missing icon. Orca's CLI cannot forget such a record, because `orca worktree rm` looks the worktree up with `worktree show` first, and that lookup fails for a missing path.
+Orca keeps a worktree record after its directory is gone when a tab, saved layout or visit refers to it. Orca's CLI cannot forget such a record, because `orca worktree rm` looks the worktree up with `worktree show` first, and that lookup fails for a missing path.
 
-Slopmeister therefore puts an empty detached checkout back at the removed path with `git worktree add --detach --no-checkout`, waits until Orca sees it and removes it through `orca worktree rm --worktree id:<repo id>::<path> --force`. Git refuses a path that exists or that it still lists, so a live worktree is never touched. A detached checkout has no branch, so Orca deletes no branch. Orca's CLI removal runs no `orca.yaml` archive hook without `--run-hooks`. Orca also drops its saved tabs and layout for that worktree, and it removes a `pr-*` fork remote that Orca itself created once no workspace uses it. It never removes `origin` or `upstream`.
+`ikarus workspace remove`, harvest and `slot:down` remove the folder and Git's record. The entry in Orca's sidebar can stay. You clear it with `ikarus workspace forget`. A failed slot launch can leave its folder in place, so [release the slot](slot-release.md) first.
 
-`ikarus workspace remove`, harvest, `slot:down` and a failed slot launch's rollback make Orca forget the worktree or session folder they removed. Removal still succeeds when Orca is closed or refuses, and prints `stays in Orca's sidebar` and the next step.
+Run `ikarus workspace forget <absolute-path>` once for each removed workspace. It takes exactly one path, a direct child of a repository's `.worktrees/` or of the session folder. For a worktree, Orca must be open, and the command clears Orca's entry when Orca knows the repository. In both cases, it clears the saved worker records and release references for that path. If the folder still exists or Git still lists it, the command clears nothing and returns `cannot forget live or registered workspace`. If a slot of that workspace remains, it stops and names that slot's next step.
 
-Run `ikarus workspace forget` with Orca open to forget every removed local worktree Orca still shows, on each workstation. It reads Orca's `profile-state.db` read-only, from `~/Library/Application Support/orca/profiles/local-default/` on the Mac and `~/.config/orca/profiles/local-default/` on Linux. It prints each forgotten path and exits 1 when Git still lists a missing path or Orca refuses. A missing store or a changed store format refuses and names this page. Only direct children of a repository's `.worktrees/` are forgotten.
+To clear Orca's entry, `forget` places an empty detached checkout back at the removed path with `git worktree add --detach --no-checkout`. It then removes that checkout through `orca worktree rm --worktree id:<repo id>::<path> --force`. A detached checkout has no branch, so Orca deletes no branch. The call omits `--run-hooks`, so Orca runs no archive hook from `orca.yaml`.
 
 ## A worker removes its own worktree
 

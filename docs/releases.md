@@ -184,7 +184,7 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 - On Linux, full test runs wait in a queue so they do not slow each other down, and wait time does not count against their time limit.
 - Change reviews first test the running program. Each pull request gets at most two plan checks, two change reviews, and two final reviews, and you can allow one more. Security reviews have no limit.
 - You now have 30 minutes instead of 10 to approve a secret request on your phone.
-- In Ikarus, you can swipe between questions and screenshots, follow one agent, and replay its last 30 seconds.
+- In the Star Map, you can swipe between questions and screenshots, follow one agent, and replay its last 30 seconds.
 - TestFlight feedback now includes its screenshots, build, and tester.
 
 ### Fixed
@@ -201,13 +201,13 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 - After you switch your Claude account, your bot restarts stopped agents from their notes. Without a bot, run `slop account status` and restart each agent that shows `needs-redispatch` with `--redispatch --upgrade`.
 - You can now change the push branch of a repository that you added to a session.
 - `slop doctor` now shows how to install each missing tool, and setup on a new Linux computer needs less guessing.
-- Large Grove pages now open on slow connections, and Ikarus no longer marks all agents on a computer as out of date when one reading fails.
+- Large Grove pages now open on slow connections, and the Star Map no longer marks all agents on a computer as out of date when one reading fails.
 
 ### What you must do
 
 1. Updating now deletes old versions that no workspace uses. If any of your scripts calls an old version, copy that version to another folder before you update.
 2. If you approve secret requests through Home Assistant, update your service before you update `slop`. Your service must keep a question open for the time in `seconds` and take it back when `withdraw` is `true`, as the [access guide](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/1password-access.md#home-assistant-route) describes. Without this change, a question still ends after 10 minutes while the command waits for up to 30. Give your own scripts that call `op tier-two` more than 30 minutes.
-3. If you run Ikarus on more than one machine, complete this step first on the machine that runs the viewer. Update Orca on each computer because Ikarus and the mail between agents use newer Orca commands. Then [download and check the file](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release) and update as the guide shows.
+3. If you run the Star Map on more than one machine, complete this step first on the machine that runs the viewer. Update Orca on each computer because the Star Map and the mail between agents use newer Orca commands. Then [download and check the file](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release) and update as the guide shows.
 4. Run `cd ~/.local/share/slop/current` and then `./slop install --diff`. Review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/home-install.md) the ones you want. `agy` workers do not start without the new entry in `~/.gemini/config/hooks.json`. `slop` refuses that file as a single choice. Only `./slop install` without file names adds the entry. That command skips all changes that `./slop install --diff` marks with `review` or `preserve`, because you edited those files. To apply the `review` changes, run `./slop install` with `--adopt` and the value that `./slop install --diff` shows. If you want to approve every plan, say so in your project rules.
 5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. `slop` refuses a second session with the same name while the first workspace exists.
 6. If you installed the weekly jobs without setting them up, they now fail. Create `weekly-paused` and `glean-paused` in `~/.config/slopmeister/` to switch them off.
@@ -232,7 +232,7 @@ GitHub lists some of these issues as closed, but these limits still remain in th
 - `slop` can still report a healthy worker as stuck when its command only waits for more than 20 minutes ([#324](https://github.com/Ellebam/slop-meister/issues/324)).
 - If your project has its own `AGENTS.md` or `CLAUDE.md` and `main` changes that file, a running workspace cannot take in the new `main`. Start a new workspace instead ([#289](https://github.com/Ellebam/slop-meister/issues/289)).
 - If the gate setup command leaves a process running, that process can still change files after the gate checks them ([#367](https://github.com/Ellebam/slop-meister/issues/367)).
-- Ikarus Live includes the fixes for slow pages and wrong counts, but nobody has tried the page that `slop` serves on a real phone yet ([#340](https://github.com/Ellebam/slop-meister/issues/340)). The old collector `host/ikarus/collect.mjs` shows no agent as working, so use `slop collect` instead.
+- The Star Map includes the fixes for slow pages and wrong counts, but nobody has tried the page that `slop` serves on a real phone yet ([#340](https://github.com/Ellebam/slop-meister/issues/340)). The old collector `host/ikarus/collect.mjs` shows no agent as working, so use `slop collect` instead.
 - `slop spine-timing --since` can leave out a task that started before the time you give, so ask for an earlier time. It ends with `Session history incomplete` when it cannot read a session file ([#373](https://github.com/Ellebam/slop-meister/issues/373)).
 
 ## Upgrading to 1.1.0

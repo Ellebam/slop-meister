@@ -89,7 +89,7 @@ The older `slop` command still does the same as `ikarus` in these guides, and a 
 | Know what my answer allows | [What a board answer means](board-answers.md) |
 | Approve one exact action with a button | [Board action buttons](board-actions.md) |
 | Control who can use the board, or read its data | [Board access](board-access.md) and [data routes](board-data.md) |
-| Watch my agents live | [Ikarus](../host/ikarus/README.md) |
+| Watch my agents live | [Star Map](../host/ikarus/README.md) |
 
 ## Fix something that is stuck
 

@@ -2,9 +2,7 @@
 
 [Slots](slots.md) · [All documentation](README.md)
 
-Applications record their owned process groups under the slot state directory's applications folder. Release runs the declared stop phase before deleting their records, stack or worktree. A failed stop or nonempty registry keeps the slot intact.
-
-An independent test holds an exclusive lease on its worker slot. Ordinary release refuses while that check runs. Recovery of a retained check lease restores the worker without releasing its stack or allocation. Follow [Independent checks](slots.md#independent-checks) before ordinary teardown.
+Releasing a slot removes its Docker resources, the worktree and its data folder. Stop the applications you started in the slot before you release it. See [Independent checks](slots.md#independent-checks) for the refusal that names a check lease.
 
 Run `task slot:down` outside the worktree. It verifies the plot and session allocation, refuses occupying workers and applies the checks of [workspace removal](workspace-removal.md#allowed-paths-and-checks) for unsaved work, HEAD and nested checkouts. A slot without a valid Git link follows [Finish a stopped release](#finish-a-stopped-release). `--force` confirms only the loss of unsaved work. An issue association outside `released` or `closed` refuses and names the abandon command. Its Git metadata preserves this check even without a worktree or Git link. Harvest or abandon first.
 
