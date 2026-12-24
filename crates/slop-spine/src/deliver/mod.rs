@@ -14,6 +14,7 @@ pub const COMMANDS: &[Command] = &[Command {
 use crate::{Result, arg, candidate, lock::Session, read_text, receipt::Record, review, ship};
 use regex::Regex;
 use serde_json::{Value, json};
+use slop_core::api::names::{NAMES, second};
 use std::{path::Path, sync::LazyLock};
 
 static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
@@ -115,12 +116,31 @@ fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String, Vec<Val
     let (branch, base) = selected.ok_or("missing delivery member")?;
     Ok((branch, base, tests))
 }
+/// The saved rules of a session from before the second name can hold back `slop deliver` alone. A ban for OpenCode or
+/// agy stands in no file, so this asks whether the rules know the name at all. The calling session can be another one
+/// than the session of this workspace, and both must know it.
+fn named(s: &Session) -> Result<()> {
+    let [first, name] = NAMES;
+    let known = |dir: &Path| {
+        crate::read(&dir.join(".claude/access-settings.json"), false)
+            .is_ok_and(|text| text.contains(&format!("\"Bash({name} ")))
+    };
+    let caller = std::env::var_os("SLOPMEISTER_SESSION_WORKSPACE").filter(|dir| !dir.is_empty());
+    if !second() || known(s.repo()) && caller.is_none_or(|dir| known(Path::new(&dir))) {
+        return Ok(());
+    }
+    Err(format!(
+        "the rules of this session do not know {name}, use {first} deliver"
+    ))
+}
+
 pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> Result<Value> {
     let s = group
         .primary
         .members()
         .nth(group.current)
         .ok_or("missing delivery member")?;
+    named(s)?;
     let dry = args.get_flag("check");
     let only = args.get_flag("push-only");
     let tag = arg(args, "tag");

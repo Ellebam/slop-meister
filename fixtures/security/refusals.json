@@ -20,6 +20,10 @@
     "slop deliver --push-only",
     "/example/bin/slop deliver --push-only",
     "slop --json deliver --push-only",
-    "/example/bin/slop --json deliver --push-only"
+    "/example/bin/slop --json deliver --push-only",
+    "ikarus deliver --push-only",
+    "/example/bin/ikarus deliver --push-only",
+    "ikarus --json deliver --push-only",
+    "/example/bin/ikarus --json deliver --push-only"
   ]
 }

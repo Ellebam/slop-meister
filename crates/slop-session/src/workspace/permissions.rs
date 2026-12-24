@@ -1,5 +1,6 @@
 use super::payload::Files;
 use serde_json::{Value, json};
+use slop_core::api::names;
 use slop_policy::api::{Client, render};
 use std::path::Path;
 
@@ -137,9 +138,12 @@ pub(super) fn apply(
         binary.to_str().ok_or("invalid release path")?,
         installed.to_str().ok_or("invalid install path")?,
         "~/.local/bin/slop",
-    ] {
-        add(vec![executable, "deliver"], ship, proof)?;
-        add(vec![executable, "--json", "deliver"], ship, proof)?;
+    ]
+    .into_iter()
+    .flat_map(names::both)
+    {
+        add(vec![&executable, "deliver"], ship, proof)?;
+        add(vec![&executable, "--json", "deliver"], ship, proof)?;
     }
     for tree in [".agents", ".claude"] {
         let entry = ws.join(tree).join("skills/deliver/scripts/deliver.py");
@@ -193,6 +197,13 @@ fn delivery_follows_the_worker_role_for_both_clients() {
             vec!["/release/slop", "--json", "deliver"],
             vec!["/home/test/.local/bin/slop", "--json", "deliver"],
             vec!["~/.local/bin/slop", "--json", "deliver"],
+            vec!["ikarus", "deliver"],
+            vec!["/release/ikarus", "deliver"],
+            vec!["/home/test/.local/bin/ikarus", "deliver"],
+            vec!["~/.local/bin/ikarus", "deliver"],
+            vec!["ikarus", "--json", "deliver"],
+            vec!["/home/test/.local/bin/ikarus", "--json", "deliver"],
+            vec!["~/.local/bin/ikarus", "--json", "deliver"],
         ] {
             assert!(
                 rules.contains(&format!(

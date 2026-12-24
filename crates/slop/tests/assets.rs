@@ -179,14 +179,21 @@ const KEEP: &[(&str, &str, &str)] = &[
         "`slop install drift`",
         RUNNING,
     ),
-    // Both words stay allowed or blocked, and old records hold the old one.
-    ("assets/permissions.toml", "slop action ", RULE),
-    ("assets/home/codex/rules/default.rules", "[\"slop\", ", RULE),
     (
-        "crates/slop-policy/src/hooks/shell.rs",
-        "slop mail send",
+        "crates/slop-setup/src/doctor/host.rs",
+        "run slop install",
+        "the second name is missing there, so only the first one works",
+    ),
+    // Both words stay allowed or blocked, and old records hold the old one.
+    ("crates/slop-core/src/names.rs", "slop deliver", RULE),
+    ("crates/slop-core/src/names.rs", "slop --json deliver", RULE),
+    (
+        "crates/slop-spine/src/deliver/mod.rs",
+        "`slop deliver` alone",
         RULE,
     ),
+    ("assets/permissions.toml", "slop action ", RULE),
+    ("assets/home/codex/rules/default.rules", "[\"slop\", ", RULE),
     (
         "crates/slop-session/src/clients/policy.rs",
         "slop deliver",
@@ -202,11 +209,7 @@ const KEEP: &[(&str, &str, &str)] = &[
         "slop\", \"",
         RULE,
     ),
-    (
-        "crates/slop-setup/src/render/bots.rs",
-        "Bash(slop {cmd} *)",
-        RULE,
-    ),
+    ("crates/slop-setup/src/render/bots.rs", "slop {cmd}", RULE),
     (
         "crates/slop-session/src/worker/command.rs",
         "\"slop review run\"",

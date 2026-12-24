@@ -1,5 +1,6 @@
 use crate::workspace;
 use serde_json::{Value, json};
+use slop_core::api::names;
 use slop_policy::api::{Client, render};
 use std::path::Path;
 
@@ -7,12 +8,15 @@ fn gates(s: &Value) -> Vec<String> {
     if s["directory"] == true || s["commit"] == "allow" && s["shipping"] == "allow" {
         return Vec::new();
     }
-    let mut rules = vec![
-        "slop deliver".to_owned(),
-        "*/slop deliver".to_owned(),
-        "slop --json deliver".to_owned(),
-        "*/slop --json deliver".to_owned(),
-    ];
+    let mut rules: Vec<_> = [
+        "slop deliver",
+        "*/slop deliver",
+        "slop --json deliver",
+        "*/slop --json deliver",
+    ]
+    .into_iter()
+    .flat_map(names::both)
+    .collect();
     for cmd in [
         "push",
         "commit",
@@ -64,7 +68,7 @@ fn forms(rule: &str, literal: &[&str]) -> Vec<String> {
     result
 }
 
-pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, String> {
+pub(crate) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, String> {
     // Preserve insertion order across the JSON round trip. OpenCode applies the last match.
     let bytes = render(Client::OpenCode, source).map_err(|_| "invalid OpenCode policy")?;
     let mut policy: toml::Table =
@@ -149,8 +153,9 @@ pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, S
             }
         }
     }
-    for rule in gates(s) {
-        for form in forms(&rule, &[]) {
+    // OpenCode reads `X *` as X with or without arguments. The configuration must fit one environment variable.
+    for rule in gates(s).iter().filter(|rule| rule.ends_with(" *")) {
+        for form in forms(rule, &[]) {
             guarded.insert(form, "deny".into());
         }
     }
@@ -345,6 +350,10 @@ fn restricted_clients_gate_delivery_with_and_without_arguments() {
         "*/slop deliver",
         "slop --json deliver",
         "*/slop --json deliver",
+        "ikarus deliver",
+        "*/ikarus deliver",
+        "ikarus --json deliver",
+        "*/ikarus --json deliver",
         "python3 *.agents/skills/deliver/scripts/deliver.py",
     ] {
         assert!(rules.contains(&command.to_string()), "{command}");
@@ -369,6 +378,10 @@ fn opencode_agent_rules_keep_global_defaults_denies_under_size_limit() {
         .as_object()
         .unwrap();
     for key in [
+        "git push *",
+        "?git? ?push? *",
+        "slop deliver *",
+        "*/ikarus? ?--json? ?deliver? *",
         "defaults *write -g *",
         "defaults *write ?NSGlobalDomain?*",
         "env *defaults *write -g *",

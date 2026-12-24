@@ -182,7 +182,7 @@ fn codex(old: &[u8], source: &[u8]) -> io::Result<Vec<u8>> {
                 tokens.as_slice(),
                 ["op", "run"]
                     | [
-                        "slop",
+                        "slop" | "ikarus",
                         "action",
                         "jira-read" | "confluence-read" | "asc-read"
                     ]
