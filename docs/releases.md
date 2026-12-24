@@ -8,13 +8,13 @@ Merge a reviewed fix, update local `main`, then run this command in an operator 
 bash .github/scripts/release.sh --try main "$HOST"
 ```
 
-Both hosts need Rust, OpenSSH and an installed updater with `slop update --signed`. For the first upgrade, bootstrap from a reviewed build using the [first installation procedure](#upgrading-to-100) in a clean account or use the existing attested update on Linux. On an installed Mac with the old updater, run `slop update --local .` once from a trusted checkout containing this change. This bootstrap builds unsigned code. Keep the existing current and previous links on an installed host. The Mac needs GitHub CLI for pull requests, a verified SSH host key, batch SSH access and the 1Password desktop CLI. Local main works without fetching from GitHub when dependencies are cached.
+Both hosts need Rust, OpenSSH and an installed version that contains the [trial key](#the-trial-key). For an older version follow step 6 there. Keep the existing current and previous links on an installed host. The Mac needs GitHub CLI for pull requests, a verified SSH host key, batch SSH access and the 1Password desktop CLI. Local main works without fetching from GitHub when dependencies are cached.
 
-Confirm the exact commit before building. Build scripts execute on both hosts as your account. Only use code you trust, including dependencies. Never use an unreviewed fork. The command builds the same archive on both hosts in parallel, brings the Linux binary back to the Mac and shows both hashes. Type `sign` to approve them. The Mac uses `op run` with a short-lived SSH agent. No private key file or signing token goes to Linux. Both updaters verify the signature before running the version check and changing the link.
+Confirm the exact commit before building. Build scripts execute on both hosts as your account. Only use code you trust, including dependencies. Never use an unreviewed fork. The command builds the same archive on both hosts in parallel, brings the Linux binary back to the Mac and shows both hashes. Type `sign` to approve them. The Mac uses `op run` with a short-lived SSH agent and the [trial key](#the-trial-key), never the release key. No private key file or signing token goes to Linux. Both updaters verify the signature before running the version check and changing the link.
 
 ### Approve a worker trial by phone
 
-Use a launched Mac worker with a confirmed identity and a pinned `op` that supports [required Home Assistant approval](1password-access.md#tier-two). The operator must first provide the matching signing key in the Business vault under the same item name and confirm the vault is in tier two. The operator terminal and tag workflow keep their original signing vault.
+Use a launched Mac worker with a confirmed identity and a pinned `op` that supports [required Home Assistant approval](1password-access.md#tier-two). The operator must first [create the trial key](#the-trial-key) and confirm that the Business vault is in tier two.
 
 From a trusted checkout containing the reviewed GitHub main commit, set `REVISION` to its full 40-character lowercase hash and `HOST` to the paired SSH alias. Check the commit before running the command. The builds run as your user **before** the phone question.
 
@@ -23,6 +23,67 @@ bash .github/scripts/release.sh --try "$REVISION" "$HOST"
 ```
 
 The worker checks GitHub main before building and again before asking for approval. It prints both SHA-256 hashes. Check the full commit in the phone question and both targets and hashes in the command. Approve only that trial. The Mac checks the hashes again and loads the key into a temporary SSH agent for 30 seconds. Denial, a missing answer or an unreachable phone service stops signing. There is no desktop fallback for this command. A bot without a launched worker cannot use this route.
+
+### The trial key
+
+Trials and releases have different keys. `slop update --signed` checks a release only with [`release.pub`](../crates/slop-setup/src/update/release.pub) and a trial only with [`trial.pub`](../crates/slop-setup/src/update/trial.pub). Neither key can sign for the other purpose. While `trial.pub` is empty, every trial is refused and releases work as usual.
+
+The owner creates the trial key once, in their own terminal on the Mac. The private key stays in 1Password.
+
+1. Open a new Terminal window outside Orca, in a checkout of this repository. Clear settings that can print a secret or select another account. Never read the `private key` field and never add `--reveal` or `--format json` to a command that creates or gets an item.
+
+   ```sh
+   unset OP_SERVICE_ACCOUNT_TOKEN OP_CONNECT_HOST OP_CONNECT_TOKEN OP_ACCOUNT OP_FORMAT OP_DEBUG
+   op --version
+   op item list --vault Business --include-archive | grep -F slop-
+   ```
+
+   Expect version 2.30.3 or later and no `slop-trial-signing`. If it exists from your own interrupted run, go on with step 3. Otherwise stop. With several accounts, set `OP_ACCOUNT` to the one that holds the Business vault.
+2. Create the key. The default type is Ed25519. Expect `created`.
+
+   ```sh
+   op item create --category ssh --title slop-trial-signing --vault Business > /dev/null && echo created
+   ```
+
+3. Save the public half. Expect one line that starts with `ssh-ed25519` and a fingerprint that ends with `(ED25519)`.
+
+   ```sh
+   op read "op://Business/slop-trial-signing/public key" | awk '{print $1, $2}' > crates/slop-setup/src/update/trial.pub
+   cat crates/slop-setup/src/update/trial.pub
+   ssh-keygen -lf crates/slop-setup/src/update/trial.pub
+   ```
+
+   To undo steps 2 and 3, run `git restore crates/slop-setup/src/update/trial.pub` and delete the new item in the 1Password app.
+
+4. Check that the release key is safe in its own vault. Both lines must show the same fingerprint. If not, stop.
+
+   ```sh
+   ssh-keygen -lf crates/slop-setup/src/update/release.pub
+   op read "op://slop-signing/slop-release-signing/public key" | ssh-keygen -lf -
+   ```
+
+5. Remove every copy of the release key from `Business` before any trial, because the trial route could read it and sign a release. An archived copy counts too, because its ID still opens it.
+
+   ```sh
+   op item list --vault Business --include-archive | grep -F slop-
+   ```
+
+   Go on when it lists `slop-trial-signing` and no `slop-release-signing`. Otherwise delete each `slop-release-signing` in the 1Password app, also from the Archive, and run the command again. A deleted item stays in Recently Deleted for 30 days, where you can restore it or choose **Destroy permanently**.
+
+   A copy that was there may have been read before. Decide now, before step 6, if the release key needs a replacement.
+6. Merge `trial.pub` in a normal pull request. Install that commit on both hosts as an [attested `main` build](#trust-choices) or a release, and compare `readlink ~/.local/share/slop/current` with its digest. A trial cannot be this first install, because the installed version makes the check. A host on 1.0.0 first [installs the 1.1.0 release file by hand](#install-or-update-from-a-release), because its own updater cannot read signed files and takes `main` builds only on Linux.
+7. Run one trial through a [worker](#approve-a-worker-trial-by-phone). The phone question must name `slop-trial-signing`. `this build has no key for trials`, or `signature refused` on a version from before the split, means that step 6 is missing on that host.
+
+The installed version decides what a host accepts.
+
+| Installed version | Release | New trial | Trial from before the split |
+|---|---|---|---|
+| 1.1.0, before the split | Accepted | Refused | Accepted |
+| After the split, with the trial key | Accepted | Accepted | Refused |
+
+`slop update --rollback` works in both directions, because it checks the saved digest and no signature. After a rollback to a version from before the split, the first row applies again.
+
+An installed trial becomes the updater of that host and brings its own keys. The separate key protects releases and every host that has not run a hostile trial. Install only trials of code you trust.
 
 ### Check or undo the install
 
@@ -35,7 +96,7 @@ New workers use the selected binary. Running workers keep their pins. After inst
 ### Trust choices
 
 - For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `~/.config/slop/config.toml`, omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
-- For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the [embedded key](../crates/slop-setup/src/update/release.pub) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
+- For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the embedded [release key](../crates/slop-setup/src/update/release.pub) or [trial key](#the-trial-key) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
 - For unsigned development in a trusted checkout, use `slop update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
 
 ### Timing the loop
