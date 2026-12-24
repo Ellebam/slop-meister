@@ -290,13 +290,13 @@ fn install_mixed_plots_outside_checkout() {
     };
     t.run(probe(), "", "");
     put(&manifest, format!("{source}\n# roster edited\n"));
-    t.run(probe(), "", "slop install --diff");
+    t.run(probe(), "", "ikarus install --diff");
     let profile = ".orca/bots/Example/.slop/bot.json";
     assert!(
         t.ok(&["install", "--diff", profile])
             .contains("modified manifest")
     );
-    t.run(probe(), "", "slop install --diff");
+    t.run(probe(), "", "ikarus install --diff");
     t.ok(&["install", profile]);
     t.run(probe(), "", "");
 
@@ -557,7 +557,7 @@ job = "job.md"
         custom_target
     );
 
-    // An unreviewed bots.toml edit changing skills must not be applied by slop update.
+    // An unreviewed bots.toml edit changing skills must not be applied by ikarus update.
     let profile_before = text(example.join(".slop/bot.json"));
     put(
         &manifest,
@@ -572,7 +572,7 @@ job = "job.md"
         skipped.contains("restored previous release")
             && skipped.contains(".orca/bots/Example")
             && skipped.contains("roster changed")
-            && skipped.contains("slop install --diff"),
+            && skipped.contains("ikarus install --diff"),
         "{skipped}"
     );
     assert!(!example.join("skills/bloom").exists());
@@ -600,7 +600,7 @@ job = "job.md"
     assert!(
         partial.contains("restored previous release")
             && partial.contains(".orca/bots/Second")
-            && partial.contains("slop install --diff")
+            && partial.contains("ikarus install --diff")
             && !partial.contains(".orca/bots/Example"),
         "{partial}"
     );
@@ -622,7 +622,7 @@ job = "job.md"
         removed.contains("restored previous release")
             && removed.contains(".orca/bots/Example")
             && removed.contains("roster changed")
-            && removed.contains("slop install --diff"),
+            && removed.contains("ikarus install --diff"),
         "{removed}"
     );
     assert!(!example.join("skills/bloom").exists());

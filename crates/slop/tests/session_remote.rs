@@ -349,7 +349,7 @@ esac
         "state.json",
         "pending.json",
         "no terminal observed in Orca",
-        "retry: slop launch slopmeister slopmeister-late --directory --redispatch --tool codex --host sample < <kickoff-file>",
+        "retry: ikarus launch slopmeister slopmeister-late --directory --redispatch --tool codex --host sample < <kickoff-file>",
     ] {
         assert!(msg.contains(expected), "missing {expected:?} in {msg}");
     }

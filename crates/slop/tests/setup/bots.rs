@@ -196,11 +196,11 @@ job = "bots/shop.md"
     put(other.join("SOUL.md"), "Personal job");
     t.ok(&["install"]);
     doctor(&[
-        "bot chief: undeclared, run slop onboard --step bots",
+        "bot chief: undeclared, run ikarus onboard --step bots",
         "bots: problem",
     ]);
     assert!(!other.join("skills").exists());
     assert_eq!(text(other.join("SOUL.md")), "Personal job");
     put(other.join("SOUL.md"), "Describe chief here");
-    doctor(&["placeholder job for chief, run slop onboard --step bots"]);
+    doctor(&["placeholder job for chief, run ikarus onboard --step bots"]);
 }

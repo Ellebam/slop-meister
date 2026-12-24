@@ -114,7 +114,7 @@ pub(crate) fn run(matches: &clap::ArgMatches) -> io::Result<String> {
         .next()
         .and_then(|a| a.to_str())
         .filter(|_| args.next().is_none())
-        .ok_or_else(|| io::Error::other("usage: slop node schedule weekly|glean"))?;
+        .ok_or_else(|| io::Error::other("usage: ikarus node schedule weekly|glean"))?;
     let home = config::home()?;
     match prepare(&home, job)? {
         None if paused(&home, job)? => Ok(format!("{job} paused")),

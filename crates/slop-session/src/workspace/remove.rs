@@ -1086,7 +1086,7 @@ pub(super) fn execute(
                 if let Some(lost) = lost.or(slot_file) {
                     slots::settled(repo, ws).map_err(|line| format!("missing {lost}. {line}"))?;
                     return Err(format!(
-                        "missing {lost}, add --slot <n>. slop slot status <repo> names the number."
+                        "missing {lost}, add --slot <n>. ikarus slot status <repo> names the number."
                     ));
                 }
             }

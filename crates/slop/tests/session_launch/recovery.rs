@@ -596,7 +596,7 @@ fn repin_changes_tool_profile_and_gate() {
         json!(["/usr/bin/true"])
     );
 
-    // Branch, notes, state.json, companion state, and slop spine explain reflect the re-pin.
+    // Branch, notes, state.json, companion state, and ikarus spine explain reflect the re-pin.
     assert_eq!(t.git(ws, &["branch", "--show-current"]), name);
     assert_eq!(t.git(ws, &["rev-parse", "HEAD"]), head);
     assert_eq!(text(&note), "keep these notes across tool switch\n");
@@ -1003,7 +1003,7 @@ fn repin_picks_up_gate_set_later() {
         json!(["/usr/bin/true"])
     );
 
-    // The newly picked-up gate actually runs via `slop spine gate`.
+    // The newly picked-up gate actually runs via `ikarus spine gate`.
     t.ok(ws, &["candidate", "freeze"]);
     t.ok(ws, &["spine", "gate"]);
 
@@ -1238,7 +1238,7 @@ fn post_write_start_failure_names_state_and_retry() {
             "state.json",
             "pending.json",
             "no terminal observed in Orca",
-            "retry: slop launch",
+            "retry: ikarus launch",
             "--redispatch",
             "--tool codex",
             "--managed-by bot:sample",
@@ -1254,7 +1254,7 @@ fn post_write_start_failure_names_state_and_retry() {
         let retry_args: Vec<&str> = retry_str
             .strip_suffix(" < <kickoff-file>")
             .unwrap()
-            .strip_prefix("slop ")
+            .strip_prefix("ikarus ")
             .unwrap()
             .split_whitespace()
             .collect();
@@ -1320,7 +1320,7 @@ fn post_write_start_failure_names_state_and_retry() {
 
         let retry_str = msg.split_once("retry: ").unwrap().1;
         let retry_args: Vec<&str> = retry_str
-            .strip_prefix("slop ")
+            .strip_prefix("ikarus ")
             .unwrap()
             .split_whitespace()
             .collect();
@@ -1414,7 +1414,7 @@ fn post_write_start_failure_names_state_and_retry() {
         drop(control);
         let retry_str = msg.split_once("retry: ").unwrap().1;
         let retry_args: Vec<&str> = retry_str
-            .strip_prefix("slop ")
+            .strip_prefix("ikarus ")
             .unwrap()
             .split_whitespace()
             .collect();

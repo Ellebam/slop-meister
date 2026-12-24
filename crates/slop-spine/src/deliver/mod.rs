@@ -45,8 +45,8 @@ fn records(s: &Session, id: &str) -> Result<Value> {
             continue;
         }
         Record::require(s,kind,id).map_err(|e| match kind {
-            "tester"|"recheck" => format!("{e}, check slop spine explain for registered Runs and use slop spine receipt {kind} --run RUN"),
-            _ => format!("{e}, run slop spine {kind}"),
+            "tester"|"recheck" => format!("{e}, check ikarus spine explain for registered Runs and use ikarus spine receipt {kind} --run RUN"),
+            _ => format!("{e}, run ikarus spine {kind}"),
         })?;
         tests[kind] = json!("passed");
     }
@@ -167,7 +167,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> R
         result["ready"] = json!(true);
         result["members"] = json!(group.primary.companions.len() + 1);
         result["next"] = json!(
-            "In each ready workspace run slop deliver --push-only or slop deliver --title TITLE --body-file FILE"
+            "In each ready workspace run ikarus deliver --push-only or ikarus deliver --title TITLE --body-file FILE"
         );
         return Ok(result);
     }

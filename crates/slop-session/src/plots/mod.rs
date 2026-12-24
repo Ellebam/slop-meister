@@ -187,7 +187,7 @@ pub(crate) fn get(key: &str) -> Result<Table, String> {
 
 fn lookup(root: &Path, key: &str) -> Result<Table, String> {
     load(root)?.remove(key).filter(|t| t.contains_key("target")).ok_or_else(|| {
-        format!("{}/{key}/plot.toml: target: no launchable plot declared; use slop plots declare <name>", safe(&root.to_string_lossy()))
+        format!("{}/{key}/plot.toml: target: no launchable plot declared; use ikarus plots declare <name>", safe(&root.to_string_lossy()))
     })
 }
 
@@ -360,7 +360,7 @@ pub(crate) fn run(
             let root = selected_root("plots");
             declare(&root, key, m.get_flag("json")).map_err(|e| {
                 if root.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-                    format!("{e}\nFor your own project run: (umask 077; mkdir -p ~/.config/slop/overlay/plots) && cd ~/.config/slop/overlay && slop plots declare {}", safe(key))
+                    format!("{e}\nFor your own project run: (umask 077; mkdir -p ~/.config/slop/overlay/plots) && cd ~/.config/slop/overlay && ikarus plots declare {}", safe(key))
                 } else {
                     e
                 }

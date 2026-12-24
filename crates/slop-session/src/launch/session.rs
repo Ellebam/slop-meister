@@ -886,7 +886,7 @@ fn steps(
         .unwrap_or_else(|| "terminal confirmed".into());
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
-            "Proof session started, but its registration failed ({e}). Do not launch it again. Its slop spine receipt tester command registers it."
+            "Proof session started, but its registration failed ({e}). Do not launch it again. Its ikarus spine receipt tester command registers it."
         ))?;
     }
     if let Some(session) = o.get("resume") {

@@ -215,12 +215,14 @@ fn start(
         } else {
             "The job does not try again."
         };
+        // The running manager may know only the old command.
+        let shown = reason.replace("ikarus ", "slop ");
         let command: Vec<_> = arguments(i, data)?
             .iter()
             .map(|s| crate::clients::quote(s))
             .collect();
         let text = format!(
-            "The automatic restart of this worker did not succeed.\nReason: {reason}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf '{}Continue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
+            "The automatic restart of this worker did not succeed.\nReason: {shown}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf '{}Continue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
             opening.replace('\n', "\\n"),
             command.join(" ")
         );
