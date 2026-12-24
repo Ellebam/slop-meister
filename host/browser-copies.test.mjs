@@ -20,9 +20,11 @@ const script = name => fs.readFileSync(`${assets}browser/${name}`, 'utf8');
 // Socket paths have a length limit, so the folder is short.
 const root = fs.mkdtempSync(fs.realpathSync('/tmp') + '/slop-copies-');
 // The page tool's own processes are not in the process group of this test. They end when their
-// sockets in this folder are gone, also when a time limit or Ctrl-C stops the test.
-process.on('exit', () => fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}));
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
+// sockets in this folder are gone, also when a time limit or Ctrl-C stops the test. Chrome can write
+// a last file, so a stopped test removes the folder twice.
+const clean = () => fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+process.on('exit', clean);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { clean(); setTimeout(() => process.exit(1), 2000); });
 const page = root + '/tool';
 const cli = page + '/node_modules/@playwright/cli/playwright-cli.js';
 
@@ -37,7 +39,7 @@ function copies(folder) {
 }
 async function until(check, what) {
   for (let n = 0; n < 200; n++) { if (check()) return; await sleep(100); }
-  assert.fail('no ' + what);
+  assert.fail(`no ${what}, last seen ${check()}`);
 }
 
 // One profile as slop sets it up: a keeper that holds the browser, and jobs with a tab of their own.
@@ -93,6 +95,8 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
       response.setHeader('content-type', 'text/html');
       return response.end('<a id=now href=/now>now</a> <a id=later href=/later>later</a> <a id=tab href=/now target=_blank>tab</a> <a id=popup href=/ target=_blank>popup</a>');
     }
+    // Chrome also asks for an icon with each page.
+    if (!['/now', '/later'].includes(request.url)) { response.statusCode = 404; return response.end(); }
     response.setHeader('content-disposition', `attachment; filename="${FILE}"`);
     response.setHeader('cache-control', 'no-store');
     if (request.url === '/now') return response.end(body);
@@ -106,12 +110,15 @@ test('only the job keeps its download', {timeout: 200000}, async t => {
     for (const close of closers.reverse()) await close().catch(() => {});
     server.close();
     server.closeAllConnections();
-    fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+    clean();
   });
   fs.mkdirSync(page);
   for (const name of ['package.json', 'package-lock.json']) fs.copyFileSync(`${assets}home/playwright/${name}`, `${page}/${name}`);
   execFileSync('npm', ['ci', '--prefer-offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', page], {stdio: 'inherit'});
-  const complete = (job, count = 1) => until(() => job.saved() === count, 'complete download of the job');
+  const complete = async (job, count = 1) => {
+    await until(() => job.saved() >= count, `complete download ${count} of the job`);
+    assert.equal(job.saved(), count);
+  };
 
   await t.test('two jobs on one profile', async () => {
     const shared = await profile('a', script('keeper.cjs'));
