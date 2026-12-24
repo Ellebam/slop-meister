@@ -25,7 +25,7 @@ Keep one private [Rust bot manifest](../examples/bots.toml) at `~/.config/slop/o
 
 - Version 1 uses `global` for client instructions and appends `shared` to each job. Markdown paths resolve against the overlay first, then the workspace. Installation strips shipped template front matter.
 - Each `[[bots]]` entry names the bot, host alias, role (`manager` or `plot`), plots, skills, tool, model and job path. Choose `claude`, `codex`, `opencode` or `agy` (Orca's `antigravity`). Model `default` inherits. Optional `effort` and `worktrees` select effort and local worktrees (`id:` or `name:`). Each plot has one owner. Only `Dispatcher` has the main relay role. A manifest bot replaces the shipped job of the same name, ignoring capitalization.
-- `slop check` reports workspace and overlay errors by file and line. `slop install` installs local jobs, skill links, settings, hooks and private [read profiles](service-actions.md) in `.slop/bot.json`. Reinstall after manifest, bot identity, binary or profile changes. Orca owns registrations and folders. The doctor lists unlisted bots skipped during installation for onboarding. Without a manifest, job and skill discovery stays unchanged.
+- `slop install --diff` reports errors in this list by file and line. `slop install` installs local jobs, skill links, settings, hooks and private [read profiles](service-actions.md) in `.slop/bot.json`. Reinstall after manifest, bot identity, binary or profile changes. Orca owns registrations and folders. The doctor lists unlisted bots skipped during installation for onboarding. Without a manifest, job and skill discovery stays unchanged.
 
 ### Switch a bot or restore its defaults
 
@@ -36,6 +36,8 @@ The roster supplies defaults for creation and explicit reset. To restore them, u
 ### Set up your bots in Orca
 
 From the checkout, the agent runs `slop onboard --step bots`. The shortcut `slop onboard --headless --step bots --bot "Build | Manager" example-app` declares a local bot with the available skills and default Claude model. On a new machine with a saved manifest and registered bots, one `slop install` restores the files. If registration comes later, the agent repeats the install after creation. It never makes a placeholder folder. Orca would use a different name.
+
+On a computer with only Linux, create the first bot yourself in Orca. In the sidebar choose **Bots**, then the plus sign, **New bot** and start from scratch. Use the exact name and tool that `slop onboard --step bots` printed, then run `slop install` again. That bot can offer the next ones. In a terminal outside Orca the command is `orca-ide`, not `orca`.
 
 Use `slop install --diff` to preview and `slop doctor` to find missing jobs, links or duplicate project skills. An unchanged installation reports `no changes`. A selected repair such as `slop install --reset ".orca/bots/Build | Manager/SOUL.md"` asks before replacing edited text and saves a verified backup. Restore it with `slop install --rollback ".orca/bots/Build | Manager/SOUL.md"`. Use the actual folder from the preview.
 

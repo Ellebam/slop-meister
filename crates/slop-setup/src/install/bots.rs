@@ -111,16 +111,22 @@ impl<'a> Roster<'a> {
                     }
                 }
             }
-            if !self.homes.is_empty() && dist.join("claude/settings.json").is_file() {
-                for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
-                    let path = home.join(".claude").join(hook);
-                    let file = Path::new("plots/home/claude").join(hook);
-                    let src = if let Some(root) = &source.checkout {
-                        workspace::source(root, &file)
-                    } else {
-                        dist.join(file)
-                    };
-                    files.push((src, path));
+        }
+        if dist.join("claude/settings.json").is_file() {
+            // The global settings call the notes hook, the other one belongs to managed bots.
+            let bots = manifest.is_some() && !self.homes.is_empty();
+            for (hook, wanted) in [
+                ("bot-housekeeping-hook.sh", bots),
+                ("notes-after-compaction.sh", true),
+            ] {
+                let file = Path::new("plots/home/claude").join(hook);
+                let src = if let Some(root) = &source.checkout {
+                    workspace::source(root, &file)
+                } else {
+                    dist.join(file)
+                };
+                if wanted && (bots || src.try_exists()?) {
+                    files.push((src, home.join(".claude").join(hook)));
                 }
             }
         }
@@ -268,10 +274,17 @@ pub(crate) fn defaults(bot: &Bot, reset: bool) -> String {
     args
 }
 
+// Linux has another program called `orca`.
+pub(crate) const ORCA: &str = if cfg!(target_os = "macos") {
+    "orca"
+} else {
+    "orca-ide"
+};
+
 pub(super) fn offer(bot: &Bot) -> String {
     let name = &bot.name;
     let mut offer = format!(
-        "orca bot create --offer --name '{name}' --purpose 'Describe {name} here' {}",
+        "{ORCA} bot create --offer --name '{name}' --purpose 'Describe {name} here' {}",
         defaults(bot, false)
     );
     for selector in &bot.worktrees {

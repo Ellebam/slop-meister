@@ -187,7 +187,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
             if options.slot != (request.op() == Operation::Slots) {
                 return Err(invalid("slot does not match the operation"));
             }
-            for flag in ["host", "proof-for", "abandon"] {
+            for flag in ["host", "proof-for", "abandon", "take-over"] {
                 if options.has(flag) {
                     return Err(invalid(&format!("--{flag} is not available remotely")));
                 }

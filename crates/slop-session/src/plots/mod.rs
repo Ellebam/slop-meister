@@ -187,7 +187,7 @@ pub(crate) fn get(key: &str) -> Result<Table, String> {
 
 fn lookup(root: &Path, key: &str) -> Result<Table, String> {
     load(root)?.remove(key).filter(|t| t.contains_key("target")).ok_or_else(|| {
-        format!("{}/{key}/plot.toml: target: no launchable plot declared; use task plot -- --declare <name>", safe(&root.to_string_lossy()))
+        format!("{}/{key}/plot.toml: target: no launchable plot declared; use slop plots declare <name>", safe(&root.to_string_lossy()))
     })
 }
 
@@ -345,7 +345,7 @@ pub(crate) fn run(
 ) -> Result<String, String> {
     let root = root();
     match (command, args) {
-        ("list", []) => Ok(load(&root)?
+        ("list", []) => Ok(load(&inspection_root(render)?)?
             .into_iter()
             .filter(|(k, _)| !k.starts_with('.'))
             .map(|(k, t)| format!("{k}\t{}", describe(&t, "list")))
@@ -356,7 +356,16 @@ pub(crate) fn run(
             root.display(),
             safe(key)
         )),
-        ("declare", [key]) => declare(&selected_root("plots"), key, m.get_flag("json")),
+        ("declare", [key]) => {
+            let root = selected_root("plots");
+            declare(&root, key, m.get_flag("json")).map_err(|e| {
+                if root.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                    format!("{e}\nFor your own project run: (umask 077; mkdir -p ~/.config/slop/overlay/plots) && cd ~/.config/slop/overlay && slop plots declare {}", safe(key))
+                } else {
+                    e
+                }
+            })
+        }
         ("show", [key]) => {
             let mut opts = ["tasks", "commit", "shipping", "slots"]
                 .into_iter()

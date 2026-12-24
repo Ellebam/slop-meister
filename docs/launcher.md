@@ -12,6 +12,7 @@ For fresh workers, follow [Choose the worker command](../assets/skills/plot-sess
 
 - [Standing order for a model](#standing-order-for-a-model)
 - [Transfer a worker](#transfer-a-worker)
+- [Take over a worker](#take-over-a-worker)
 - [Rust test candidate](#rust-test-candidate)
 - [Fixed delivery](#fixed-delivery)
 - [How each tool starts](#how-each-tool-starts)
@@ -44,7 +45,7 @@ To switch a line on, change it, add a model (quote a name with a dot) or switch 
 
 ## Transfer a worker
 
-Only the saved manager can move its worker to another registered bot, and only after the worker's turn has ended. Nobody can move a worker whose manager no longer answers.
+Only the saved manager can move its worker to another registered bot, and only after the worker's turn has ended. If the computer of the saved manager is gone, a bot on the worker's host can [take the worker over](#take-over-a-worker) on the operator's order.
 
 1. The old manager reads its inbox, settles its open board questions for the worker and writes the rest into a new kickoff. Mail already sent to it stays with it.
 2. The old manager redispatches the worker from its Home Chat and names the new bot in `--managed-by`, with the same `--host` as before. A bot on another host is `<host>:bot:<name>`, as `orca bot list` shows it.
@@ -61,9 +62,28 @@ The launcher writes nothing when another bot runs the first command, the new bot
 
 When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. It names itself as in step 4, also when the error prints another retry command. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms, also when the new session runs but was not confirmed.
 
-A plain `--redispatch` never changes the manager and checks no caller, because the host timer uses it. The check of the calling bot trusts the chat ID in its environment.
+A plain `--redispatch` never changes the manager and checks no caller, because the host timer uses it. From another host it is refused for a worker that was taken over. The check of the calling bot trusts the chat ID in its environment.
 
 If a restart comes between steps 3 and 4, the old stall watch no longer knows the worker's session, so step 4 should follow at once.
+
+## Take over a worker
+
+When the operator asks for a take-over, a registered bot on the worker's host runs this command at once from its own chat. It does not ask in the chat too, so one press is all the operator does.
+
+```
+slop launch <repo> <plot> <name> --redispatch --take-over --managed-by bot:<new> < kickoff.md
+```
+
+1. The first run checks the worker and posts the question on the remote decision board. It changes nothing on the worker.
+2. The operator presses "Take over" on the phone. The answer counts for three hours after the question, for this bot, this workspace and its last start. "Take over" on another device or with a note is a refusal, and the next run asks again. "Leave it" and a question that the operator removed stay a refusal for the three hours. When a check finds that the old manager answers, the launcher removes the question, and a later take-over needs a new press.
+3. The bot runs the same command again. It does not pick the answer up, and `slop board pickup` refuses to do so while the answer counts.
+4. The launcher saves the new manager and `taken` with `from`, `by` and `at` in the worker's `state.json`, puts the worker on the new bot's stall watch and starts it again. No `--confirm` is needed. The kickoff tells the worker not to act on unread mail of the old manager.
+
+The old manager counts as gone only when Orca on its host does not answer a direct call and no connected computer lists that bot. The launcher checks this before the question and again after the answer. A manager that answers keeps its worker, also when its chat is stuck. An unclear error, a manager on the worker's own host, a running turn, a fixed plot manager and a board that cannot be reached are refusals. Each worker needs its own question.
+
+The launcher cannot tell a computer that is off from one that sleeps or has lost its network. The operator judges that. A process of the same user can still edit `state.json` directly, so this protects against mistakes and not against a hostile program.
+
+When the old computer is back, its commands for this worker are refused with the bot and the time of the take-over, also a restart without a manager name. `slop worker status --json` shows `taken`. The old manager reads it before it acts on old mail of that worker, because its mail, claims and terminal input are not blocked. The new manager gives the worker back with a [transfer](#transfer-a-worker), which removes `taken`.
 
 ## Preview roles
 

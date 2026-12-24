@@ -79,6 +79,14 @@ impl Setup {
             slop,
         }
     }
+    // An installed release has its own folder and is always called `slop`.
+    fn release(&mut self) {
+        self.cwd = self.root.join("release");
+        fs::create_dir(&self.cwd).unwrap();
+        let slop = self.cwd.join("slop");
+        copy(&self.slop, &slop);
+        self.slop = slop;
+    }
     fn cmd(&self, program: impl AsRef<Path>) -> Command {
         let mut cmd = Command::new(program.as_ref());
         cmd.env_clear()
