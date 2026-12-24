@@ -1,5 +1,15 @@
 use super::*;
-use std::io::Write;
+use rustix::{
+    fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat},
+    path::Arg,
+};
+use std::{
+    io::Write,
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    },
+};
 const TOOL: &str = "BROWSER_PAGE_TOOL_FAILED: the page outcome is unknown";
 const CLOSED: &str = "BROWSER_CLOSE_UNCONFIRMED";
 const INSTALL: &str = "BROWSER_PREREQUISITE: run task browser:install";
@@ -109,35 +119,33 @@ impl Browser {
         }
         let mut config = json!({"console":{"level":"none"}});
         let mut cmd = node(&work)?;
-        if args.first() == Some(&"attach") {
-            let script = work.join("own-tabs.cjs");
-            fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&script)
-                .and_then(|mut f| {
-                    f.write_all(include_bytes!("../../../../assets/browser/own-tabs.cjs"))
-                })
-                .map_err(|e| refuse(&script, e))?;
+        let hook: Option<(_, &[u8])> = match args {
+            ["attach", ..] => {
+                cmd.env("BROWSER_OWN_TAB", self.owner["own"].as_str().ok_or(STATE)?);
+                let tabs = include_bytes!("../../../../assets/browser/own-tabs.cjs");
+                Some(("own-tabs.cjs", tabs))
+            }
+            ["-s=keep", "open", ..] => {
+                let keeper = include_bytes!("../../../../assets/browser/keeper.cjs");
+                Some(("keeper.cjs", keeper))
+            }
+            _ => None,
+        };
+        if let Some((name, source)) = hook {
+            let script = work.join(name);
+            generate(keeper, &work, &script, |path| {
+                let mut options = fs::OpenOptions::new();
+                let mut file = options
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(path)?;
+                file.write_all(source)
+            })?;
             config["browser"] = json!({"initPage":[script]});
-            cmd.env("BROWSER_OWN_TAB", self.owner["own"].as_str().ok_or(STATE)?);
         }
         let path = work.join(".playwright/cli.config.json");
-        // An older release wrote this generated file under the host umask. Replace it
-        // under the profile lock without reading it. A rename never follows a link.
-        if keeper && let Ok(meta) = path.symlink_metadata() {
-            if !meta.is_file() || !own(&meta) || meta.nlink() != 1 {
-                let why = "expected a regular file of this user with one link";
-                return Err(refuse(&path, why));
-            }
-            let dir = tempfile::tempdir_in(&work).map_err(|e| refuse(&work, e))?;
-            let fresh = dir.path().join("cli.config.json");
-            state::save(&fresh, &config).map_err(|e| refuse(&fresh, e))?;
-            fs::rename(fresh, &path).map_err(|e| refuse(&path, e))?;
-        } else {
-            state::save(&path, &config).map_err(|e| refuse(&path, e))?;
-        }
+        generate(keeper, &work, &path, |path| state::save(path, &config))?;
         cmd.arg(
             library()?
                 .with_file_name("@playwright")
@@ -227,10 +235,22 @@ impl Browser {
                 eprintln!("Playwright cleanup failed. Chrome may still be running");
             }
         };
-        if !self
+        let open = self
             .tool(true, &["list"], false)?
-            .contains("- keep:\n  - status: open")
-        {
+            .contains("- keep:\n  - status: open");
+        // A killed job or keeper left its files. An attached job can still need them, also when the
+        // page tool lost track of its keeper.
+        if !self.attached().unwrap_or(true) {
+            self.sweep()?;
+        }
+        if !open {
+            // The page tool writes a snapshot of the blank tab here and would follow a link.
+            let saved = runtime.join("keeper/.playwright-cli");
+            if let Ok(meta) = saved.symlink_metadata()
+                && (!meta.is_dir() || !own(&meta))
+            {
+                return Err(refuse(&saved, "expected a folder of this user, not a link"));
+            }
             let hidden = hidden
                 || (cfg!(target_os = "linux")
                     && ["DISPLAY", "WAYLAND_DISPLAY"]
@@ -422,16 +442,109 @@ impl Browser {
         {
             return Err(LOST);
         }
-        Ok(())
+        self.sweep()
+    }
+    fn attached(&self) -> Result<bool> {
+        let listed = self.tool(true, &["list", "--all"], false)?;
+        // Other lines show folders, and a folder can have any name.
+        Ok(listed
+            .lines()
+            .any(|l| l.starts_with("  - browser-type: ") && l.ends_with(" (attached)")))
     }
     // Both failed starts and normal closes hold the profile lock during this check.
     fn close_if_idle(&self) -> Result<()> {
-        if !self
-            .tool(true, &["list", "--all"], false)?
-            .contains("(attached)")
-        {
+        if !self.attached()? {
             self.tool(true, &["-s=keep", "close"], false)?;
+            self.sweep()?;
         }
         Ok(())
     }
+    // Removes what the keeper's page tool and Chrome saved. A page chose the names in the first
+    // folder, so the folder decides and a warning never names a file. Nothing else reads these
+    // files. The folders stay, because a running Chrome saves into one of them. The caller holds
+    // the profile lock.
+    fn sweep(&self) -> Result<()> {
+        let keeper = self.runtime()?.join("keeper");
+        let warn = |folder: &Path, result: std::io::Result<()>| {
+            if let Err(e) = result
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("Playwright files are left in {folder:?}: {e}");
+            }
+        };
+        let saved = keeper.join(".playwright-cli");
+        warn(&saved, opened(CWD, &saved).and_then(empty));
+        let tmp = keeper.join("tmp");
+        let raw = opened(CWD, &tmp).and_then(|dir| {
+            for entry in Dir::read_from(&dir)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                if name.to_bytes().starts_with(b"playwright-artifacts-") {
+                    let folder = tmp.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+                    warn(&folder, opened(&dir, name).and_then(empty));
+                }
+            }
+            Ok(())
+        });
+        warn(&tmp, raw);
+        Ok(())
+    }
+}
+
+// Writes a file for the page tool. The keeper's folder outlives its Chrome, so an earlier start left
+// both files there, and an older release wrote one under the host umask. They are replaced under the
+// profile lock without reading them. A rename never follows a link.
+fn generate<E: std::fmt::Display>(
+    keeper: bool,
+    work: &Path,
+    path: &Path,
+    save: impl Fn(&Path) -> std::result::Result<(), E>,
+) -> Result<()> {
+    let Some(meta) = path.symlink_metadata().ok().filter(|_| keeper) else {
+        return save(path).map_err(|e| refuse(path, e));
+    };
+    if !meta.is_file() || !own(&meta) || meta.nlink() != 1 {
+        let why = "expected a regular file of this user with one link";
+        return Err(refuse(path, why));
+    }
+    let dir = tempfile::tempdir_in(work).map_err(|e| refuse(work, e))?;
+    let fresh = dir.path().join("fresh");
+    save(&fresh).map_err(|e| refuse(&fresh, e))?;
+    fs::rename(fresh, path).map_err(|e| refuse(path, e))
+}
+
+// A real folder of this user. All later steps use the opened folder, so a link that takes its place
+// changes nothing.
+fn opened(at: impl AsFd, folder: impl Arg) -> std::io::Result<OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let dir = openat(at, folder, flags, Mode::empty())?;
+    if fstat(&dir)?.st_uid != rustix::process::getuid().as_raw() {
+        return Err(std::io::Error::other("not a folder of this user"));
+    }
+    Ok(dir)
+}
+
+// Only regular files of this user with one name go, because the page tool and Chrome make no others.
+// A link, a linked folder and a subfolder stay untouched.
+fn empty(dir: OwnedFd) -> std::io::Result<()> {
+    let user = rustix::process::getuid().as_raw();
+    let mut result = Ok(());
+    for entry in Dir::read_from(&dir)? {
+        let removed = entry.and_then(|entry| {
+            let meta = statat(&dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile
+                && meta.st_uid == user
+                && meta.st_nlink == 1
+            {
+                return unlinkat(&dir, entry.file_name(), AtFlags::empty());
+            }
+            Ok(())
+        });
+        if let Err(e) = removed
+            && e != rustix::io::Errno::NOENT
+        {
+            result = Err(e.into());
+        }
+    }
+    result
 }
