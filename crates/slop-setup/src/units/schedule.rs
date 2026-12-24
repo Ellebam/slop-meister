@@ -28,8 +28,7 @@ fn directory(home: &Path, path: &Path) -> io::Result<PathBuf> {
 }
 
 fn paused(home: &Path, job: &str) -> io::Result<bool> {
-    for folder in [".config/slop", ".config/slopmeister"] {
-        let dir = home.join(folder);
+    for dir in [Paths::new(home)?.config(), home.join(".config/slopmeister")] {
         install::parents(&dir, false)?;
         match dir.join(format!("{job}-paused")).symlink_metadata() {
             Ok(_) => return Ok(true),

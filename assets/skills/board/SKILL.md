@@ -41,7 +41,7 @@ slop board pickup --run <own-run-id> --number <number> --board <board>
 slop board withdraw --run <own-run-id> --number <number> --board <board>
 ```
 
-Use configured remote pinned SSH or local `slop board start` per [board modes](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md#modes). Boards never sync.
+Use configured remote pinned SSH or local `slop board start` per [board modes](https://github.com/Ellebam/ikarus/blob/main/docs/board.md#modes). Boards never sync.
 
 1. Save one JSON object per decision in scratch. Title up to 200 characters naming worker if managed, context 4000, recommendation 1000, six real options up to 300 each, recommended first. Markdown links use HTTPS. Operator can add a note.
 2. Record number, board and URL. Report number and link. Use issuing board thereafter. On `uncertain_mutation` check it before retry. For unreachable board follow fallback above.

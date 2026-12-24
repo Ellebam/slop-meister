@@ -1,6 +1,6 @@
 # Codex plugin hook warnings
 
-`Codex UserPromptSubmit hook failed: plugin contents changed; hook approval required` (also with another event name) comes from Codex, not Slopmeister or Orca. Codex ties plugin hook approval to a hash of the plugin folder and skips changed hooks until approved again. The [home install](home-install.md) hooks in `~/.codex/hooks.json` keep running.
+`Codex UserPromptSubmit hook failed: plugin contents changed; hook approval required` (also with another event name) comes from Codex, not Ikarus or Orca. Codex ties plugin hook approval to a hash of the plugin folder and skips changed hooks until approved again. The [home install](home-install.md) hooks in `~/.codex/hooks.json` keep running.
 
 You run `ikarus codex-plugin sync` yourself. It goes through every Codex home on this computer. Those homes are `~/.codex`, Orca's own Codex home, the home of each Codex account in Orca, and the folder in `CODEX_HOME`. In each home, it uses Codex's own `config/batchWrite` to approve changed and new hooks for every enabled plugin that already has a saved approval for at least one enabled hook there. Plugins without prior approval and turned-off hooks stay as they are. An event of a plugin with a turned-off hook always needs your approval by hand after an update. `ikarus codex-plugin check` goes through the same homes and changes nothing. It returns `modified or unverifiable Codex plugin hooks` when an approved hook has changed or when it cannot check a home. It does not report new hooks without prior approval.
 

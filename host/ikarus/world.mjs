@@ -85,7 +85,7 @@ export function liveWorld(opts, clock = Date.now) {
     const listed = new Map(); for (const c of contexts) if (c?.kind === 'project' && Array.isArray(c.agents)) for (const id of c.agents) listed.set(id, [...listed.get(id) || [], text(c.name)]);
     const machById = new Map(W.machines.map(m => [m.id, m]));
     for (const s of state.sessions) { const id = text(s?.id, 200), machine = machById.get(s?.host); if (!id || !machine) continue;
-      const plot = text(s.plot, 64), name = plot && plot !== 'unknown' ? plot : 'plot unknown'; let p = projects.get(name), a = agents.get(id); const start = !a && life.get('session start:' + id);
+      const plot = text(s.plot, 64), name = plot && plot !== 'unknown' ? plot : 'planet unknown'; let p = projects.get(name), a = agents.get(id); const start = !a && life.get('session start:' + id);
       if (!p) projects.set(name, p = W.addProject({id: '#p:' + name, name}));
       if (!a) agents.set(id, a = W.addAgent({id, name: '', project: p, machine, tool: '', state: 'idle'}));
       if (a.project !== p) { a.project = p; if (W.onAdd) W.onAdd(null); }
@@ -169,7 +169,7 @@ export function liveWorld(opts, clock = Date.now) {
       for (const s of patch.sessions) {
         const a = agents.get(text(s?.id, 200)); if (!a) continue;
         const prevName = a.name, prevTool = a.tool, prevStatus = a.status, prevMgr = a.mgr, prevMgrHost = a.mgrHost, prevPlot = a.project?.name, prevManages = a.manages;
-        const plot = text(s.plot, 64), plotName = plot && plot !== 'unknown' ? plot : 'plot unknown';
+        const plot = text(s.plot, 64), plotName = plot && plot !== 'unknown' ? plot : 'planet unknown';
         if (plotName !== prevPlot) {
           let p = projects.get(plotName);
           if (!p) projects.set(plotName, p = W.addProject({id: '#p:' + plotName, name: plotName}));

@@ -30,7 +30,7 @@ fn install_and_onboard_preserve_local_edits() {
         "alpha,beta",
     ];
     t.ok(&args);
-    let manifest = t.home.join(".config/slop/overlay/bots.toml");
+    let manifest = t.home.join(".config/ikarus/overlay/bots.toml");
     let before = text(&manifest);
     assert!(before.contains("Build | Manager") && before.contains("alpha"));
     assert!(text(&soul).contains("--managed-by 'bot:Build | Manager'"));

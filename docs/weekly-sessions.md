@@ -4,7 +4,7 @@ Two jobs can run every week. The recap looks at your own work, lists problems th
 
 ## Weekly dependency updates
 
-Set up the target plot and repository first. Its contributing guide should describe the eligible dependency changes and their checks. From your Slopmeister checkout, use an unused session name and your repository path.
+Set up the target plot and repository first. Its contributing guide should describe the eligible dependency changes and their checks. From your Ikarus checkout, use an unused session name and your repository path.
 
 ```sh
 ikarus launch /path/to/shop example-app example-app-updates-20261116 --weekly-update --tool claude < assets/home/launchd/update-kickoff.md
@@ -16,7 +16,7 @@ The worker prepares and tests one eligible batch under the plot’s normal permi
 
 The recap compares the last complete week with the week before. It measures your sessions and deliveries, lists each problem that two or more finished tasks named, and proposes one change for the next week with the number it should move. It writes its report into the vault and leaves your setup as it is. The report also names any source the recap left unread.
 
-To run a recap by hand, start it from your Slopmeister checkout.
+To run a recap by hand, start it from your Ikarus checkout.
 
 ```sh
 ikarus launch /path/to/shop example-app example-app-recap-20261116 < assets/home/launchd/glean-kickoff.md
@@ -24,7 +24,7 @@ ikarus launch /path/to/shop example-app example-app-recap-20261116 < assets/home
 
 ## Measure speed and cost
 
-From a trusted Slopmeister checkout, use Task and Node 22 or later. Give the UTC start and exclusive end as dates at midnight or whole seconds ending in Z. Use a peer alias from `~/.ssh/slopmeister-remote.conf`. The command runs its reader in memory on both hosts over the [existing SSH route](remote-dispatch.md). Nothing is installed.
+From a trusted Ikarus checkout, use Task and Node 22 or later. Give the UTC start and exclusive end as dates at midnight or whole seconds ending in Z. Use a peer alias from `~/.ssh/slopmeister-remote.conf`. The command runs its reader in memory on both hosts over the [existing SSH route](remote-dispatch.md). Nothing is installed.
 
 ```sh
 task measure -- 2026-11-29T18:00:00Z 2026-12-06T18:00:00Z agent-host shop=example/shop personal

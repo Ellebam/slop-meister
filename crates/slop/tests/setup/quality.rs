@@ -49,6 +49,18 @@ fn render_and_check_detect_single_faults() {
         ),
         (
             "src/skills/prepare/SKILL.md",
+            "slop render --check",
+            "ikarus typo --check",
+            "unknown command",
+        ),
+        (
+            "src/skills/prepare/SKILL.md",
+            "slop render --check",
+            "ikarus render --bad",
+            "unknown flag",
+        ),
+        (
+            "src/skills/prepare/SKILL.md",
             "#publish",
             "#wrong",
             "missing anchor",

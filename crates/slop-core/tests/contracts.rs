@@ -393,6 +393,36 @@ fn descendant_cannot_keep_a_pipe_open_after_leader_exit() {
 }
 
 #[test]
+fn the_older_settings_folder_counts_only_when_it_stands_alone() {
+    let home = tempdir().unwrap();
+    let paths = Paths::new(home.path()).unwrap();
+    let [new, old] = ["ikarus", "slop"].map(|name| home.path().join(".config").join(name));
+    let used = |dir: &Path, shown: &str| {
+        assert_eq!(
+            (paths.config().as_path(), paths.config_shown().as_str()),
+            (dir, shown)
+        )
+    };
+    used(&new, "~/.config/ikarus");
+    fs::create_dir_all(&old).unwrap();
+    private_file(old.join("config.toml"), "[features]\nboard = true\n");
+    used(&old, "~/.config/slop");
+    let board = || {
+        let config = Config::load(&paths, []).unwrap();
+        config.get("features.board").and_then(|v| v.as_bool())
+    };
+    assert_eq!(board(), Some(true));
+    fs::create_dir(&new).unwrap();
+    used(&new, "~/.config/ikarus");
+    assert_ne!(board(), Some(true));
+    fs::remove_dir(&new).unwrap();
+    // A broken link must reach the checks for unsafe folders and never bring the older settings back.
+    symlink("absent", &new).unwrap();
+    used(&new, "~/.config/ikarus");
+    assert!(paths.overlay_root().is_err());
+}
+
+#[test]
 fn empty_install_uses_home_and_rejects_bad_feature_types_without_echo() {
     let home = tempdir().unwrap();
     let paths = Paths::new(home.path()).unwrap();

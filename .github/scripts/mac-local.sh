@@ -7,8 +7,10 @@
 # MAC_LOCAL_STATE is a private folder. MAC_LOCAL_FREE is the full path of a program that runs its
 # arguments and keeps the computer for them, or ends with 75 when the computer is busy.
 set -euo pipefail
+# File 9 is the lock of a run. One that the caller left open would make every look find a busy computer.
+exec 9>&-
 
-repo=Ellebam/slop-meister
+repo=Ellebam/ikarus
 free=${MAC_LOCAL_FREE:?}
 umask 077
 mkdir -p "${MAC_LOCAL_STATE:?}"

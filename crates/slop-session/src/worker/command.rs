@@ -171,7 +171,7 @@ pub(super) fn known_wait(args: &str) -> Option<&'static str> {
     let mut words = args.split_whitespace();
     let program = words.next()?.rsplit('/').next()?;
     match (program, words.next()?, words.next()?) {
-        ("slop" | "slopmeister", "review", "run") => Some(REVIEW),
+        ("slop" | "ikarus" | "slopmeister", "review", "run") => Some(REVIEW),
         ("gh", "pr", "checks") if words.any(|w| w == "--watch") => Some(PR_CHECKS),
         ("gh", "run", "watch") => Some(RUN_WATCH),
         _ => None,
@@ -183,7 +183,7 @@ pub(super) fn load_table() -> Result<BTreeMap<u32, Proc>, String> {
     let pids: Vec<String> = table
         .iter()
         .filter(|(_, p)| {
-            matches!(p.name.as_str(), "slop" | "slopmeister" | "gh") || is_shell(&p.name)
+            matches!(p.name.as_str(), "slop" | "ikarus" | "slopmeister" | "gh") || is_shell(&p.name)
         })
         .map(|(pid, _)| pid.to_string())
         .collect();
