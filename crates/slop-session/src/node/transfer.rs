@@ -25,7 +25,7 @@ pub(super) fn reconciled(root: &Path, t: &Transfer) -> Result<(), String> {
         let mut saved: Value =
             state::load(&config.join("state.json")).map_err(|_| "unresolved launch state")?;
         if !saved["plot"].is_string() {
-            return Err("unknown plot".into());
+            return Err("unknown planet".into());
         }
         if saved["plot"] != t.plot {
             continue;
@@ -97,7 +97,7 @@ fn catch_up(node: &Node, plot: &str, local: &Roster) -> Result<(), String> {
 }
 
 pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String> {
-    let plot = m.get_one::<String>("plot").ok_or("missing plot")?;
+    let plot = m.get_one::<String>("plot").ok_or("missing planet")?;
     let returning = op == "handback";
     let bot = crate::clients::orca(&["bot", "chats", "--environment", "local", "--all"])?;
     let manager = format!("bot:{}", bot["bot"].as_str().ok_or("unknown successor")?);

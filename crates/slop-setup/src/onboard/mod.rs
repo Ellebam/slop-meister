@@ -127,7 +127,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
             } else if interactive {
                 loop {
                     let name = ask(
-                        "Which bot should manage plots? Use Dispatcher for the main bot. Enter to finish.",
+                        "Which bot should manage planets? Use Dispatcher for the main bot. Enter to finish.",
                     )?;
                     if name.is_empty() {
                         break;
@@ -136,7 +136,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
                         &home,
                         &dist,
                         &name,
-                        &ask("Which plots? Separate names with commas.")?,
+                        &ask("Which planets? Separate names with commas.")?,
                         true,
                     )?;
                 }
@@ -192,7 +192,7 @@ fn jobs_survive_creation_order_and_custom_souls() {
     assert!(
         fs::read_to_string(&soul)
             .unwrap()
-            .contains("Managed plots: shop")
+            .contains("Managed planets: shop")
     );
     fs::write(&soul, "mine").unwrap();
     install::install(&home, &dist, false, None, None).unwrap();

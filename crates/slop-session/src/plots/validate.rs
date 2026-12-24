@@ -334,11 +334,11 @@ pub(super) fn validate(data: &Table) -> Result<(), String> {
         return Err("target.unattended: must be boolean true when set".into());
     }
     if plot.contains_key("open-points") {
-        return Err("plot.open-points: a launchable plot must leave no points open".into());
+        return Err("plot.open-points: a launchable planet must leave no points open".into());
     }
     if !t.contains_key("repository") {
         if base != "freeform" {
-            return Err("plot.base: a plot without a repository requires freeform".into());
+            return Err("plot.base: a planet without a repository requires freeform".into());
         }
         return no_slots();
     }

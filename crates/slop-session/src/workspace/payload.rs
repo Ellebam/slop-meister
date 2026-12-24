@@ -119,7 +119,7 @@ pub(super) fn agreements(
     let key = s["plot"]
         .as_str()
         .filter(|v| crate::plots::name(v))
-        .ok_or("invalid plot")?;
+        .ok_or("invalid planet")?;
     let read = |file: &str| {
         String::from_utf8(super::check::read(&dist.join(file))?)
             .map_err(|_| String::from("invalid rendered text"))

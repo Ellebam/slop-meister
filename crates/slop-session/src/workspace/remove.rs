@@ -1122,7 +1122,7 @@ pub(super) fn execute(
         (vec![json!({"worktree":ws})], vec![])
     };
     let slot = if retiring.is_some() && s["allocation"] == ".slot.env" {
-        Some((s["plot"].as_str().ok_or("missing plot")?, None))
+        Some((s["plot"].as_str().ok_or("missing planet")?, None))
     } else {
         slot
     };

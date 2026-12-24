@@ -193,7 +193,7 @@ pub(crate) fn parse(
         }
         for plot in &bot.plots {
             let id = plot.get_ref();
-            let missing = || error(plot.span().start, "unknown plot");
+            let missing = || error(plot.span().start, "unknown planet");
             if !safe_name(id) {
                 return Err(missing());
             }
@@ -208,11 +208,11 @@ pub(crate) fn parse(
             {
                 return Err(error(
                     plot.span().start,
-                    "template plot, choose a launchable plot",
+                    "template planet, choose a launchable planet",
                 ));
             }
             if !owners.insert(id.clone()) {
-                return Err(error(plot.span().start, "duplicate plot owner"));
+                return Err(error(plot.span().start, "duplicate planet owner"));
             }
             if let Some(actions) = spec
                 .get("target")

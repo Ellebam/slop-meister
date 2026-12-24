@@ -254,9 +254,9 @@ pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value
         }
         let data = plots
             .get(plot)
-            .ok_or("CONFIG_INVALID: unknown plot for bot action")?;
+            .ok_or("CONFIG_INVALID: unknown planet for bot action")?;
         if data["plot"] != plot {
-            return Err("CONFIG_INVALID: bot profile plot mismatch");
+            return Err("CONFIG_INVALID: bot profile planet mismatch");
         }
         validate(data, action)?;
         return Ok((data.clone(), args));
@@ -389,7 +389,7 @@ fn worker_with_state(
     let data: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "CONFIG_INVALID: worker action config.json is invalid JSON")?;
     if data["plot"] != state["plot"] {
-        return Err("CONFIG_INVALID: worker action plot mismatch");
+        return Err("CONFIG_INVALID: worker action planet mismatch");
     }
     validate(&data, action)?;
     Ok(data)

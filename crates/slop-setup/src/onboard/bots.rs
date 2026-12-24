@@ -87,7 +87,7 @@ pub(super) fn job(
                 return Ok(());
             }
             return Err(io::Error::other(
-                "bot already declared, review its plots in bots.toml",
+                "bot already declared, review its planets in bots.toml",
             ));
         }
     }
@@ -157,7 +157,7 @@ pub(super) fn job(
         .replace("Lead", name)
         .replace("example-app and example-client", &assigned);
     let extra = prompt(interactive, "Additional job text?", "")?;
-    let text = format!("{body}\nManaged plots: {assigned}.\n{extra}\n");
+    let text = format!("{body}\nManaged planets: {assigned}.\n{extra}\n");
     let job = overlay.join(&entry.job);
     install::parents(job.parent().unwrap(), false)?;
     let updated = format!(
@@ -168,7 +168,7 @@ pub(super) fn job(
     if job.try_exists()? {
         if read(&job, false)? != text.as_bytes() {
             return Err(io::Error::other(
-                "bot job already exists, review it before changing plots",
+                "bot job already exists, review it before changing planets",
             ));
         }
     } else {
@@ -201,7 +201,7 @@ pub(super) fn instructions(home: &Path, root: &Path, interactive: bool) -> io::R
             .collect::<Vec<_>>()
             .join(", ");
         rows.push(format!(
-            "{} on {}. To reset to roster defaults, run {} bot set --bot '{}' {}. In a new chat verify its job ({}) and plots [{}].",
+            "{} on {}. To reset to roster defaults, run {} bot set --bot '{}' {}. In a new chat verify its job ({}) and planets [{}].",
             bot.name, bot.host, install::bots::ORCA, bot.name, install::bots::defaults(&bot, true), bot.role, plots
         ));
     }

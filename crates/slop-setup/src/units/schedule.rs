@@ -71,10 +71,11 @@ pub(super) fn prepare(home: &Path, job: &str) -> io::Result<Option<Command>> {
         checkout,
         repository,
         plot,
-    } = serde_json::from_slice(&data)
-        .map_err(|_| io::Error::other("set checkout, repository and plot in the schedule file"))?;
+    } = serde_json::from_slice(&data).map_err(|_| {
+        io::Error::other("set checkout, repository and planet in the schedule file")
+    })?;
     if !slop_core::validate::is_slug(&plot, 64) {
-        return Err(io::Error::other("invalid plot name"));
+        return Err(io::Error::other("invalid planet name"));
     }
     let checkout = directory(home, &checkout)?;
     let repository = directory(home, &repository)?;

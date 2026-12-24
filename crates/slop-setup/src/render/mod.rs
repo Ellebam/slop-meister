@@ -198,7 +198,7 @@ fn build(root: &Path, policy: impl Fn(Client, &str) -> io::Result<Vec<u8>>) -> i
                 .and_then(|v| v.as_str())
                 .filter(|s| *s == name)
                 .ok_or_else(|| {
-                    io::Error::other(format!("{}: invalid plot name", file.display()))
+                    io::Error::other(format!("{}: invalid planet name", file.display()))
                 })?;
             let models = table(&root.join("models.toml"))?;
             let permissions = table(&root.join("permissions.toml"))?;

@@ -124,7 +124,7 @@ fn arguments(i: &Identity, data: &Value) -> Result<Vec<String>, String> {
     } else {
         "--directory"
     };
-    let plot = data["plot"].as_str().ok_or("unknown plot")?;
+    let plot = data["plot"].as_str().ok_or("unknown planet")?;
     let args = [
         "launch",
         target,
@@ -190,7 +190,7 @@ fn start(
     handled: &mut Handled,
     file: &Path,
 ) -> Result<Value, String> {
-    let plot = data["plot"].as_str().ok_or("missing plot")?;
+    let plot = data["plot"].as_str().ok_or("missing planet")?;
     let Ok(owner) = crate::node::guard(plot, data["manager_run"].as_str()) else {
         return Ok(row(i, "owner-held"));
     };
@@ -341,7 +341,7 @@ fn evaluate(
     let Some(data) = saved(i) else {
         return skipped("session-state");
     };
-    let plot = data["plot"].as_str().ok_or("missing plot")?;
+    let plot = data["plot"].as_str().ok_or("missing planet")?;
     let binding = match verify(i, inventory, "") {
         Ok(v) => v,
         Err(s) => {

@@ -414,7 +414,7 @@ fn install_mixed_plots_outside_checkout() {
     t.run(probe(), "", "");
 
     put(&manifest, source.replace("slopmeister", "missing"));
-    t.check(&["install", "--diff"], "unknown plot");
+    t.check(&["install", "--diff"], "unknown planet");
     let report = t.ok(&["doctor"]);
     assert!(report.contains("home-install: problem") && report.contains("bots: unknown"));
 }

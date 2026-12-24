@@ -100,7 +100,7 @@ fn steps(
         plots::load(&plot_root)?
             .remove(&o.plot)
             .filter(|v| v.contains_key("target"))
-            .ok_or("unknown launch plot")?
+            .ok_or("unknown launch planet")?
     } else {
         plots::get(&o.plot)?
     };
@@ -122,7 +122,7 @@ fn steps(
         .transpose()?;
     let directory = repo.is_none();
     if !directory && policy.is_none() {
-        return Err("plot does not allow repositories".into());
+        return Err("planet does not allow repositories".into());
     }
     if o.slot && directory {
         return Err("slots require a repository".into());
@@ -130,7 +130,7 @@ fn steps(
     if (o.has("issue-id") || o.has("issue"))
         && (directory || target["tasks"].as_str() != Some("github"))
     {
-        return Err("issue requires a GitHub plot and repository".into());
+        return Err("issue requires a GitHub planet and repository".into());
     }
     if o.has("note") && target["tasks"].as_str() != Some("vault") {
         return Err("note requires vault tasks".into());
@@ -587,7 +587,7 @@ fn steps(
         && kickoff.lines().any(|l| l.trim() == "Mode: spine")
     {
         return Err(format!(
-            "resource plot needs slot up {} {} with the same repository, options and kickoff",
+            "resource planet needs slot up {} {} with the same repository, options and kickoff",
             o.plot, o.name
         ));
     }

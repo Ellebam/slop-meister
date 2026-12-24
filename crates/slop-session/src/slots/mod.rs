@@ -1246,10 +1246,12 @@ pub(crate) fn outputs(
         {
             return Err(if prepared && plot["slots"].get("setup").is_some() {
                 format!(
-                    "Systemic plot setup failure. Setup output {name} missing or unsafe. Repair the plot setup or its vault checklist."
+                    "Systemic planet setup failure. Setup output {name} missing or unsafe. Repair the planet setup or its vault checklist."
                 )
             } else {
-                format!("setup output {name} missing or unsafe. Repair {name} from the plot setup.")
+                format!(
+                    "setup output {name} missing or unsafe. Repair {name} from the planet setup."
+                )
             });
         }
     }
@@ -1263,7 +1265,7 @@ pub(crate) fn outputs(
     let t = plot
         .get("slots")
         .filter(|t| t.get("ports").is_some())
-        .ok_or("missing slots.ports. Restore the plot declaration.")?;
+        .ok_or("missing slots.ports. Restore the planet declaration.")?;
     let n = slot.env["SLOT"].parse::<i64>().unwrap();
     let expected = ports(t, n);
     for (key, port) in &expected {

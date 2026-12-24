@@ -214,7 +214,7 @@ pub(super) fn compose(plots: &Path, name: &str, depth: u8) -> io::Result<String>
     let dir = plots.join(name);
     if depth > 2 || !safe_name(name) {
         return Err(io::Error::other(format!(
-            "{}: invalid plot base",
+            "{}: invalid planet base",
             dir.display()
         )));
     }
@@ -226,7 +226,7 @@ pub(super) fn compose(plots: &Path, name: &str, depth: u8) -> io::Result<String>
         .get("plot")
         .and_then(|v| v.get("base"))
         .and_then(|v| v.as_str())
-        .ok_or_else(|| io::Error::other("missing plot base"))?;
+        .ok_or_else(|| io::Error::other("missing planet base"))?;
     let text = compose(plots, base, depth + 1)?;
     let mut seen = BTreeSet::new();
     let mut lines = vec![];
@@ -236,7 +236,7 @@ pub(super) fn compose(plots: &Path, name: &str, depth: u8) -> io::Result<String>
             .and_then(|s| s.strip_suffix("}}"))
         {
             if !safe_name(key) || !seen.insert(key) {
-                return Err(io::Error::other("invalid plot marker"));
+                return Err(io::Error::other("invalid planet marker"));
             }
             let fragment = fs::read_to_string(dir.join(format!("{key}.md")))?;
             if !fragment.trim_end().is_empty() {

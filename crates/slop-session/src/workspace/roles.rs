@@ -41,10 +41,10 @@ pub(super) const PROOF_OWNER_EXCEPTION: &str = concat!(
     "session."
 );
 pub(super) const WEEKLY: &str = concat!(
-    "This is a scheduled dependency update for the repository and plot selected by its ",
+    "This is a scheduled dependency update for the repository and planet selected by its ",
     "operator. Read the Dependency updates section of its CONTRIBUTING.md. Choose the oldest ",
     "eligible batch, identify the changes and their checks, and prepare and test the update ",
-    "in the task worktree. Report what passed and what the operator must do. Keep normal plot ",
+    "in the task worktree. Report what passed and what the operator must do. Keep normal planet ",
     "permissions, native approvals and exact-action consent for publication, merge, rollback ",
     "or deployment."
 );
@@ -85,7 +85,7 @@ pub(super) const HOUSEKEEPING_EXCEPTION: &str = concat!(
     "read, and no answer to a native approval or tier-two question."
 );
 pub(super) const DENY_COMMIT: &str = concat!(
-    "Agent commit permission for this plot is deny. Commit only when the operator orders that ",
+    "Agent commit permission for this planet is deny. Commit only when the operator orders that ",
     "commit in this conversation, which grants no push or remote write. Else leave the change ",
     "uncommitted and report it."
 );
@@ -96,7 +96,7 @@ pub(super) const DIRECTORY_SHIPPING: &str = concat!(
 pub(super) const DIRECTORY_COMMIT: &str =
     "This session runs outside any repository. There is nothing to commit.";
 pub(super) const ALLOW_COMMIT: &str =
-    "Agent commit permission for this plot is allow. It grants no merge or other remote write.";
+    "Agent commit permission for this planet is allow. It grants no merge or other remote write.";
 pub(super) const ALLOW_SHIPPING: &str = concat!(
     "Agent shipping permission for this session is allow. Push your task branch and create or ",
     "update its pull request only with deliver. When deliver refuses, fix the cause it names or ",

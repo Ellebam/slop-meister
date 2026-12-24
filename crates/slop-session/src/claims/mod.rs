@@ -226,7 +226,7 @@ pub(crate) fn execute(
     let arg = |k: &str| fields.get(k).map(String::as_str);
     if action == "backlog" {
         return Repo::open(Path::new(arg("repo").unwrap_or(".")))?
-            .backlog(arg("plot").ok_or("missing plot")?);
+            .backlog(arg("plot").ok_or("missing planet")?);
     }
     let ws = Path::new(arg("workspace").ok_or("missing workspace")?)
         .canonicalize()
@@ -311,7 +311,7 @@ pub(crate) fn lifecycle(
         None
     } else {
         Some(crate::node::guard(
-            saved["plot"].as_str().ok_or("missing plot")?,
+            saved["plot"].as_str().ok_or("missing planet")?,
             saved["manager_run"].as_str(),
         )?)
     };
