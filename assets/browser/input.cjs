@@ -30,7 +30,7 @@ const retained = [];
 // A stalled page can stall its clear, and the caller stops waiting at 60 seconds.
 const CLEAR_WAIT = 3000;
 const CODES = ['WRONG_DESTINATION', 'FRAME_UNAVAILABLE', 'FIELD_UNAVAILABLE', 'SUBMIT_UNAVAILABLE',
-  'FIELD_CHANGED', 'FRAME_CHANGED', 'PAGE_OPERATION_FAILED'];
+  'CODE_TOO_LONG', 'FIELD_CHANGED', 'FRAME_CHANGED', 'PAGE_OPERATION_FAILED'];
 
 // This function runs in the inspected page. It never focuses or types into a control.
 function pageStep(_document, step) {
@@ -84,6 +84,9 @@ function pageStep(_document, step) {
     if (nodes.some((n, i) => n.length !== 1 || n[0].nodeName !== 'INPUT' || n[0].matches(':disabled') || n[0].readOnly || !visible(n[0]) || !exposed(n[0]) || !step.fields[i].types.includes(n[0].type))) return 'FIELD_UNAVAILABLE';
     // Two selectors for one box, as a mistyped code box list gives, would overwrite a share before the check.
     if (new Set(nodes.map(n => n[0])).size !== nodes.length) return 'FIELD_UNAVAILABLE';
+    // A script can set more than maxlength allows, so the page would send a code that cannot be right.
+    // Chrome ignores maxlength on a number field.
+    if (nodes.some(([n], i) => n.type !== 'number' && n.maxLength >= 0 && step.fields[i].length > n.maxLength)) return 'CODE_TOO_LONG';
     const buttons = find(step.submit);
     // A disabled button often ignores the pointer until the fields hold values, so only the click needs it reachable.
     if (buttons.length !== 1 || !visible(buttons[0]) || (!buttons[0].matches(':disabled') && !exposed(buttons[0]))) return 'SUBMIT_UNAVAILABLE';
@@ -122,7 +125,7 @@ const onDestination = (page, step) => {
 
 // A code that arrives by mail reaches the open fill here. The folder is owner-only, and its files stay
 // until the caller deletes it, because the caller refuses page commands while it exists.
-function mailed(page, step, {folder, wait, parent}, since) {
+function mailed(page, sizes, {folder, wait, parent}, since) {
   return new Promise(resolve => {
     let open = true;
     const finish = (reason, code) => { open = false; clearTimeout(limit); clearInterval(alive); resolve({reason, code}); };
@@ -136,7 +139,7 @@ function mailed(page, step, {folder, wait, parent}, since) {
       socket.on('data', chunk => { if (text.length <= CODE_LIMIT) text += chunk; });
       socket.on('end', () => {
         const code = text.length > CODE_LIMIT ? 'long' : text.trim();
-        const fits = /^(\d{6}|\d{8})$/.test(code) && code.length % step.fields.length === 0;
+        const fits = /^\d+$/.test(code) && sizes.includes(code.length);
         const blocked = reason => ({result: 'BROWSER_BLOCKED', reason});
         socket.end(JSON.stringify(!open ? blocked('BROWSER_CODE_NOT_WAITING')
           : fits ? {result: 'BROWSER_CODE_ACCEPTED'}
@@ -148,6 +151,12 @@ function mailed(page, step, {folder, wait, parent}, since) {
     server.on('error', () => finish('PAGE_OPERATION_FAILED'));
     server.listen(`${folder}/code.sock`);
   });
+}
+
+// Each field takes an equal part of the code, in order.
+function share(step, code) {
+  const width = code.length / step.fields.length;
+  return {...step, fields: step.fields.map((field, i) => ({...field, value: code.slice(i * width, (i + 1) * width)}))};
 }
 
 // A named frame is the one direct child of the top page at exactly that origin and path.
@@ -188,7 +197,9 @@ async function inspect(page, step, metadata) {
 
 // The page's own navigation replaces the read context, so a failed check means not yet ready.
 async function ready(page, step, wait) {
-  const metadata = {...inner(step), mode: 'check', fields: step.fields.map(({value, ...field}) => field)};
+  const metadata = {...inner(step), mode: 'check', fields: step.fields.map(({value, ...field}) =>
+    // Only a code field can have the type tel. A longer password or username is left to the page.
+    field.types.includes('tel') ? {...field, length: value.length} : field)};
   const deadline = Date.now() + wait;
   for (;;) {
     const {outcome, document} = await inspect(page, step, metadata).catch(() => ({outcome: 'PAGE_OPERATION_FAILED'}));
@@ -256,12 +267,18 @@ async function operate(pages, request) {
     for (const [index, step] of request.steps.entries()) {
       let {outcome, document} = await ready(page, step, index ? STEP_WAIT : 0);
       if (outcome === 'READY' && step.mail) {
+        const sizes = [];
+        for (const size of [6, 8].filter(size => size % step.fields.length === 0)) {
+          const {outcome} = await ready(page, share(step, '0'.repeat(size)), 0);
+          if (outcome !== 'CODE_TOO_LONG') sizes.push(size);
+        }
+        // One selector for a page of split boxes takes no whole code, so a wait could not end well.
+        if (!sizes.length) return await posts.report(refused(index, 'CODE_TOO_LONG'));
         clearTimeout(timer);
-        const {reason, code} = await mailed(page, step, request.code, index ? since : undefined);
+        const {reason, code} = await mailed(page, sizes, request.code, index ? since : undefined);
         if (timer) startTimer();
         if (reason) return await posts.report({...refused(index, reason), phase: 'code'});
-        const width = code.length / step.fields.length;
-        step.fields.forEach((field, i) => { field.value = code.slice(i * width, (i + 1) * width); });
+        Object.assign(step, share(step, code));
         ({outcome, document} = await ready(page, step, 0));
       }
       if (outcome !== 'READY') {

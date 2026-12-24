@@ -188,6 +188,11 @@ impl Browser {
                 "Playwright open: exit {}: {cause}, retrying headless",
                 out.code
             );
+            if cause == CRASH {
+                eprintln!(
+                    "A display without a screen can cause this. Use --private-display there from the first start"
+                );
+            }
             let mut retry = open.to_vec();
             retry.push("about:blank");
             return self.tool(true, &retry, true);

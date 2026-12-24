@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {nameQueue, addLabels} from './labels.mjs';
 import {attention, stateKey} from './sim.mjs';
 import {makeMix} from './theme.mjs';
+import {createRenderer} from './gl.mjs';
+import {startIkarus, launchBrowser} from './decisions-board.fixture.mjs';
 
 const THEME = makeMix(), agent = (name, state, why = '') => ({name, state, why});
 
@@ -82,4 +84,141 @@ test('Plot and Machine modes keep labels clear of agent and hub discs, Boss mana
   const arloBox = E2.placed.find(r => r[4] === 'Arlo');
   assert.ok(arloBox, 'Arlo label must be placed');
   assert.ok(arloBox[1] >= mgr.y - 12, `Arlo label flipped above node into parent: y=${arloBox[1]}, mgr.y=${mgr.y}`);
+});
+
+test('labels draw in 60 fps lockstep during active transitions and pace calmly when stationary', () => {
+  Object.assign(globalThis, {innerWidth: 800, innerHeight: 600, getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}});
+  let clears = 0;
+  const g2 = new Proxy({clearRect: () => { clears++; }, measureText: txt => ({width: 6 * txt.length})}, {get: (t, k) => k in t ? t[k] : () => {}, set: () => true});
+  const a1 = boss('alpha-1', 300, 260, {r: 1.2, state: 'work'});
+  const E = {W: {mode: 'project', agents: [a1], projects: [], objs: [a1], fx: [], flights: [], sel: null, maxHero: 3, t: 0}, cam: {project: (x, y) => ({x, y, w: 1, s: 10})}, THEME: makeMix(), phone: false};
+  const lb = addLabels(E, g2, {cs: {m: {t: 0, b: 0, l: 0, r: 0}}, ui: {labels: true}, icons: () => {}});
+  // Active transition (`fast = true`): every 16.7 ms frame must redraw without 80-220 ms throttling.
+  lb.draw(100, true, true);
+  lb.draw(116.7, false, true);
+  lb.draw(133.4, false, true);
+  assert.equal(clears, 3, 'active transitions must redraw 2D labels/icons on every frame');
+  // Calm (`fast = false`): skips sub-60 ms redraws, redraws at >= 60 ms, and always honors `force = true`.
+  lb.draw(166.7, false, false);
+  assert.equal(clears, 3, 'calm frame < 60 ms skips redundant 2D redraw');
+  lb.draw(195, false, false);
+  assert.equal(clears, 4, 'calm frame >= 60 ms redraws');
+  lb.draw(205, true, false);
+  assert.equal(clears, 5, 'forced redraw bypasses calm pacing');
+});
+
+test('createRenderer defers LINK_STATUS via KHR_parallel_shader_compile and supports prewarmClouds', () => {
+  const COMPLETION_STATUS_KHR = 0x91b1, LINK_STATUS = 0x8b82, ACTIVE_UNIFORMS = 0x8b86;
+  let compileReady = false, linkQueries = 0, bufferUploads = 0;
+  const gl = new Proxy({
+    LINK_STATUS, ACTIVE_UNIFORMS, VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, ARRAY_BUFFER: 3, STATIC_DRAW: 4, DYNAMIC_DRAW: 5,
+    FLOAT: 6, TEXTURE_2D: 7, FRAMEBUFFER: 8, COLOR_ATTACHMENT0: 9, FRAMEBUFFER_COMPLETE: 10, R11F_G11F_B10F: 11,
+    getExtension: name => name === 'KHR_parallel_shader_compile' ? {COMPLETION_STATUS_KHR} : {},
+    createShader: () => ({}), createProgram: () => ({}), createBuffer: () => ({}), createVertexArray: () => ({}),
+    createTexture: () => ({}), createFramebuffer: () => ({}),
+    checkFramebufferStatus: () => 10,
+    bufferData: () => { bufferUploads++; },
+    getProgramParameter: (_p, param) => {
+      if (param === COMPLETION_STATUS_KHR) return compileReady;
+      if (param === LINK_STATUS) { linkQueries++; return true; }
+      if (param === ACTIVE_UNIFORMS) return 0;
+      return true;
+    },
+  }, {get: (t, k) => k in t ? t[k] : () => {}});
+  const R = createRenderer({getContext: () => gl});
+  assert.equal(linkQueries, 0, 'createRenderer must not block on LINK_STATUS when KHR_parallel_shader_compile is present');
+  assert.equal(R.ready(), false, 'ready() must stay false while parallel compile is pending');
+  assert.equal(linkQueries, 0);
+  const beforePrewarm = bufferUploads;
+  R.prewarmClouds([80, 520]);
+  assert.equal(bufferUploads, beforePrewarm + 2, 'prewarmClouds must upload cloud VAOs eagerly before first draw');
+  compileReady = true;
+  assert.equal(R.ready(), true, 'ready() must finalize once COMPLETION_STATUS_KHR is true');
+  assert.equal(linkQueries, 8, 'all 8 WebGL programs must be link-checked once ready');
+});
+
+test('parallel shader link failure inside tick logs error, shows nogl message, and stops the loop', {timeout: 120000}, async () => {
+  const browser = await launchBrowser(); let ikarus;
+  try {
+    ikarus = await startIkarus({browser});
+    const page = await browser.newPage({viewport: {width: 800, height: 600}});
+    const pageErrors = [], consoleErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+    page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    await page.addInitScript(() => {
+      const COMPLETION_STATUS_KHR = 0x91b1, origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, opts) {
+        const ctx = origGetContext.call(this, type, opts);
+        if (type === 'webgl2' && ctx && !ctx.__failLink) {
+          ctx.__failLink = true;
+          const origExt = ctx.getExtension.bind(ctx), origParam = ctx.getProgramParameter.bind(ctx);
+          let polls = 0;
+          ctx.getExtension = name => name === 'KHR_parallel_shader_compile' ? {COMPLETION_STATUS_KHR} : origExt(name);
+          ctx.getProgramParameter = (p, param) => {
+            if (param === COMPLETION_STATUS_KHR) return ++polls > 1;
+            if (param === ctx.LINK_STATUS) return false;
+            return origParam(p, param);
+          };
+        }
+        return ctx;
+      };
+    });
+    await page.goto(ikarus.origin + '/?demo');
+    await page.waitForFunction(() => document.getElementById('nogl')?.hidden === false, null, {timeout: 60000});
+    // A loop that still runs asks for the programs again and logs the failure again.
+    const frames = await page.evaluate(async () => {
+      const E = window.__ikarus; E.markDirty(); E.wake();
+      for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
+      return E.frames;
+    });
+    assert.equal(frames, 0, 'render loop must stay stopped after link failure');
+    assert.deepEqual(pageErrors, [], 'deferred link failure must be caught without an uncaught pageerror');
+    assert.equal(consoleErrors.filter(m => m.includes('WebGL program link failed')).length, 1, 'the link failure must be logged once: ' + consoleErrors);
+  } finally { await ikarus?.stop(); await browser.close(); }
+});
+
+test('plot and hub labels bound offsets and fall back cleanly with leader lines', () => {
+  Object.assign(globalThis, {innerWidth: 393, innerHeight: 852, getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}});
+  const leaders = [];
+  const g2 = new Proxy({
+    measureText: txt => ({width: 6 * txt.length}),
+    lineTo: (x, y) => leaders.push([x, y]),
+  }, {get: (t, k) => k in t ? t[k] : () => {}, set: () => true});
+  const plot = {type: 'project', name: 'self', x: 200, y: 300, z: 0, r: 2.64, vis: 1, total: 0, idx: 0, seed: .2, kick: 0};
+  const hub = {type: 'hub', name: 'Gemini', x: 200, y: 420, z: 0, r: 2.4, vis: 1};
+  // Block primary below slot for plot with an orbiting worker disc so fallback above/side + leader triggers.
+  const blocker = boss('b0', 200, 336, {r: 1.8, state: 'idle'});
+  const E = {W: {mode: 'project', agents: [blocker], projects: [plot], objs: [plot, hub, blocker], fx: [], flights: [], sel: null, maxHero: 2, t: 0},
+    cam: {up: [0, 1, 0], project: (x, y) => ({x, y, w: 1, s: 12})}, THEME: makeMix(), phone: true};
+  const labels = addLabels(E, g2, {cs: {m: {t: 80, b: 100, l: 12, r: 12}}, ui: {labels: true}, icons: () => {}});
+  labels.draw();
+  const selfBox = E.placed.find(r => r[4] === 'SELF'), gemBox = E.placed.find(r => r[4] === 'Gemini');
+  assert.ok(selfBox && gemBox, 'blocked plot and hub must still place via fallback');
+  assert.ok(Math.abs(selfBox[1] + selfBox[3] - plot.y) <= 32, `plot fallback stayed close: ${selfBox}`);
+  assert.ok(gemBox[1] - hub.y <= 25, `hub offset bounded at high zoom: ${gemBox[1] - hub.y}`);
+  assert.ok(leaders.length > 0, 'fallback plot label must draw a short leader line');
+  blocker.x = 80; plot.x += .5;
+  labels.draw();
+  assert.deepEqual(E.placed.find(r => r[4] === 'SELF'), [selfBox[0] + .5, ...selfBox.slice(1)], 'keep a safe fallback as the worker moves away');
+  blocker.x = plot.x; blocker.y = selfBox[1] + 8;
+  labels.draw();
+  assert.ok(E.placed.find(r => r[4] === 'SELF')?.[1] > plot.y, 'move back below when the worker blocks the old slot');
+  // Plot with tickets avoids covering its projected ticket progress bar.
+  const tracked = {type: 'project', name: 'birchforest', x: 200, y: 300, z: 0, r: 2.64, vis: 1, total: 2, idx: 1, seed: .3, kick: 0};
+  const Ebar = {W: {mode: 'project', agents: [], projects: [tracked], objs: [tracked], fx: [], flights: [], sel: null, maxHero: 2, t: 0},
+    cam: {up: [0, 1, 0], project: (x, y) => ({x, y: 300 - (y - 300) * 6.4, w: 1, s: 6.4})}, THEME: makeMix(), phone: true};
+  addLabels(Ebar, g2, {cs: {m: {t: 80, b: 100, l: 12, r: 12}}, ui: {labels: true}, icons: () => {}}).draw();
+  const barBox = Ebar.placed.find(r => r[4] === 'BIRCHFOREST'), barY = 300 + tracked.r * 2.05 * 6.4;
+  assert.ok(barBox && (barBox[1] + barBox[3] <= barY - 4 || barBox[1] >= barY + 4), `title must not cover ticket bar at y=${barY}: ${barBox}`);
+});
+
+test('a live bot with a drawn picture skips its particle cloud, and a bot that ends keeps it for the end animation', () => {
+  let clouds = 0;
+  const E = {ta: 1, t: 2, dens: 1, ui: {labels: true}, C: {ok: [0, 1, 0], over: [1, 0, 0], gone: [.5, .5, .5], sender: [.5, .7, 1]}, W: {}, R: {}, cam: {up: [0, 1, 0], right: [1, 0, 0]},
+    sp() {}, seg() {}, bbArc() {}, flatRing() {}, px: () => .1, agentLook: () => ({c: [1, 1, 1], gain: 1, mode: 0})};
+  const theme = makeMix(); theme.init({phone: true, R: {}});
+  const draw = state => theme.draw.agent(E, {type: 'agent', bot: true, r: 1.6, vis: 1, x: 0, y: 0, z: 0, seed: .1, over: 0, progress: null, recent: [], tool: 'codex', why: '', phase: '', phaseT: 0, end: '',
+    machine: {tone: 'sender'}, drawn: {x: 10, y: 10, r: 11}, cloud: {draw: () => { clouds++; }}, state});
+  draw('idle'); assert.equal(clouds, 0);
+  draw('gone'); assert.equal(clouds, 1);
 });

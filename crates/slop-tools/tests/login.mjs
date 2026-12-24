@@ -300,6 +300,7 @@ async function test(binary, home, state, runtime, server, s) {
     assert.equal(ready.result,'BROWSER_READY')
     assert.deepEqual(launches(),[headed,headless])
     assert.match(stderr,/SIGTRAP.*retrying headless/)
+    assert.match(stderr,/display without a screen.*--private-display/)
     assert.doesNotMatch(stdout+stderr,/canary|\x1b/)
     const closed = await invoke(['browser','close',ready.state])
     assert.equal(JSON.parse(closed.stdout).result,'BROWSER_CLOSED')
