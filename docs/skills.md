@@ -21,9 +21,9 @@ These skills cover four ways to use Ikarus.
 
 | Skill | What it does | When | Who |
 |---|---|---|---|
-| [flight-plan](../assets/skills/flight-plan/SKILL.md) | Reads the ticket and code, sets the scope, drafts a plan, and sends one clear proposal. | Spine steps 1 and 2 | Agent |
+| [flight-plan](../assets/skills/flight-plan/SKILL.md) | Reads the ticket and code, sets the scope, and writes the plan in its notes. Asks you only when a real choice is open. | Spine steps 1 and 2 | Agent |
 | [cross-tool-review](../assets/skills/cross-tool-review/SKILL.md) | Has a second model of your choice check the plan and independently test the change. | Spine steps 3 and 6 | Agent |
-| [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives an approved plan through implementation, local QA, fixes, and `deliver`. | After plan approval | Agent |
+| [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives the plan through implementation, local QA, fixes, and `deliver` once any open question has an answer. | After the plan check | Agent |
 | [implement](../assets/skills/implement/SKILL.md) | Builds the plan test-first (starting with the tracer bullet), or applies surviving review fixes. | Spine steps 4 and 7 | Agent |
 | [local-qa](../assets/skills/local-qa/SKILL.md) | Runs acceptance checks, drives the change as its user, tries to break it, and runs local gates. | Spine step 5 | Agent |
 | [probe](../assets/skills/probe/SKILL.md) | Checks whether the work delivers the intended outcome and flags overwork. | Before any question, handoff, or done claim | Agent |
@@ -52,7 +52,7 @@ A planet can also ship its own skills under `plots/<plot>/skills/` (for example 
 
 ## Choose the models
 
-The skills work with the builder, checker and final reviewer roles. You set the tool and model of each role per task with an option, or for all tasks in `~/.config/slop/spine.toml`. You can change them any time for the next task.
+The skills work with the builder, checker and final reviewer roles. You set the tool and model of each role per task with an option, or for all tasks in `~/.config/ikarus/spine.toml`. You can change them any time for the next task.
 
 ```toml
 [profile.default.support]

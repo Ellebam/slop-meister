@@ -36,7 +36,7 @@ chmod 755 "$prior"
 ln -s "releases/$original" "$data/current"
 ln -s ../share/slop/current/slop "$slop"
 original_version=$("$slop" --version)
-[[ $original_version =~ ^slop\ 1\.1\.0\ \(([0-9a-f]{7}(-dirty)?|unknown)\)$ ]]
+[[ $original_version =~ ^slop\ 1\.2\.0\ \(([0-9a-f]{7}(-dirty)?|unknown)\)$ ]]
 refuse "no previous release" --rollback
 refuse "select one" --local "$checkout" --rollback
 refuse "unsigned builds require" --local "$scratch"
@@ -101,7 +101,7 @@ export SIGNING_KEY
 exec "$@"
 EOF
 chmod 700 "$scratch/bin/op"
-for name in aarch64-apple-darwin x86_64-unknown-linux-musl; do cp "$file" "$scratch/stage/slop-$name"; done
+for name in aarch64-apple-darwin x86_64-unknown-linux-musl; do cp "$file" "$scratch/stage/ikarus-$name"; done
 sign_release() {
     env HOME="$agent" TMPDIR="$agent" PATH="$scratch/bin:$PATH" DISPOSABLE="$scratch/$1" GITHUB_REF=refs/tags/v0.0.0 \
         GITHUB_EVENT_NAME=push GITHUB_SHA="$revision" \
@@ -110,7 +110,7 @@ sign_release() {
 if sign_release trial; then echo "Signed a release with the trial key" >&2; exit 1; fi
 test -z "$(find "$scratch/stage" -name '*.sig')"
 sign_release release
-"$slop" update --signed "$scratch/stage/slop-$release_target" --revision "$revision"
+"$slop" update --signed "$scratch/stage/ikarus-$release_target" --revision "$revision"
 links "$(digest "$file")" "$original"
 "$slop" update --rollback
 links "$original" "$(digest "$file")"

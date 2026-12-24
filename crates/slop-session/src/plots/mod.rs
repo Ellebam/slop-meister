@@ -360,7 +360,8 @@ pub(crate) fn run(
             let root = selected_root("plots");
             declare(&root, key, m.get_flag("json")).map_err(|e| {
                 if root.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-                    format!("{e}\nFor your own project run: (umask 077; mkdir -p ~/.config/slop/overlay/plots) && cd ~/.config/slop/overlay && ikarus plots declare {}", safe(key))
+                    let dir = crate::workspace::home().map_or_else(|_| "~/.config/ikarus".into(), |p| p.config_shown());
+                    format!("{e}\nFor your own project run: (umask 077; mkdir -p {dir}/overlay/plots) && cd {dir}/overlay && ikarus plots declare {}", safe(key))
                 } else {
                     e
                 }

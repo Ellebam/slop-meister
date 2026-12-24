@@ -76,7 +76,7 @@ The short way is [Try it](../README.md#try-it). Its last command starts the [set
 | Know what my answer allows | [What a board answer means](board-answers.md) |
 | Approve one exact action with a button | [Board action buttons](board-actions.md) |
 | Control who can use the board, or read its data | [Board access](board-access.md) and [data routes](board-data.md) |
-| Watch my agents live | [The view](../host/ikarus/README.md) |
+| Watch my agents live | [The Star Map](../host/ikarus/README.md) |
 
 ## Fix something that is stuck
 

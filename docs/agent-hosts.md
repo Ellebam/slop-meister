@@ -10,7 +10,7 @@ A setup can use one machine or several. Each machine runs its own Orca app, loca
 
 ## Set the machine alias
 
-Before installing managed Orca or vault entries, give each machine a short, unique alias in `~/.config/slop/host` (mode 0600, one line, lowercase letters, digits, and hyphens, starting with a letter or digit, up to 32 characters). Vault sync through Drive takes `cellar.alias` from `~/.config/slop/config.toml` instead.
+Before installing managed Orca or vault entries, give each machine a short, unique alias in the file `host` in the [settings folder](home-install.md#the-settings-folder), normally `~/.config/ikarus/host` (mode 0600, one line, lowercase letters, digits, and hyphens, starting with a letter or digit, up to 32 characters). Vault sync through Drive takes `cellar.alias` from `~/.config/ikarus/config.toml` instead.
 
 Ikarus uses this alias to match the machine against [the hosts file](#the-hosts-file), to name macOS vault history bundles, and to name optional standalone dispatchers. When the alias matches a service's host, clients talk to it locally. Otherwise they reach it through the matching `Host <alias>` block in `~/.ssh/slopmeister-remote.conf` ([Remote dispatch](remote-dispatch.md)).
 
@@ -83,9 +83,9 @@ The doctor's `agent-browser` result is then `ok`. While the page tool and every 
 
 ## The hosts file
 
-Keep `~/.config/slop/hosts.json` and the machine alias in `~/.config/slop/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `slop onboard --adopt-existing` before using its routes.
+Keep `~/.config/ikarus/hosts.json` and the machine alias in `~/.config/ikarus/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `slop onboard --adopt-existing` before using its routes.
 
-## The view on one machine or two
+## The Star Map on one machine or two
 
 Use [host setup](../host/README.md) to check the collector and receiver. On a shared machine keep traffic local. For a second machine register a separate sender and confirm its identity and transport before accepting snapshots.
 
@@ -101,8 +101,8 @@ Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.con
 
 For G4, use disposable data and test ports. Set the Board and Grove units to read separate settings with `--config FILE`. Run `slop serve grove --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `slop bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
 
-For the view, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `slop collect` under the agent account, `slop receive DIRECTORY HOST` under the forced SSH command and `slop serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
+For the Star Map, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `slop collect` under the agent account, `slop receive DIRECTORY HOST` under the forced SSH command and `slop serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
 
-1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Grove and the view.
+1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Grove and the Star Map.
 2. For C-serve-2, inspect each mount and network view. Record each denial when a role attempts to read files, connect to sockets, signal or trace either other role.
-3. For C-serve-3, check each proxy origin and allowed route in a browser. Verify that a sandboxed Grove page cannot read data from the view or post to the Board. Keep live routes unchanged.
+3. For C-serve-3, check each proxy origin and allowed route in a browser. Verify that a sandboxed Grove page cannot read data from the Star Map or post to the Board. Keep live routes unchanged.

@@ -18,15 +18,19 @@ The operator signs in through `claude auth login`, `~/.local/bin/codex login` an
 
 Use the clone in which you were started. Clone `https://github.com/Ellebam/ikarus.git` only at an absent destination. Run `ikarus config check` and `ikarus render --check` there. If `~/.local/bin/ikarus --version` fails, follow First install in `docs/releases.md` before the home install, also after a source build. Only changes to Ikarus itself follow `CONTRIBUTING.md`.
 
+## Settings folder
+
+Settings are in `~/.config/ikarus`. If the computer has only `~/.config/slop`, use that folder for every path below that starts with `~/.config/ikarus`. Never create the new folder beside it, because then the old settings no longer count.
+
 ## Prepare the vault
 
-The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it and set `paths.cellar` in `~/.config/slop/config.toml`. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
+The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it and set `paths.cellar` in `~/.config/ikarus/config.toml`. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
 
 Run `ikarus doctor --cellar <absolute-vault>`. Before agent note edits, obtain approval and run `ikarus cellar init <absolute-vault>` (`docs/vault-version-control.md`), keeping Git metadata out of the vault. Tailor context and conventions in the vault, not in this repository.
 
 ## Install the chosen home entries
 
-On an existing workstation, `ikarus onboard --adopt-existing` reviews host, board, vault and session paths and writes only under `~/.config/slop/`. Adding `--headless` confirms those settings without a prompt. Review `ikarus install --diff` separately.
+On an existing workstation, `ikarus onboard --adopt-existing` reviews host, board, vault and session paths and writes only under `~/.config/ikarus/`. Adding `--headless` confirms those settings without a prompt. Review `ikarus install --diff` separately.
 
 Follow `docs/home-install.md`. Name targets and get the operator's yes before `ikarus install <managed-path>`, `ikarus install --all`, `ikarus cellar init <vault>` or updates. Only the install of a merged build by a manager needs none where the project text allows it ([routine steps](../merge/SKILL.md#routine-steps)). Review `ikarus install --diff` first. Onboarding can write managed files, including during `ikarus onboard --step bots`. Confirm the targets before it runs. Verify with `ikarus doctor` and `ikarus install drift`. Keep the backup. To restore it, run `ikarus install --rollback <managed-path>` with the original path relative to the home directory.
 
@@ -59,8 +63,8 @@ For answers on this computer only, set up the local board on `127.0.0.1`.
 
 For answers from the phone too, set up a remote board and the Star Map on Linux. The Star Map is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 
-1. Write each session machine's alias to `~/.config/slop/host` and copy `examples/hosts.json` to `~/.config/slop/hosts.json` with the board's machine in group `board` and the machine for the Star Map in group `ikarus`, using the group format in `docs/agent-hosts.md`. Use the paths here for `ikarus`. Keep both files owner-only.
-2. Follow the sections for the Decision board and the Star Map in `host/README.md`, including the tailnet policy grants and the approved Mac setup. In both deployment commands set `HOST_INVENTORY="$HOME/.config/slop/hosts.json"`. Each deployment needs administrator rights and the operator's order.
+1. Write each session machine's alias to `~/.config/ikarus/host` and copy `examples/hosts.json` to `~/.config/ikarus/hosts.json` with the board's machine in group `board` and the machine for the Star Map in group `ikarus`, using the group format in `docs/agent-hosts.md`. Use the paths here for `ikarus`. Keep both files owner-only.
+2. Follow the sections for the Decision board and the Star Map in `host/README.md`, including the tailnet policy grants and the approved Mac setup. In both deployment commands set `HOST_INVENTORY="$HOME/.config/ikarus/hosts.json"`. Each deployment needs administrator rights and the operator's order.
 3. Run the service checks for the board and the Star Map with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
 4. Give each other machine its SSH route to the board's machine with `docs/remote-dispatch.md`, and pair it in Orca there under its alias.
 5. Post one test question from each machine as above, without `--board local`. The operator answers it in the Decisions panel of the Star Map on each named device, and `pickup --board remote` must show the answer with its `answer.source`.

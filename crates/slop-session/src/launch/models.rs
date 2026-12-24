@@ -1,4 +1,5 @@
 use super::Options;
+use slop_core::api::paths::Paths;
 use slop_spine::profile::{Model, Resolved};
 use std::path::Path;
 use time::OffsetDateTime;
@@ -35,21 +36,25 @@ pub(super) fn load(home: &Path, tool: &str) -> Result<Overrides, String> {
     if tool == "opencode" {
         return Ok(Overrides::default());
     }
-    for file in [
-        ".config/slop/models.toml",
-        ".config/slopmeister/models.toml",
+    let paths = Paths::new(home).map_err(|e| e.to_string())?;
+    for (dir, shown) in [
+        (paths.config(), paths.config_shown()),
+        (
+            home.join(".config/slopmeister"),
+            "~/.config/slopmeister".into(),
+        ),
     ] {
-        let path = home.join(file);
+        let (path, file) = (dir.join("models.toml"), format!("{shown}/models.toml"));
         if matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
             continue;
         }
         let path = path
             .canonicalize()
-            .map_err(|_| format!("cannot resolve ~/{file}"))?;
-        let bytes = crate::workspace::read(&path).map_err(|_| format!("cannot read ~/{file}"))?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| format!("invalid UTF-8 in ~/{file}"))?;
+            .map_err(|_| format!("cannot resolve {file}"))?;
+        let bytes = crate::workspace::read(&path).map_err(|_| format!("cannot read {file}"))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| format!("invalid UTF-8 in {file}"))?;
         return parse(text, tool, OffsetDateTime::now_utc())
-            .map_err(|e| format!("{e}, see ~/{file}"));
+            .map_err(|e| format!("{e}, see {file}"));
     }
     Ok(Overrides::default())
 }

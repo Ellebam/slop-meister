@@ -18,6 +18,6 @@ env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" RUSTC="$rustc" RUSTDOC="$r
 env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop --test session_launch -- local_cargo_readiness_and_gate_work_without_cargo_on_path gate_isolates_node gate_prepares_slot_and_workspace_dependencies
 
 # Build and start the program
-cargo build --locked --release --target "$TARGET" -p slop
-cp "target/$TARGET/release/slop" "slop-$TARGET"
-"./slop-$TARGET" --version
+cargo build --locked --release --target "$TARGET" -p slop --bin slop
+cp "target/$TARGET/release/slop" "ikarus-$TARGET"
+"./ikarus-$TARGET" --version

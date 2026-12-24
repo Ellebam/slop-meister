@@ -281,7 +281,7 @@ fn installed_settings_bring_their_notes_hook_without_bots() {
     assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
     t.check(
         &["onboard", "--step", "bots", "--headless"],
-        "run this in your slop-meister folder",
+        "run this in your Ikarus checkout",
     );
 
     // Notes that came with a download are not the notes of this session.
@@ -306,7 +306,7 @@ fn installed_settings_bring_their_notes_hook_without_bots() {
 fn install_mixed_plots_outside_checkout() {
     let t = Setup::new();
     let paths = Paths::new(&t.home).unwrap();
-    let overlay = paths.overlay();
+    let overlay = t.home.join(".config/slop/overlay");
     let manifest = overlay.join("bots.toml");
     bot_overlay(&t.home, &manifest);
     mode(&overlay, 0o700);
@@ -532,7 +532,7 @@ fn refresh_committed_overlay_and_restore() {
 fn update_refreshes_bot_skills_and_preserves_local_files() {
     let mut t = Setup::new();
     let paths = Paths::new(&t.home).unwrap();
-    let overlay = paths.overlay();
+    let overlay = t.home.join(".config/slop/overlay");
     let manifest = overlay.join("bots.toml");
     put(t.home.join(".config/slop/host"), "sample");
     let source = r#"version = 1

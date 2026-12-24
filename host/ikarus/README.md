@@ -1,8 +1,8 @@
-# The view
+# Star Map
 
-The view is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light that circles its planet, each real action flies across the page as a short beam, and agents that need you glow until you look. The view is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
+Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light that circles its planet, each real action flies across the page as a short beam, and agents that need you glow until you look. Star Map is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
-The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
+The Star Map only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
 ## Try the Rust viewer locally
 
@@ -28,7 +28,7 @@ The viewer checks its embedded files at startup. The doctor compares the served 
 
 ## How it fits together
 
-The view has three parts:
+The Star Map has three parts:
 
 - A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of Claude Code and Codex, then writes one small snapshot with only the facts that may leave the machine.
 - A **receiver** on the viewer's machine. A second machine sends its snapshots there over SSH with a key that can do nothing else.
@@ -36,7 +36,7 @@ The view has three parts:
 
 With one machine, the collector and the viewer run side by side and nothing crosses the network. With two machines, the Linux host runs the viewer and the Mac runs a collector that sends to it. The Mac collector is the only remote sender, because a launchd template starts it at login.
 
-See [the host guide](../README.md#the-view) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
+See [the host guide](../README.md#the-star-map) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
 
 ## The page
 
@@ -62,6 +62,8 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 
 **Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
 
+The picture in the [project README](../../README.md) is a plain screenshot of this demo, with the scene turned a little by hand. To make it again, open `?demo` in a desktop window of 1920 x 1080 at scale 2, drag the scene until you like the angle and take a screenshot. The lights differ each time, so take several.
+
 ### What each state means
 
 Each agent shows one state. Only a prompt, or a question from an agent that no manager in view looks after, calls you.
@@ -80,7 +82,7 @@ A fact that the feed does not carry reads `unknown`, never an invented value.
 
 ## Decisions
 
-The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the server of the view. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
+The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the server of the Star Map. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
 
 Tap **Super cryptic** to send “Super cryptic, did not understand anything.” immediately. This sends only that note, even if you selected an option or wrote a draft. It approves no action. You cannot undo this reply. If it fails, reopen the question to see your draft and try again. For an ordinary answer, tap **Undo** or press **Z** during the five-second wait.
 
@@ -88,9 +90,9 @@ Swipe sideways on the question text to see the next or the previous question. On
 
 Tap a screenshot above the question details to see it full size, with its position such as `2 of 4`. Swipe sideways or press the left or right arrow key to see the others. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
 
-When the live feed reconnects to an updated server, the view checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
+When the live feed reconnects to an updated server, the Star Map checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
 
-Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the addresses of the view it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only the view on the same machine that its `ikarus_origins` lists, because a hosted view needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
+Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the addresses of the Star Map it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only the Star Map on the same machine that its `ikarus_origins` lists, because a hosted view needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
 
 ## Settings
 
@@ -130,7 +132,7 @@ Only fixed activity words, the state words and counts above, times, source refer
 
 Message bodies and subjects, terminal output, command arguments, file contents, diffs, private note names and web queries never leave. A vault read shows as a native event reference, never as a note path.
 
-Every device that can reach the address of the view can see this metadata. No extra account is needed, so keep the address on your own tailnet. The view refuses Tailscale Funnel, the public kind of address.
+Every device that can reach the address of the Star Map can see this metadata. No extra account is needed, so keep the address on your own tailnet. The Star Map refuses Tailscale Funnel, the public kind of address.
 
 ## Safety and limits
 
@@ -150,6 +152,6 @@ The goal is that 95 percent of actions fly within five seconds. To measure it on
 task host:test
 ```
 
-This checks the syntax of every file of the view, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all tests of the view in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+This checks the syntax of every file of the Star Map, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all tests of the Star Map in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
 Use the [deployment checks](docs/test-guide.md#checks-on-a-real-deployment) to verify a running host.
