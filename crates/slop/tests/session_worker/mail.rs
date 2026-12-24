@@ -111,6 +111,22 @@ fn routes_retries_and_uncertain_sends() {
 }
 
 #[test]
+fn long_bot_notes_do_not_stop_a_reply() {
+    let w = World::new();
+    let notes = w.home.join("Demo-NOTES.md");
+    let old = "- old line\n".repeat(2000);
+    fs::write(&notes, format!("- [demo] first\n{old}")).unwrap();
+    let mut cmd = w.slop(&["mail", "bot-reply", "--host", "local"]);
+    cmd.env("ORCA_TERMINAL_HANDLE", "term_test")
+        .args(["--to", "term_demo", "--subject", "test", "--body", "ping"])
+        .args(["--note-key", "demo", "--note", "second", "--note-file"])
+        .arg(&notes);
+    assert_eq!(result(&mut cmd, 0)["note_updated"], true);
+    let text = fs::read_to_string(&notes).unwrap();
+    assert_eq!(text, format!("- [demo] second\n{old}"));
+}
+
+#[test]
 fn clearance_requires_a_matching_clean_head() {
     let w = World::new();
     let repo = w.home.join("repo");

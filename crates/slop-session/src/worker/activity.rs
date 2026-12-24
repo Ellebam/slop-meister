@@ -354,6 +354,6 @@ pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
     let task = saved["task"].as_str().filter(|s| crate::plots::name(s));
     Ok(
         json!({"notesAt":notes_at,"workAt":(a.work>0).then_some(a.work),"removed":hex::encode(&a.digest.finalize()),
-        "owner":text.as_deref().and_then(owner),"waiting":waiting.map(|line| line.is_some()),"waitingOn":waiting_on,"ci":ci_target(ws, &saved),"release":saved["release"],"task":task}),
+        "owner":text.as_deref().and_then(owner),"waiting":waiting.map(|line| line.is_some()),"waitingOn":waiting_on,"ci":ci_target(ws, &saved),"release":saved["release"],"task":task,"taken":saved["taken"]}),
     )
 }

@@ -1393,6 +1393,52 @@ fn waiting_by_plan_suppresses_working_and_done_but_not_orphan() {
 }
 
 #[test]
+fn an_ended_program_wakes_the_manager_after_5_minutes() {
+    let w = member();
+    let gone = |ended: Value, waiting: Value| {
+        json!({"activityRead": true, "state": ORPHAN, "wait": "unknown",
+            "ended": ended, "waiting": waiting})
+    };
+    let live = working(Value::Null);
+    let ended = gone(true.into(), false.into());
+    let at_work = || {
+        let mut p = Progress::default();
+        assert_eq!(p.stall(&w, &live, 2 * MINUTE), None);
+        assert_eq!(p.stall(&w, &live, 10 * MINUTE), None);
+        p
+    };
+    let mut p = at_work();
+    assert_eq!(p.stall(&w, &ended, 12 * MINUTE), None);
+    p = roundtrip(&p, &w);
+    assert_eq!(p.stall(&w, &ended, 17 * MINUTE - 1), None);
+    assert_eq!(p.stall(&w, &ended, 17 * MINUTE), Some("nudge"));
+    // The manager keeps 15 minutes to act before the second and last wake.
+    p.sent("nudge", 17 * MINUTE);
+    assert_eq!(p.stall(&w, &ended, 32 * MINUTE - 1), None);
+    assert_eq!(p.stall(&w, &ended, 32 * MINUTE), Some("still-stalled"));
+    p.sent("still-stalled", 32 * MINUTE);
+    assert_eq!(p.stall(&w, &ended, 300 * MINUTE), None);
+    // A planned stop, a program that still runs, an older paired host, a named wait and unread notes keep the old time.
+    for row in [
+        gone(false.into(), false.into()),
+        gone(Value::Null, false.into()),
+        gone(true.into(), true.into()),
+        gone(true.into(), Value::Null),
+    ] {
+        let mut p = at_work();
+        assert_eq!(p.stall(&w, &row, 12 * MINUTE), None);
+        assert_eq!(p.stall(&w, &row, 27 * MINUTE - 1), None, "{row}");
+        assert_eq!(p.stall(&w, &row, 27 * MINUTE), Some("nudge"), "{row}");
+    }
+    // A program that comes back in time leaves no alarm behind.
+    let mut p = at_work();
+    assert_eq!(p.stall(&w, &ended, 12 * MINUTE), None);
+    assert_eq!(p.stall(&w, &live, 16 * MINUTE), None);
+    assert_eq!(p.stall(&w, &live, 31 * MINUTE - 1), None);
+    assert_eq!(p.stall(&w, &live, 31 * MINUTE), Some("nudge"));
+}
+
+#[test]
 fn done_turn_without_wait_wakes_the_manager_first() {
     let mut w = member();
     // Even if a prior nudge timestamp is still on the roster, a done turn wakes the manager first.
@@ -1600,6 +1646,22 @@ fn orphan_row_keeps_launch_tool_and_inventory_transport_error_names_source() {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["state"], ORPHAN);
         assert_eq!(rows[0]["tool"], "codex");
+        if mode == "running" {
+            assert_eq!(rows[0]["ended"], false);
+            return;
+        }
+        // The account stop leaves the launch record in place and its own mark beside it.
+        assert_eq!(rows[0]["ended"], true);
+        let mark = crate::meter::identity::path(&ws)
+            .unwrap()
+            .with_extension("stopped");
+        let stop = |session: &str| {
+            let v = json!({"version":1,"workspace":ws,"task":"demo-orphan","session_id":session});
+            slop_core::api::state::save(&mark, &v).unwrap();
+            observe("local", Some(&selected)).unwrap().0[0]["ended"].clone()
+        };
+        assert_eq!(stop("00000000-0000-4000-8000-000000000088"), false);
+        assert_eq!(stop("00000000-0000-4000-8000-000000000077"), true);
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -1623,16 +1685,22 @@ fn orphan_row_keeps_launch_tool_and_inventory_transport_error_names_source() {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake_lsof = bin.join("lsof");
-    slop_testkit::api::write_program(&fake_lsof, "#!/bin/sh\nexit 0\n", 0o700);
+    slop_testkit::api::write_program(&fake_lsof, "#!/bin/sh\nprintf \"$TEST_LSOF\"\n", 0o700);
     let bad_orca = home.join("bad-orca");
     slop_testkit::api::write_program(&bad_orca, "#!/bin/sh\nprintf 'not-json\\n'\n", 0o700);
     let calls = home.join("calls");
-    for (mode, orca_path) in [
-        (
-            "orphan",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
-        ),
-        ("bad-orca", bad_orca.to_str().unwrap()),
+    let orca = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca");
+    // This test stands for a program that Orca no longer lists.
+    let program = |tool: &str| {
+        let pid = std::process::id();
+        format!("p{pid}\\nc{tool}\\nn{}\\n", ws.display())
+    };
+    for (mode, orca_path, lsof) in [
+        ("running", orca, program("codex")),
+        // A review by another tool is not the worker's program.
+        ("orphan", orca, program("agy")),
+        ("orphan", orca, String::new()),
+        ("bad-orca", bad_orca.to_str().unwrap(), String::new()),
     ] {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1647,6 +1715,7 @@ fn orphan_row_keeps_launch_tool_and_inventory_transport_error_names_source() {
                 format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
             )
             .env("TEST_ORPHAN_TOOL_CHILD", mode)
+            .env("TEST_LSOF", lsof)
             .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
             .env("TEST_CALLS", &calls)
             .env("PLOT_SESSION_ORCA", orca_path)

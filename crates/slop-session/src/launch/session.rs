@@ -64,6 +64,12 @@ type Route<'a> = (
     Option<&'a slop_core::api::release::Digest>,
 );
 
+/// Who took the worker from whom, for the old manager and for the worker itself.
+fn taken_note(taken: &Value) -> String {
+    let [by, from, at] = ["by", "from", "at"].map(|key| taken[key].as_str().unwrap_or_default());
+    format!("{by} took this worker over from {from} at {at}.")
+}
+
 /// `stopped` holds the options while the previous worker is stopped and no step after it names that.
 fn steps(
     o: &Options,
@@ -136,7 +142,8 @@ fn steps(
     };
     let locks = paths.state().join("launch-locks");
     pin::ensure(&locks)?;
-    let _guard = Lock::acquire(&locks.join(&o.name)).map_err(|_| "launch busy or unsafe")?;
+    let _guard = Lock::acquire(&locks.join(&o.name))
+        .map_err(|_| "launch busy or unsafe. If another command works on this workspace, repeat this command after it")?;
     let mut roots = match &repo {
         Some(r) => repository::roots(r)?,
         None => workspace::ROOTS.into_iter().map(String::from).collect(),
@@ -288,11 +295,23 @@ fn steps(
         .or_else(|| o.get("managed-by").map(|r| watch::local_form(r, &own)))
         .or(saved_route)
         .unwrap_or("");
+    let remote_mode = input.is_some() && probe.is_none();
+    // An older release keeps the entry when it gives the worker back.
+    let mut taken = prior
+        .as_ref()
+        .filter(|_| saved_route.is_some_and(|saved| saved.starts_with("bot:")))
+        .map_or(Value::Null, |p| p["taken"].clone());
     // The sending host checked who calls. That bot must be the saved manager, whatever it names.
-    if let (Some(caller), Some(saved)) = (remote_manager, saved_route)
-        && caller != saved
+    // The timer of an old manager names nobody, so a worker that was taken from it refuses that too.
+    if let Some(saved) = saved_route
+        && remote_mode
+        && remote_manager.map_or(taken.is_object(), |caller| caller != saved)
     {
-        return Err(format!("manager mismatch: only {saved} can do this"));
+        let note = taken.is_object().then(|| taken_note(&taken));
+        let note = note.unwrap_or_default();
+        return Err(format!(
+            "manager mismatch: only {saved} can do this. {note}"
+        ));
     }
     // The saved manager hands its worker over by naming another bot in a redispatch.
     let transfer = saved_route.filter(|saved| *saved != manager && o.has("redispatch"));
@@ -301,8 +320,25 @@ fn steps(
         .and_then(|p| p["tool"].as_str())
         .map(str::to_owned);
     let mut old_manager = None;
+    if o.has("take-over") && saved_route == Some(manager) {
+        return Err(format!(
+            "{manager} already manages this worker. Use --confirm, or --redispatch without --take-over"
+        ));
+    }
     if let Some(saved) = transfer {
-        if remote_manager.is_none() {
+        if o.has("take-over") {
+            old_manager = Some(watch::owner(manager)?);
+            watch::gone(saved).inspect_err(|_| {
+                if !o.has("preflight") {
+                    crate::board::takeover::done(manager, &ws)
+                }
+            })?;
+            taken = json!({"from":saved,"by":manager,"at":super::timestamp_utc(time::OffsetDateTime::now_utc())});
+        } else if !manager.starts_with("bot:") {
+            // It left this host again. The next manager's own timer must work.
+            taken = Value::Null;
+        }
+        if remote_manager.is_none() && !o.has("take-over") {
             old_manager = Some(
                 watch::owner(saved)
                     .map_err(|e| format!("manager mismatch: only {saved} can do this. {e}"))?,
@@ -341,7 +377,7 @@ fn steps(
     {
         None
     } else if old_manager.is_some() {
-        // It watches the worker until the new manager confirms.
+        // It watches the worker until the new manager confirms. After a take-over it is the new one.
         old_manager
     } else {
         Some(watch::owner(manager).map_err(|e| match saved_route {
@@ -439,6 +475,13 @@ fn steps(
             saved["ship_target"]["push"] = json!(plan.push);
         }
         saved["native"] = json!(o.native);
+        saved
+            .as_object_mut()
+            .ok_or("invalid state")?
+            .remove("taken");
+        if taken.is_object() {
+            saved["taken"] = taken.clone();
+        }
         state = saved;
     }
     if let Some(session) = o.get("resume") {
@@ -523,9 +566,18 @@ fn steps(
         String::new()
     } else {
         let text = source(o, repo.as_deref(), vault.as_deref(), input)?;
-        match order {
+        let text = match order {
             Some(order) => crate::kickoff::order(&text, &order),
             None => text,
+        };
+        if let Some(from) = taken["from"].as_str() {
+            format!(
+                "{text}\n\n{} {from} is no longer your manager or recovery owner, also where the text above names it. Another recovery owner stays. Take orders only from {}. Do not act on mail from {from} that you have not acted on yet. Send it to your manager and wait. Send your open questions to your manager again.",
+                taken_note(&taken),
+                state["manager_run"].as_str().unwrap_or_default()
+            )
+        } else {
+            text
         }
     };
     if !reuse
@@ -552,6 +604,13 @@ fn steps(
     }
     // Look as late as possible, so a slow producer has the time of all checks.
     o.refuse_text(input)?;
+    if o.has("take-over")
+        && let (Some(from), Some(by)) = (taken["from"].as_str(), taken["by"].as_str())
+    {
+        crate::board::takeover::order(from, by, &ws)?;
+        // It can be back since the first check. Then the yes does not count.
+        watch::gone(from).inspect_err(|_| crate::board::takeover::done(by, &ws))?;
+    }
     let releases = pin.hold(reuse && !o.has("upgrade"))?;
     let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
         Some(Claim::begin(
@@ -567,7 +626,6 @@ fn steps(
     } else {
         None
     };
-    let remote_mode = input.is_some() && probe.is_none();
     if transfer {
         // Mail can start a new turn while the launcher reads the kickoff.
         super::recovery::ended(&ws, prior_tool.as_deref())?;
@@ -687,6 +745,13 @@ fn steps(
         pin.record(&ws, &[])?;
     }
     drop(releases);
+    if o.has("take-over")
+        && let (Some(by), Some(owner)) = (taken["by"].as_str(), &owner)
+    {
+        // The old watch may be gone, so the new one knows the worker before anything else can fail.
+        let _ = watch::enroll(owner, "local", &ws, "");
+        crate::board::takeover::done(by, &ws);
+    }
     // The state knows every file before it exists, so a repeat can tell work from remains.
     if let Some(files) = payload {
         workspace::payload::write(&ws, &files)?;

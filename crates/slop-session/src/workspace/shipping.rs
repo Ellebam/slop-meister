@@ -23,8 +23,7 @@ pub(crate) fn plot_shipping(s: &Value) -> &Value {
 pub(crate) fn allowed(s: &Value) -> Value {
     let mut next = s.clone();
     if next["shipping"] != "allow" {
-        next["shipping_order"] =
-            json!({"at": timestamp_utc(), "old": next["shipping"], "new": "allow"});
+        next["shipping_order"] = json!({"at": timestamp_utc(time::OffsetDateTime::now_utc()), "old": next["shipping"], "new": "allow"});
         next["shipping"] = json!("allow");
     }
     let rows = next.get_mut("repositories").and_then(Value::as_array_mut);
