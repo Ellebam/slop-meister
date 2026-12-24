@@ -26,7 +26,7 @@ When GitHub drops the `mac` job because no machine is free, a local Mac can repl
 
 1. Set `MAC_LOCAL_STATE` to a private folder and `MAC_LOCAL_FREE` to the full path of your own program. That program runs its arguments and keeps the Mac for them, or ends with 75 while the Mac is busy.
 2. Let a timer run `mac-local.sh look` every five minutes. It starts no test. It ends with 0 only when `mac-local.sh seen` has news. `run <sha>` names a head that the Mac may test now. `wait <sha> <reason>` comes once when a dropped job is an hour old and still cannot start.
-3. Read the change, then run `mac-local.sh run <sha>`. It merges the head with `main` in a scratch clone and runs [mac-job.sh](../.github/scripts/mac-job.sh), the same commands as on GitHub. Only one head runs at a time. Only when all commands pass and `main`, the head and the build are still the same, it sets the commit status `mac-local` and reruns the `tests` job. It deletes the clone and keeps the log. A red run is not offered again. To decline a head, create the empty file `<sha>.red` in `MAC_LOCAL_STATE`.
+3. Read the change, then run `mac-local.sh run <sha>`. It merges the head with `main` in a scratch clone and runs [mac-job.sh](../.github/scripts/mac-job.sh), the same commands as on GitHub. Only one head runs at a time. Only when all commands pass and `main`, the head and the build are still the same, it sets the commit status `mac-local` and reruns the `tests` job. It deletes the clone and keeps the log. The tested code runs with the rights of your user, so nothing but your reading protects the Mac from it. A red run is not offered again. To decline a head, create the empty file `<sha>.red` in `MAC_LOCAL_STATE`.
 
 | Reason | Meaning |
 |---|---|
@@ -38,6 +38,8 @@ When GitHub drops the `mac` job because no machine is free, a local Mac can repl
 | `status-set` | The head already has the status, but the `tests` job is still red |
 
 A change touches Git when a changed function of the program calls it or a changed line of a test does. The script does not see a changed test line that only affects a Git call elsewhere in that test, or a function that reaches Git through a helper without `git` in its name.
+
+An old `mac-local` success still counts when the `mac` job of GitHub fails later on the same head and is then dropped.
 
 One run by hand can cover several finished heads. Merge them into one scratch clone and run `mac-job.sh` there with the variables that `mac-local.sh` sets. Then set the status for each head and rerun its `tests` job as the script does. A merge makes a new commit on `main`. When `git diff <combined commit> origin/main` is empty, that commit may get the status too. Otherwise `main` stays red until a run covers it.
 

@@ -48,7 +48,12 @@ answer=$(jq '(.jobs?[]? | select(.ago)) |= (.completed_at = (now - .ago | todate
 echo "$answer" | jq -r "$4""#,
         );
         w.program("fake/sw_vers", "echo 15.7");
-        w.program("free", r#"[ ! -e "$HOME/busy" ] || exit 75; exec "$@""#);
+        w.program(
+            "free",
+            r#"[ ! -e "$HOME/busy" ] || exit 75
+[ ! -e "$HOME/free-hook" ] || . "$HOME/free-hook"
+exec "$@""#,
+        );
         w.put("origin/crates/a/src/lib.rs", PROGRAM);
         w.put("origin/crates/a/tests/a.rs", TEST);
         w.put(
@@ -177,8 +182,10 @@ echo "$answer" | jq -r "$4""#,
         let script = Path::new(SCRIPTS).join("mac-local.sh");
         let text = fs::read_to_string(&script).unwrap();
         let repo = text.lines().find_map(|l| l.strip_prefix("repo=")).unwrap();
-        let mut cmd = self.sandbox.command("bash");
-        cmd.arg(script)
+        // A job in the background can pass on an ignored HUP, which bash then cannot catch.
+        let mut cmd = self.sandbox.command("perl");
+        cmd.args(["-e", "$SIG{HUP} = 'DEFAULT'; exec @ARGV or die", "bash"])
+            .arg(script)
             .args(args)
             .env("HOME", &self.home)
             .env("PATH", std::env::join_paths(path).unwrap())
@@ -221,7 +228,7 @@ echo "$answer" | jq -r "$4""#,
     fn writes(&self) -> String {
         fs::read_to_string(self.home.join("writes")).unwrap_or_default()
     }
-    fn wait_for(&self, what: &str, done: impl Fn() -> bool) {
+    fn wait_for(&self, what: &str, mut done: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !done() {
             assert!(Instant::now() < end, "{what}");
@@ -530,6 +537,7 @@ fn looks_that_fail_wake_the_bot_after_an_hour() {
 fn status_needs_a_green_run_and_an_unchanged_github() {
     for (why, during) in [
         ("a red command", "false"),
+        ("a busy computer", "touch \"$HOME/busy\"; exit 75"),
         (
             "the head moved",
             r#"sed -i.old "s/$(git rev-parse HEAD^2)/$(git rev-parse HEAD^1)/" "$HOME/api/pulls""#,
@@ -555,6 +563,12 @@ echo "{\"sha\":\"$(git rev-parse HEAD)\"}" > "$HOME/api/commits_main""#,
         assert!(w.home.join("ran").exists(), "{why}: {error}");
         assert_eq!(w.writes(), "", "{why}");
         assert!(!w.home.join("state/work").exists(), "{why}");
+        if why == "a busy computer" {
+            assert_eq!(out.status.code(), Some(75));
+            w.aged(7200);
+            let sha = w.sha("change");
+            assert_eq!(w.look(), format!("wait {sha} busy\n"), "it is told later");
+        }
         if why == "a red command" {
             assert_eq!(w.look(), "", "a red run does not come again");
         }
@@ -583,7 +597,7 @@ fn killed_run_leaves_no_status_and_no_test_behind() {
             .args(["-s", signal, &shell.id().to_string()])
             .status();
         assert!(killed.unwrap().success());
-        shell.wait().unwrap();
+        w.wait_for("the script ends", || shell.try_wait().unwrap().is_some());
         if signal == "KILL" {
             // Nobody can clean up now. The test keeps the Mac until it ends and reports nothing.
             assert!(alive(&job));
@@ -613,11 +627,29 @@ fn second_run_at_the_same_time_leaves_the_clone_alone() {
     let w = World::plain();
     fs::create_dir_all(w.home.join("state/work")).unwrap();
     w.put("state/work/other", "");
-    // The other run starts while this one still asks GitHub.
-    w.put("hook", "echo 1 > \"$HOME/state/run\"\n");
-    let out = w.script(&["run", &w.sha("change")]);
-    assert_eq!(out.status.code(), Some(75), "{out:?}");
-    assert!(w.home.join("state/work/other").exists());
+    for (hook, other) in [
+        // The other run starts while this one still asks GitHub.
+        ("hook", "echo 1 > \"$HOME/state/run\"\n"),
+        // It starts while this one still looks whether the computer is free.
+        (
+            "free-hook",
+            "{ echo $PPID; LC_ALL=C TZ=UTC ps -o lstart= -p $PPID; } > \"$HOME/state/run\"\n",
+        ),
+    ] {
+        w.put(hook, other);
+        let out = w.script(&["run", &w.sha("change")]);
+        assert_eq!(out.status.code(), Some(75), "{hook}: {out:?}");
+        assert!(w.home.join("state/work/other").exists(), "{hook}");
+        assert!(!w.home.join("ran").exists() && w.writes().is_empty());
+        fs::remove_file(w.home.join(hook)).unwrap();
+    }
+}
+
+#[test]
+fn computer_that_is_no_mac_sets_no_status() {
+    let w = World::plain();
+    w.program("fake/sw_vers", "exit 127");
+    assert!(!w.script(&["run", &w.sha("change")]).status.success());
     assert!(!w.home.join("ran").exists() && w.writes().is_empty());
 }
 

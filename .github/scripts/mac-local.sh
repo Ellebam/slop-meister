@@ -143,8 +143,9 @@ run() {
     # The trap at the end runs after this function, so job is not local.
     local sha=$1 before tests after commit versions code; job=
     [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "expected a full commit" >&2; return 2; }
-    # The test of a killed run can still use the clone.
-    if running || ! "$free" true; then echo "the computer is busy" >&2; return 75; fi
+    # The test of a killed run can still use the clone. The look at the computer can take long, so it
+    # comes first and another run that started meanwhile is seen.
+    if ! "$free" true || running; then echo "the computer is busy" >&2; return 75; fi
     # Of two runs that start together the last one stays.
     printf '%s\n%s\n' $$ "$(started $$)" > "run.$$" && mv "run.$$" run
     before=$(snapshot "$sha") || { echo "GitHub shows no dropped build for this head" >&2; return 1; }
@@ -159,16 +160,17 @@ run() {
     commit=$(git -C work rev-parse --short=8 HEAD)
     # The job gets its own process group, so the end of this shell can end all of it.
     set -m
-    (umask 022; cd work && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK TARGET=aarch64-apple-darwin \
+    # Only macOS has sw_vers, so any other computer ends red here.
+    (umask 022; cd work && sw_vers && exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK TARGET=aarch64-apple-darwin \
         CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 "$free" bash .github/scripts/mac-job.sh) \
         < /dev/null > "$sha.log" 2>&1 &
     job=$!
     set +m
     wait "$job" || {
         code=$?
-        ((code == 75)) || touch "$sha.red"
-        echo "no status, the run ended with $code, see $PWD/$sha.log" >&2
-        return 1
+        if ((code == 75)); then rm "$sha.log"; else touch "$sha.red"; fi
+        echo "no status, the run ended with $code (75 is a busy computer), log $PWD/$sha.log" >&2
+        return "$code"
     }
     job=
     after=$(snapshot "$sha") || after=
