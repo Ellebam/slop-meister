@@ -113,10 +113,13 @@ pub(super) fn launched(home: &Path, ws: &Path, tool: &str) -> Result<()> {
         || pin["version"] != 1
         || pin["dev"] != m.dev()
         || pin["ino"] != m.ino()
-        || !pin["release"].as_str().is_some_and(|s| {
-            s.len() == 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        // Only a reference of an older program has a copy of the release.
+        || pin.get("release").is_some_and(|v| {
+            !v.as_str().is_some_and(|s| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
         })
     {
         return Err("unconfirmed launch or mismatched workspace pin".into());
@@ -147,12 +150,8 @@ fn same_worker_and_confirmed_live_workspace_are_required() {
     assert!(launched(&home, &ws, "codex").is_err());
     let m = ws.metadata().unwrap();
     let pin = state.join(format!("launch-refs/{key}.{}.{}.json", m.dev(), m.ino()));
-    fs::write(
-        pin,
-        json!({"version":1,"workspace":ws,"dev":m.dev(),"ino":m.ino(),"release":"a".repeat(64)})
-            .to_string(),
-    )
-    .unwrap();
+    let mut row = json!({"version":1,"workspace":ws,"dev":m.dev(),"ino":m.ino()});
+    fs::write(&pin, row.to_string()).unwrap();
     use std::os::unix::fs::PermissionsExt;
     for dir in ["launch", "launch-refs"] {
         for entry in fs::read_dir(state.join(dir)).unwrap() {
@@ -161,6 +160,12 @@ fn same_worker_and_confirmed_live_workspace_are_required() {
     }
     launched(&home, &ws, "codex").unwrap();
     assert!(launched(&home, &ws, "claude").is_err());
+    row["release"] = json!("a");
+    fs::write(&pin, row.to_string()).unwrap();
+    assert!(launched(&home, &ws, "codex").is_err());
+    row["release"] = json!("a".repeat(64));
+    fs::write(&pin, row.to_string()).unwrap();
+    launched(&home, &ws, "codex").unwrap();
     fs::rename(&ws, home.join("previous")).unwrap();
     fs::create_dir(&ws).unwrap();
     assert!(launched(&home, &ws, "codex").is_err());
