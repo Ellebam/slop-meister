@@ -149,6 +149,15 @@ fn old_names(path: &str, text: &str, list: &[Kept]) -> Vec<String> {
             }
         }
     }
+    // Without its last line a part would reach to the end of the file and allow too much.
+    for (inside, entry) in inside.iter().zip(list) {
+        if let Some((from, to)) = &entry.part
+            && *inside
+            && entry.files.as_ref().is_none_or(|f| f.is_match(path))
+        {
+            found.push(format!("{path}: \"{to}\" does not stand after \"{from}\""));
+        }
+    }
     found
 }
 
@@ -218,6 +227,7 @@ fn old_name_is_found_in_every_spelling_and_place() {
             "Slopmeister\n## Old\nSlopmeister\n## New\nSlopmeister",
             2,
         ),
+        ("notes", "## Old\nSlopmeister\n## Later\nSlopmeister", 1),
         ("other", "## Old\nSlopmeister", 1),
     ] {
         assert_eq!(old_names(path, text, &list).len(), count, "{path}: {text}");
