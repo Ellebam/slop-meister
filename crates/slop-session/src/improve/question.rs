@@ -98,7 +98,7 @@ pub(super) fn ask(case: &Case, round: &Value, local: bool) -> Result<Value, Stri
         }
     };
     let context = format!(
-        "**Problem:** {}\n\n{}\n\n**Change in** `{}`\n\nOld text:\n{}\n\nNew text:\n{}\n\n**Numbers from made-up work**\n\n{}\n\n{rule} {}\n\n**The task:** {}\n\nSolved means:\n{}\n\nThe same session wrote the change and this task, so look at both.\n\n{}",
+        "**Problem:** {}\n\n{}\n\n**Change in** `{}`\n\nBefore:\n{}\n\nAfter:\n{}\n\n**Numbers from made-up work**\n\n{}\n\n{rule} {}\n\n**The task:** {}\n\nSolved means:\n{}\n\nThe same session wrote the change and this task, so look at both.\n\n{}",
         case.problem.trim(),
         quotes.join("\n"),
         case.target.display(),
@@ -119,7 +119,7 @@ pub(super) fn ask(case: &Case, round: &Value, local: bool) -> Result<Value, Stri
 
 pub(super) fn ask_back(case: &Case, round: &Value, local: bool) -> Result<Value, String> {
     let context = format!(
-        "You agreed to a change for this problem: {}\n\nThe same comparison ran again, and the clear gain is gone.\n\n{}\n\n{}\n\n**Take back in** `{}`\n\nText now:\n{}\n\nText again as before:\n{}\n\n{}",
+        "You agreed to a change for this problem: {}\n\nThe same comparison ran again, and the clear gain is gone.\n\n{}\n\n{}\n\n**Take back in** `{}`\n\nNow:\n{}\n\nAgain as before:\n{}\n\n{}",
         case.problem.trim(),
         numbers(round),
         cost(round),
