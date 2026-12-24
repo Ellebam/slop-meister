@@ -60,7 +60,7 @@ cargo build --locked --release --target aarch64-apple-darwin -p slop
 target/aarch64-apple-darwin/release/slop --version
 ```
 
-Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.1.0 (<commit>)`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
+Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.2.0 (<commit>)`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
 
 The [Rust workflow](.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pushes to `main` and pull requests from this repository, retained for 7 days. Use the matching attested candidate in an isolated environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, commit and source (`main` or pull request number) from the reviewed build. For a pre-merge pull request candidate, manually confirm the test merge's parents and tree match the reviewed base, head and candidate before installing.
 
@@ -71,7 +71,7 @@ target/debug/xtask install "$artifact_dir" "$root" "$sha256" "$commit_sha" main
 "$root/current/slop" --version
 ```
 
-Replace `main` with `$pr_number` to verify a pull request candidate. Expect `slop 1.1.0 (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
+Replace `main` with `$pr_number` to verify a pull request candidate. Expect `slop 1.2.0 (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
 
 ### Fix a blocked worker
 

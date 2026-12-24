@@ -25,7 +25,7 @@ use std::{
 
 const REPO: &str = "Ellebam/slop-meister";
 // A certificate keeps the repository name of its signing time. Only the ID survives a rename.
-const SIGNERS: [&str; 2] = [REPO, "Ellebam/slopmeister"];
+const SIGNERS: [&str; 3] = [REPO, "Ellebam/slopmeister", "Ellebam/ikarus"];
 const REPO_ID: &str = "1413165074";
 const RELEASE_KEY: &str = include_str!("release.pub");
 // Empty until the owner creates the trial key. Every signed trial is refused until then.
@@ -709,13 +709,17 @@ echo {id}
     assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"second");
     assert_eq!(fs::read(dir.join("previous/slop")).unwrap(), b"first");
 
-    // After the rename a certificate has the new name and the same repository ID.
+    // After a rename a certificate has the new name and the same repository ID.
     let third = stage("third");
     for (signer, workflow, id) in [
         ("Ellebam/slopmeister", "slop.yml", "1"),
         ("Ellebam/slop-meister", "slop.yml", "1"),
+        ("Ellebam/ikarus", "slop.yml", "1"),
         ("stranger/slopmeister", "slop.yml", "1413165074"),
+        ("stranger/ikarus", "slop.yml", "1413165074"),
+        ("Ellebam/other", "slop.yml", "1413165074"),
         ("Ellebam/slopmeister", "other.yml", "1413165074"),
+        ("Ellebam/ikarus", "other.yml", "1413165074"),
     ] {
         write_cert(signer, workflow, id, "refs/heads/main");
         assert_eq!(
@@ -727,14 +731,17 @@ echo {id}
         );
         assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"second");
     }
-    write_cert(
-        "Ellebam/slopmeister",
-        "slop.yml",
-        "1413165074",
-        "refs/heads/main",
-    );
-    verify(&dir, &dir, &third, &rev, SourceRef::Main, &gh).unwrap();
-    assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"third");
+    for (signer, body) in [
+        ("Ellebam/slopmeister", "third"),
+        ("Ellebam/ikarus", "fourth"),
+        ("Ellebam/slop-meister", "fifth"),
+    ] {
+        let digest = stage(body);
+        write_cert(signer, "slop.yml", "1413165074", "refs/heads/main");
+        verify(&dir, &dir, &digest, &rev, SourceRef::Main, &gh)
+            .unwrap_or_else(|e| panic!("must accept {signer}: {e}"));
+        assert_eq!(fs::read(dir.join("current/slop")).unwrap(), body.as_bytes());
+    }
 }
 
 #[test]
