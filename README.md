@@ -52,9 +52,9 @@ claude "onboard me"       # or: codex "onboard me"
 
 Claude asks if you trust this folder. Say yes, and it checks your computer, tells you what is missing and asks before installing anything.
 
-No Rust? After `cd`, [install the finished program](docs/releases.md#install-or-update-from-a-release), return to the `slop-meister` folder and continue with `slop render`.
+No Rust or administrator rights? After `cd`, [install the finished program](docs/releases.md#install-or-update-from-a-release), return to the `slop-meister` folder and continue with `slop render`.
 
-For real work you need the installed program, Claude Code, [Codex](https://developers.openai.com/codex/cli) and Orca. Then [add your own project](docs/context-layer.md#onboard-a-project), let your agent [create a bot](docs/orca.md#bots) for it in Orca and give the bot an issue.
+For real work you need the installed program, Claude Code, [Codex](https://developers.openai.com/codex/cli) and Orca, which an administrator installs on Linux. Then [add your own project](docs/context-layer.md#onboard-a-project), let your agent [create a bot](docs/orca.md#bots) for it in Orca and give the bot an issue.
 
 > Launch issue 12 with Claude.
 

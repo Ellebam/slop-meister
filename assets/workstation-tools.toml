@@ -136,7 +136,7 @@ linux_root = true
 commands = ["orca-ide"]
 purpose = "Agent terminal host, bots, peer messaging and desktop control"
 install_macos = "install Orca from onorca.dev"
-install_linux = "install the orca-ide package from onorca.dev"
+install_linux = "install the orca-ide .deb or .rpm from github.com/stablyai/orca/releases, not the AppImage"
 doc = "docs/orca.md"
 
 [[tool]]
