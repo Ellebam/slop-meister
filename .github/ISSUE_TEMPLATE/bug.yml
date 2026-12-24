@@ -24,4 +24,4 @@ body:
     attributes:
       label: Which version and which computer?
       description: The command `slop --version` shows the version.
-      placeholder: slop 1.1.0 on Ubuntu 26.04
+      placeholder: slop 1.2.0 on Ubuntu 26.04
