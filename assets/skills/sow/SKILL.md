@@ -66,7 +66,7 @@ Only the operator decides whether to split a task, even under Hypergrowth. Under
 ## Before you build
 
 {{TOOL:codex}}
-Once no operator decision is open, call the native `create_goal` tool (Codex only, when available) with the Goal block as its objective, so the session keeps working toward it. Never set it earlier, because an active goal starts the next turn before the operator answers.
+Once no operator decision is open, call the native `create_goal` tool, if available, with the Goal block as objective. Never earlier, because an active goal starts the next turn before the answer.
 
 {{/TOOL}}
 Fold any feedback of the operator into `## Plan` in place, without a second question. Always run the step 3 plan check with `cross-tool-review` before implementation. Record any missing verdict and continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.
