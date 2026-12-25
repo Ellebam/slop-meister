@@ -166,9 +166,10 @@ fn files(dir: &Path, found: &mut Vec<PathBuf>, bytes: &mut u64) -> Result<(), St
     for entry in fs::read_dir(dir).map_err(bad)? {
         let entry = entry.map_err(bad)?;
         let kind = entry.file_type().map_err(bad)?;
-        if kind.is_dir() && entry.file_name() != ".git" {
+        let git = entry.file_name() == ".git";
+        if kind.is_dir() && !git {
             files(&entry.path(), found, bytes)?;
-        } else if kind.is_file() {
+        } else if kind.is_file() && !git {
             *bytes += entry.metadata().map_err(bad)?.len();
             found.push(entry.path());
         } else {
@@ -179,6 +180,40 @@ fn files(dir: &Path, found: &mut Vec<PathBuf>, bytes: &mut u64) -> Result<(), St
         }
     }
     Ok(())
+}
+
+/// Copies a small folder of plain files with their access rights.
+pub(super) fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let mut found = Vec::new();
+    files(from, &mut found, &mut 0)?;
+    let bad = |e: std::io::Error| format!("cannot copy the made-up project: {e}");
+    for file in found {
+        let path = to.join(file.strip_prefix(from).map_err(|e| e.to_string())?);
+        fs::create_dir_all(path.parent().ok_or("no folder")?).map_err(bad)?;
+        fs::copy(file, path).map_err(bad)?;
+    }
+    Ok(())
+}
+
+pub(super) fn usable(expect: &[Expect]) -> Result<(), String> {
+    if !expect.iter().all(|e| inside(&e.file)) {
+        return Err("a file must stay inside the made-up project".into());
+    }
+    if expect
+        .iter()
+        .all(|e| e.has.iter().all(|s| s.trim().is_empty()))
+    {
+        return Err("expect names no text that a solved task has".into());
+    }
+    Ok(())
+}
+
+pub(super) fn solved(expect: &[Expect], dir: &Path) -> bool {
+    expect.iter().all(|e| {
+        text(&dir.join(&e.file)).is_ok_and(|found| {
+            e.has.iter().all(|s| found.contains(s)) && !e.lacks.iter().any(|s| found.contains(s))
+        })
+    })
 }
 
 impl Case {
@@ -212,17 +247,10 @@ impl Case {
         if case.old == case.new {
             return Err("case.json: old and new are the same".into());
         }
-        let named = case.expect.iter().map(|e| &e.file);
-        if !named.chain([&case.file]).all(|f| inside(f)) {
+        if !inside(&case.file) {
             return Err("case.json: a file must stay inside the made-up project".into());
         }
-        if case
-            .expect
-            .iter()
-            .all(|e| e.has.iter().all(|s| s.trim().is_empty()))
-        {
-            return Err("case.json: expect names no text that a solved task has".into());
-        }
+        usable(&case.expect).map_err(|e| format!("case.json: {e}"))?;
         case.lines(dir)?;
         case.change()?;
         let project = dir.join("project");
@@ -266,30 +294,14 @@ impl Case {
 
     /// Copies the made-up project, with the new text or as it is.
     pub fn copy(&self, dir: &Path, to: &Path, new: bool) -> Result<(), String> {
-        let project = dir.join("project");
-        let mut found = Vec::new();
-        files(&project, &mut found, &mut 0)?;
-        let bad = |e: std::io::Error| format!("cannot copy the made-up project: {e}");
-        for from in found {
-            let path = to.join(from.strip_prefix(&project).map_err(|e| e.to_string())?);
-            fs::create_dir_all(path.parent().ok_or("no folder")?).map_err(bad)?;
-            fs::write(path, fs::read(from).map_err(bad)?).map_err(bad)?;
-        }
+        copy(&dir.join("project"), to)?;
         if new {
+            let bad = |e: std::io::Error| format!("cannot copy the made-up project: {e}");
             let path = to.join(&self.file);
             let after = replace(&text(&path)?, &self.old, &self.new)?;
             fs::write(path, after).map_err(bad)?;
         }
         Ok(())
-    }
-
-    pub fn solved(&self, dir: &Path) -> bool {
-        self.expect.iter().all(|e| {
-            text(&dir.join(&e.file)).is_ok_and(|found| {
-                e.has.iter().all(|s| found.contains(s))
-                    && !e.lacks.iter().any(|s| found.contains(s))
-            })
-        })
     }
 }
 

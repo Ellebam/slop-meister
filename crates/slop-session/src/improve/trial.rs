@@ -59,8 +59,18 @@ pub(super) struct Client {
     pub effort: String,
 }
 
+impl Client {
+    pub fn worker() -> Result<Self, String> {
+        let worker = slop_spine::api::worker("claude")?;
+        Ok(Self {
+            model: worker.model,
+            effort: worker.effort,
+        })
+    }
+}
+
 /// The models of the client's last answer with their tokens, new ones and all.
-fn tokens(reply: &Value) -> Option<(String, u64, u64)> {
+pub(super) fn tokens(reply: &Value) -> Option<(String, u64, u64)> {
     let mut names = Vec::new();
     let (mut fresh, mut all) = (0, 0);
     for (name, usage) in reply["modelUsage"].as_object()? {
@@ -81,15 +91,9 @@ fn tokens(reply: &Value) -> Option<(String, u64, u64)> {
     usable.then_some((names, fresh, all))
 }
 
-fn once(
-    case: &Case,
-    dir: &Path,
-    client: &Client,
-    new: bool,
-    left: Duration,
-) -> Result<Run, String> {
+/// A folder below /tmp, because the client tells the agent about the Git project around its folder.
+pub(super) fn folder() -> Result<tempfile::TempDir, String> {
     let bad = |e: std::io::Error| format!("cannot create the copy: {e}");
-    // Below /tmp, because the client tells the agent about the Git project around its folder.
     let copy = tempfile::Builder::new()
         .prefix("trial-")
         .tempdir_in(Path::new("/tmp").canonicalize().map_err(bad)?)
@@ -97,16 +101,34 @@ fn once(
     if copy.path().ancestors().any(|p| p.join(".git").exists()) {
         return Err("/tmp is inside a Git project, so a trial would see it".into());
     }
-    let work = copy.path().join("project");
-    case.copy(dir, &work, new)?;
-    let mut cmd = Command::new("claude");
-    cmd.current_dir(&work).env_clear();
+    Ok(copy)
+}
+
+/// The client with nothing of the user but the login, the network and the language.
+pub(super) fn client(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_clear();
     for name in KEPT {
         if let Some(value) = std::env::var_os(name) {
             cmd.env(name, value);
         }
     }
-    cmd.args(["-p", "--safe-mode", "--restricted", "--strict-mcp-config"])
+    cmd
+}
+
+fn once(
+    case: &Case,
+    dir: &Path,
+    client: &Client,
+    new: bool,
+    left: Duration,
+) -> Result<Run, String> {
+    let copy = folder()?;
+    let work = copy.path().join("project");
+    case.copy(dir, &work, new)?;
+    let mut cmd = self::client(Path::new("claude"));
+    cmd.current_dir(&work)
+        .args(["-p", "--safe-mode", "--restricted", "--strict-mcp-config"])
         .args(["--setting-sources", "", "--disable-slash-commands"])
         .args(["--tools", "Read,Grep,Glob,Edit,Write"])
         .args([
@@ -140,7 +162,7 @@ fn once(
     };
     let error = output.is_none_or(|o| o.code != 0) || reply["is_error"] != false;
     Ok(Run {
-        solved: !error && case.solved(&work),
+        solved: !error && case::solved(&case.expect, &work),
         error,
         fresh,
         all,

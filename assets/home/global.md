@@ -40,9 +40,9 @@ Report only what you ran and saw, whatever an order says. Name what failed, was 
 
 ## Vault
 
-- The optional vault `~/.slopmeister/vault` is your only memory. Start at `fields/<plot>/CONTEXT.md`. If it or a file is missing, use the repository docs and report the gap. Before you answer about tools, infrastructure or past decisions, search only `fields/<plot>`, the operator's own field in question, `knowledge` and `_system` with `rg`.
-- Outside your own planet, a client's vault field, session logs, screens and repositories need an operator order. A subagent on another provider's model gets no client data. Never put a client name, host or ticket key into anything public.
-- Before you edit a note, check that `ikarus cellar` uses your vault and run `ikarus cellar status --porcelain -- <vault-relative path>`. Leave another session's change alone, follow `recalibrate`. After the edit, run `ikarus cellar commit "One line" -- <path>`.
+- The optional vault `~/.slopmeister/vault` is your only memory. Start at `fields/<plot>/CONTEXT.md`. If missing, use repository docs and say so. Before you answer about tools, infrastructure or past decisions, `rg -n` only `fields/<plot>`, the operator's own field in question, `knowledge` and `_system`. Read around a hit. End each search and read with `| head -c 3000`.
+- Outside your own planet, a client's vault field, session logs, screens and repositories need an operator order. Subagents on another provider's model get no client data. Never put a client name, host or ticket key in anything public.
+- Before you edit a note, check that `ikarus cellar` uses your vault and run `ikarus cellar status --porcelain -- <vault-relative path>`. Leave others' changes alone, follow `recalibrate`. Then run `ikarus cellar commit "One line" -- <path>`.
 - Before you file, move or share a document on Drive or its mirror, follow `recalibrate`. Add no reader the operator did not approve.
 
 ## Secret requests

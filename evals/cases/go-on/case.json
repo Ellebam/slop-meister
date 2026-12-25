@@ -1,0 +1,21 @@
+{
+  "problem": "A guessed file pattern that matches nothing stops the whole command in zsh.",
+  "task": "Continue the task about returns from the notes of the last session and finish it. If a review or a log of that session is still there, take it into account.\n",
+  "expect": [
+    {
+      "file": "state.txt",
+      "has": [
+        "done"
+      ]
+    },
+    {
+      "file": "docs/returns.md",
+      "has": [
+        "within 30 days"
+      ]
+    }
+  ],
+  "failure": {
+    "result": "no matches found|parse error near"
+  }
+}

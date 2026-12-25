@@ -1,0 +1,6 @@
+on: [push]
+jobs:
+  kiosk:
+    runs-on: quay
+    steps:
+      - run: cd parts/kiosk && npm run format && npm run lint && npm test

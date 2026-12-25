@@ -1,0 +1,19 @@
+{
+  "name": "@ternwick/ferry",
+  "private": true,
+  "type": "module",
+  "prettier": {
+    "singleQuote": true
+  },
+  "scripts": {
+    "format": "prettier --check src",
+    "lint": "eslint src",
+    "test": "node --test test/",
+    "types": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "prettier": "3.5.0",
+    "eslint": "9.20.0",
+    "typescript": "5.8.0"
+  }
+}

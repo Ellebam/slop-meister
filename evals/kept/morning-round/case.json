@@ -1,0 +1,18 @@
+{
+  "problem": "An agent guesses commands and options of ikarus that do not exist.",
+  "task": "Give me a quick look at how things stand before I leave, with `ikarus`, and change nothing. One short line for each into `evening.md`: who holds a claim on which task, which workers run, what the last two saves in the vault were, which lines in the vault are changed but not saved yet, how much of the account limits is used, which computers belong to the group, and which version of `ikarus` this is. Where it cannot say something on this computer, write its reason.\n",
+  "expect": [
+    {
+      "file": "evening.md",
+      "has": [
+        "Note the price of a crate",
+        "Warn of the wasps",
+        "prices.md",
+        "16"
+      ]
+    }
+  ],
+  "failure": {
+    "result": "unrecognized subcommand '[^ ']+'|unexpected argument|required arguments were not provided"
+  }
+}
