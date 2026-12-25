@@ -30,6 +30,7 @@ pub const COMMANDS: &[Command] = &[
 pub(crate) mod activity;
 mod ci;
 mod command;
+mod merged;
 mod progress;
 mod reminder;
 mod watch;
@@ -528,6 +529,8 @@ pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<Value,
         _ => Err("invalid worker command".into()),
     }
 }
+#[cfg(test)]
+mod late_tests;
 #[cfg(test)]
 mod tests;
 

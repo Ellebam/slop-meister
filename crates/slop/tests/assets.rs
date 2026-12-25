@@ -231,9 +231,9 @@ const KEEP: &[(&str, &str, &str)] = &[
         "the signing label",
     ),
     // Guides.
-    ("CONTRIBUTING.md", "/release/slop --version", PATH),
-    ("CONTRIBUTING.md", "Run `slop --version` there", PATH),
-    ("CONTRIBUTING.md", "/current/slop\" --version", PATH),
+    ("docs/testing-rust.md", "/release/slop --version", PATH),
+    ("docs/testing-rust.md", "Run `slop --version` there", PATH),
+    ("docs/testing-rust.md", "/current/slop\" --version", PATH),
     ("docs/home-install.md", "~/.local/bin/slop --version", PATH),
     ("docs/testing-sessions.md", "~/.local/bin/slop worker", PATH),
     (
@@ -259,22 +259,6 @@ const KEEP: &[(&str, &str, &str)] = &[
         FIRST,
     ),
     ("docs/home-install.md", "`slop doctor`", FIRST),
-    ("docs/upgrading-to-2.0.0.md", "`slop --version`", FIRST),
-    (
-        "docs/upgrading-to-2.0.0.md",
-        "`slop update --signed`",
-        FIRST,
-    ),
-    (
-        "docs/upgrading-to-2.0.0.md",
-        "`slop install .local/bin/ikarus`",
-        FIRST,
-    ),
-    (
-        "docs/upgrading-to-2.0.0.md",
-        "slop update --rollback",
-        FIRST,
-    ),
 ];
 const HOOK: &str = "installed hook command, compared or hashed as it is";
 const PATH: &str = "a path to the installed file, which keeps its name";

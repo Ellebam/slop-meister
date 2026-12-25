@@ -93,6 +93,39 @@ pub(super) fn replacement(
     session: &str,
     run: &str,
 ) -> Result<bool, String> {
+    let (_, reply) = ask(host, path, session, run, "rejoin")?;
+    Ok(reply == json!({"confirmed":session}))
+}
+
+/// Where mail reaches this worker of the manager `run`, as the arguments of an Orca send.
+pub(super) fn mailbox(
+    host: &str,
+    path: &str,
+    session: &str,
+    run: &str,
+) -> Result<Vec<String>, String> {
+    let (target, reply) = ask(host, path, session, run, "mailbox")?;
+    let part = |key: &str, prefix: &str| {
+        let value = reply[key].as_str();
+        let value = value.filter(|s| crate::mail::id(s, prefix));
+        value.ok_or("unconfirmed worker address")
+    };
+    // Orca takes a Run only on its own host.
+    Ok(if target == "local" {
+        vec!["--to".into(), format!("run:{}", part("run", "run_")?)]
+    } else {
+        let terminal = part("terminal", "term_")?;
+        ["--on", target, "--to", terminal].map(String::from).into()
+    })
+}
+
+fn ask<'a>(
+    host: &'a str,
+    path: &str,
+    session: &str,
+    run: &str,
+    kind: &str,
+) -> Result<(&'a str, Value), String> {
     let target = if super::is_local_host(host) {
         "local"
     } else {
@@ -106,13 +139,13 @@ pub(super) fn replacement(
         format!("{alias}:{run}")
     };
     let request =
-        json!({"host":target,"rejoin":{"workspace":path,"session":session,"manager":manager}});
+        json!({"host":target,kind:{"workspace":path,"session":session,"manager":manager}});
     let reply = if target == "local" {
         remote(&request)?
     } else {
         crate::remote::request(target, Operation::WorkerStatus, request, false)?
     };
-    Ok(reply == json!({"confirmed":session}))
+    Ok((target, reply))
 }
 
 pub(crate) fn remote(payload: &Value) -> Result<Value, String> {
@@ -130,7 +163,7 @@ pub(crate) fn remote(payload: &Value) -> Result<Value, String> {
         crate::account::sessions()
     } else if let Some(path) = payload["measure"].as_str() {
         super::measure("local", path)
-    } else if let Some(rejoin) = payload.get("rejoin") {
+    } else if let Some(rejoin) = payload.get("rejoin").or_else(|| payload.get("mailbox")) {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Rejoin {
@@ -156,13 +189,17 @@ pub(crate) fn remote(payload: &Value) -> Result<Value, String> {
         {
             return Err("worker manager or identity changed".into());
         }
-        id.bound_run()?;
+        let (run, terminal) = id.bound()?;
         let inventory = super::inventory("local")?;
         let agent = crate::redispatch::live(&inventory, &workspace, &id.tool, &session, false)?;
         if crate::redispatch::tool(agent) != id.tool {
             return Err("worker tool changed".into());
         }
-        Ok(json!({"confirmed":session}))
+        Ok(if payload.get("mailbox").is_some() {
+            json!({"run":run,"terminal":terminal})
+        } else {
+            json!({"confirmed":session})
+        })
     } else if let Some(push) = payload.get("push") {
         let probe: crate::mail::push::Probe =
             serde_json::from_value(push.clone()).map_err(|_| "invalid push check")?;
