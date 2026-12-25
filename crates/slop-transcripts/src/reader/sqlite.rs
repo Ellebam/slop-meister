@@ -1,4 +1,4 @@
-use super::{Batch, PASS, RECORD, Unavailable, records, regular, scan};
+use super::{Batch, PASS, RECORD, Unavailable, records, regular};
 use rusqlite::{Connection, OpenFlags, config::DbConfig, limits::Limit};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -8,8 +8,6 @@ use std::path::Path;
 use std::time::Duration;
 
 pub(super) const MAX_ROWS: usize = 5000;
-const MAX_CONVERSATIONS: usize = 50;
-const MAX_DEPTH: usize = 4;
 const MAX_PATH: usize = 4096;
 
 pub(super) fn sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
@@ -232,45 +230,6 @@ pub(super) fn opencode(
     })
 }
 
-/// Look up exactly one Codex thread. Only rollouts below this database's
-/// sessions directory are eligible, even if a metadata record says otherwise.
-pub fn codex_thread(
-    path: &Path,
-    id: &str,
-    cursor: &[u8],
-    budget: usize,
-) -> Result<Batch, Unavailable> {
-    if id.is_empty() || id.len() > 128 {
-        return Err(Unavailable);
-    }
-    let (db, _) = database(path).ok_or(Unavailable)?;
-    const SQL: &str =
-        "SELECT rollout_path FROM threads WHERE id=?1 AND octet_length(rollout_path)<=?2 LIMIT 1";
-    let args = (id, MAX_PATH.min(budget) as i64);
-    let plan: String = db
-        .query_row(&format!("EXPLAIN QUERY PLAN {SQL}"), args, |r| r.get(3))
-        .map_err(|_| Unavailable)?;
-    if !plan.starts_with("SEARCH threads ") || !plan.contains("(id=?)") {
-        return Err(Unavailable);
-    }
-    let rollout: String = db
-        .query_row(SQL, args, |r| r.get(0))
-        .map_err(|_| Unavailable)?;
-    let store = Path::new(&rollout);
-    let root = path.parent().ok_or(Unavailable)?.join("sessions");
-    if !store.starts_with(root) || !store.extension().is_some_and(|e| e == "jsonl") {
-        return Err(Unavailable);
-    }
-    super::read(
-        store,
-        cursor,
-        budget
-            .min(PASS)
-            .checked_sub(rollout.len())
-            .ok_or(Unavailable)?,
-    )
-}
-
 pub(super) fn valid_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, b)| {
@@ -280,109 +239,4 @@ pub(super) fn valid_id(id: &str) -> bool {
                 b.is_ascii_hexdigit()
             }
         })
-}
-
-/// Read one agy conversation and its descendants. The SQLite parent column
-/// has no index, so build the bounded family map once, never once per child.
-pub fn agy_tree(
-    path: &Path,
-    seed: &str,
-    cursor: &[u8],
-    budget: usize,
-) -> Result<Batch, Unavailable> {
-    if !valid_id(seed) || cursor.len() > PASS {
-        return Err(Unavailable);
-    }
-    let (db, _) = database(path).ok_or(Unavailable)?;
-    let mut remaining = budget.min(PASS);
-    let mut query = db
-        .prepare(
-            "SELECT CASE WHEN octet_length(conversation_id)=36 THEN conversation_id END,
-             CASE WHEN octet_length(parent_conversation_id)<=36 THEN parent_conversation_id
-                  WHEN parent_conversation_id IS NOT NULL THEN 'invalid' END
-             FROM conversation_summaries LIMIT ?1",
-        )
-        .map_err(|_| Unavailable)?;
-    let rows = query
-        .query_map([(MAX_ROWS + 1) as i64], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-        })
-        .map_err(|_| Unavailable)?;
-    let mut children = BTreeMap::<String, Vec<String>>::new();
-    let mut found = false;
-    for (n, row) in rows.enumerate() {
-        let (id, parent) = row.map_err(|_| Unavailable)?;
-        let parent = parent.unwrap_or_default();
-        if n >= MAX_ROWS || !valid_id(&id) || (!parent.is_empty() && !valid_id(&parent)) {
-            return Err(Unavailable);
-        }
-        remaining = remaining
-            .checked_sub(id.len() + parent.len())
-            .ok_or(Unavailable)?;
-        found |= id == seed;
-        children.entry(parent).or_default().push(id);
-    }
-    if !found {
-        return Err(Unavailable);
-    }
-    let mut queue = vec![(seed.to_owned(), 0)];
-    let mut prior: BTreeMap<String, super::Cursor> = if cursor.is_empty() {
-        BTreeMap::new()
-    } else {
-        serde_json::from_slice(cursor).map_err(|_| Unavailable)?
-    };
-    let mut states = BTreeMap::new();
-    let mut totals = [None; 4];
-    let mut truncated = false;
-    let root = path.parent().ok_or(Unavailable)?.join("brain");
-    let mut i = 0;
-    while i < queue.len() {
-        let (id, depth) = queue[i].clone();
-        i += 1;
-        if depth < MAX_DEPTH
-            && let Some(ids) = children.remove(&id)
-        {
-            for child in ids {
-                if queue.iter().any(|(s, _)| *s == child) {
-                    continue;
-                }
-                if queue.len() >= MAX_CONVERSATIONS {
-                    return Err(Unavailable);
-                }
-                queue.push((child, depth + 1));
-            }
-        }
-        let log = root
-            .join(&id)
-            .join(".system_generated/logs/transcript.jsonl");
-        let bytes = match prior.remove(&id) {
-            Some(state) => serde_json::to_vec(&state).map_err(|_| Unavailable)?,
-            None => Vec::new(),
-        };
-        let file = match regular(&log) {
-            Ok(file) => file,
-            Err(e) if id != seed && e.kind() == std::io::ErrorKind::NotFound => {
-                truncated = true;
-                continue;
-            }
-            Err(_) => return Err(Unavailable),
-        };
-        let (state, cut) = scan(file, false, &bytes, &mut remaining, None, None)?;
-        truncated |= cut;
-        let u = state.summary.usage()?;
-        records::add(
-            &mut totals,
-            [u.input, u.output, u.cache_read, u.cache_write],
-        )?;
-        states.insert(id, state);
-    }
-    let cursor = serde_json::to_vec(&states).map_err(|_| Unavailable)?;
-    if cursor.len() > PASS {
-        return Err(Unavailable);
-    }
-    Ok(Batch {
-        cursor,
-        usage: records::usage(totals),
-        truncated,
-    })
 }

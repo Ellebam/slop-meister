@@ -4,7 +4,7 @@ import {mkdtemp, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {PALETTE, NAMED, makeHues, ringsOf, drawFrame} from './frames.mjs';
+import {PALETTE, NAMED, makeHues, drawFrame} from './frames.mjs';
 import {SNAPSHOT_VERSION} from './snapshot.mjs';
 import {LiveState} from './live-state.mjs';
 import {publish, viewer} from '../../fixtures/ikarus/viewer.mjs';
@@ -114,14 +114,6 @@ test('the rings are thin and pale and sit outside the image, one per role step',
     assert.equal(frame.arcs[0].radius, frame.gradient[5], 'the first circle is the glow'); assert.equal(circles.length, rings); assert.equal(frame.calls.filter(name => name === 'stroke').length, rings);
     for (const ring of circles) { assert.ok(ring.full && ring.width <= 1 && ring.radius >= 20 * 1.2 && ring.radius < frame.gradient[5], `a ring of ${ring.radius} px, width ${ring.width}`); const colour = parse(frame.stroke); assert.ok(colour.lightness >= 85 && colour.alpha <= .25 && colour.saturation <= 40, `a ring colour of ${frame.stroke}`); }
     if (rings === 2) assert.ok(circles[1].radius - circles[0].radius >= 20 * .15, 'two rings merge'); }
-});
-
-test('a dispatcher has two rings, a bot with a crew one, and a worker that already left is no crew', () => {
-  const boss = {dispatcher: false}, other = {dispatcher: false}, worker = {boss, state: 'idle'};
-  assert.equal(ringsOf({dispatcher: true}, []), 2);
-  assert.equal(ringsOf(boss, [boss, worker]), 1);
-  assert.equal(ringsOf(boss, [boss, {...worker, state: 'gone'}]), 0);
-  assert.equal(ringsOf(other, [boss, worker]), 0);
 });
 
 // A one-pixel PNG stands for the image the Mac makes.
