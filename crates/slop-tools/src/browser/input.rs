@@ -297,6 +297,7 @@ pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io:
         .stderr(Stdio::null())
         .spawn()?;
     cmd.stdin(Stdio::null()).stdout(Stdio::null());
+    let mut ended = false;
     let result = (|| -> std::io::Result<Vec<u8>> {
         let mut pending = raw;
         while !pending.is_empty() {
@@ -306,6 +307,18 @@ pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io:
                 Ok(n) => pending = &pending[n..],
                 // Not one byte was taken, so none goes out twice.
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e)
+                    if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset) =>
+                {
+                    // A helper that failed early ends right after this, and its exit says why.
+                    let until = timeout.min(start.elapsed() + Duration::from_secs(1));
+                    while !ended && start.elapsed() < until {
+                        std::thread::sleep(Duration::from_millis(5));
+                        ended = child.try_wait()?.is_some();
+                    }
+                    let cause = "closed before it took the whole input";
+                    return Err(Error::new(ErrorKind::BrokenPipe, cause));
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -332,18 +345,21 @@ pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io:
                 Err(e) => return Err(e),
             }
         }
-        while child.try_wait()?.is_none() {
+        loop {
+            // The time comes first, so a helper that ended too late is refused.
             let left = timeout.checked_sub(start.elapsed());
             let left = left.filter(|t| !t.is_zero()).ok_or_else(late)?;
+            if child.try_wait()?.is_some() {
+                return Ok(bytes);
+            }
             std::thread::sleep(left.min(Duration::from_millis(5)));
         }
-        Ok(bytes)
     })();
-    if result.is_err() {
+    if result.is_err() && !ended {
         let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
     }
     let status = child.wait()?;
-    if result.is_ok() && !status.success() {
+    if (result.is_ok() || ended) && !status.success() {
         let cause = format!("ended with {status}");
         return Err(Error::new(ErrorKind::InvalidData, cause));
     }
@@ -408,7 +424,7 @@ mod tests {
     fn an_answer_counts_when_the_helper_closes_at_once() {
         let limit = Duration::from_secs(30);
         // The helper has closed its answer before it takes the input, and no buffer holds that much.
-        let input = vec![b'x'; 1 << 20];
+        let input = (0..1 << 20).map(|i| (i % 251) as u8).collect::<Vec<_>>();
         let folder = tempfile::tempdir().unwrap();
         let taken = folder.path().join("taken");
         for round in 0..20 {
@@ -426,27 +442,29 @@ mod tests {
     fn a_refused_answer_names_the_reason_and_starts_no_second_helper() {
         let folder = tempfile::tempdir().unwrap();
         let starts = folder.path().join("starts");
-        for (script, millis, reason) in [
-            ("sleep 30", 2000, "no complete answer in time"),
+        let late = "no complete answer in time";
+        let cut = "closed before it took the whole input";
+        let large = "printf canary; head -c 262144 /dev/zero";
+        for (script, size, seconds, reason) in [
+            ("sleep 30", 0, 2, late),
+            ("printf canary; sleep 30", 0, 2, late),
+            ("printf canary; exit 7", 0, 10, "ended with exit status: 7"),
             (
-                "printf canary; sleep 30",
-                2000,
-                "no complete answer in time",
+                "printf canary; exit 7",
+                1 << 20,
+                10,
+                "ended with exit status: 7",
             ),
-            ("printf canary; exit 7", 30000, "ended with exit status: 7"),
-            (
-                "printf canary; head -c 262144 /dev/zero",
-                30000,
-                "the answer is too large",
-            ),
+            ("printf canary; exec <&-; sleep 30", 1 << 20, 10, cut),
+            (large, 0, 10, "the answer is too large"),
         ] {
             fs::write(&starts, "").unwrap();
             let mut cmd = helper(&format!(r#"echo start >> "$STARTS"; {script}"#));
             let began = std::time::Instant::now();
-            let limit = Duration::from_millis(millis);
-            let error = exchange(cmd.env("STARTS", &starts), b"", limit).unwrap_err();
+            let limit = Duration::from_secs(seconds);
+            let error = exchange(cmd.env("STARTS", &starts), &vec![0; size], limit).unwrap_err();
             assert_eq!(error.to_string(), reason, "{script}");
-            assert!(began.elapsed() < Duration::from_secs(20), "{script}");
+            assert!(began.elapsed() < limit + Duration::from_secs(5), "{script}");
             assert_eq!(fs::read_to_string(&starts).unwrap(), "start\n", "{script}");
         }
     }
