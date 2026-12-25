@@ -149,7 +149,9 @@ test('phone 393x852@3x keeps visible orbs, tight plot/hub labels, and separate 9
     await page.mouse.down();
     await page.mouse.move(250, 310);
     await page.mouse.up();
-    await page.mouse.wheel(0, -350);
+    // A turn from the whole picture keeps it whole, so the camera steps back first. The wheel then leads to the same close view as before.
+    await waitSettled(page, 'tilted');
+    await page.mouse.wheel(0, -1115);
     await page.waitForFunction(() => /Auto.*\d+ s/.test(document.getElementById('b-auto').textContent));
     await waitSettled(page, 'tilted and zoomed in', {maxDist: dist0 * 0.9});
     const tilted = await page.evaluate(() => ({pitch: window.__ikarus.cam.pitch, dist: window.__ikarus.cam.dist}));

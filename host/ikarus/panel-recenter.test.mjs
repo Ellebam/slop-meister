@@ -195,7 +195,10 @@ test('closing Decisions and other panels removes only the panel shift across all
     await cameraStill(phone);
     assert.ok((await read(phone)).coreY < phoneBase.coreY - 80, 'phone Decisions must shift galaxy up');
     const pdzBox = await phone.locator('#dz').boundingBox(), tapY = Math.max(120, Math.round(pdzBox.y - 40));
-    await phone.mouse.move(195, tapY); await phone.mouse.down(); await phone.mouse.move(250, tapY + 20, {steps: 5}); await phone.mouse.up();
+    // A pull that starts on a thing takes the thing, so the turn starts on an empty place.
+    const [ex, ey] = await phone.evaluate((([x0, y0, dx, dy]) => { const E = window.__ikarus, m = E.cs.m, free = (x, y) => !E.pick(x, y) && !E.ringAt(x, y, 24) && E.W.objs.every(o => { const p = o.tvis > .3 && E.cam.project(o.x, o.y, o.z); return !p || Math.hypot(p.x - x, p.y - y) > 44; });
+      for (let r = 0; r < 700; r += 8) for (let a = 0; a < 6.28; a += .2) { const x = Math.round(x0 + r * Math.cos(a)), y = Math.round(y0 + r * Math.sin(a)); if (x > 14 && x + dx < innerWidth - 14 && y > m.t && y + dy < innerHeight - m.b && document.elementFromPoint(x, y)?.id === 'ov' && free(x, y)) return [x, y]; } throw new Error('no empty place'); }), [195, tapY, 55, 20]);
+    await phone.mouse.move(ex, ey); await phone.mouse.down(); await phone.mouse.move(ex + 55, ey + 20, {steps: 5}); await phone.mouse.up();
     await cameraStill(phone);
     const phoneTurnOpen = await read(phone);
     await phone.mouse.click(195, tapY);

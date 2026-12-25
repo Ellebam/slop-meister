@@ -108,7 +108,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     const hit = !upFirst && tryAt(p.x, p.y + off, undefined, 0);
     if (hit || o.route) return hit;
     if (upFirst) { const up = tryAt(p.x, p.y - off - h, undefined, 0); if (up) return up; }
-    const rings = big ? [0, 8, 16, 24, 30] : hub ? [0, 6, 12, 18, 26, 34, 42, 50] : [0, 8, 14];
+    const rings = big ? [0, 8, 16, 24, 30, 42, 54, 68, 84] : hub ? [0, 6, 12, 18, 26, 34, 42, 50] : [0, 8, 14];
     const rl = hypot(ox, oy), hh = h / 2;
     for (const extra of rings) {
       const d = off + extra, r2 = rVis * .7;
@@ -187,7 +187,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     for (const a of W.agents) { const p = raw(a, .02); if (!p) continue;
       if (a.drawn && a.vis > .2) discs.push({a, x: a.drawn.x, y: a.drawn.y, r: a.drawn.r + 2});
       discs.push({a, x: p.x, y: p.y, r: bossMode ? a.r * p.s : a.r * p.s * .45}); }
-    for (const o of W.objs) { if (o.type === 'agent') continue; const p = raw(o, .2); if (p) discs.push({a: o, x: p.x, y: p.y, ...block(o) && {hw: o.r * p.s * .8 + 2, hh: o.r * p.s * (1.5 * Math.cos(cam.pitch) + .5 * Math.sin(cam.pitch)) + 2}, r: o.type === 'core' ? min(o.r * p.s * .45, 22) : o.r * p.s * .65}); }
+    for (const o of W.objs) { if (o.type === 'agent') continue; const p = raw(o, .2); if (p) discs.push({a: o, x: p.x, y: p.y, ...block(o) && {hw: o.r * p.s * .8 + 2, hh: o.r * p.s * (1.5 * Math.abs(Math.cos(cam.pitch)) + .5 * Math.abs(Math.sin(cam.pitch))) + 2}, r: o.type === 'core' ? min(o.r * p.s * .45, 22) : o.r * p.s * .65}); }
     const shown = a => { const p = P(a); return p && p.x >= m.l && p.x <= iw - m.r && p.y >= m.t && p.y <= ih - m.b; };
     const cap = bossMode ? (E.phone ? NAMES_BOSS_PHONE : NAMES_BOSS) : (E.phone ? NAMES_PHONE : NAMES);
     const queue = nameQueue(W.agents.filter(a => a !== W.sel && (!E.follow || E.inFocus(a)) && shown(a)), cap);

@@ -40,7 +40,7 @@ See [the host guide](../README.md#the-star-map) for service boundaries and [agen
 
 ## The page
 
-Drag to turn the scene, Shift-drag to move it and use the wheel or a pinch to zoom. A click or a tap on an object opens its card, and Escape or **Show all** takes you back. With **Auto** on, the camera frames the whole fleet and then rests until the scene changes. It goes back to the full view after ten seconds without input.
+Drag an empty place to turn the scene, Shift-drag to move it and use the wheel or a pinch to zoom. A click or a tap on an object opens its card, and Escape or **Show all** takes you back. With **Auto** on, the camera frames the whole fleet and then rests until the scene changes. It goes back to the full view after ten seconds without input.
 
 To follow one agent, open its card and choose **Focus**. Press its name at the bottom, touch the scene or press Escape to stop.
 
@@ -58,6 +58,14 @@ Anything without fresh data appears as a dashed outline with the word unknown. I
 **Agents** lists every agent as text, with its state, its progress bar and its time in the current step, the agents that need you first. The bar of a ticket is the share of the steps finished on the way to acceptance. The bar of a freeform session is the ticked share of its checklist. It ends with **Done today**, the tasks finished since your local midnight. On a phone the panels open as bottom sheets you can drag up. The counters at the top show the agents that need you, the share of known work done, the agents working now and the open Decisions.
 
 A bot shows its own image in a frame of its own colour, and every other agent shows the glyph of its tool. With reduced motion turned on in your system, nothing flies.
+
+### Throw things
+
+In the Planet view, pull or throw any planet, computer, agent, outside service, the Vault or You. Let go and its own centre catches it: an agent swings round its planet, everything else on its own orbit round the heart. It is back in its orbit after 7 to 9 seconds. The others leave their course a little and swing back. In the full view it stays inside the picture. Throw fast to send it farther, or catch it in flight. With reduced motion, it glides straight back.
+
+A planet takes its agents along. Pull the line of the inner ring to move You, the Vault and the computers together. On a phone, rest a finger on the line first.
+
+The heart stays in the middle. Pull it or an empty place to turn the view. On a keyboard, focus the picture. M picks a thing, the arrow keys pull it, and Enter, Space or Escape lets go. The page saves nothing of it, and every thing comes home.
 
 ### Live and Demo
 
