@@ -66,11 +66,26 @@ fn settings(home: &Path) -> Result<PathBuf, String> {
 }
 
 fn limits(file: &Path) -> Result<Limits, String> {
-    match paths::read_mode(file, 4096, 0o022) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", file.display())),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Limits::default()),
-        Err(e) => Err(format!("{}: {e}", file.display())),
+    let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    let limits: Limits = match paths::read_mode(file, 4096, 0o022) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| bad(&e))?,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            // The missing file may be the one that switched everything off.
+            if file.ancestors().any(|p| p.is_symlink() && !p.exists()) {
+                return Err(bad(
+                    &"a link to nothing, so nobody knows if improvements are on",
+                ));
+            }
+            Limits::default()
+        }
+        Err(e) => return Err(bad(&e)),
+    };
+    if limits.enabled && (limits.max_tokens == 0 || limits.max_minutes == 0) {
+        return Err(bad(
+            &"max_tokens and max_minutes must be at least 1. To switch improvements off, set enabled to false",
+        ));
     }
+    Ok(limits)
 }
 
 /// Off means that nothing is tried, asked or changed.
@@ -105,8 +120,8 @@ fn compare(case: &Case, dir: &Path, limits: &Limits) -> Result<(Value, numbers::
         "old": numbers::side(&trial.old),
         "new": numbers::side(&trial.new),
         "chance": verdict.chance,
-        "model": client.model,
-        "cost": {"tokens": trial.tokens, "seconds": trial.seconds},
+        "model": trial.model.unwrap_or(client.model),
+        "cost": {"tokens": trial.tokens, "seconds": trial.seconds, "runs_without_numbers": trial.unknown},
     });
     Ok((round, verdict))
 }
@@ -316,7 +331,8 @@ fn round(dir: Option<&str>, m: &ArgMatches) -> Result<Value, String> {
         round["next"] = "case".into();
         return Ok(round);
     }
-    let (before, after) = case.change()?;
+    // The file can have changed since the check before the runs.
+    let (before, after) = case.change().map_err(|e| format!("after the runs: {e}"))?;
     round["bytes"] = json!({"old": before.len(), "new": after.len()});
     store.keep(&case, dir)?;
     record.current = Some(Current {

@@ -40,6 +40,16 @@ pub(crate) fn load_agy(db: &Path) -> Result<Vec<reader::Binding>, &'static str> 
     reader::agy_bindings(db).map_err(|_| "unavailable-meter")
 }
 
+/// OpenCode numbers its sessions as `ses_` with letters and digits, the other clients use a UUID.
+pub(crate) fn session(tool: &str, id: &str) -> bool {
+    slop_core::api::validate::is_uuid_lower(id)
+        || tool == "opencode"
+            && id.len() <= 128
+            && id
+                .strip_prefix("ses_")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 pub(crate) fn path(ws: &Path) -> Result<PathBuf, String> {
     Ok(workspace::home()?.state().join("launch").join(format!(
         "{}.json",
@@ -58,7 +68,7 @@ impl Identity {
             || !crate::plots::name(&i.task)
             || ws.file_name().and_then(|v| v.to_str()) != Some(&i.task)
             || !matches!(i.tool.as_str(), "codex" | "claude" | "agy" | "opencode")
-            || !slop_core::api::validate::is_uuid_lower(&i.session_id)
+            || !session(&i.tool, &i.session_id)
             || i.manager_run.is_some() != i.terminal.is_some()
             || i.manager_run.is_some() && !matches!(i.tool.as_str(), "claude" | "codex")
         {
@@ -230,4 +240,31 @@ fn log(home: &Path, tool: &str, session: &str) -> Result<PathBuf, &'static str> 
         }
     }
     matched.ok_or("unknown-session")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session;
+
+    #[test]
+    fn only_opencode_has_session_numbers_of_its_own_form() {
+        let uuid = "00000000-0000-4000-8000-000000000001";
+        for (tool, id, fits) in [
+            ("claude", uuid, true),
+            ("opencode", uuid, true),
+            ("opencode", "ses_0aZ9", true),
+            ("claude", "ses_0aZ9", false),
+            ("opencode", "ses_", false),
+            ("opencode", "0aZ9", false),
+            ("opencode", "ses_../0", false),
+        ] {
+            assert_eq!(session(tool, id), fits, "{tool} {id}");
+        }
+        for (length, fits) in [(128, true), (129, false)] {
+            assert_eq!(
+                session("opencode", &format!("ses_{:0>1$}", "", length - 4)),
+                fits
+            );
+        }
+    }
 }

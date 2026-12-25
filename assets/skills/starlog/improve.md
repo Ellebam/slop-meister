@@ -56,9 +56,9 @@ Build the project so that the old text leads into the problem the way the commen
 
 ## 4. Run it once
 
-Run `ikarus improve run <folder> --run <own Orca Run>` and give it up to 25 minutes. It runs the task 8 times with each text. When it refuses the case, nothing was spent, so repair what it names and run it again.
+Run `ikarus improve run <folder> --run <own Orca Run>` and give it up to 25 minutes. It runs the task 8 times with each text. When the message names a mistake in the case, nothing was spent, so repair it and run again. An error that says `after the runs:`, or any other error, can come after the paid runs. Report it and stop, because `ikarus improve settle` posts a saved question next week.
 
 - `clear gain` means that one question is on the board. Report both sides, the cost, the number and the link. Do not wait for the answer.
-- `dropped` means that nobody was asked. Report the `reason` and both sides. Never change the case to try again.
+- `dropped` means that nobody was asked. Report the `reason` and both sides. Never change the case to try again in the same week.
 
-One reason is different. When the old text solves the task too often, your project did not show the problem and nothing was tested. Find out what led the agents to the right way, such as a document that explains it, examples that look wrong or a task that makes them search. Make the project harder there and leave `old` and `new` as they are. Run it again at most twice, then report that the problem could not be shown.
+When the old text solves the task too often, your project did not show the problem and the change was not tested. The evidence stays usable. Report also what may have led the agents to the right way, such as a document that explains it, so that a later week can build a harder project.

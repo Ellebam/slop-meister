@@ -519,3 +519,31 @@ fn a_break_at_any_step_leaves_one_manager_and_the_same_command_goes_on() {
         assert_eq!(p.state()["manager_run"], "bot:other");
     }
 }
+
+#[test]
+fn an_older_opencode_workspace_is_restarted_before_the_take_over() {
+    let mut p = Pair::new("slopmeister-older");
+    executable(p.t.tools.join("opencode"), OPENCODE);
+    p.t.env.insert("TEST_TOOL", "opencode".into());
+    let model = ["--tool", "opencode", "--model", "p/m"];
+    let moved = p.old(
+        "bot:sample",
+        &[&["--redispatch", "--repin"], &model[..]].concat(),
+    );
+    assert_eq!(moved["ok"], true, "{moved}");
+    installed(&p.worker, OLDER);
+    let older = p.old("bot:sample", &["--redispatch", "--upgrade"]);
+    assert_eq!(older["ok"], true, "{older}");
+    put(p.worker.join("older"), "");
+    installed(&p.worker, "# newer");
+
+    p.away(GONE);
+    refused(&p.bot("other", TAKE), "without --managed-by");
+    assert_eq!(p.questions(), 0);
+    assert!(p.t.state.join("live").exists());
+    // The named way works while the old manager is gone, and the take-over goes on after it.
+    let restarted = p.t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(restarted["ok"], true, "{restarted}");
+    assert_eq!(p.state()["manager_run"], "control:bot:sample");
+    p.taken("other");
+}

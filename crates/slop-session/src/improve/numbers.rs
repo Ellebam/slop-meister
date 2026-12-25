@@ -20,7 +20,7 @@ pub(super) struct Verdict {
     pub dropped: Option<&'static str>,
     /// How often chance alone gives a result at least this good.
     pub chance: Option<f64>,
-    /// The trial ran to its end, or no further run could change the result.
+    /// Every run gave its numbers, and the trial ran to its end or no further run could change the result.
     pub judged: bool,
     /// The old text led into the problem, so the change had a real trial.
     pub shown: bool,
@@ -81,7 +81,8 @@ pub(super) fn too_easy(number: Number, old: &[Run]) -> bool {
 
 pub(super) fn judge(number: Number, old: &[Run], new: &[Run]) -> Verdict {
     let shown = !too_easy(number, old);
-    let judged = !shown || old.len() >= RUNS && new.len() >= RUNS;
+    let numbers = fresh(old).zip(fresh(new));
+    let judged = numbers.is_some() && (!shown || old.len() >= RUNS && new.len() >= RUNS);
     let drop = |why, chance| Verdict {
         dropped: Some(why),
         chance,
@@ -98,8 +99,9 @@ pub(super) fn judge(number: Number, old: &[Run], new: &[Run]) -> Verdict {
     if solved(new) < solved(old) {
         return drop("fewer tasks were solved with the new text", None);
     }
-    let (Some(before), Some(after)) = (fresh(old), fresh(new)) else {
-        return drop("a run gave no numbers", None);
+    let Some((before, after)) = numbers else {
+        let why = "a run gave no token numbers or used another model, so the trial stopped there";
+        return drop(why, None);
     };
     if !judged {
         return drop("the limit ended the trial before all runs", None);
@@ -158,6 +160,7 @@ mod tests {
             fresh: Some(fresh),
             all: fresh,
             seconds: 1,
+            model: None,
         };
         tokens.into_iter().enumerate().map(run).collect()
     }
@@ -220,7 +223,8 @@ mod tests {
         assert!(why(&failed).unwrap().contains("failed"));
         let mut silent = good.clone();
         silent[0].fresh = None;
-        assert!(why(&silent).unwrap().contains("no numbers"));
+        let blind = judge(Number::Tokens, &old, &silent);
+        assert!(!blind.judged && blind.dropped.unwrap().contains("no token numbers"));
     }
     #[test]
     fn a_side_shows_its_medians_and_equal_values_share_their_rank() {

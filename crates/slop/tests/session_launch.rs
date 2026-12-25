@@ -19,6 +19,27 @@ mod claims;
 mod clients;
 #[path = "session_launch/gates.rs"]
 mod gates;
+/// An OpenCode whose every session holds the kickoff.
+const OPENCODE: &str = r#"#!/bin/sh
+case "$1 $2" in
+'--help ') echo '  --standalone' ;;
+'session export') exec node -e '
+const {readFileSync} = require("node:fs"), {basename} = require("node:path"), directory = process.cwd()
+const text = readFileSync(process.env.PLOT_SESSION_STATE_DIR+"/"+basename(directory)+".md","utf8").trimEnd()
+console.log(JSON.stringify({info:{id:process.argv[1],location:{directory}},messages:[
+  {type:"user",text},{type:"assistant",model:{providerID:"p",id:"m"}}]}))' "$3" ;;
+esac
+"#;
+/// A program whose OpenCode start does not take the options of today, as soon as the file is there.
+const OLDER: &str = r#"[ -e "$HOME/older" ] && [ "$*" = "opencode start --help" ] && { echo "  --restore"; exit; }"#;
+
+/// Makes a program with this line in it the installed one.
+fn installed(home: &Path, line: &str) {
+    fs::remove_file(home.join(".local/share/slop/current")).unwrap();
+    let program = format!("#!/bin/sh\n{line}\nexec \"$TEST_SLOP\" \"$@\"\n");
+    release(home, program.as_bytes(), true);
+}
+
 #[path = "session_launch/live.rs"]
 mod live;
 #[path = "session_launch/notes.rs"]

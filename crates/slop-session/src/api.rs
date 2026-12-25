@@ -111,6 +111,7 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
         ["opencode", "start"] => crate::clients::provider::start(
             &args,
             matches.get_one::<String>("model"),
+            matches.get_one::<String>("session"),
             matches.get_flag("restore"),
         )
         .map(|v| (0, v))

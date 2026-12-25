@@ -802,10 +802,13 @@ pub(crate) fn start(
                     RetryPhase::Redispatch,
                 )
             })?;
-        let session = o
-            .get("resume")
-            .map(str::to_owned)
-            .unwrap_or_else(super::confirm::uuid);
+        let session = match o.get("resume") {
+            Some(session) => session.to_owned(),
+            None if o.tool() == "opencode" => {
+                format!("ses_{}", super::confirm::uuid().replace('-', ""))
+            }
+            None => super::confirm::uuid(),
+        };
         let line = super::command::script(o, policy, &home, s, settings, &file("md"), &session)
             .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
         // Without a pending record no terminal of this workspace ever used the saved inbox. Only the
