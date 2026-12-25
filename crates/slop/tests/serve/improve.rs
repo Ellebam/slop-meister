@@ -736,7 +736,7 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     let allow = settings["permissions"]["allow"].as_array().unwrap();
     let files: Vec<_> = allow.iter().filter_map(Value::as_str).collect();
     assert_eq!(files[..3], ["Bash", "Agent", "Skill"]);
-    assert_eq!(files.len(), 7);
+    assert_eq!(files.len(), 6);
     assert!(files[3..].iter().all(|rule| rule.contains("/tmp/trial-")));
     let deny = settings["permissions"]["deny"].as_array().unwrap();
     assert!(deny[0].as_str().unwrap().ends_with("/project/.claude/**)"));
@@ -756,6 +756,9 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     assert_eq!(fence["allowUnsandboxedCommands"], false);
     assert_eq!(fence["network"]["deniedDomains"], json!(["*"]));
     assert_eq!(fence["filesystem"]["denyRead"], json!([home]));
+    let write = fence["filesystem"]["allowWrite"].as_array().unwrap();
+    let write: Vec<_> = write.iter().filter_map(Value::as_str).collect();
+    assert!(matches!(write[..], [a, b] if a.ends_with("/project") && b.ends_with("/tmp")));
 
     // A login outside of the home folder stays closed too, and no token reaches the agent.
     let other = Sandbox::new(Path::new(SLOP)).unwrap();

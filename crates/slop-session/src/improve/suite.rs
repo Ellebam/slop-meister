@@ -190,7 +190,7 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
         "Skill".into(),
         format!("Read(/{inside}/**)"),
     ];
-    allow.extend(["project", "home", "tmp"].map(|dir| format!("Edit(/{inside}/{dir}/**)")));
+    allow.extend(["project", "tmp"].map(|dir| format!("Edit(/{inside}/{dir}/**)")));
     all.insert("permissions".into(), json!({"allow": allow, "deny": deny}));
     // A project can bring hooks too, and they would run outside of the sandbox.
     all.insert("disableAllHooks".into(), json!(true));
@@ -201,7 +201,12 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
             "failIfUnavailable": true,
             "allowUnsandboxedCommands": false,
             "autoAllowBashIfSandboxed": true,
-            "filesystem": {"allowWrite": [root], "denyRead": own},
+            // The client itself starts Git outside of the sandbox, so the agent cannot write to its PATH and home.
+            "filesystem": {
+                "allowWrite": [root.join("project"), root.join("tmp")],
+                "denyWrite": [root.join("project/.claude")],
+                "denyRead": own,
+            },
             "network": {"allowedDomains": [], "deniedDomains": ["*"]},
         }),
     );
@@ -241,14 +246,6 @@ fn prepare(case: &Case, setup: &Path, root: &Path, home: &Path) -> Result<OsStri
         fs::create_dir(root.join(dir)).map_err(bad)?;
     }
     case::copy(&case.dir.join("project"), &work)?;
-    for file in ["settings.json", "settings.local.json"] {
-        if work.join(".claude").join(file).exists() {
-            return Err(format!(
-                "{}: a project cannot bring its own .claude/{file}, because it could open the fence",
-                case.name
-            ));
-        }
-    }
     if case.dir.join("home").exists() {
         case::copy(&case.dir.join("home"), &root.join("home"))?;
     }
@@ -307,6 +304,14 @@ fn prepare(case: &Case, setup: &Path, root: &Path, home: &Path) -> Result<OsStri
     if script.exists() {
         let script = script.canonicalize().map_err(bad)?;
         run("sh", &[script.to_str().ok_or("unusable path")?])?;
+    }
+    for file in ["settings.json", "settings.local.json"] {
+        if fs::symlink_metadata(work.join(".claude").join(file)).is_ok() {
+            return Err(format!(
+                "{}: a project cannot bring its own .claude/{file}, because it could open the fence",
+                case.name
+            ));
+        }
     }
     login(home, &root.join("home")).map_err(bad)?;
     Ok(path)
@@ -465,7 +470,7 @@ pub(super) fn run(
     if let Some(dir) = keep {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    for name in ["HTTPS_PROXY", "HTTP_PROXY"] {
+    for name in ["HTTPS_PROXY", "HTTP_PROXY", "ANTHROPIC_BASE_URL"] {
         if std::env::var_os(name).is_some_and(|v| v.to_string_lossy().contains('@')) {
             return Err(format!(
                 "{name} holds a password, which the shell of the agent could print"
