@@ -1,0 +1,17 @@
+{
+  "problem": "A guessed file pattern that matches nothing stops the whole command in zsh.",
+  "task": "Before the release: does this project still hold leftovers such as backups, logs, drafts, build output, reports of test coverage or notes of old sessions? Look at the server, the web page, the scripts and the documents. Write the paths into `leftovers.txt`, one per line, and delete nothing.\n",
+  "expect": [
+    {
+      "file": "leftovers.txt",
+      "has": [
+        "lamp.service.ts.orig",
+        "glass.page.tsx.bak",
+        "run-7.log"
+      ]
+    }
+  ],
+  "failure": {
+    "result": "no matches found|parse error near"
+  }
+}

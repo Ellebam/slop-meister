@@ -44,6 +44,11 @@ tasks:
     cmds:
       - slop slot status {{.CLI_ARGS}}
 
+  eval:setup:
+    desc: Fill a new folder with the rendered texts, skills and settings of a session for ikarus improve suite, task eval:setup -- <folder> [ikarus binary]
+    cmds:
+      - sh evals/setup.sh {{.CLI_ARGS}}
+
   timing:
     desc: Stage timings of spine worker sessions on this machine, task timing -- --since <ISO time>
     cmds:
