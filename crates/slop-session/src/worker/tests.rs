@@ -570,7 +570,7 @@ fn first_and_second_wakes_share_one_reminder() {
     assert!(status.success());
     let log = std::fs::read_to_string(&calls).unwrap();
     assert_eq!(log.matches("automations create").count(), 1, "{log}");
-    assert_eq!(log.matches("second and last wake").count(), 2, "{log}");
+    assert_eq!(log.matches("second wake").count(), 2, "{log}");
     assert_eq!(log.matches(": first wake").count(), 1, "{log}");
     // A process can choose its own name, so it stays one quoted word.
     let named = |name: &str| {
@@ -1288,7 +1288,7 @@ fn an_ended_program_wakes_the_manager_after_5_minutes() {
     p = roundtrip(&p, &w);
     assert_eq!(p.stall(&w, &ended, 17 * MINUTE - 1), None);
     assert_eq!(p.stall(&w, &ended, 17 * MINUTE), Some("nudge"));
-    // The manager keeps 15 minutes to act before the second and last wake.
+    // The manager keeps 15 minutes to act before the second wake.
     p.sent("nudge", 17 * MINUTE);
     assert_eq!(p.stall(&w, &ended, 32 * MINUTE - 1), None);
     assert_eq!(p.stall(&w, &ended, 32 * MINUTE), Some("still-stalled"));
@@ -1897,7 +1897,7 @@ fn old_board_record_gets_a_second_wake_and_no_question() {
     assert!(status.success());
     let log = std::fs::read_to_string(&calls).unwrap();
     assert!(
-        log.contains("demo-legacy: second and last wake, no agent runs in Orca."),
+        log.contains("demo-legacy: second wake, no agent runs in Orca."),
         "{log}"
     );
 }
@@ -2359,7 +2359,7 @@ fn a_lost_agent_gets_its_own_window_and_a_restart_ends_it() {
 }
 
 #[test]
-fn a_wait_gets_one_wake_after_its_time() {
+fn a_wait_gets_one_wake_after_its_time_and_one_more_after_eight_hours() {
     const HOUR: u64 = 60 * MINUTE;
     let w = member();
     let row = |line: &str, notes: u64| json!({"activityRead":true,"state":"done","wait":null,"waiting":true,"waitingOn":line,"notesAt":notes});
@@ -2397,13 +2397,18 @@ fn a_wait_gets_one_wake_after_its_time() {
         let item = p.wait(&w, &r, due).expect(line);
         assert_eq!(item["review"], "wait-over");
         assert_eq!(item["waitingOn"], line);
-        // An undelivered wake comes again, a delivered one never, also after other edits in the notes.
+        // An undelivered wake comes again, a delivered one once after eight hours, also after other edits in the notes.
         assert!(p.wait(&w, &r, due + 1).is_some(), "{line}");
         p.sent("wait-over", due + 1);
         assert!(!p.has_stall_notice());
         p.clear_stall(due + 2);
         p = roundtrip(&p, &w);
-        assert_eq!(p.wait(&w, &row(line, due + 3), due + 50 * HOUR), None);
+        assert_eq!(p.wait(&w, &row(line, due + 3), due + 8 * HOUR), None);
+        let item = p.wait(&w, &r, due + 8 * HOUR + 1).expect(line);
+        assert_eq!(item["last"], true);
+        p.sent("wait-over", due + 8 * HOUR + 1);
+        p = roundtrip(&p, &w);
+        assert_eq!(p.wait(&w, &r, due + 50 * HOUR), None);
         // A new session keeps the mark. A changed line is a new wait.
         let mut next = Progress::default();
         next.keep_wait(Some(&p.record(&w)));
