@@ -1,4 +1,4 @@
-use super::merged::named;
+use super::merged::{Pull, named, number};
 use super::progress::{Member, Progress};
 use super::*;
 
@@ -152,22 +152,43 @@ fn a_sent_wait_of_an_older_release_counts_from_now() {
 }
 
 #[test]
-fn one_pull_request_gets_one_number_until_its_mail_is_done() {
+fn one_worker_and_pull_request_always_get_the_same_number() {
+    let pull = |name: &str, number| Pull {
+        project: name.into(),
+        number,
+    };
+    let w = member();
+    let first = number(&w, &pull("Demo/shop", 7));
+    assert!(slop_core::api::validate::is_uuid_lower(&first));
+    // GitHub names ignore case, and a new session of the worker keeps the number.
+    let mut same = member();
+    same.session = "another".into();
+    assert_eq!(number(&same, &pull("demo/Shop", 7)), first);
+    let mut other = member();
+    other.workspace = "/other".into();
+    let mut far = member();
+    far.host = "far".into();
+    for changed in [
+        number(&w, &pull("Demo/shop", 8)),
+        number(&w, &pull("Demo/web", 7)),
+        number(&other, &pull("Demo/shop", 7)),
+        number(&far, &pull("Demo/shop", 7)),
+    ] {
+        assert_ne!(changed, first);
+    }
+}
+
+#[test]
+fn a_told_merge_stays_told() {
     let mut p = Progress::default();
-    let number = p.number("demo/shop#7").unwrap();
-    let mut p = saved(&p);
-    assert_eq!(p.number("demo/shop#7").as_ref(), Some(&number));
-    // A line that changes before the mail is done names another pull request, so its mail is a new one.
-    assert_ne!(saved(&p).number("demo/shop#8").unwrap(), number);
     p.mailed("demo/shop#7");
-    // A new session keeps the record, and another pull request is a new mail.
+    // A new session keeps the record.
     let mut next = Progress::default();
-    next.keep_wait(Some(&p.record(&member())));
-    assert!(next.told("demo/shop#7"));
-    assert_eq!(next.number("demo/shop#7"), None);
-    assert_ne!(next.number("demo/shop#8").unwrap(), number);
+    next.keep_wait(Some(&saved(&p).record(&member())));
+    assert!(next.told("demo/shop#7") && !next.told("demo/shop#8"));
     // The list stays short and keeps the newest.
     for n in 0..30 {
+        next.mailed(&format!("demo/shop#{}", 100 + n));
         next.mailed(&format!("demo/shop#{}", 100 + n));
     }
     assert!(next.told("demo/shop#129") && next.told("demo/shop#110"));
@@ -184,18 +205,27 @@ fn a_waiting_line_names_a_pull_request() {
         (link, &hub, Some(("Demo/web.app", 12))),
         (link, &lab, Some(("Demo/web.app", 12))),
         (link, &Value::Null, Some(("Demo/web.app", 12))),
-        (
-            "merge of Other/web#34 and PR 5",
-            &hub,
-            Some(("Other/web", 34)),
-        ),
-        ("(Other/web#34)", &hub, Some(("Other/web", 34))),
-        ("PR 5 and Other/web#34", &hub, Some(("Demo/shop", 5))),
+        ("demo/Shop#34 and PR 5", &hub, Some(("Demo/shop", 34))),
+        ("(Demo/shop#34)", &hub, Some(("Demo/shop", 34))),
+        ("PR 5 and Demo/shop#34", &hub, Some(("Demo/shop", 5))),
         ("Pull request #6 to merge", &hub, Some(("Demo/shop", 6))),
         ("merge of PR #7", &hub, Some(("Demo/shop", 7))),
         // A name of another forge never goes to GitHub.
         ("merge of PR 5", &lab, None),
-        ("merge of Other/web#34", &lab, None),
+        ("merge of Demo/shop#34", &lab, None),
+        ("merge of Other/web#34", &hub, None),
+        ("gitlab:Other/web#34", &hub, None),
+        ("git@gitlab.example:Other/web#34, PR 5", &hub, None),
+        (
+            "[a/b#3](https://gitlab.example/a/b/-/merge_requests/3), PR 5",
+            &hub,
+            None,
+        ),
+        (
+            "https://gitlab.example/a/b/-/merge_requests/3 and https://github.com/Demo/shop/pull/9",
+            &hub,
+            Some(("Demo/shop", 9)),
+        ),
         ("merge of PR 5", &Value::Null, None),
         (
             "PR 5, then https://github.com/Demo/shop/pull/9",
@@ -206,6 +236,7 @@ fn a_waiting_line_names_a_pull_request() {
         ("answer 5843 of the board, #12", &hub, None),
         ("https://gitlab.example/a/b/pull/3", &hub, None),
         ("group/sub/web#34", &hub, None),
+        ("https://github.com/-a/b/pull/3", &hub, None),
         ("PR 0", &hub, None),
         ("PR 12345678901", &hub, None),
         ("https://github.com/Demo/shop/issues/9", &hub, None),

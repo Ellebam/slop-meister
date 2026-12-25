@@ -99,7 +99,7 @@ fn one_mail(host: &str, manager: &str, address: &str) {
     managed_by(manager);
     wait(|| {
         checks();
-        load::<Value>(&stalls).is_ok_and(|v| v["workers"][0]["merges"]["told"][0] == "demo/shop#7")
+        load::<Value>(&stalls).is_ok_and(|v| v["workers"][0]["told"][0] == "demo/shop#7")
     });
     let before = reads();
     timer.stop();

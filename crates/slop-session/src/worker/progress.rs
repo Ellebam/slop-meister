@@ -113,13 +113,6 @@ struct Wait {
 }
 
 /// The pull requests whose merge the worker knows from the watch, and the mail that has no answer yet.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-struct Merges {
-    told: Vec<String>,
-    open: Option<(String, String)>,
-}
-
 // A test or build that runs shows that the worker goes on. A bare wait and a forgotten server do not.
 fn busy(command: &Value) -> bool {
     let name = command["name"].as_str().unwrap_or("");
@@ -166,7 +159,7 @@ pub(super) struct Progress {
     #[serde(skip)]
     wait: Option<Wait>,
     #[serde(skip)]
-    merges: Merges,
+    told: Vec<String>,
 }
 
 impl Progress {
@@ -189,34 +182,19 @@ impl Progress {
         if self.wait.is_none() {
             self.wait = serde_json::from_value(row["wait"].clone()).ok();
         }
-        if self.merges == Merges::default() {
-            self.merges = serde_json::from_value(row["merges"].clone()).unwrap_or_default();
+        if self.told.is_empty() {
+            self.told = serde_json::from_value(row["told"].clone()).unwrap_or_default();
         }
     }
     pub fn told(&self, pull: &str) -> bool {
-        self.merges.told.iter().any(|p| p == pull)
-    }
-    /// The request number for the one mail about this pull request. Each try gets the same one.
-    pub fn number(&mut self, pull: &str) -> Option<String> {
-        if self.told(pull) {
-            return None;
-        }
-        match &self.merges.open {
-            Some((open, number)) if open == pull => Some(number.clone()),
-            _ => {
-                let number = crate::clients::uuid();
-                self.merges.open = Some((pull.into(), number.clone()));
-                Some(number)
-            }
-        }
+        self.told.iter().any(|p| p == pull)
     }
     pub fn mailed(&mut self, pull: &str) {
-        self.merges.open = None;
         if !self.told(pull) {
-            self.merges.told.push(pull.into());
+            self.told.push(pull.into());
         }
-        let extra = self.merges.told.len().saturating_sub(TOLD);
-        self.merges.told.drain(..extra);
+        let extra = self.told.len().saturating_sub(TOLD);
+        self.told.drain(..extra);
     }
     pub fn wait(&mut self, w: &Member, r: &Value, t: u64) -> Option<Value> {
         // The stall clock already covers a lost agent.
@@ -290,8 +268,8 @@ impl Progress {
         if let Some(ref wait) = self.wait {
             out["wait"] = json!(wait);
         }
-        if self.merges != Merges::default() {
-            out["merges"] = json!(self.merges);
+        if !self.told.is_empty() {
+            out["told"] = json!(self.told);
         }
         out
     }

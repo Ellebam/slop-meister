@@ -505,28 +505,15 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         let Ok(to) = super::status::mailbox(&w.host, &w.workspace, &w.session, run) else {
             continue;
         };
-        let name = pull.name();
-        let number = {
-            let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
-            if load(&dir.join("roster.json"))?.as_ref() != Some(config)
-                || owner(run)? != config["owner"]
-            {
-                return Ok(false);
-            }
-            // Save the number before the send, so that a repeat after a crash is the same mail.
-            let number = std::cell::RefCell::new(None);
-            update(w, &|p| {
-                *number.borrow_mut() = p.number(&name);
-                number.borrow().is_some()
-            })?;
-            number.into_inner()
-        };
-        if let Some(number) = number
-            && merged::send(&to, &pull, &number)
+        if load(&dir.join("roster.json"))?.as_ref() != Some(config)
+            || owner(run)? != config["owner"]
         {
+            return Ok(false);
+        }
+        if merged::send(&to, w, &pull) {
             let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
             update(w, &|p| {
-                p.mailed(&name);
+                p.mailed(&pull.name());
                 true
             })?;
         }
