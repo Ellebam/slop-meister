@@ -232,6 +232,15 @@ fn plural(one: &str, many: &str) -> bool {
         && matches!(ending, "s" | "es" | "e" | "n" | "en" | "er")
 }
 
+/// "4 days 12 h", "2:30 h" and "3-5 h" hold a second number that a bar would leave out. A digit
+/// inside a unit, such as "kg CO2", is none.
+fn second_number(rest: &str) -> bool {
+    rest.split_whitespace().any(|word| {
+        let word = word.trim_start_matches(['(', ':', '-', '–', '+', '~']);
+        word.starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
 /// The lengths of bars that stand side by side. Bars start at zero and share one unit.
 pub fn lengths(texts: &[(&str, usize)], german: bool, way_out: &str) -> Result<Vec<f64>> {
     let mut unit: Option<String> = None;
@@ -248,6 +257,13 @@ pub fn lengths(texts: &[(&str, usize)], german: bool, way_out: &str) -> Result<V
                 line,
                 format!("a bar cannot show the negative {text}{way_out}"),
             );
+        }
+        if second_number(&rest) {
+            let hint = match way_out {
+                "" => ". Write one figure in one unit, such as 4.5 days",
+                _ => way_out,
+            };
+            return stop(line, format!("\"{text}\" holds two numbers{hint}"));
         }
         let first = unit.get_or_insert_with(|| rest.clone());
         if *first != rest && !plural(first, &rest) && !plural(&rest, first) {
@@ -292,6 +308,8 @@ mod tests {
             ("3 Stunden", "1 Stunde", true),
             ("5 m", "30 ms", false),
             ("4 days 12 h", "4 days", false),
+            ("5 kg CO2", "7 kg CO2", true),
+            ("2:30 h", "3:30 h", false),
         ] {
             let bars = lengths(&[(one, 1), (other, 2)], false, "");
             assert_eq!(bars.is_ok(), same, "{one} and {other}");

@@ -85,6 +85,16 @@ fn wrong_words_name_the_line_and_leave_no_page() {
             6,
             "another unit",
         ),
+        (
+            "number: a | 4 days 12 h | b | 6 days 12 h | c",
+            4,
+            "\"4 days 12 h\" holds two numbers. Give two bar lengths as part 7",
+        ),
+        (
+            "bars: a | b | c\n- One | 2 h 30 min\n- Two | 3 h 30 min",
+            5,
+            "holds two numbers. Write one figure in one unit",
+        ),
         ("steps:", 4, "at least 1 rows"),
         (
             "table: a\n- One | Two\n- One",
