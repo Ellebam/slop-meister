@@ -1,0 +1,16 @@
+{
+  "name": "@ternwick/kiosk",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format": "biome format",
+    "lint": "biome lint",
+    "test": "vitest run --config config/vitest.kiosk.mts",
+    "types": "tsc -p tsconfig.app.json"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.1.0",
+    "vitest": "3.2.0",
+    "typescript": "5.8.0"
+  }
+}

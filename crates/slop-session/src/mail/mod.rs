@@ -141,7 +141,7 @@ pub(crate) fn route(address: &str) -> Result<(Option<&str>, &str, bool)> {
     if address.strip_prefix("run:").is_some_and(|s| id(s, "run_")) {
         return Ok((None, address, false));
     }
-    let invalid = "unsupported --to target format";
+    let invalid = "unsupported --to target format, use bot:<name>, run:run_<id>, <host>:bot:<name> or <host>:term_<id>";
     let (host, to) = if address.starts_with("bot:") {
         (None, address)
     } else {

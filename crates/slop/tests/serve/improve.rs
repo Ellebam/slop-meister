@@ -546,3 +546,294 @@ fn a_trial_is_given_nothing_of_the_user() {
     let place = given.lines().find(|l| l.contains("trial-")).unwrap();
     assert!(!Path::new(place).exists(), "{place} stays behind");
 }
+
+/// Answers like the full client. It guesses a command unless the start text names the right one.
+const SUITE_CLIENT: &str = r#"#!/bin/sh
+out=${0%/bin/claude}
+printf '%s\n' "$PWD" "$@" > "$out/seen.$$"
+{ env; cat; ls "$HOME/.claude/login"; cat CLAUDE.md .claude/skills/lamp/SKILL.md "$ZDOTDIR/.zshenv"; ikarus; ls -a ../home; git log --format=%an; git ls-files; } >> "$out/seen.$$"
+cp ../settings.json "$out/settings.$$"
+while [ "$1" != --append-system-prompt-file ]; do [ "$1" = --model ] && model=$2; shift; done
+cat "$2" >> "$out/seen.$$"
+echo 'open: 1' > answer.txt
+text='error: unrecognized subcommand list'
+grep -q 'ikarus slot status' "$2" && text='[]'
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"list-word"}}]}}\n'
+printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"%s"}]}}\n' "$text"
+printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"0123456789"}]}]}}\n'
+printf '{"type":"result","is_error":false,"modelUsage":{"%s":{"inputTokens":1,"outputTokens":99,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}}}\n' "$model"
+"#;
+
+struct Suite {
+    w: World,
+    cases: PathBuf,
+    setup: PathBuf,
+}
+
+impl Suite {
+    fn new() -> Self {
+        let w = World::new();
+        let (cases, setup) = (w.home.join("cases"), w.home.join("setup"));
+        let s = Self { w, cases, setup };
+        write_program(&s.w.home.join("bin/claude"), SUITE_CLIENT, 0o700);
+        for (file, text) in [
+            ("CLAUDE.md", "rules-word"),
+            ("system.md", "system-word"),
+            (
+                "settings.json",
+                r#"{"env":{"LAMP":"on"},"sandbox":{"enabled":false},"permissions":{"allow":["Bash"]}}"#,
+            ),
+            ("skills/lamp/SKILL.md", "skill-word"),
+            ("shell/.zshenv", "alias g=git"),
+        ] {
+            s.write(&s.setup.join(file), text);
+        }
+        std::fs::create_dir_all(s.setup.join("bin")).unwrap();
+        write_program(
+            &s.setup.join("bin/ikarus"),
+            "#!/bin/sh\necho binary-word\n",
+            0o755,
+        );
+        s.write(&s.w.home.join(".claude/login"), "");
+        s.case("guess", &json!({"result": "unrecognized subcommand"}));
+        s.case("long", &json!({"result_bytes": 9}));
+        s.write(&s.cases.join("long/home/.slopmeister/note.md"), "note");
+        s.write(
+            &s.cases.join("long/start.sh"),
+            "echo x > ../home/from-start\n",
+        );
+        s
+    }
+    fn write(&self, path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    fn case(&self, name: &str, failure: &Value) {
+        let case = json!({
+            "problem": "It guesses.",
+            "task": "task-word",
+            "expect": [{"file": "answer.txt", "has": ["open: 1"]}],
+            "failure": failure,
+        });
+        let dir = self.cases.join(name);
+        self.write(&dir.join("case.json"), &case.to_string());
+        self.write(&dir.join("project/AGENTS.md"), "project-word");
+    }
+    fn call(&self, more: &[&str]) -> Result<Value, String> {
+        let mut args = vec!["suite", self.cases.to_str().unwrap()];
+        args.extend(["--setup", self.setup.to_str().unwrap()]);
+        args.extend(more);
+        self.w.call(&args)
+    }
+    fn files(&self, prefix: &str) -> Vec<String> {
+        let entries = self.w.home.read_dir().unwrap().map(|e| e.unwrap().path());
+        let ours = entries.filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with(prefix));
+        ours.map(|p| std::fs::read_to_string(p).unwrap()).collect()
+    }
+}
+
+#[test]
+fn the_suite_scores_old_failures_with_the_texts_of_the_setup() {
+    let s = Suite::new();
+    let keep = s.w.home.join("kept");
+    let first = s
+        .call(&["--runs", "2", "--keep", keep.to_str().unwrap()])
+        .unwrap();
+    let row = |v: &Value, at: usize| {
+        let c = &v["cases"][at];
+        [
+            "case",
+            "runs",
+            "done",
+            "failed_as_before",
+            "clean",
+            "calls",
+            "all_tokens",
+        ]
+        .map(|k| c[k].clone())
+    };
+    let is = |name: &str, clean: u64| {
+        [
+            json!(name),
+            json!(2),
+            json!(2),
+            json!(2 - clean),
+            json!(clean),
+            json!(1),
+            json!(1000),
+        ]
+    };
+    assert_eq!(row(&first, 0), is("guess", 0), "{first}");
+    assert_eq!(row(&first, 1), is("long", 0), "{first}");
+    assert_eq!(first["cases"][0]["seen"][0], "unrecognized subcommand list");
+    assert_eq!(
+        (&first["score"]["percent"], &first["complete"]),
+        (&json!(0), &json!(true))
+    );
+    assert_eq!(keep.read_dir().unwrap().count(), 4);
+
+    // One edited file of the setup changes the score of its case alone.
+    s.write(
+        &s.setup.join("system.md"),
+        "system-word, see ikarus slot status",
+    );
+    let second = s.call(&["--runs", "2"]).unwrap();
+    assert_eq!(row(&second, 0), is("guess", 2), "{second}");
+    assert_eq!(second["score"]["percent"], 50);
+    assert_eq!(second["models"].as_array().unwrap().len(), 1);
+    // A rule for the call leaves out the results of every other call.
+    for (call, failed) in [("list-word", 1), ("other-word", 0)] {
+        s.case("long", &json!({"result_bytes": 9, "call": call}));
+        let one = s.call(&["--runs", "1", "--case", "long"]).unwrap();
+        assert_eq!(one["cases"].as_array().unwrap().len(), 1);
+        assert_eq!(one["cases"][0]["failed_as_before"], failed, "{one}");
+    }
+
+    let seen = s.files("seen.");
+    assert_eq!(seen.len(), 10);
+    for text in &seen {
+        for word in [
+            "rules-word",
+            "system-word",
+            "skill-word",
+            "project-word",
+            "task-word",
+            "binary-word",
+            "alias g=git",
+            "Robin",
+            "dontAsk",
+        ] {
+            assert!(text.contains(word), "{word}: {text}");
+        }
+        assert!(!text.contains(WORD), "a value of the user reached a run");
+        assert!(
+            !text.lines().any(|l| l == "CLAUDE.md"),
+            "the project holds a file of the setup"
+        );
+        let folder = Path::new(text.lines().next().unwrap());
+        let home = folder.parent().unwrap().join("home");
+        assert!(
+            text.contains(&format!("{}/.claude/login", home.display())),
+            "{text}"
+        );
+        assert!(!folder.exists(), "{} is left", folder.display());
+    }
+    assert!(
+        s.w.home.join(".claude/login").exists(),
+        "the login went with a run"
+    );
+    assert_eq!(seen.iter().filter(|t| t.contains("from-start")).count(), 6);
+}
+
+#[test]
+fn a_setup_cannot_open_the_fence_of_the_suite() {
+    let s = Suite::new();
+    s.call(&["--runs", "1", "--case", "guess"]).unwrap();
+    let settings: Value = serde_json::from_str(&s.files("settings.")[0]).unwrap();
+    let home = s.w.home.to_str().unwrap();
+    assert_eq!(settings["env"]["LAMP"], "on");
+    // The file tools reach the throwaway folder only, and no hook starts outside of the sandbox.
+    let allow = settings["permissions"]["allow"].as_array().unwrap();
+    let files: Vec<_> = allow.iter().filter_map(Value::as_str).collect();
+    assert_eq!(files[..3], ["Bash", "Agent", "Skill"]);
+    assert_eq!(files.len(), 6);
+    assert!(files[3..].iter().all(|rule| rule.contains("/tmp/trial-")));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny[0].as_str().unwrap().ends_with("/project/.claude/**)"));
+    assert_eq!(
+        deny[1..],
+        [
+            json!(format!("Read(/{home}/**)")),
+            json!(format!("Edit(/{home}/**)"))
+        ]
+    );
+    assert_eq!(settings["disableAllHooks"], true);
+    let fence = &settings["sandbox"];
+    assert_eq!(
+        (&fence["enabled"], &fence["failIfUnavailable"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(fence["allowUnsandboxedCommands"], false);
+    assert_eq!(fence["network"]["deniedDomains"], json!(["*"]));
+    let closed = |fence: &Value| -> Vec<String> {
+        serde_json::from_value(fence["filesystem"]["denyRead"].clone()).unwrap()
+    };
+    let tmp = Path::new("/tmp").canonicalize().unwrap();
+    let tmp = tmp.to_str().unwrap().to_owned();
+    assert_eq!(closed(fence)[..2], [home.to_owned(), tmp]);
+    let open = fence["filesystem"]["allowRead"].as_array().unwrap();
+    assert!(open.len() == 1 && open[0].as_str().unwrap().contains("/trial-"));
+    let write = fence["filesystem"]["allowWrite"].as_array().unwrap();
+    let write: Vec<_> = write.iter().filter_map(Value::as_str).collect();
+    assert!(matches!(write[..], [a, b] if a.ends_with("/project") && b.ends_with("/tmp")));
+
+    // A login outside of the home folder stays closed too, and no token reaches the agent.
+    let other = Sandbox::new(Path::new(SLOP)).unwrap();
+    let outside = other.home().canonicalize().unwrap();
+    let mut cmd = s.w.sandbox.command(SLOP);
+    cmd.args(["improve", "suite", s.cases.to_str().unwrap(), "--setup"])
+        .arg(&s.setup)
+        .args(["--runs", "1", "--case", "guess"])
+        .env("CLAUDE_CONFIG_DIR", &outside);
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ] {
+        cmd.env(name, "made-up-token");
+    }
+    assert!(cmd.output().unwrap().status.success());
+    let settings = s.files("settings.");
+    let outside = outside.to_str().unwrap();
+    let ours: Vec<_> = settings.iter().filter(|t| t.contains(outside)).collect();
+    assert_eq!(ours.len(), 1);
+    let ours: Value = serde_json::from_str(ours[0]).unwrap();
+    assert_eq!(closed(&ours["sandbox"])[..2], [home, outside]);
+    assert_eq!(ours["permissions"]["deny"].as_array().unwrap().len(), 5);
+    assert!(
+        s.files("seen.")
+            .iter()
+            .all(|t| !t.contains("made-up-token"))
+    );
+
+    let runs = s.files("seen.").len();
+    let refused = |more: &[&str], word: &str| {
+        let error = s.call(more).unwrap_err();
+        assert!(error.contains(word), "{word}: {error}");
+        assert_eq!(s.files("seen.").len(), runs, "{word} started a client");
+    };
+    refused(&["--runs", "0"], "--runs takes 1 to 20");
+    refused(&["--case", "other"], "no case other");
+    for (failure, word) in [
+        (json!({"result": ""}), "failure needs either"),
+        (json!({"result_bytes": 0}), "failure needs either"),
+        (json!({"result": "("}), "guess/case.json"),
+        (json!({"other": 1}), "guess/case.json"),
+        (
+            json!({"result": "x", "result_bytes": 1}),
+            "failure needs either",
+        ),
+    ] {
+        s.case("guess", &failure);
+        refused(&[], word);
+    }
+    s.case("guess", &json!({"result": "x"}));
+    s.write(&s.setup.join("settings.json"), r#"{"hooks":{}}"#);
+    refused(&[], "take hooks out");
+    let helper = r#"{"apiKeyHelper":"x"}"#;
+    s.write(&s.setup.join("settings.json"), helper);
+    refused(&[], "take apiKeyHelper out");
+    s.write(&s.setup.join("settings.json"), "{}");
+    let mut cmd = s.w.sandbox.command(SLOP);
+    cmd.args(["improve", "suite", s.cases.to_str().unwrap(), "--setup"])
+        .arg(&s.setup)
+        .env("HTTPS_PROXY", "http://robin:made-up@proxy.invalid");
+    let out = cmd.output().unwrap();
+    assert!(!out.status.success());
+    let text = [out.stdout, out.stderr].concat();
+    assert!(String::from_utf8_lossy(&text).contains("HTTPS_PROXY holds a password"));
+    assert!(!String::from_utf8_lossy(&text).contains("made-up"));
+    let own = s.cases.join("guess/project/.claude/settings.json");
+    s.write(&own, r#"{"permissions":{"allow":["Write"]}}"#);
+    refused(&["--case", "guess"], "could open the fence");
+}

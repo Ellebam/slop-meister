@@ -1,0 +1,4 @@
+version: "3"
+tasks:
+  check:
+    cmds: [gofumpt -l ., golangci-lint run, go test ./...]
