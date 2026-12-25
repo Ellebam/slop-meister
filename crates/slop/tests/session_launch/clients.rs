@@ -552,33 +552,41 @@ fn slot_release_checks_allocation_and_worker() {
     );
 }
 
+/// The stand-in for the client checks its options and the rules of this planet.
+fn client_world(name: &str, tool: &str) -> World {
+    let mut t = World::new(name);
+    let overlay = t.home.join(".config/slop/overlay");
+    put(
+        overlay.join("plots/slopmeister/plot.toml"),
+        PLOT.replace("shipping = \"allow\"", "shipping = \"deny\""),
+    );
+    if tool == "opencode" {
+        put(
+            overlay.join("permissions.toml"),
+            include_str!("../../../../assets/permissions.toml").replace(
+                r#""glab auth", "glab config""#,
+                r#""glab auth", "glab config", "fixture blocked""#,
+            ),
+        );
+    }
+    t.env.insert("TEST_TOOL", tool.into());
+    t.env
+        .insert("SLOPMEISTER_PROMPT_ROUTE", "bot:foreign".into());
+    executable(
+        t.tools.join(tool),
+        format!("#!/bin/sh\nexec node \"{ROOT}/fixtures/session/client.cjs\" \"$@\"\n"),
+    );
+    t
+}
+
 #[test]
 fn clients_require_the_rendered_guards() {
     for (tool, linked) in [("opencode", false), ("agy", false), ("agy", true)] {
         let name = format!("slopmeister-{tool}");
-        let mut t = World::new(&name);
+        let mut t = client_world(&name, tool);
         let home = &t.home;
-        let overlay = home.join(".config/slop/overlay");
-        put(
-            overlay.join("plots/slopmeister/plot.toml"),
-            PLOT.replace("shipping = \"allow\"", "shipping = \"deny\""),
-        );
-        t.env.insert("TEST_TOOL", tool.into());
-        t.env
-            .insert("SLOPMEISTER_PROMPT_ROUTE", "bot:foreign".into());
-        executable(
-            t.tools.join(tool),
-            format!("#!/bin/sh\nexec node \"{ROOT}/fixtures/session/client.cjs\" \"$@\"\n"),
-        );
         let args = ["--tool", tool, "--model", "fixture/model"];
         if tool == "opencode" {
-            put(
-                overlay.join("permissions.toml"),
-                include_str!("../../../../assets/permissions.toml").replace(
-                    r#""glab auth", "glab config""#,
-                    r#""glab auth", "glab config", "fixture blocked""#,
-                ),
-            );
             // The help text counts only when it names --standalone and the call ended without an error.
             for client in ["old", "broken"] {
                 t.env.insert("TEST_OLD_CLIENT", client.into());
@@ -791,6 +799,98 @@ fn clients_require_the_rendered_guards() {
             t.env.remove("TEST_OLD_CLIENT");
             ends_without_the_key(&mut t);
         }
+    }
+}
+
+/// OpenCode can leave the kickoff in its input field. Only then the launcher presses Enter, once.
+#[test]
+fn an_unsent_kickoff_gets_one_enter_and_nothing_else_gets_one() {
+    // What stands in the tab, what the session does and how often Enter is pressed.
+    let cases = [
+        ("kickoff", "", 0, true),
+        ("kickoff", "until Enter", 1, true),
+        ("kickoff", "stays", 1, false),
+        ("another text", "until Enter", 0, false),
+        ("a text that changes", "until Enter", 0, false),
+        ("question", "until Enter", 0, false),
+        ("running session", "until Enter", 0, false),
+        ("foreign process", "until Enter", 0, false),
+        ("a new tab at each look", "until Enter", 0, false),
+        ("second process", "until Enter", 0, false),
+        (r#"tab {"handle":"term_other"}"#, "until Enter", 0, false),
+        (r#"tab {"worktreePath":"/"}"#, "until Enter", 0, false),
+        (r#"tab {"connected":false}"#, "until Enter", 0, false),
+        (r#"tab {"writable":false}"#, "until Enter", 0, false),
+        (r#"tab {"orphaned":true}"#, "until Enter", 0, false),
+        (r#"tab {"incarnationId":null}"#, "until Enter", 0, false),
+        (r#"screen {"handle":"term_other"}"#, "until Enter", 0, false),
+        (r#"screen {"source":"log"}"#, "until Enter", 0, false),
+        (r#"screen {"status":"exited"}"#, "until Enter", 0, false),
+        (r#"screen {"limited":true}"#, "until Enter", 0, false),
+    ];
+    std::thread::scope(|s| {
+        for (number, case) in cases.into_iter().enumerate() {
+            s.spawn(move || check_enter(number, case));
+        }
+    });
+}
+
+fn check_enter(number: usize, (field, unsent, presses, sent): (&str, &str, usize, bool)) {
+    let mut t = client_world(&format!("slopmeister-enter-{number}"), "opencode");
+    t.env.insert("TEST_FIELD", field.into());
+    if !unsent.is_empty() {
+        t.env.insert("TEST_UNSENT", unsent.into());
+    }
+    // The kickoff counts as resting after five seconds, so the others wait longer than that.
+    let wait = match (sent, presses) {
+        (true, _) => "60",
+        (_, 1) => "30",
+        _ => "15",
+    };
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    let launch = ["launch", path(&t.repo), "slopmeister", name];
+    let start = ["--tool", "opencode", "--model", "fixture/model"];
+    let reply = t.reply(
+        &t.home,
+        &[&launch[..], &start, &["--confirm-timeout", wait]].concat(),
+    );
+    let lines = |file: &str| {
+        fs::read_to_string(t.state.join(file))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let case = format!("{field}, {unsent}: {reply}");
+    assert_eq!(reply["ok"], sent, "{case}");
+    let entered = lines("entered");
+    assert_eq!(entered.len(), presses, "{case}");
+    if !sent {
+        let says = if field == "second process" {
+            "multiple client processes"
+        } else {
+            "press Enter there once"
+        };
+        assert!(reply["error"].as_str().unwrap().contains(says), "{case}");
+    }
+    if let [entered] = entered.as_slice() {
+        let (call, time) = entered.rsplit_once(' ').unwrap();
+        assert_eq!(call, "--terminal term_fixture --enter --json", "{case}");
+        let rest = time.parse::<u64>().unwrap() - lines("reads")[0].parse::<u64>().unwrap();
+        assert!(rest >= 5000, "{case}: {rest} ms");
+    }
+    if field == "another text" {
+        // A later check of the same launch did not open the tab, so it presses nothing.
+        t.env.insert("TEST_FIELD", "kickoff".into());
+        let later = t.reply(
+            &t.home,
+            &[&launch[..], &["--confirm", "--confirm-timeout", "10"]].concat(),
+        );
+        assert_eq!(later["ok"], false, "{later}");
+        assert!(lines("entered").is_empty(), "{later}");
+    }
+    if let Some(pid) = lines("window").first() {
+        let _ = Command::new("kill").arg(pid).status();
     }
 }
 

@@ -251,6 +251,7 @@ mod native;
 pub(crate) mod policy;
 pub use inbox::bootstrap;
 mod trust;
+mod unsent;
 pub(crate) use command::{enter, script};
 pub(crate) use confirm::uuid;
 pub(crate) use trust::apply as trust;

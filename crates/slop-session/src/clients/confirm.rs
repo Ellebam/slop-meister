@@ -1,4 +1,4 @@
-use super::{orca, scan};
+use super::{native::Found, orca, scan};
 use crate::workspace;
 use serde_json::{Value, json};
 use std::{
@@ -183,6 +183,7 @@ pub(super) fn wait(
     text: &str,
     model: &str,
     seconds: u64,
+    mut unsent: Option<super::unsent::Unsent>,
 ) -> Result<Value, String> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let tool = start["tool"].as_str().ok_or("missing tool")?;
@@ -206,8 +207,16 @@ pub(super) fn wait(
             && row["command"] == tool
             && row["cwd"] == json!(ws)
         {
+            let mut empty = false;
             let proof = if matches!(tool, "opencode" | "agy") {
-                super::native::find(root, ws, start, text, model, deadline)?
+                match super::native::find(root, ws, start, text, model, deadline)? {
+                    Found::Proof(proof) => Some(proof),
+                    Found::Empty => {
+                        empty = true;
+                        None
+                    }
+                    Found::Nothing => None,
+                }
             } else {
                 let mut proof = None;
                 for file in transcripts(root, start["time"].as_u64().ok_or("missing launch time")?)?
@@ -234,6 +243,11 @@ pub(super) fn wait(
                 }
                 proof
             };
+            if proof.is_none()
+                && let Some(unsent) = &mut unsent
+            {
+                unsent.look(row, empty);
+            }
             if let Some(mut proof) = proof
                 && let Ok(session) = orca_session(ws)
             {

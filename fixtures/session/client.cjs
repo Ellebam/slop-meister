@@ -35,7 +35,10 @@ if (args[0] === 'session' && args[1] === 'import') {
   const again = process.env.TEST_NO_KEY === 'repaired' ? [{type:'assistant',model:{providerID:'fixture',id:'model'}}] : []
   // A second worker that the launcher sees only after it has read the session.
   if (process.env.TEST_SECOND) fs.writeFileSync(HOME+'/second','\n'.repeat(+process.env.TEST_SECOND))
-  console.log(JSON.stringify({info:{id:args[2],location:{directory}},messages:process.env.TEST_UNSENT || late || args[2] !== used() ? [] : [
+  // Enter sends the kickoff, except when the window does not take it.
+  const unsent = process.env.TEST_UNSENT && (process.env.TEST_UNSENT === 'stays' || !fs.existsSync(base+'/entered'))
+  const running = process.env.TEST_FIELD === 'running session' ? [{type:'user',text:'Say hello.'}] : []
+  console.log(JSON.stringify({info:{id:args[2],location:{directory}},messages:unsent ? running : late || args[2] !== used() ? [] : [
     {type:'user',text},{type:'assistant',model:{providerID:'fixture',id:'model'},...error}, ...again]}))
 } else {
   assert.equal(process.env.SLOPMEISTER_PROMPT_ROUTE,'')
