@@ -93,7 +93,7 @@ case $(uname -sm) in
 esac
 build() {
     local copy=$work/source
-    dir=$work/new commit=$(git -C "$repo" rev-parse HEAD)
+    dir=$work/new commit=$(git -C "$repo" rev-parse HEAD) file=ikarus-$target
     mkdir "$copy" "$dir"
     git -C "$repo" archive "$commit" | tar -x -C "$copy"
     # Only the public key in this copy differs. The program and its check are the ones of the commit.
@@ -108,24 +108,24 @@ build() {
     rm -rf "$work/key" "$copy" "$work/target"
     [[ -z ${KEEP:-} ]] || { mkdir -p "$KEEP" && cp -R "$dir/." "$KEEP/"; }
 }
-# take NAME VALUE gets a program and says where it is from.
+# take NAME VALUE gets a program and says where it is from. The files of 1.1.0 have the first name of the program.
 take() {
-    file=slop-$target
     if [[ -z $2 ]]; then build && echo "$1 is a build of $commit with a throwaway release key"
     elif [[ -d $2 ]]; then
-        dir=$(cd "$2" && pwd -P) commit=$(cat "$2/commit")
+        dir=$(cd "$2" && pwd -P) commit=$(cat "$2/commit") file=ikarus-$target
+        [[ -f $dir/$file ]] || file=slop-$target
         echo "$1 is an own build of $commit with a throwaway release key"
     else fetch "$2" && echo "$1 is the published file of $2, commit $commit"; fi
 }
 
 say "Get both programs"
 take OLD "$old"
-old_dir=$dir old_commit=$commit
+old_file=$dir/$file old_commit=$commit
 take NEW "$new"
-new_dir=$dir new_commit=$commit
-old_hash=$(hash "$old_dir/$file") new_hash=$(hash "$new_dir/$file")
+new_file=$dir/$file new_commit=$commit
+old_hash=$(hash "$old_file") new_hash=$(hash "$new_file")
 [[ $old_hash != "$new_hash" ]]
-same_key=$(cmp -s "$old_dir/release.pub" "$new_dir/release.pub" && echo yes || echo no)
+same_key=$(cmp -s "${old_file%/*}/release.pub" "${new_file%/*}/release.pub" && echo yes || echo no)
 
 say "A person sets up the old version by the guide"
 git config --file "$home/.gitconfig" user.name Demo
@@ -166,7 +166,11 @@ printf 'Describe shopbot here' >"$bot/SOUL.md"
 printf 'The shop opens at nine.\n' >"$bot/memory/notes.md"
 printf -- '---\nname: own\ndescription: A skill of this bot.\n---\nOwn.\n' >"$bot/skills/own/SKILL.md"
 block '**First install.**' >"$log/first.sh"
-(cd "$old_dir" && "${clean[@]}" "file=$file" bash "$log/first.sh")
+(cd "${old_file%/*}" && "${clean[@]}" "file=${old_file##*/}" bash "$log/first.sh")
+# A release that knows the name ikarus must answer to it as soon as it is selected.
+knows() { (exec -a ikarus "$home/.local/share/slop/current/slop" --version) 2>/dev/null | grep -q '^ikarus '; }
+# The guide of an older release made no link of that name.
+knows || rm -f "$home/.local/bin/ikarus"
 # The guide: preview, then install. The preview asks a person to review some changes and prints a number to accept them.
 current() { inside bash -c 'cd ~/.local/share/slop/current && ./slop install "$@"' _ "$@"; }
 number() { grep -oE -- '--adopt [0-9a-f]+' "$1" | head -1 | cut -d' ' -f2; }
@@ -262,8 +266,6 @@ shown() {
         sed 's|\(/slop/dist\)/.*|\1/... (texts of the new program)|; s/^/      /' | uniq || true
 }
 
-# A release that knows the name ikarus must answer to it as soon as it is selected.
-knows() { (exec -a ikarus "$home/.local/share/slop/current/slop" --version) 2>/dev/null | grep -q '^ikarus '; }
 # When the old program made the switch, the name is missing. The notes give the command that brings it.
 bring() {
     if knows && [[ ! -L $home/.local/bin/ikarus ]]; then
@@ -277,26 +279,26 @@ names() {
 }
 
 say "A changed file is refused"
-cp "$new_dir/$file" "$work/changed" && printf x >>"$work/changed"
-cp "$new_dir/$file.sig" "$work/changed.sig"
-printf 'slop %s\n' "$(cat "$new_dir/release.pub")" >"$work/signers"
+cp "$new_file" "$work/changed" && printf x >>"$work/changed"
+cp "$new_file.sig" "$work/changed.sig"
+printf 'slop %s\n' "$(cat "${new_file%/*}/release.pub")" >"$work/signers"
 guide() { ssh-keygen -Y verify -f "$work/signers" -I slop -n "slop-release-$target-$new_commit" -s "$1.sig" <"$1"; }
-check "the check of the guide takes the right file" guide "$new_dir/$file"
+check "the check of the guide takes the right file" guide "$new_file"
 refused "the check of the guide, one byte more" 'incorrect signature' guide "$work/changed"
 refused "the new program asked for its own file with one byte more" 'signature refused' \
-    inside "$new_dir/$file" update --signed "$work/changed" --revision "$new_commit"
-cp "$old_dir/$file" "$work/changed-old" && printf x >>"$work/changed-old"
-cp "$old_dir/$file.sig" "$work/changed-old.sig"
+    inside "$new_file" update --signed "$work/changed" --revision "$new_commit"
+cp "$old_file" "$work/changed-old" && printf x >>"$work/changed-old"
+cp "$old_file.sig" "$work/changed-old.sig"
 refused "the old program asked for its own file with one byte more" 'signature refused' \
     inside slop update --signed "$work/changed-old" --revision "$old_commit"
 [[ $same_key == yes ]] || refused "the old program asked for a build with another key" 'signature refused' \
-    inside slop update --signed "$new_dir/$file" --revision "$new_commit"
+    inside slop update --signed "$new_file" --revision "$new_commit"
 check "still the old version" selected "$old_hash"
 check "no file of the person differs" same
 
 if [[ $same_key == yes ]]; then
     say "The old program updates itself, without the new file as a helper"
-    check "update by the old program" inside slop update --signed "$new_dir/$file" --revision "$new_commit"
+    check "update by the old program" inside slop update --signed "$new_file" --revision "$new_commit"
     sed 's/^/      /' "$log/last"
     check "new version selected" selected "$new_hash"
     bring
@@ -307,7 +309,7 @@ fi
 say "Update by the guide, while the session runs"
 list before
 block '**Update.**' >"$log/update.sh"
-check "update" bash -c 'cd "$1" && shift && exec "$@"' _ "$new_dir" "${clean[@]}" "file=$file" "commit=$new_commit" bash "$log/update.sh"
+check "update" bash -c 'cd "$1" && shift && exec "$@"' _ "${new_file%/*}" "${clean[@]}" "file=${new_file##*/}" "commit=$new_commit" bash "$log/update.sh"
 sed 's/^/      /' "$log/last"
 list updated
 check "new version selected" selected "$new_hash"

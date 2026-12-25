@@ -11,6 +11,8 @@ Ikarus runs many coding agents in parallel across your projects and computers, w
 
 ## What changes
 
+This part is for you if you come from 1.1.0. Version 1.2.0 already has these names.
+
 The command is now `ikarus`. The project is now at <https://github.com/Ellebam/ikarus>, and links and Git addresses with the old project name lead there.
 
 Nine skills have new names. A skill is an instruction that your agent loads by name.
@@ -45,9 +47,9 @@ The old command and `[hypergrowth]` still work. The old skill names stay valid f
 
 Use one name in each place. The program refuses a `plot.toml` with both `[autopilot]` and `[hypergrowth]`. It also refuses private versions of one skill in two folders, such as `skills/dock/` and `skills/harvest/`. One private folder under either name still replaces the shared skill.
 
-Folders, files, settings, variables, release file names and the signature label keep their old names, and so do commands with the word plot. Versions 1.1.0 and 1.2.0 can still check and find the files.
+Folders, settings, variables and the signature label keep their old names, and so do commands with the word plot. The release files now start with `ikarus-`, such as `ikarus-aarch64-apple-darwin`. Version 1.1.0 can still check and install them.
 
-A bot list takes both names of a skill. An older program refuses the new words in a bot list and in `plot.toml`. Update every computer first, then use the new words there.
+A bot list takes both names of a skill. Version 1.1.0 refuses the new words in a bot list and in `plot.toml`. Update every computer first, then use the new words there.
 
 ## Update
 
@@ -65,9 +67,9 @@ From 1.1.0, use the release file as the steps below show. `slop update --to` wor
        ikarus --version
    ```
 
-   This runs the new file. It installs itself beside your current version and keeps that version for the way back. It also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, it stays untouched. Then only `slop` starts this program, so check with `slop --version`.
+   This runs the new file. It installs itself beside your current version and keeps that version for the way back. Coming from 1.1.0, it also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, it stays untouched. Then only `slop` starts this program, so check with `slop --version`.
 
-4. If you ran `slop update --signed` with your old version instead, or `slop update --to` with 1.2.0, the command `ikarus` is missing. Run `slop install .local/bin/ikarus`.
+4. If you ran `slop update --signed` with version 1.1.0 instead, the command `ikarus` is missing. Run `slop install .local/bin/ikarus`.
 
 5. The update changes the program and refreshes the skill links and the version record in your bot folders. Your own settings, rules, old chats, notes and own skills stay as they are. You apply the new rules and settings for your home folder in a separate step that you control.
 
@@ -87,7 +89,7 @@ To move a session to the new version, [switch the worker build](launcher-recover
 
 ## Go back
 
-Before you go back, change `[autopilot]` in `plot.toml` to `[hypergrowth]` and change the new skill names in a bot list to the old ones. The older version refuses them. Use `slop` again in your own scripts.
+Before you go back to 1.1.0, change `[autopilot]` in `plot.toml` to `[hypergrowth]` and change the new skill names in a bot list to the old ones. Version 1.1.0 refuses the new words. Use `slop` again in your own scripts.
 
 Switch back with this command.
 
@@ -95,7 +97,7 @@ Switch back with this command.
 slop update --rollback
 ```
 
-It selects the version you had before. It removes the command `ikarus` because the older version does not know it. Running it a second time returns to 2.0.0. Then `slop install .local/bin/ikarus` brings the command back.
+It selects the version you had before. Running it a second time returns to 2.0.0. Version 1.1.0 does not know the command `ikarus`, so going back to it removes the command. After you return to 2.0.0, `slop install .local/bin/ikarus` brings it back.
 
 The rules and settings in your home folder go back in a separate step. Run the preview and install of step 5 again.
 
