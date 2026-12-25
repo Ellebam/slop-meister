@@ -8,7 +8,7 @@ When Playwright startup fails, check stderr for the failed step and a safe diagn
 
 ## Rust browser commands
 
-`ikarus browser start --mode playwright --profile NAME URL` starts new profiles empty. Use `--private-display` for headless operation. Pass the returned state to `ikarus browser run STATE snapshot` and `ikarus browser close STATE`. Use the approved `op` route for fills and to supply `BROWSER_LOGIN_OTP` to `ikarus authenticator code STATE --account ACCOUNT`. For a matching number request on this task's sign-in, follow the approval rules before `ikarus authenticator approve STATE --account ACCOUNT`. Verify the resulting page.
+`ikarus browser start --mode playwright --profile NAME URL` starts new profiles empty. Use `--private-display` for headless operation. Pass the returned state to `ikarus browser run STATE snapshot` and `ikarus browser close STATE`. Use the approved `op` route for fills and to supply `BROWSER_LOGIN_OTP` to `ikarus authenticator code STATE --account ACCOUNT`. For a matching number request on this task's sign-in, follow the approval rules before `ikarus authenticator approve STATE --account ACCOUNT`. It accepts only `https://login.microsoftonline.com` and `https://login.live.com`, and `authenticator code` only the first. Verify the resulting page.
 
 For non-sensitive pages, use `--mode orca` with an isolated profile ID. Set `mode = "orca"` under `[browser]` in `~/.config/ikarus/config.toml` to change the default. Flags take precedence. Switch at a verified checkpoint in a fresh session. Keep refusals in force.
 
