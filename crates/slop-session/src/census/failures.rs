@@ -25,7 +25,7 @@ static KINDS: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
         ),
         // Other programs use the same words, so the usage below them must name our command.
         (
-            r"(?m)^error: (?:unrecognized subcommand|unexpected argument|the following required arguments)(?s:.{0,1000}?)^Usage: (?:ikarus|slop) ",
+            r"(?m)^error: (?:unrecognized subcommand|unexpected argument|the following required arguments).*(?:\n(?:[^U\n].*)?){0,20}?\nUsage: (?:ikarus|slop) ",
             "ikarus-command",
         ),
         (
@@ -36,8 +36,12 @@ static KINDS: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
     .map(|(text, kind)| (pattern(text), kind))
 });
 
+/// Codex can pack command output into JSON.
+static PACKED: LazyLock<Regex> = LazyLock::new(|| pattern(r#""output":\s*("(?:[^"\\]|\\.)*")"#));
+
+/// A resumed session repeats old results with their call and time in its new log.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Failure {
-    /// A resumed session repeats old results in its new log.
     pub(super) call: String,
     pub(super) time: Option<i128>,
     pub(super) kind: &'static str,
@@ -58,29 +62,34 @@ impl Failures {
             "claude" if row["type"] == "user" => {
                 let parts = row["message"]["content"].as_array().into_iter().flatten();
                 for part in parts.filter(|part| part["type"] == "tool_result") {
-                    self.result(&part["tool_use_id"], row, &part["content"], str::to_owned);
+                    self.result(&part["tool_use_id"], row, &part["content"]);
                 }
             }
-            // Codex can pack command output into JSON with escaped line ends.
             "codex" if row["type"] == "response_item" && output => {
-                self.result(&payload["call_id"], row, &payload["output"], |text| {
-                    text.replace("\\n", "\n").replace(r#""output":""#, "\n")
-                })
+                self.result(&payload["call_id"], row, &payload["output"])
             }
             _ => (),
         }
     }
 
-    fn result(&mut self, id: &Value, row: &Value, content: &Value, lines: fn(&str) -> String) {
+    fn result(&mut self, id: &Value, row: &Value, content: &Value) {
         let parts = content.as_array().into_iter().flatten();
         let texts = parts.filter_map(|part| part["text"].as_str());
-        let texts: Vec<_> = content
-            .as_str()
-            .into_iter()
-            .chain(texts)
+        let texts = content.as_str().into_iter().chain(texts);
+        let mut texts: Vec<_> = texts
             .filter(|text| MARKS.is_match(text))
-            .map(lines)
+            .map(str::to_owned)
             .collect();
+        if row["type"] == "response_item" {
+            let packed = |text: &String| -> Vec<String> {
+                let found = PACKED.captures_iter(text);
+                found
+                    .filter_map(|output| serde_json::from_str(&output[1]).ok())
+                    .collect()
+            };
+            let inner: Vec<_> = texts.iter().flat_map(packed).collect();
+            texts.extend(inner);
+        }
         for (pattern, kind) in KINDS.iter() {
             if texts.iter().any(|text| pattern.is_match(text)) {
                 self.0.push(Failure {

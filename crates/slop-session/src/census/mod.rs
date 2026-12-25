@@ -218,13 +218,14 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
             }
         }
         for failure in log.failures.0 {
-            if let Some(week) = interval.week(failure.time)
-                && failed.insert((client.to_owned(), failure.call, failure.kind))
+            let (week, kind) = (interval.week(failure.time), failure.kind);
+            if let Some(week) = week
+                && failed.insert((client.to_owned(), failure))
             {
                 let clients = failures.entry(week).or_default();
                 let plots = clients.entry(client.to_owned()).or_default();
                 let kinds = plots.entry(plot).or_default();
-                *kinds.entry(failure.kind).or_default() += 1;
+                *kinds.entry(kind).or_default() += 1;
             }
         }
         let task = workspace(&d).to_owned();
