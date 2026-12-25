@@ -378,4 +378,56 @@ mod tests {
         cmd.args(["-c", "exec 1>&-; sleep 10"]);
         assert!(exchange(&mut cmd, b"", Duration::from_millis(100)).is_err());
     }
+    fn helper(script: &str) -> Cmd {
+        let mut cmd = Cmd::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+    /// macOS refuses a new time limit on a socket whose other side has closed.
+    #[test]
+    fn an_answer_counts_when_the_helper_closes_at_once() {
+        let limit = Duration::from_secs(30);
+        // The helper has closed its answer before it takes the input, and no buffer holds that much.
+        let input = vec![b'x'; 1 << 20];
+        let folder = tempfile::tempdir().unwrap();
+        let taken = folder.path().join("taken");
+        for round in 0..20 {
+            let mut cmd = helper(r#"printf answer; exec >&-; cat > "$TAKEN""#);
+            let out = exchange(cmd.env("TAKEN", &taken), &input, limit);
+            assert_eq!(out.unwrap(), b"answer", "round {round}");
+            assert!(fs::read(&taken).unwrap() == input, "round {round}");
+        }
+        for round in 0..200 {
+            let out = exchange(&mut helper("printf answer"), b"", limit);
+            assert_eq!(out.unwrap(), b"answer", "round {round}");
+        }
+    }
+    #[test]
+    fn a_refused_answer_names_the_reason_and_starts_no_second_helper() {
+        let folder = tempfile::tempdir().unwrap();
+        let starts = folder.path().join("starts");
+        for (script, millis, reason) in [
+            ("sleep 30", 2000, "no complete answer in time"),
+            (
+                "printf canary; sleep 30",
+                2000,
+                "no complete answer in time",
+            ),
+            ("printf canary; exit 7", 30000, "ended with exit status: 7"),
+            (
+                "printf canary; head -c 262144 /dev/zero",
+                30000,
+                "the answer is too large",
+            ),
+        ] {
+            fs::write(&starts, "").unwrap();
+            let mut cmd = helper(&format!(r#"echo start >> "$STARTS"; {script}"#));
+            let began = std::time::Instant::now();
+            let limit = Duration::from_millis(millis);
+            let error = exchange(cmd.env("STARTS", &starts), b"", limit).unwrap_err();
+            assert_eq!(error.to_string(), reason, "{script}");
+            assert!(began.elapsed() < Duration::from_secs(20), "{script}");
+            assert_eq!(fs::read_to_string(&starts).unwrap(), "start\n", "{script}");
+        }
+    }
 }

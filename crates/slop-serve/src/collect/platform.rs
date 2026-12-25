@@ -306,6 +306,37 @@ mod tests {
         }
     }
 
+    /// macOS refuses a time limit only on a socket that is closed both ways, and a gateway closes one.
+    #[test]
+    fn an_answer_counts_when_the_gateway_closes_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CREDENTIAL);
+        fs::write(&path, "invented").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut metrics = metrics(path);
+        metrics.address = gateway.local_addr().unwrap();
+        const ROUNDS: usize = 200;
+        let server = spawn(move || {
+            // More than one read takes, so limits are also set after the close.
+            let body = json!({"status":"success","data":{"result":[]},"rest":"x".repeat(60_000)});
+            for _ in 0..ROUNDS {
+                let (mut peer, _) = gateway.accept().unwrap();
+                let mut request = vec![];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    peer.read_exact(&mut byte).unwrap();
+                    request.extend(byte)
+                }
+                write!(peer, "HTTP/1.0 200 OK\r\n\r\n{body}").unwrap();
+            }
+        });
+        for round in 0..ROUNDS {
+            assert!(metrics.ask().is_ok(), "round {round}");
+        }
+        server.join().unwrap();
+    }
+
     fn metrics(password: PathBuf) -> Metrics {
         Metrics {
             address: ([127, 0, 0, 1], 1).into(),
