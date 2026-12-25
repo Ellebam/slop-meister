@@ -11,7 +11,7 @@ form:has([data-values]) button:disabled{opacity:.55}
 h2{font-size:1.1rem;margin:0 0 .5rem}.meta{color:#777;font-size:.85rem}
 label{display:block;margin:.25rem 0}textarea{box-sizing:border-box;width:100%}
 table{border-collapse:collapse;margin:.5rem 0}td,th{border:1px solid #8888;padding:.25rem .5rem}
-pre{white-space:pre-wrap;word-break:break-word}button{margin:.5rem .5rem 0 0}
+pre{white-space:pre-wrap;word-break:break-word}.context{white-space:pre-wrap;overflow-wrap:anywhere}button{margin:.5rem .5rem 0 0}
 @media (prefers-color-scheme:dark){body{background:#111;color:#eee}}
 </style></head><body><h1>Decision board</h1><p id=status role=status></p><div id=questions></div><script>
 "use strict";
@@ -153,7 +153,7 @@ function card(q) {
   form.append(el("h2", q.number + ". " + q.title));
   form.append(el("div", [q.run, q.plot].filter(Boolean).join(" · "), "meta"));
   const dil = q.context.startsWith("#!opendil/v1\n") && !q.actions;
-  if (q.context && !dil) form.append(el("p", q.context));
+  if (q.context && !dil) form.append(el("p", q.context, "context"));
   if (q.recommendation) form.append(el("p", "Recommendation: " + q.recommendation));
   if (q.table) form.append(table(q.table));
   const sendButton = el("button", q.actions ? "Send note" : "Send");

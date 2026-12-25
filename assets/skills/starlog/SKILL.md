@@ -119,7 +119,7 @@ Before you edit, run `ikarus cellar status --porcelain -- <path>`. Write `fields
 5. Tokens and speed, requests and tokens per planet, model and week, plus both hosts’ session measures from step 1.
 6. Deliveries, one row per planet and week with the figures from step 2 and acceptance wait per spine session from step 1.
 7. Vault, one row per host, tool and week with the four counts of [Vault](sessions.md#vault).
-8. Repeated problems from step 4, only when the week has one.
+8. Repeated problems from step 4 and what [Try one change](improve.md) gave, only when the week has one of them.
 9. Attribution, the exposure and merge times from step 3.
 10. Not measured, the sources marked `not read` or `unknown`, the bot blocks that no issue records and the out-of-scope figures.
 11. Next week, the one change to try and the number it should move. This is a proposal to the operator.

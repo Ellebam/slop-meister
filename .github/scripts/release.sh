@@ -114,9 +114,10 @@ else
     # After a rename GitHub forwards reads from the old name. Create the release under the current one.
     repo=$(gh api "repos/$repo" --jq .full_name)
     check_tag() {
-        local red
+        local red place
         [[ $(gh api "repos/$repo/commits/tags/$tag" --jq .sha) == "$revision" ]] || stop "$tag names another commit on GitHub."
-        gh api "repos/$repo/compare/$revision...main" --jq .status | grep -qEx 'ahead|identical' || stop "$tag is not on main."
+        place=$(gh api "repos/$repo/compare/$revision...main" --jq .status) &&
+            [[ $place == ahead || $place == identical ]] || stop "$tag is not on main."
         # A run that GitHub signed is green as a whole, also after a repeated job.
         [[ -z $signed_run ]] || return 0
         # A green test here would hide a fault that GitHub found. A dropped job is only cancelled.
