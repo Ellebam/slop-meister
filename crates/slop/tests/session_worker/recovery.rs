@@ -1,7 +1,7 @@
 use super::*;
 use std::time::Duration;
 const SESSION: &str = "00000000-0000-0000-0000-000000000001";
-const FAKE: &[u8] = br#"#!/bin/sh
+pub(super) const FAKE: &[u8] = br#"#!/bin/sh
 set -eu
 [ "$*" = "--json launch --directory demo demo --redispatch --tool codex" ]
 kickoff=$(cat)
@@ -10,7 +10,7 @@ echo "$kickoff" | grep -Fxq 'Dispatcher: bot:Dispatcher'
 echo launch >> "$HOME/launches"
 printf '{"ok":true,"result":{"workspace":"%s/demo","confirmed":true}}\n' "$HOME"
 "#;
-fn prepare(w: &World, ws: &Path, fake: &[u8]) -> PathBuf {
+pub(super) fn prepare(w: &World, ws: &Path, fake: &[u8]) -> PathBuf {
     let digest = release(&w.home, fake, false);
     release(&w.home, b"#!/bin/sh\nexit 1\n", true);
     let config = ws.join(".slopmeister-config");
