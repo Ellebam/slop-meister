@@ -695,7 +695,27 @@ fn clients_require_the_rendered_guards() {
                 );
                 t.env.remove(other);
             }
-            // The check waits when the kickoff arrives only after its first look.
+            // A second worker that stays is refused, also with the shortest time to wait.
+            let second = t.home.join("second");
+            put(&second, "\n".repeat(1000));
+            let short = [
+                &["launch", path(&t.repo), "slopmeister", &name][..],
+                &["--confirm"],
+            ];
+            let refused = t.reply(
+                &t.home,
+                &[&short.concat()[..], &["--confirm-timeout", "1"]].concat(),
+            );
+            assert_eq!(refused["ok"], false, "{refused}");
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("multiple client processes")),
+                "{refused}"
+            );
+            // The check waits when a short command of OpenCode still ends,
+            // and when the kickoff arrives only after its first look.
+            put(&second, "\n".repeat(3));
             t.env.insert("TEST_LATE", "1".into());
             let late = t.launch(&["--confirm"]);
             t.env.remove("TEST_LATE");
