@@ -79,6 +79,7 @@ body[data-link=offline] #tag{color:color-mix(in srgb,var(--c-need) 80%,var(--mut
 .panel[data-full="1"]::before{inset:0;border-radius:0;background:rgba(12,9,26,.94);-webkit-mask:none;mask:none}
 .panel>header{display:flex;align-items:center;gap:4px;padding:10px 8px 6px 14px;border-bottom:0}
 .panel>header h2{font-size:14px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#card-title.whole{white-space:normal;overflow-wrap:anywhere}
 .x{width:36px;height:36px;flex:none;border:0;border-radius:50%;background:none;box-shadow:none;font-size:20px;line-height:1;color:var(--mute);transition:color .16s,text-shadow .16s}
 .x:hover{color:var(--ink);text-shadow:0 0 12px color-mix(in srgb,var(--accent) 75%,transparent)}
 .sfull{display:none}

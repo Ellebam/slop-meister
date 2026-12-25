@@ -36,6 +36,7 @@ test('a planet reads as its display name everywhere, one without reads as before
       const select = (type, name) => page.evaluate(([type, name]) => { const E = window.__ikarus; E.select(E.W.objs.find(o => o.type === type && o.name === name)); }, [type, name]);
       for (const [key, agent, name] of [['garden', 'w1', 'Ikarus'], ['hollow', 'w2', 'hollow'], ['shed', 'w3', LONG]]) {
         await select('project', key); await page.waitForFunction(name => document.querySelector('#card-title').textContent === name, name); assert.equal(await title(), name);
+        assert.ok(await page.evaluate(() => { const h = document.querySelector('#card-title'); return h.scrollWidth <= h.clientWidth; }), `${viewport.width}: the card cuts ${name}`);
         assert.equal(await page.evaluate(() => window.__ikarus.uiState.get().card.id), '#p:' + key, 'the saved card names the planet by its key');
         await select('agent', agent); await page.waitForFunction(text => document.querySelector('#card-body .sub')?.textContent.endsWith(text), ' · planet ' + name);
       }
