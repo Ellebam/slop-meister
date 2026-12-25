@@ -40,7 +40,7 @@ Report every security fault, at once when a live service, data or a secret is al
 
 {{FILL:security-classes}}
 
-Put scratch in `mktemp -d "$TMPDIR/XXXX"`. The folder may stay, because it goes with the workspace.
+Put scratch in `mktemp -d "$TMPDIR/XXXX"`.
 
 {{FILL:conventions}}
 
