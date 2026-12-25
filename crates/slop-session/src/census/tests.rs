@@ -502,6 +502,83 @@ route:service-cert|{"error":"CERTIFICATE_ACCESS_FAILED"} secret"#;
 }
 
 #[test]
+fn known_failures_count_by_their_own_error_line() {
+    let wrong = |program: &str| {
+        format!("error: unrecognized subcommand 'secret'\n\nUsage: {program} slot [OPTIONS]")
+    };
+    let glob = "zsh:1: no matches found: secret*";
+    let home = tempfile::tempdir().unwrap();
+    let claude = [
+        "Exit code 1\n(eval):3: no matches found: secret*\n(eval):4: no matches found: b*".into(),
+        "(eval):1: defining function based on alias `secret'".into(),
+        wrong("ikarus"),
+        "error: unexpected argument '--secret' found\n\nUsage: slop meter".into(),
+        "{\n  \"cleared\": false,\n  \"error\": \"unsupported --to target format, use secret\"\n}"
+            .into(),
+        r#"{"exit_code":1,"result":{"error":"unsupported --to target format"}}"#.into(),
+        // Another program, a quoted error and a source line are no failures.
+        format!("{}\n{}", wrong("cargo"), "Usage: ikarus slot"),
+        format!("notes.md:4: {glob}"),
+        "let invalid = \"unsupported --to target format\";".into(),
+    ];
+    let mut rows = vec![answer("a1", "/work/tools-1", json!([]))];
+    for (n, text) in claude.iter().enumerate() {
+        rows.push(output(&format!("t{n}"), text));
+    }
+    let mut late = output("late", glob);
+    late["timestamp"] = "2026-01-02T00:00:00Z".into();
+    rows.push(late);
+    // Only a result row of the client counts, not a copy in another row.
+    let mut copy = output("copy", glob);
+    copy["type"] = "assistant".into();
+    rows.push(copy);
+    // Results without an ID are different calls at different times.
+    for time in ["2026-01-01T04:00:00Z", "2026-01-01T05:00:00Z"] {
+        let mut row = output("", glob);
+        row["timestamp"] = time.into();
+        rows.push(row);
+    }
+    let logs = home.path().join(".claude/projects/demo");
+    write(&logs.join("main.jsonl"), &rows);
+    // A resumed session repeats the old results in its new log.
+    write(&logs.join("resumed.jsonl"), &rows);
+    let result = |id: &str, output: Value| {
+        response(json!({"type":"custom_tool_call_output","call_id":id,"output":output}))
+    };
+    let packed = json!({"exit_code":1,"output":format!("{glob}\nsecret")}).to_string();
+    write(
+        &home.path().join(".codex/sessions/rollout-a.jsonl"),
+        &[
+            json!({"type":"session_meta","timestamp":"2026-01-01T03:00:00Z","payload":{"cwd":"/work/tools-2"}}),
+            result(
+                "c1",
+                json!([{"type":"input_text","text":"Script failed"},{"type":"input_text","text":glob}]),
+            ),
+            json!({"type":"event_msg","timestamp":"2026-01-01T03:00:00Z","payload":{"type":"function_call_output","call_id":"copy","output":glob}}),
+            response(json!({"type":"message","call_id":"text","output":glob})),
+            result("c2", json!(packed)),
+            // Codex can leave spaces, and an error inside the output has its own quotes.
+            result(
+                "c4",
+                json!(format!(r#"{{"output": {}}}"#, json!(claude[4]))),
+            ),
+            result("c5", json!(format!("const TEXT = \"first\\n{glob}\";"))),
+            result(
+                "c3",
+                json!(json!({"output":format!("first\n{glob}")}).to_string()),
+            ),
+        ],
+    );
+    let result = census(home.path());
+    assert_eq!(
+        result["failures"],
+        json!({"W1":{"claude":{"tools":{"ikarus-command":2,"mail-address":2,"shell-alias":1,"file-pattern":3}},
+            "codex":{"tools":{"file-pattern":3,"mail-address":1}}}})
+    );
+    assert!(!result.to_string().contains("secret"));
+}
+
+#[test]
 fn a_store_that_is_busy_for_one_try_is_counted() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
