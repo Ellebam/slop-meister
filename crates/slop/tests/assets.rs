@@ -260,6 +260,22 @@ const KEEP: &[(&str, &str, &str)] = &[
     ),
     ("docs/home-install.md", "`slop doctor`", FIRST),
     ("docs/home-install.md", "`slop install --all`", TASK),
+    ("docs/upgrading-to-2.0.0.md", "`slop --version`", FIRST),
+    (
+        "docs/upgrading-to-2.0.0.md",
+        "`slop update --signed`",
+        FIRST,
+    ),
+    (
+        "docs/upgrading-to-2.0.0.md",
+        "`slop install .local/bin/ikarus`",
+        FIRST,
+    ),
+    (
+        "docs/upgrading-to-2.0.0.md",
+        "slop update --rollback",
+        FIRST,
+    ),
     ("CONTRIBUTING.md", "`slop launch --help`", FIRST),
     ("CONTRIBUTING.md", "`slop update --to", FIRST),
     ("CONTRIBUTING.md", "`slop update --rollback`", FIRST),

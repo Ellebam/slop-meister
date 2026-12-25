@@ -11,57 +11,19 @@ Ikarus runs many coding agents in parallel across your projects and computers, w
 
 ## What changes
 
-This part is for you if you come from 1.1.0. Version 1.2.0 already has these names.
+This part is for you if you come from 1.1.0. You can go straight to 2.0.0, because this guide leads you through the changes of 1.2.0 on the way.
 
-The command is now `ikarus`. The project is now at <https://github.com/Ellebam/ikarus>, and links and Git addresses with the old project name lead there.
+Version 1.2.0 renamed the program, its command, nine skills and some settings. Guides also use a new name for your settings folder, and your folder keeps working as it is. The [list of new names](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#new-names) shows each old and new name and how long the old one works. Read it before you use a new name in your settings. Version 2.0.0 uses the same names.
 
-Nine skills have new names. A skill is an instruction that your agent loads by name.
-
-| New name | Old name |
-| --- | --- |
-| `flight-plan` | `sow` |
-| `launch-agent` | `plot-session` |
-| `dock` | `harvest` |
-| `probe` | `ripe` |
-| `starlog` | `glean` |
-| `recalibrate` | `groom` |
-| `filter` | `rinse` |
-| `offload` | `prune` |
-| `hologram` | `bloom` |
-
-Five more names changed.
-
-| New name | Old name | What it is |
-| --- | --- | --- |
-| Ikarus | Slopmeister | The program |
-| `ikarus` | `slop` | The command |
-| Planet | Plot | The settings of one project |
-| Autopilot, `[autopilot]` in `plot.toml` | Hypergrowth, `[hypergrowth]` | The permission that lets a bot decide routine questions for you |
-| Star Map | Ikarus | The live page of your agents. The page still shows Ikarus |
+The project is now at <https://github.com/Ellebam/ikarus>. Links and Git addresses with the old project name lead there. The release files now start with `ikarus-`, such as `ikarus-aarch64-apple-darwin`. Version 1.1.0 can still check and install them.
 
 An order that opens a hard limit starts with `override:` or, as before, with `plow:`.
 
-## What still works
-
-The old command and `[hypergrowth]` still work. The old skill names stay valid for good. `slop` and `ikarus` start the same program with the same rules, in scripts too. In a session that you start with the new version, `/dock` and `/harvest` open the same skill in Claude Code. In Codex, `$dock` and `$harvest` do.
-
-Use one name in each place. The program refuses a `plot.toml` with both `[autopilot]` and `[hypergrowth]`. It also refuses private versions of one skill in two folders, such as `skills/dock/` and `skills/harvest/`. One private folder under either name still replaces the shared skill.
-
-Variables, the signature label and most folders keep their old names, and so do commands with the word plot. The release files now start with `ikarus-`, such as `ikarus-aarch64-apple-darwin`. Version 1.1.0 can still check and install them.
-
-A bot list takes both names of a skill. Version 1.1.0 refuses the new words in a bot list and in `plot.toml`. Update every computer first, then use the new words there.
-
-## Your settings folder
-
-Guides now name `~/.config/ikarus` as the folder for your own settings. Your computer has `~/.config/slop`, and Ikarus keeps using it. Read `~/.config/slop` wherever a guide says `~/.config/ikarus`.
-
-Use one of the two folders. As soon as `~/.config/ikarus` exists, Ikarus reads only that one, and `ikarus doctor` reports that both exist. You can rename `~/.config/slop` to `~/.config/ikarus` when every session on this computer runs version 1.2.0 or later. Version 1.1.0 reads only `~/.config/slop`.
-
 ## Update
 
-From 1.1.0, use the release file as the steps below show. `slop update --to` works from 1.2.0 on. Version 1.1.0 answers `attestation refused` to a new build and stays as it is.
+From 1.1.0, use the release file as the steps below show. `ikarus update --to` works from 1.2.0 on. The same step in version 1.1.0 answers `attestation refused` to a new build, and 1.1.0 stays as it is.
 
-1. If you come from 1.1.0, first read "What you must do" under "Upgrading to 1.2.0" in [the notes for 1.2.0](releases.md). Those points apply to you too.
+1. If you come from 1.1.0, open [What you must do](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#what-you-must-do) in the notes for 1.2.0. Do its steps 1 to 3 now. Where step 3 tells you to download and update, use the file for 2.0.0 as steps 2 and 3 here show. Stop in those notes after step 3 and go on here.
 
 2. Download and check the file as [the guide](releases.md#install-or-update-from-a-release) shows. Go on only when the check prints a line that starts with `Good "slop-release-`. A file with one changed byte fails with `incorrect signature`.
 
@@ -73,39 +35,42 @@ From 1.1.0, use the release file as the steps below show. `slop update --to` wor
        ikarus --version
    ```
 
-   This runs the new file. It installs itself beside your current version and keeps that version for the way back. Coming from 1.1.0, it also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, it stays untouched. Then only `slop` starts this program, so check with `slop --version`.
+   This command runs the new file. It installs itself beside your current version and keeps that version for the way back. If you come from 1.1.0, it also adds the command `ikarus`. If another program already sits at `~/.local/bin/ikarus`, the update leaves it untouched. Then only `slop` starts Ikarus, so check with `slop --version`.
 
 4. If you ran `slop update --signed` with version 1.1.0 instead, the command `ikarus` is missing. Run `slop install .local/bin/ikarus`.
 
-5. The update changes the program and refreshes the skill links and the version record in your bot folders. Your own settings, rules, old chats, notes and own skills stay as they are. You apply the new rules and settings for your home folder in a separate step that you control.
+5. The update changes the program and refreshes the skill links and the version record in your bot folders. Your settings, rules, old chats, notes and own skills stay as they are. Apply the new rules and settings for your home folder in a separate step that you control.
 
    ```sh
    cd ~/.local/share/slop/current
-   ./slop install --diff
-   ./slop install
+   ikarus install --diff
+   ikarus install
    ```
 
-   The preview (`--diff`) changes no installed file. The plain install skips each file marked `review` or `preserve`, because it holds your own changes. Your own entries stay in the files it changes. To take the `review` changes too, run the preview again and use the `--adopt` command with the value it prints. The program refuses a value from an earlier preview after files change. Taking a `review replacement` replaces your edited file with the new one, so copy your own lines first.
+   The preview (`--diff`) changes no installed file. The plain install skips each file marked `review` or `preserve`, because it holds your own changes. It keeps your own entries in the files it updates. To take the `review` changes too, run the preview again and use the `--adopt` command with the value it prints. The program refuses a value from an earlier preview after files change. A `review replacement` overwrites your edited file with the new one, so copy your own lines first.
+
+6. If you come from 1.1.0, go back to the notes for 1.2.0 and read steps 4 to 10. The commands of step 4 there are the ones you just ran in step 5 here.
 
 ## Sessions that run during the update
 
-A running session keeps the version it started with, also after a normal restart. You do not have to stop it before the update.
+A running session keeps the version it started with. You do not have to stop it before the update.
 
 To move a session to the new version, [switch the worker build](launcher-recovery.md#switch-the-worker-build) by repeating its launch command with `--redispatch --upgrade`. It still has the rules and skills it started with. If version 1.1.0 started it, use the old skill names there, such as `/harvest`.
 
-To give it the new rules and skills too, [reload its rules](launcher-recovery.md#reload-rules) and tell the session to read them again. Use the repository, plot and session name of its launch command.
+To give it the new rules and skills too, [reload its rules](launcher-recovery.md#reload-rules) after that restart and tell the session to read them again. Use the second command for a session without a repository.
 
 ```sh
 ikarus launch <repo> <plot> <name> --reload
+ikarus launch <plot> <name> --directory --reload
 ```
 
-The program refuses the reload and changes nothing if you have changed who may accept finished work since the session started.
+If you changed who may accept finished work since the session started, the program refuses the reload and changes nothing.
 
-An OpenCode session needs a named model now. If you started one without a model, restart it with `--redispatch --upgrade --repin --tool opencode --model <provider/model>`.
+A normal restart with `--redispatch` keeps the version of the session. An OpenCode session that 1.1.0 started is the exception. Its version is too old for the restart, so the program refuses it and tells you to add `--upgrade`. If you started that session without a model, use the command in step 9 of the notes for 1.2.0. Update Ikarus on every computer before you start OpenCode sessions there with `--host`.
 
 ## Go back
 
-Before you go back to 1.1.0, change `[autopilot]` in `plot.toml` to `[hypergrowth]` and change the new skill names in a bot list to the old ones. Version 1.1.0 refuses the new words. If you renamed the settings folder, name it `~/.config/slop` again. Use `slop` again in your own scripts.
+If you go back to 1.1.0, first read the end of [What you must do](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#what-you-must-do) in the notes for 1.2.0. It says which names and entries to change back, and it applies to 2.0.0 too.
 
 Switch back with this command.
 
@@ -113,10 +78,8 @@ Switch back with this command.
 slop update --rollback
 ```
 
-It selects the version you had before. Running it a second time returns to 2.0.0. Version 1.1.0 does not know the command `ikarus`, so going back to it removes the command. After you return to 2.0.0, `slop install .local/bin/ikarus` brings it back.
+It selects the version you had before. Run it a second time to return to 2.0.0. The rules and settings in your home folder go back in a separate step. Run the preview and install from step 5 again, in version 1.1.0 with `slop` instead of `ikarus`.
 
-The rules and settings in your home folder go back in a separate step. Run the preview and install of step 5 again.
-
-If you go back to 1.1.0 and use agy, remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json`. Version 1.1.0 does not know this check, so agy would get the message "The turn end check did not run" at the end of a turn. The end of [the notes for 1.2.0](releases.md) names one more leftover.
+If you went back to 1.1.0, use `slop` again in your own scripts. Version 1.1.0 does not know the command `ikarus`, and going back removes it. After you return to 2.0.0, do step 4 to bring it back.
 
 A session that you moved to 2.0.0 keeps 2.0.0 until you restart it with `--redispatch --upgrade`.
