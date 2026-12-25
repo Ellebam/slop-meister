@@ -114,7 +114,7 @@ Before you edit, run `ikarus cellar status --porcelain -- <path>`. Write `fields
 
 1. Recap, the planet sections from step 4 under the heading `## Recap`.
 2. Summary, three to five sentences on what changed and what did not.
-3. Spine numbers, the weekly rows of W1 and W2 with what got better and what got worse, read as the guideline says.
+3. Spine numbers, the weekly rows of W1 and W2 with what got better and what got worse, read as the guideline says. Below them, one row per host, tool and week with the known `failures` of [Session measurements](sessions.md) and the [large vault reads](sessions.md#vault), each as a count.
 4. Operator load, one row per kind and week with prompts and triggered requests, per host and summed. Below it, one row per host with refused actions, runs that only got a usage limit, and workspaces left after a docking, as that guideline says. Name a missing number with its reason.
 5. Tokens and speed, requests and tokens per planet, model and week, plus both hosts’ session measures from step 1.
 6. Deliveries, one row per planet and week with the figures from step 2 and acceptance wait per spine session from step 1.

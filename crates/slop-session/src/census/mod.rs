@@ -13,6 +13,7 @@ pub const COMMANDS: &[Command] = &[Command {
     ],
 }];
 
+mod failures;
 mod policy;
 mod prompts;
 mod stops;
@@ -140,6 +141,7 @@ struct Log {
     prompts: prompts::Prompts,
     calls: vault::Calls,
     stops: stops::Stops,
+    failures: failures::Failures,
 }
 
 /// The counts, and status 1 when a source exists but could not be read.
@@ -185,6 +187,8 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
     let mut messages = prompts::Messages::default();
     let mut vault = vault::Vault::new(clients.clone());
     let mut stops = BTreeMap::<_, BTreeMap<_, BTreeMap<_, usize>>>::new();
+    let mut failures = BTreeMap::<_, BTreeMap<_, BTreeMap<_, BTreeMap<_, usize>>>>::new();
+    let mut failed = BTreeSet::new();
     let mut limited = BTreeMap::<_, Limited>::new();
     let mut decisions = policy::Decisions::default();
     let mut groups = BTreeMap::new();
@@ -197,6 +201,7 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
         log.prompts.observe(client, row, d);
         log.calls.observe(client, row, d);
         log.stops.observe(client, row, d);
+        log.failures.observe(client, row);
     };
     let visit = |client: &str, path: &Path, _, d: Details, log: Log| {
         files += 1;
@@ -210,6 +215,16 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
             if let Some(week) = interval.week(time) {
                 let plots = stops.entry(week).or_default();
                 *plots.entry(plot).or_default().entry(cause).or_default() += 1;
+            }
+        }
+        for failure in log.failures.0 {
+            if let Some(week) = interval.week(failure.time)
+                && failed.insert((client.to_owned(), failure.call, failure.kind))
+            {
+                let clients = failures.entry(week).or_default();
+                let plots = clients.entry(client.to_owned()).or_default();
+                let kinds = plots.entry(plot).or_default();
+                *kinds.entry(failure.kind).or_default() += 1;
             }
         }
         let task = workspace(&d).to_owned();
@@ -290,6 +305,6 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
     }
     Ok(
         json!({"schema":2,"host":host,"interval":[arg("since"),arg("until")],"cells":cells,"coverage":coverage,"files":files,"decisions":decisions.report(limits),"notes_bytes":notes,
-            "stops":stops,"limit_only_runs":limited,"messages":messages.report(),"vault":vault.report()}),
+            "stops":stops,"failures":failures,"limit_only_runs":limited,"messages":messages.report(),"vault":vault.report()}),
     )
 }
