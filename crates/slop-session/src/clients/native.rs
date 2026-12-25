@@ -33,20 +33,30 @@ fn messages(home: &Path, ws: &Path, id: &str, deadline: Instant) -> Option<Vec<V
     }
 }
 
-/// The answer to the kickoff.
+/// The answer to the kickoff, which must be the first prompt, or to the same kickoff sent again.
+/// An answer to another prompt proves nothing, and one that still runs can end with an error.
 fn opencode(messages: &[Value], text: &str) -> Option<Value> {
-    let user = messages.iter().find(|m| m["type"] == "user")?;
-    if !delivered(user["text"].as_str()?, text) {
+    let mut prompts = messages.iter().filter(|m| m["type"] == "user");
+    if !delivered(prompts.next()?["text"].as_str()?, text) {
         return None;
     }
-    let mut answers = messages.iter().filter(|m| m["type"] == "assistant");
-    let first = answers.clone().next()?;
-    Some(
-        answers
-            .find(|m| m["error"].is_null())
-            .unwrap_or(first)
-            .clone(),
-    )
+    let mut kickoff = false;
+    let mut refused = None;
+    let mut running = false;
+    for message in messages {
+        if message["type"] == "user" {
+            kickoff = message["text"].as_str().is_some_and(|t| delivered(t, text));
+        } else if kickoff && message["type"] == "assistant" {
+            if !message["error"].is_null() {
+                refused = refused.or(Some(message));
+            } else if message["time"]["completed"].is_number() {
+                return Some(message.clone());
+            } else {
+                running = true;
+            }
+        }
+    }
+    refused.filter(|_| !running).cloned()
 }
 
 /// The model of an answer. An answer that is only an error of the provider is no worker at work.
@@ -209,4 +219,34 @@ pub(super) fn find(
     let response = json!({"sessionId":id,"cwd":ws,"type":"assistant","message":{"model":actual}});
     terminal::write(&path, &format!("{user}\n{response}\n"), 0o600)?;
     Ok(Found::Proof(json!({"session":id,"evidence":path})))
+}
+
+#[test]
+fn only_a_finished_answer_to_the_kickoff_counts() {
+    let user = |text: &str| json!({"type":"user","text":text});
+    let answer = |n: u64| json!({"type":"assistant","n":n,"time":{"created":1,"completed":2}});
+    let running = json!({"type":"assistant","time":{"created":1}});
+    let refused = json!({"type":"assistant","n":9,"time":{"created":1,"completed":2},"error":{"type":"provider.auth"}});
+    let (one, two) = (answer(1), answer(2));
+    let (kickoff, other) = (user("Go."), user("Say hello."));
+    let again = user(&format!("Go.{NOTICE}"));
+    let cases = [
+        (vec![&kickoff, &one, &two], Some(1)),
+        (vec![&kickoff, &running], None),
+        (vec![&kickoff], None),
+        (vec![&other, &kickoff, &one], None),
+        (vec![&kickoff, &refused], Some(9)),
+        (vec![&kickoff, &refused, &other, &one], Some(9)),
+        (vec![&kickoff, &refused, &again, &running], None),
+        (vec![&kickoff, &refused, &again, &one], Some(1)),
+        (
+            vec![&kickoff, &refused, &other, &one, &kickoff, &two],
+            Some(2),
+        ),
+    ];
+    for (messages, expected) in cases {
+        let messages: Vec<Value> = messages.into_iter().cloned().collect();
+        let found = opencode(&messages, "Go.").map(|m| m["n"].as_u64().unwrap());
+        assert_eq!(found, expected, "{messages:?}");
+    }
 }

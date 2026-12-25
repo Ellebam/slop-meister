@@ -34,16 +34,19 @@ fn complete(bytes: &[u8], mac: &str, linux: &str, run: &str) -> bool {
 }
 
 /// The one fixed line in which the program names the host, the tool and the refused rule.
-/// It never holds text of an answer, so a longer or odd line is dropped.
+/// Only reasons of the list of the program are shown, so no text of an answer gets out.
 fn reason(bytes: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(bytes).ok()?;
     let line = v["error"].as_str()?;
-    (!line.is_empty()
-        && line.len() <= 160
-        && line
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b" :,.-".contains(&c)))
-    .then(|| line.into())
+    let start = line.strip_prefix("Linux: ").unwrap_or(line);
+    let known = match start.split_once(" live start failed during ") {
+        Some((tool, stage)) => ["claude", "codex", "agy"].contains(&tool).then_some(stage),
+        None => Some(line),
+    }?;
+    include_str!("../../crates/slop-session/src/launch/live-reasons.txt")
+        .lines()
+        .any(|fixed| fixed == known)
+        .then(|| line.into())
 }
 
 pub(super) fn run(args: &[String]) -> Result<()> {
@@ -178,6 +181,10 @@ fn a_failure_names_its_reason_and_no_answer() {
         json!(""),
         json!("**Goal** Keep notes.\n**Plan** Save them."),
         json!("word ".repeat(40)),
+        json!("my private words"),
+        json!("Linux: my private words"),
+        json!("codex live start failed during first reply: my private words"),
+        json!("my private words live start failed during launch"),
         Value::Null,
     ] {
         assert_eq!(read(odd), None);
