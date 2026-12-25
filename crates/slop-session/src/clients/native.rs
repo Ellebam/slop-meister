@@ -46,6 +46,8 @@ fn opencode(messages: &[Value], text: &str) -> Option<Value> {
     for message in messages {
         if message["type"] == "user" {
             kickoff = message["text"].as_str().is_some_and(|t| delivered(t, text));
+            // An answer from before the kickoff was sent again can have stopped without an end.
+            running &= !kickoff;
         } else if kickoff && message["type"] == "assistant" {
             if !message["error"].is_null() {
                 refused = refused.or(Some(message));
@@ -238,6 +240,8 @@ fn only_a_finished_answer_to_the_kickoff_counts() {
         (vec![&kickoff, &refused], Some(9)),
         (vec![&kickoff, &refused, &other, &one], Some(9)),
         (vec![&kickoff, &refused, &again, &running], None),
+        (vec![&kickoff, &running, &again, &refused], Some(9)),
+        (vec![&kickoff, &refused, &again, &running, &other], None),
         (vec![&kickoff, &refused, &again, &one], Some(1)),
         (
             vec![&kickoff, &refused, &other, &one, &kickoff, &two],
