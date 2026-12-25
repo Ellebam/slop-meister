@@ -22,11 +22,9 @@ if (args[0] === 'session' && args[1] === 'import') {
   assert.deepEqual(info.model,{id:'model',providerID:'fixture'})
   assert.equal(info.location.directory,ws)
   assert.deepEqual(messages,[])
+  assert.match(info.id,/^ses_[0-9a-f]{32}$/)
   if (process.env.TEST_NO_IMPORT) process.exit(1)
   fs.writeFileSync(HOME+'/imported',info.id)
-} else if (args[0] === 'session' && args[1] === 'list') {
-  assert.equal(args.at(-1),'--standalone')
-  console.log(JSON.stringify([{created:Date.now(),directory:ws,id:used()}]))
 } else if (args[0] === 'session') {
   assert.deepEqual([args[1],args[3]],['export','--standalone'])
   const late = process.env.TEST_LATE && !fs.existsSync(HOME+'/looked')

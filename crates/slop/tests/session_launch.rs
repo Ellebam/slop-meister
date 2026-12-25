@@ -23,7 +23,6 @@ mod gates;
 const OPENCODE: &str = r#"#!/bin/sh
 case "$1 $2" in
 '--help ') echo '  --standalone' ;;
-'session list') printf '[{"id":"ses_one","directory":"%s","created":9999999999999}]\n' "$PWD" ;;
 'session export') exec node -e '
 const {readFileSync} = require("node:fs"), {basename} = require("node:path"), directory = process.cwd()
 const text = readFileSync(process.env.PLOT_SESSION_STATE_DIR+"/"+basename(directory)+".md","utf8").trimEnd()

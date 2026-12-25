@@ -241,3 +241,30 @@ fn log(home: &Path, tool: &str, session: &str) -> Result<PathBuf, &'static str> 
     }
     matched.ok_or("unknown-session")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::session;
+
+    #[test]
+    fn only_opencode_has_session_numbers_of_its_own_form() {
+        let uuid = "00000000-0000-4000-8000-000000000001";
+        for (tool, id, fits) in [
+            ("claude", uuid, true),
+            ("opencode", uuid, true),
+            ("opencode", "ses_0aZ9", true),
+            ("claude", "ses_0aZ9", false),
+            ("opencode", "ses_", false),
+            ("opencode", "0aZ9", false),
+            ("opencode", "ses_../0", false),
+        ] {
+            assert_eq!(session(tool, id), fits, "{tool} {id}");
+        }
+        for (length, fits) in [(128, true), (129, false)] {
+            assert_eq!(
+                session("opencode", &format!("ses_{:0>1$}", "", length - 4)),
+                fits
+            );
+        }
+    }
+}

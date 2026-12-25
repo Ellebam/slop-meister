@@ -1168,6 +1168,19 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
     let plain_oc = t.launch(&["--redispatch"]);
     assert_eq!(plain_oc["ok"], true, "{plain_oc}");
 
+    // A saved number that OpenCode does not make restarts nothing.
+    let saved = t.home.join(format!(
+        ".local/state/slop/launch/{}.json",
+        sha256(path(ws))
+    ));
+    let good = read(&saved);
+    let mut bad = good.clone();
+    bad["session_id"] = "ses_../0".into();
+    put(&saved, bad.to_string());
+    let refused = t.launch(&["--redispatch"]);
+    assert_eq!(refused["error"], "unconfirmed task identity", "{refused}");
+    put(&saved, good.to_string());
+
     // 5. A workspace program that cannot run the start command is named before the worker stops.
     installed(&t.home, OLDER);
     let older = t.launch(&["--redispatch", "--upgrade"]);
