@@ -225,6 +225,13 @@ pub fn figure(text: &str, german: bool) -> Option<(f64, String)> {
     Some((value, rest.trim().to_lowercase()))
 }
 
+/// "1 day" and "2 days" are one unit. "5 m" and "30 ms" are not, so a short unit has no plural.
+fn plural(one: &str, many: &str) -> bool {
+    let ending = many.strip_prefix(one).unwrap_or("");
+    one.chars().filter(|c| c.is_alphabetic()).count() >= 3
+        && matches!(ending, "s" | "es" | "e" | "n" | "en" | "er")
+}
+
 /// The lengths of bars that stand side by side. Bars start at zero and share one unit.
 pub fn lengths(texts: &[(&str, usize)], german: bool, way_out: &str) -> Result<Vec<f64>> {
     let mut unit: Option<String> = None;
@@ -242,13 +249,8 @@ pub fn lengths(texts: &[(&str, usize)], german: bool, way_out: &str) -> Result<V
                 format!("a bar cannot show the negative {text}{way_out}"),
             );
         }
-        // "1 day" and "2 days" are one unit, "30 min" and "2 h" are not.
         let first = unit.get_or_insert_with(|| rest.clone());
-        let same = *first == rest
-            || !first.is_empty()
-                && !rest.is_empty()
-                && (first.starts_with(&rest) || rest.starts_with(&*first));
-        if !same {
+        if *first != rest && !plural(first, &rest) && !plural(&rest, first) {
             return stop(
                 line,
                 format!("\"{text}\" has another unit than the bar before it{way_out}"),
@@ -261,7 +263,7 @@ pub fn lengths(texts: &[(&str, usize)], german: bool, way_out: &str) -> Result<V
 
 #[cfg(test)]
 mod tests {
-    use super::figure;
+    use super::{figure, lengths};
 
     #[test]
     fn numbers_follow_the_language_of_the_page() {
@@ -281,5 +283,18 @@ mod tests {
         }
         assert!(figure("none", false).is_none());
         assert!(figure(&"9".repeat(400), false).is_none());
+    }
+
+    #[test]
+    fn only_a_plural_is_the_same_unit() {
+        for (one, other, same) in [
+            ("1 day", "2 days", true),
+            ("3 Stunden", "1 Stunde", true),
+            ("5 m", "30 ms", false),
+            ("4 days 12 h", "4 days", false),
+        ] {
+            let bars = lengths(&[(one, 1), (other, 2)], false, "");
+            assert_eq!(bars.is_ok(), same, "{one} and {other}");
+        }
     }
 }
