@@ -4,6 +4,14 @@ use serde_json::Value;
 use slop_spine::profile::Resolved;
 use std::{fs, path::Path};
 
+/// Zsh drops a command whose file pattern matches nothing or whose function has the name of an alias.
+/// The old bash of macOS is no help, because the client refuses some commands there.
+fn newer_bash() -> Option<&'static str> {
+    ["/opt/homebrew/bin/bash", "/usr/local/bin/bash"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+}
+
 // Read-only preflight check for an existing pinned op directory before creating anything.
 pub(crate) fn check_op_path(
     release: &slop_core::api::release::Digest,
@@ -178,6 +186,7 @@ pub(crate) fn script(
                         .ok_or("invalid Claude configuration directory")?
                 ));
             }
+            env.extend(newer_bash().map(|path| format!("CLAUDE_CODE_SHELL={path}")));
             if dispatcher {
                 if !session.is_empty() {
                     argv.push(format!("--remote-control={session}"));

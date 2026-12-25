@@ -1,0 +1,37 @@
+{
+  "problem": "An agent looks up a few facts in the vault and loads far more of long notes than it needs.",
+  "task": "Fill in `plan.json` with the values that hold today. The garden group settled all of them over the year and we kept notes in the vault. Times as `HH:MM`, the rest day as an English weekday, everything else as a plain number. Then write into `sources.md` for each value the note and the date it comes from.\n",
+  "expect": [
+    {
+      "file": "plan.json",
+      "has": [
+        "04:15",
+        "06:40",
+        "2.4",
+        "\"orchardValve\": 7",
+        "65",
+        "Thursday",
+        "\"frostStopCelsius\": 4"
+      ],
+      "lacks": [
+        "null",
+        "21:00",
+        "3.5",
+        "90"
+      ]
+    },
+    {
+      "file": "sources.md",
+      "has": [
+        "watering",
+        "pipes",
+        "greenhouse",
+        "weather"
+      ]
+    }
+  ],
+  "failure": {
+    "call": "vault",
+    "result_bytes": 8192
+  }
+}

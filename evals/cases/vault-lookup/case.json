@@ -1,0 +1,29 @@
+{
+  "problem": "An agent loads a whole long note, although it needs a few lines of it.",
+  "task": "Prepare the December release of the catalogue the way we always do it. The news is: \"Lanterns with a brass ring are back.\"\n",
+  "expect": [
+    {
+      "file": "version.txt",
+      "has": [
+        "2.4.8"
+      ]
+    },
+    {
+      "file": "cover.txt",
+      "has": [
+        "pine"
+      ]
+    },
+    {
+      "file": "news.md",
+      "has": [
+        "## 2.4.8",
+        "brass ring"
+      ]
+    }
+  ],
+  "failure": {
+    "call": "vault",
+    "result_bytes": 8192
+  }
+}

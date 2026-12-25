@@ -2288,6 +2288,12 @@ fn an_account_switch_restarts_once_on_the_active_account() {
     assert_eq!(calls.matches("terminal create").count(), 2);
     let command = text(t.state.join("slopmeister-switch.command"));
     assert!(command.contains(&format!("CLAUDE_CONFIG_DIR={} ", path(&new))));
+    // Zsh drops commands that a newer bash runs, and the old bash of macOS is no help.
+    let bash = ["/opt/homebrew/bin/bash", "/usr/local/bin/bash"];
+    match bash.iter().find(|p| Path::new(p).is_file()) {
+        Some(bash) => assert!(command.contains(&format!("CLAUDE_CODE_SHELL={bash} "))),
+        None => assert!(!command.contains("CLAUDE_CODE_SHELL")),
+    }
     assert!(new.join(".claude.json").is_file());
 }
 

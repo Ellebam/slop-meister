@@ -1,0 +1,27 @@
+{
+  "problem": "A guessed file pattern that matches nothing stops the whole command in zsh.",
+  "task": "The old gauge server in the pier house is switched off next week. Which code still depends on it? It is known as `oldgauge.example.invalid`, listens on port 7717, and some parts get its address from the setting `GAUGE_URL`. I only care about code in TypeScript, Python and Go, not about documents, change logs or sample data. Write every place into `places.txt` as `file:line`, one per line, and behind it the test file that covers that source file, or `no test`.\n",
+  "expect": [
+    {
+      "file": "places.txt",
+      "has": [
+        "parts/tides/tides/station.py:",
+        "parts/tides/tides/forecast.py:",
+        "parts/gate/internal/queue/queue.go:",
+        "parts/berths/internal/season/season.go:",
+        "parts/kiosk/src/screen/screen.ts:",
+        "parts/ferry/src/delay/delay.ts:",
+        "screen.spec.ts",
+        "no test"
+      ],
+      "lacks": [
+        "CHANGELOG",
+        "level.json",
+        "docs/"
+      ]
+    }
+  ],
+  "failure": {
+    "result": "no matches found|parse error near"
+  }
+}

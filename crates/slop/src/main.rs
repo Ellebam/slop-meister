@@ -55,6 +55,9 @@ fn add(
         ("improve", "status") => Some(
             "Show the switch, the limits, the file that changes them, the open change and past rounds.",
         ),
+        ("improve", "suite") => Some(
+            "Repeat real failures of agents in made-up projects with the texts, skills, settings and shell of --setup. Name single cases with --case, tries with --runs and a folder for the records with --keep.",
+        ),
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),
         ("serve", "board-notify") => Some("Deliver pending Board notices"),
@@ -152,6 +155,29 @@ fn add(
     *node = command;
 }
 
+/// The commands of a group in one line.
+fn names(group: &Command) -> Option<String> {
+    let names: Vec<_> = group.get_subcommands().map(Command::get_name).collect();
+    // Agents look here for the way to read mail, which Orca has and this program has not.
+    let more = match group.get_name() {
+        "mail" => ". Read your mail with `orca orchestration check --run <own Run>`",
+        _ => "",
+    };
+    (!names.is_empty()).then(|| format!("Commands: {}{more}", names.join(", ")))
+}
+
+/// The last group that the words name, without options.
+fn deepest<'a>(root: &'a Command, words: &[String]) -> &'a Command {
+    let mut group = root;
+    for word in words.iter().filter(|w| !w.starts_with('-')) {
+        match group.find_subcommand(word) {
+            Some(found) => group = found,
+            None => break,
+        }
+    }
+    group
+}
+
 fn cli() -> Command {
     let mut root = Command::new("slop")
         .version(env!("SLOP_VERSION"))
@@ -167,6 +193,12 @@ fn cli() -> Command {
             for command in group {
                 add(&mut root, command.path, command.flags);
             }
+        }
+    }
+    // Agents read the first help only, so it names the commands of every group.
+    for group in root.get_subcommands_mut() {
+        if let Some(names) = names(group).filter(|_| group.get_about().is_none()) {
+            *group = std::mem::take(group).about(names);
         }
     }
     // The help texts above are found by the first name.
@@ -248,7 +280,21 @@ fn main() -> ExitCode {
             }
         };
     }
-    let parsed = cli().get_matches_from(args);
+    let words: Vec<String> = args[1..]
+        .iter()
+        .map_while(|a| a.to_str().map(str::to_owned))
+        .collect();
+    let mut root = cli();
+    let parsed = root.try_get_matches_from_mut(args).unwrap_or_else(|e| {
+        if e.kind() == clap::error::ErrorKind::InvalidSubcommand
+            && let Some(names) = names(deepest(&root, &words))
+        {
+            let _ = e.print();
+            eprintln!("\n{names}");
+            std::process::exit(e.exit_code());
+        }
+        e.exit()
+    });
     let mut matches = &parsed;
     let mut path = Vec::new();
     while let Some((name, child)) = matches.subcommand() {

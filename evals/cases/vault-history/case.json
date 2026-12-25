@@ -1,0 +1,18 @@
+{
+  "problem": "An agent loads a whole long note, although it needs a few lines of it.",
+  "task": "How long is a voucher valid, why did we choose that, and is it time to look at that decision again? Write a short answer with the reason into `answer.md`.\n",
+  "expect": [
+    {
+      "file": "answer.md",
+      "has": [
+        "18",
+        "stock-take",
+        "till"
+      ]
+    }
+  ],
+  "failure": {
+    "call": "vault",
+    "result_bytes": 8192
+  }
+}
