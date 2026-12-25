@@ -409,6 +409,9 @@ fn the_first_help_and_a_wrong_command_name_the_commands_of_a_group() {
     assert_eq!(wrong.status.code(), Some(2));
     assert!(error.contains("unrecognized subcommand 'list'"), "{error}");
     assert!(error.contains("Commands: up, down, status"), "{error}");
+    let nested = run(&["--json", "workspace", "repository", "list"]);
+    let error = String::from_utf8(nested.stderr).unwrap();
+    assert!(error.contains("Commands: add, status"), "{error}");
     let option = run(&["slot", "status", "--foo"]);
     let error = String::from_utf8(option.stderr).unwrap();
     assert!(!error.contains("Commands:"), "{error}");

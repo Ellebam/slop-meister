@@ -166,6 +166,18 @@ fn names(group: &Command) -> Option<String> {
     (!names.is_empty()).then(|| format!("Commands: {}{more}", names.join(", ")))
 }
 
+/// The last group that the words name, without options.
+fn deepest<'a>(root: &'a Command, words: &[String]) -> &'a Command {
+    let mut group = root;
+    for word in words.iter().filter(|w| !w.starts_with('-')) {
+        match group.find_subcommand(word) {
+            Some(found) => group = found,
+            None => break,
+        }
+    }
+    group
+}
+
 fn cli() -> Command {
     let mut root = Command::new("slop")
         .version(env!("SLOP_VERSION"))
@@ -268,11 +280,14 @@ fn main() -> ExitCode {
             }
         };
     }
-    let group = args.get(1).and_then(|a| a.to_str()).map(str::to_owned);
+    let words: Vec<String> = args[1..]
+        .iter()
+        .map_while(|a| a.to_str().map(str::to_owned))
+        .collect();
     let mut root = cli();
     let parsed = root.try_get_matches_from_mut(args).unwrap_or_else(|e| {
         if e.kind() == clap::error::ErrorKind::InvalidSubcommand
-            && let Some(names) = group.and_then(|g| names(root.find_subcommand(g)?))
+            && let Some(names) = names(deepest(&root, &words))
         {
             let _ = e.print();
             eprintln!("\n{names}");

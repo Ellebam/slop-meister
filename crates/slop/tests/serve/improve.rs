@@ -701,7 +701,7 @@ fn the_suite_scores_old_failures_with_the_texts_of_the_setup() {
             "binary-word",
             "alias g=git",
             "Robin",
-            "bypassPermissions",
+            "dontAsk",
         ] {
             assert!(text.contains(word), "{word}: {text}");
         }
@@ -732,10 +732,22 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     let settings: Value = serde_json::from_str(&s.files("settings.")[0]).unwrap();
     let home = s.w.home.to_str().unwrap();
     assert_eq!(settings["env"]["LAMP"], "on");
+    // The file tools reach the throwaway folder only, and no hook starts outside of the sandbox.
+    let allow = settings["permissions"]["allow"].as_array().unwrap();
+    let files: Vec<_> = allow.iter().filter_map(Value::as_str).collect();
+    assert_eq!(files[..3], ["Bash", "Agent", "Skill"]);
+    assert_eq!(files.len(), 7);
+    assert!(files[3..].iter().all(|rule| rule.contains("/tmp/trial-")));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny[0].as_str().unwrap().ends_with("/project/.claude/**)"));
     assert_eq!(
-        settings["permissions"],
-        json!({"deny": [format!("Read(/{home}/**)"), format!("Edit(/{home}/**)")]})
+        deny[1..],
+        [
+            json!(format!("Read(/{home}/**)")),
+            json!(format!("Edit(/{home}/**)"))
+        ]
     );
+    assert_eq!(settings["disableAllHooks"], true);
     let fence = &settings["sandbox"];
     assert_eq!(
         (&fence["enabled"], &fence["failIfUnavailable"]),
@@ -770,7 +782,7 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
         ours["sandbox"]["filesystem"]["denyRead"],
         json!([home, outside])
     );
-    assert_eq!(ours["permissions"]["deny"].as_array().unwrap().len(), 4);
+    assert_eq!(ours["permissions"]["deny"].as_array().unwrap().len(), 5);
     assert!(
         s.files("seen.")
             .iter()
@@ -801,4 +813,20 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     s.case("guess", &json!({"result": "x"}));
     s.write(&s.setup.join("settings.json"), r#"{"hooks":{}}"#);
     refused(&[], "take hooks out");
+    let helper = r#"{"apiKeyHelper":"x"}"#;
+    s.write(&s.setup.join("settings.json"), helper);
+    refused(&[], "take apiKeyHelper out");
+    s.write(&s.setup.join("settings.json"), "{}");
+    let mut cmd = s.w.sandbox.command(SLOP);
+    cmd.args(["improve", "suite", s.cases.to_str().unwrap(), "--setup"])
+        .arg(&s.setup)
+        .env("HTTPS_PROXY", "http://robin:made-up@proxy.invalid");
+    let out = cmd.output().unwrap();
+    assert!(!out.status.success());
+    let text = [out.stdout, out.stderr].concat();
+    assert!(String::from_utf8_lossy(&text).contains("HTTPS_PROXY holds a password"));
+    assert!(!String::from_utf8_lossy(&text).contains("made-up"));
+    let own = s.cases.join("guess/project/.claude/settings.json");
+    s.write(&own, r#"{"permissions":{"allow":["Write"]}}"#);
+    refused(&["--case", "guess"], "could open the fence");
 }

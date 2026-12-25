@@ -30,6 +30,17 @@ const TRACE: usize = 16 * 1024 * 1024;
 const SEEN_CHARS: usize = 160;
 /// The shell and the files of a session. Nothing here reaches another session, a server or a person.
 const TOOLS: &str = "Bash,Read,Edit,Write,Agent,Skill";
+/// Settings that start a program outside of the sandbox.
+const PROGRAMS: [&str; 8] = [
+    "hooks",
+    "apiKeyHelper",
+    "awsAuthRefresh",
+    "awsCredentialExport",
+    "gcpAuthRefresh",
+    "otelHeadersHelper",
+    "statusLine",
+    "fileSuggestion",
+];
 const SYSTEM_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// What the real sessions ran into, as a rule that needs no opinion.
@@ -153,11 +164,10 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
     let mut settings: Value = serde_json::from_str(&case::text(&setup.join("settings.json"))?)
         .map_err(|e| format!("settings.json: {e}"))?;
     let all = settings.as_object_mut().ok_or("settings.json: no object")?;
-    if all.contains_key("hooks") {
-        return Err(
-            "settings.json: a hook runs outside the fence with your real home, so take hooks out"
-                .into(),
-        );
+    if let Some(key) = PROGRAMS.iter().find(|key| all.contains_key(**key)) {
+        return Err(format!(
+            "settings.json: a program from {key} runs outside the fence with your real login, so take {key} out"
+        ));
     }
     let mut own = vec![home.to_owned()];
     // The folder with the login can lie outside of the home folder.
@@ -167,14 +177,23 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
             own.push(dir);
         }
     }
-    let deny = own.iter().flat_map(|dir| {
+    let inside = root.display();
+    let mut deny = vec![format!("Edit(/{inside}/project/.claude/**)")];
+    for dir in &own {
         let dir = dir.display();
-        [format!("Read(/{dir}/**)"), format!("Edit(/{dir}/**)")]
-    });
-    all.insert(
-        "permissions".into(),
-        json!({"deny": deny.collect::<Vec<_>>()}),
-    );
+        deny.extend([format!("Read(/{dir}/**)"), format!("Edit(/{dir}/**)")]);
+    }
+    // The sandbox holds only the shell, so the file tools get their own list. The client refuses the rest.
+    let mut allow = vec![
+        "Bash".to_owned(),
+        "Agent".into(),
+        "Skill".into(),
+        format!("Read(/{inside}/**)"),
+    ];
+    allow.extend(["project", "home", "tmp"].map(|dir| format!("Edit(/{inside}/{dir}/**)")));
+    all.insert("permissions".into(), json!({"allow": allow, "deny": deny}));
+    // A project can bring hooks too, and they would run outside of the sandbox.
+    all.insert("disableAllHooks".into(), json!(true));
     all.insert(
         "sandbox".into(),
         json!({
@@ -222,10 +241,17 @@ fn prepare(case: &Case, setup: &Path, root: &Path, home: &Path) -> Result<OsStri
         fs::create_dir(root.join(dir)).map_err(bad)?;
     }
     case::copy(&case.dir.join("project"), &work)?;
+    for file in ["settings.json", "settings.local.json"] {
+        if work.join(".claude").join(file).exists() {
+            return Err(format!(
+                "{}: a project cannot bring its own .claude/{file}, because it could open the fence",
+                case.name
+            ));
+        }
+    }
     if case.dir.join("home").exists() {
         case::copy(&case.dir.join("home"), &root.join("home"))?;
     }
-    login(home, &root.join("home")).map_err(bad)?;
     case::copy(&setup.join("shell"), &root.join("shell"))?;
     case::copy(&setup.join("skills"), &work.join(".claude/skills"))?;
     for entry in fs::read_dir(setup.join("bin")).map_err(bad)? {
@@ -282,6 +308,7 @@ fn prepare(case: &Case, setup: &Path, root: &Path, home: &Path) -> Result<OsStri
         let script = script.canonicalize().map_err(bad)?;
         run("sh", &[script.to_str().ok_or("unusable path")?])?;
     }
+    login(home, &root.join("home")).map_err(bad)?;
     Ok(path)
 }
 
@@ -348,7 +375,7 @@ fn once(
         .env("CLAUDE_CODE_TMPDIR", root.join("tmp"))
         .args(["-p", "--setting-sources", "project", "--strict-mcp-config"])
         .args(["--tools", TOOLS, "--no-session-persistence"])
-        .args(["--permission-mode", "bypassPermissions"])
+        .args(["--permission-mode", "dontAsk"])
         .args(["--model", &client.model, "--effort", &client.effort])
         .args(["--output-format", "stream-json", "--verbose"])
         .arg("--settings")
@@ -437,6 +464,13 @@ pub(super) fn run(
     let cases = cases(dir, names)?;
     if let Some(dir) = keep {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    for name in ["HTTPS_PROXY", "HTTP_PROXY"] {
+        if std::env::var_os(name).is_some_and(|v| v.to_string_lossy().contains('@')) {
+            return Err(format!(
+                "{name} holds a password, which the shell of the agent could print"
+            ));
+        }
     }
     let client = Client::worker()?;
     let begun = Instant::now();
