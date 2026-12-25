@@ -7,6 +7,7 @@ import {createWorld} from './sim.mjs';
 import {demoWorld} from './demo.mjs';
 import {liveWorld} from './world.mjs';
 import {addPlatform} from './platform.mjs';
+import {addDrawing} from './draw.mjs';
 import {addLabels} from './labels.mjs';
 import {makeMix} from './theme.mjs';
 import {TURN, distances, shapeOf, sizeOf, spring, turnAt} from './rings.mjs';
@@ -30,6 +31,18 @@ test('the spring ends in about a second at any speed of the page, without oversh
     assert.ok(t > .6 && t < 2.2, `${fps} pictures a second: ${t} s`); assert.equal(value.wide, 1); }
   const value = {wide: 0}, speed = {}; for (let i = 0; i < 20; i++) spring(value, speed, {wide: 1}, 1 / 60); const before = value.wide; spring(value, speed, {wide: .5}, 1 / 60);
   assert.ok(Math.abs(value.wide - before) < .1, 'a new goal makes a jump');
+});
+
+test('the ring of our own things has a line, the services have none, and every agent keeps the line of its orbit', () => {
+  const W = demoWorld({seed: 7}, () => 1e12); W.layout('project'); W.place(1, false); for (const o of W.objs) { o.x = o.tx; o.y = o.ty; o.z = o.tz; o.vis = 1; }
+  for (const phone of [true, false]) { const E = {W, cam: createCamera(), C: makeMix().colors, R: {seg() {}, sp() {}}, inFocus: () => true, phone}, big = [], orbits = []; addDrawing(E);
+    E.seg = (...a) => big.push(a); E.flatRing = (...a) => orbits.push(a); E.orbits();
+    // The line runs through You and the Vault and nowhere near a service.
+    const gap = o => Math.min(...big.map(([x, , z]) => Math.hypot(x - o.x, z - o.z))); for (const key of ['you', 'vault']) assert.ok(gap(W.hubs[key]) < .5, `${key} stands beside the line`);
+    for (const key of ['claude', 'gpt', 'gemini', 'github', 'web']) assert.ok(gap(W.hubs[key]) > 5, `a line runs through ${key}`);
+    assert.equal(orbits.length, W.agents.length); W.agents.forEach((a, i) => assert.deepEqual([orbits[i][0], orbits[i][2], orbits[i][3]], [a.anchor.x, a.anchor.z, a.orad]));
+    // Without this an orbit beside the line of the ring looks as if it was not there.
+    assert.ok(orbits.every(o => o[6] > .6 * big[0][8]), 'the orbits are too faint beside the ring'); }
 });
 
 test('one turn takes twelve minutes on the wall clock, and only the plots turn', () => {
