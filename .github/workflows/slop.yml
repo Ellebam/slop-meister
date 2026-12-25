@@ -127,7 +127,7 @@ jobs:
   mac:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       TARGET: aarch64-apple-darwin
     steps:
