@@ -97,7 +97,7 @@ First ask your agent or run `ikarus doctor`. It lists what is missing or broken.
 
 ## Change Ikarus itself
 
-Start with [Contributing](../CONTRIBUTING.md). It is short at the top.
+Start with [Contributing](../CONTRIBUTING.md).
 
 | I want to… | Guide |
 |---|---|

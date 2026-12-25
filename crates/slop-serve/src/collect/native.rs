@@ -45,7 +45,8 @@ fn digest(s: &str) -> String {
     hex::sha256(s.as_bytes())
 }
 
-pub(super) fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<()> {
+/// The folder in which the launcher keeps the state of a workspace.
+fn config(home: &Path, workspace: &Path) -> Result<PathBuf> {
     let git = workspace.join(".git");
     let dir = if git.is_file() {
         let value = String::from_utf8(small(&git, 4096, false)?)?;
@@ -59,6 +60,30 @@ pub(super) fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<(
     if !dir.starts_with(home) {
         return Err("root".into());
     }
+    Ok(dir)
+}
+
+/// Whether a question for one more review can be open. Only the second review of a stage asks it,
+/// and a delivery takes it back. The board itself says whether it is open.
+pub(super) fn reviewed(home: &Path, workspace: &Path) -> bool {
+    let read = || -> Result<Vec<Value>> {
+        if !workspace.starts_with(home) || workspace.canonicalize()? != workspace {
+            return Err("workspace".into());
+        }
+        let file = config(home, workspace)?.join("stages.json");
+        Ok(serde_json::from_slice(&small(&file, 65536, true)?)?)
+    };
+    let gates = read().unwrap_or_default();
+    let names: Vec<_> = gates.iter().map(|gate| text(&gate["name"])).collect();
+    let last = names.iter().rposition(|name| *name == "deliver");
+    names[last.map_or(0, |at| at + 1)..].iter().any(|name| {
+        matches!(*name, "plan_review" | "support_review" | "end_review")
+            && names.iter().filter(|other| other == &name).count() > 1
+    })
+}
+
+pub(super) fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<()> {
+    let dir = config(home, workspace)?;
     let state: Value = serde_json::from_slice(&small(&dir.join("state.json"), 65536, true)?)?;
     if state["workspace"] != workspace.to_str().unwrap_or("")
         && state["worktree"] != workspace.to_str().unwrap_or("")

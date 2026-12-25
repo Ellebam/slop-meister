@@ -124,7 +124,11 @@ fn sample(
             pass.unavailable += 1
         }
         // A done session has left the scene, unless it waits for an answer. Its next turn brings it back.
-        if session["state"] != "done" || matches!(text(&session["turn"]), "asks" | "approval") {
+        // The question for one more review stands on the card of its session, so that one stays too.
+        if session["state"] != "done"
+            || matches!(text(&session["turn"]), "asks" | "approval")
+            || rows(&inventory["reviews"]).contains(&agent["handle"])
+        {
             sessions.push(session);
         }
     }
@@ -296,7 +300,9 @@ pub(crate) fn run(
     // A receiver gets no two snapshots within this time.
     let gap = Duration::from_millis(if sender.is_some() { 1250 } else { 400 });
     loop {
-        let inventory = input.clone().unwrap_or_else(|| source.read(!continuous));
+        let inventory = input
+            .clone()
+            .unwrap_or_else(|| source.read(&home, !continuous));
         // A signal that comes during the pass counts for the next one.
         let seen = changed(&signals);
         let (value, cursor) = sample(&home, node, &inventory, &previous, batch, platform.as_ref())?;

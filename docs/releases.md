@@ -95,7 +95,7 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Trust choices
 
-- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `config.toml` in your [settings folder](home-install.md#the-settings-folder), omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
+- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `config.toml` in your [settings folder](home-install.md#the-settings-folder), omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](testing-rust.md#hotfix-drill-before-switching-workstations) on either platform.
 - For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the embedded [release key](../crates/slop-setup/src/update/release.pub) or [trial key](#the-trial-key) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
 - For unsigned development in a trusted checkout, use `slop update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
 
@@ -513,4 +513,4 @@ For a release that GitHub built, such as 1.1.0 and 1.2.0, you can also check whe
 - **One Mac for test and signature.** GitHub signs on a separate machine. Here tests, build and signature run as the same user on one Mac. Harmful code in the tag or in a dependency could change the files and the record before the owner signs, or use the key while it is unlocked. Reading each change is the only protection from it.
 - **The checks of the command prevent mistakes, not an attack.** Any program of the same user can imitate a terminal. The real lock on the key is the approval in 1Password.
 
-A merge does not create a tag or release. Follow the [candidate verification procedure](../CONTRIBUTING.md#rust-candidate) and obtain explicit release authorization before publishing. The upgrade instructions above describe their named versions only.
+A merge does not create a tag or release. Follow the [candidate verification procedure](testing-rust.md#rust-candidate) and obtain explicit release authorization before publishing. The upgrade instructions above describe their named versions only.
