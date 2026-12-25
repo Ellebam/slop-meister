@@ -99,10 +99,13 @@ Fill a new folder with the rendered texts first. It needs `jq` and an installed 
 ```sh
 ikarus render
 task eval:setup -- ~/setup-old
-ikarus improve suite evals/cases --setup ~/setup-old
 ```
 
-If your sessions use your own global rules, copy your installed `~/.claude/CLAUDE.md` over the `CLAUDE.md` in the new folder. Otherwise the round tests the public rules and says little about your sessions.
+If your sessions use your own global rules, copy your installed `~/.claude/CLAUDE.md` over the `CLAUDE.md` in the new folder. Otherwise the round tests the public rules and says little about your sessions. Then start the round.
+
+```sh
+ikarus improve suite evals/cases --setup ~/setup-old
+```
 
 The folder holds plain files. Edit one, or edit `assets/`, render again and fill a second folder. Then run the same cases with `--setup` of that folder and compare.
 
