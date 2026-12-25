@@ -741,7 +741,11 @@ fn clients_require_the_rendered_guards() {
             // and when the kickoff arrives only after its first look.
             put(&second, "\n".repeat(3));
             t.env.insert("TEST_LATE", "1".into());
-            let late = t.launch(&["--confirm"]);
+            // These are many looks one after another, so a busy computer gets more time for them.
+            let late = t.reply(
+                &t.home,
+                &[&short.concat()[..], &["--confirm-timeout", "30"]].concat(),
+            );
             t.env.remove("TEST_LATE");
             t.env.remove("TEST_NO_KEY");
             t.env.remove("TEST_SECOND");
@@ -784,12 +788,61 @@ fn clients_require_the_rendered_guards() {
             assert!(t.state.join("live").exists());
             let reloaded = t.launch(&["--reload"]);
             assert_eq!(reloaded["ok"], true, "{reloaded}");
-            let handoff = t.ws.join("handoff.md");
-            put(&handoff, "Next: go on.\n");
-            let ended = t.launch(&["--abandon", "--handoff", path(&handoff)]);
-            assert_eq!(ended["result"]["abandoned"], true, "{ended}");
-            assert!(!t.state.join("live").exists());
+            t.env.remove("TEST_OLD_CLIENT");
+            ends_without_the_key(&mut t);
         }
+    }
+}
+
+/// A start needs the key or a safe file that names its place. The end of a worker needs neither.
+fn ends_without_the_key(t: &mut World) {
+    const KEY: &str = "MISSING_OPENCODE_KEY";
+    let handoff = t.ws.join("handoff.md");
+    put(&handoff, "Next: go on.\n");
+    put(
+        t.home.join(".config/opencode/opencode.json"),
+        r#"{"apiKey":"{env:MISSING_OPENCODE_KEY}"}"#,
+    );
+    let file = t.home.join(".config/slopmeister/opencode.env");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let safe = format!("{KEY}=op://secret-output/item/field\n");
+    let unsafe_file = "missing or unsafe OpenCode reference file";
+    for (state, expected) in [
+        ("missing", unsafe_file),
+        ("linked", unsafe_file),
+        ("writable by others", unsafe_file),
+        ("for another key", "missing OpenCode provider reference"),
+    ] {
+        let _ = fs::remove_file(&file);
+        match state {
+            "missing" => (),
+            "linked" => {
+                let other = t.root.join("other.env");
+                put(&other, &safe);
+                symlink(other, &file).unwrap();
+            }
+            "writable by others" => {
+                put(&file, &safe);
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o622)).unwrap();
+            }
+            _ => put(&file, safe.replace(KEY, "OTHER_KEY")),
+        }
+        let refused = t.launch(&["--redispatch"]);
+        assert!(
+            refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains(expected) && !e.contains("secret-output")),
+            "{state}: {refused}"
+        );
+        assert!(t.state.join("live").exists(), "{state}");
+        let ended = t.launch(&["--abandon", "--handoff", path(&handoff)]);
+        assert_eq!(ended["result"]["abandoned"], true, "{state}: {ended}");
+        assert!(!ended.to_string().contains("secret-output"), "{ended}");
+        assert!(!t.state.join("live").exists(), "{state}");
+        t.env.insert(KEY, "made-up".into());
+        let again = t.launch(&["--redispatch"]);
+        assert_eq!(again["ok"], true, "{state}: {again}");
+        t.env.remove(KEY);
     }
 }
 

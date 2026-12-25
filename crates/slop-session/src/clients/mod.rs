@@ -298,9 +298,7 @@ pub(crate) fn validate(
             "opencode worker cannot use service actions yet (issue #286, docs/opencode.md)".into(),
         );
     }
-    if tool == "opencode" {
-        provider::required(home)?;
-    } else if s["unattended"] != true {
+    if tool == "agy" && s["unattended"] != true {
         return Err("agy worker cannot honor ask-first".into());
     }
     for path in repo.into_iter().chain(ws.exists().then_some(ws)) {
