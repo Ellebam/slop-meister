@@ -280,13 +280,15 @@ names() {
 
 say "A changed file is refused"
 cp "$new_file" "$work/changed" && printf x >>"$work/changed"
+# A download is not executable before the guide says so, and that step stays untouched.
+install -m 700 "$new_file" "$work/program"
 cp "$new_file.sig" "$work/changed.sig"
 printf 'slop %s\n' "$(cat "${new_file%/*}/release.pub")" >"$work/signers"
 guide() { ssh-keygen -Y verify -f "$work/signers" -I slop -n "slop-release-$target-$new_commit" -s "$1.sig" <"$1"; }
 check "the check of the guide takes the right file" guide "$new_file"
 refused "the check of the guide, one byte more" 'incorrect signature' guide "$work/changed"
 refused "the new program asked for its own file with one byte more" 'signature refused' \
-    inside "$new_file" update --signed "$work/changed" --revision "$new_commit"
+    inside "$work/program" update --signed "$work/changed" --revision "$new_commit"
 cp "$old_file" "$work/changed-old" && printf x >>"$work/changed-old"
 cp "$old_file.sig" "$work/changed-old.sig"
 refused "the old program asked for its own file with one byte more" 'signature refused' \
