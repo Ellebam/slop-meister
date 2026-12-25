@@ -254,9 +254,19 @@ fn a_gate_does_not_count_when_both_sides_changed_a_file() {
     line.commit("Merge");
     let stopped = "Git cannot make it without a conflict";
     line.refused(stopped);
-    // With this setting Git leaves the file behind without a word.
+    // With this setting a newer Git leaves the file behind without a word, but Git 2.39 stops here too.
+    // So the test makes that merge itself, the same with every Git.
     line.w.git(&["config", "merge.renames", "false"]);
-    line.merge("origin/main");
+    line.w
+        .git(&["checkout", "-q", "origin/main", "--", "place"]);
+    line.w.git(&["rm", "-q", "folder/a", "folder/b"]);
+    let tree = line.w.git(&["write-tree"]);
+    let parents = ["-p", "HEAD", "-p", "origin/main"];
+    let merge = line
+        .w
+        .git(&[&["commit-tree", &tree, "-m", "Merge"][..], &parents].concat());
+    line.w.git(&["reset", "-q", "--hard", &merge]);
+    assert_eq!(fs::read_dir(line.w.repo.join("folder")).unwrap().count(), 1);
     line.refused(stopped);
 }
 
