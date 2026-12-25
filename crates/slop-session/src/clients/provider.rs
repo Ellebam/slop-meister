@@ -67,6 +67,15 @@ fn reference(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+/// A shell from before the key was set up does not have it. Only the name is shown, never a value.
+fn unset(names: &BTreeSet<String>, reference: &str) -> String {
+    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    format!(
+        "{} is not set in this shell, but the OpenCode configuration needs it. Start from a new shell, see docs/opencode.md ({reference})",
+        names.join(", ")
+    )
+}
+
 pub(crate) fn required(home: &Path) -> Result<References, String> {
     let mut wanted = names(home)?;
     let mut selected = References::new();
@@ -80,7 +89,7 @@ pub(crate) fn required(home: &Path) -> Result<References, String> {
             && m.mode() & 0o022 == 0
             && m.len() <= 65536
     }) {
-        return Err("missing or unsafe OpenCode reference file".into());
+        return Err(unset(&wanted, "missing or unsafe OpenCode reference file"));
     }
     let text = String::from_utf8(crate::workspace::read(&file)?)
         .map_err(|_| "invalid provider references")?;
@@ -93,7 +102,7 @@ pub(crate) fn required(home: &Path) -> Result<References, String> {
         }
     }
     if !wanted.is_empty() {
-        return Err("missing OpenCode provider reference".into());
+        return Err(unset(&wanted, "missing OpenCode provider reference"));
     }
     Ok(selected)
 }

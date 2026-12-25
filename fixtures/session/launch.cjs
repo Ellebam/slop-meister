@@ -69,6 +69,11 @@ switch (key) {
     fs.appendFileSync(base+'/reads',Date.now()+'\n')
     const first = +fs.readFileSync(base+'/reads','utf8').split('\n')[0]
     const field = process.env.TEST_FIELD
+    // A second process that is gone again at the look after the next one. The time starts anew with it.
+    if (field === 'short second process' && Date.now() > first+2500 && !fs.existsSync(base+'/short')) {
+      fs.writeFileSync(process.env.HOME+'/second','\n')
+      for (const file of ['/short','/reads']) fs.writeFileSync(base+file,Date.now()+'\n')
+    }
     const lines = fs.readFileSync(base+'/'+name+'.md','utf8').trimEnd().split('\n')
     if (field === 'another text' || field === 'a text that changes' && Date.now() > first+3000) lines.push('Wait.')
     const tail = ['  New session   +','  ┃',...lines.map(line=>('  ┃  '+line).trimEnd()),'  ┃','  ┃  Build · model','  ╹'+'▀'.repeat(90),'  ~/shop  ctrl+p commands']

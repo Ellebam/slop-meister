@@ -45,7 +45,9 @@ impl Device<'_> {
         ] {
             cmd.env_remove(key);
         }
-        let out = exchange(&mut cmd, input, Duration::from_secs(30)).map_err(|_| DEVICE)?;
+        let out = exchange(&mut cmd, input, Duration::from_secs(30))
+            .inspect_err(|e| eprintln!("Phone helper: {e}"))
+            .map_err(|_| DEVICE)?;
         String::from_utf8(out).map_err(|_| DEVICE)
     }
     fn screen(&self) -> Result<String> {

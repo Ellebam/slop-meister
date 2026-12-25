@@ -25,7 +25,9 @@ fn docker(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
     let mut cmd = Command::new("docker");
     cmd.args(args).env_remove("DESKTOP_VIEW_PASSWORD");
     if let Some(data) = input {
-        return exchange(&mut cmd, data, TIMEOUT).map_err(|_| FAILED);
+        return exchange(&mut cmd, data, TIMEOUT)
+            .inspect_err(|e| eprintln!("Desktop helper: {e}"))
+            .map_err(|_| FAILED);
     }
     let result = process::run(&mut cmd, TIMEOUT, 16 * 1024 * 1024).map_err(|_| FAILED)?;
     if result.code != 0 {

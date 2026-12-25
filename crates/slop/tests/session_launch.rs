@@ -27,7 +27,7 @@ case "$1 $2" in
 const {readFileSync} = require("node:fs"), {basename} = require("node:path"), directory = process.cwd()
 const text = readFileSync(process.env.PLOT_SESSION_STATE_DIR+"/"+basename(directory)+".md","utf8").trimEnd()
 console.log(JSON.stringify({info:{id:process.argv[1],location:{directory}},messages:[
-  {type:"user",text},{type:"assistant",model:{providerID:"p",id:"m"}}]}))' "$3" ;;
+  {type:"user",text},{type:"assistant",time:{created:1,completed:2},model:{providerID:"p",id:"m"}}]}))' "$3" ;;
 esac
 "#;
 /// A program whose OpenCode start does not take the options of today, as soon as the file is there.

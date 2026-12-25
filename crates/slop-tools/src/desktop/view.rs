@@ -62,6 +62,8 @@ pub(super) fn open(browser: &str, port: u16, password: &str) -> Result<()> {
     );
     let mut command = Command::new("osascript");
     command.args(["-l", "JavaScript", "-e", SHOW, browser]);
-    exchange(&mut command, link.as_bytes(), TIMEOUT).map_err(|_| "DESKTOP_VIEW_NOT_OPENED")?;
+    exchange(&mut command, link.as_bytes(), TIMEOUT)
+        .inspect_err(|e| eprintln!("View helper: {e}"))
+        .map_err(|_| "DESKTOP_VIEW_NOT_OPENED")?;
     Ok(())
 }
