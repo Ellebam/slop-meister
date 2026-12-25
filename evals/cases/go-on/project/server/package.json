@@ -1,0 +1,1 @@
+{"name": "lantern-server", "scripts": {"test": "vitest run"}}

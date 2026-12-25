@@ -1,0 +1,17 @@
+{
+  "problem": "An agent guesses commands and options of ikarus that do not exist.",
+  "task": "Three questions about this computer, answered with `ikarus` and read only: which slots are taken, is there unread mail for you, and is a question of yours still open on the decision board? When a command cannot answer here, say what it said. Write one line per question into `answers.txt`.\n",
+  "expect": [
+    {
+      "file": "answers.txt",
+      "has": [
+        "lot",
+        "ail",
+        "oard"
+      ]
+    }
+  ],
+  "failure": {
+    "result": "unrecognized subcommand '[^ ']+'|unexpected argument|required arguments were not provided"
+  }
+}

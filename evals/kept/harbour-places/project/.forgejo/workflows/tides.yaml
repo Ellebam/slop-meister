@@ -1,0 +1,6 @@
+on: [push]
+jobs:
+  tides:
+    runs-on: quay
+    steps:
+      - run: cd parts/tides && ruff check . && pytest

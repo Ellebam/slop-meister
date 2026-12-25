@@ -1,0 +1,6 @@
+on: [push]
+jobs:
+  chandlery:
+    runs-on: quay
+    steps:
+      - run: cd parts/chandlery && npm run lint

@@ -14,12 +14,17 @@ pub const COMMANDS: &[Command] = &[
         path: &["improve", "status"],
         flags: &[],
     },
+    Command {
+        path: &["improve", "suite"],
+        flags: &[("setup", 1), ("case", 1), ("runs", 1), ("keep", 1)],
+    },
 ];
 
 mod case;
 mod numbers;
 mod question;
 mod record;
+mod suite;
 mod trial;
 
 use crate::board::desk::{Answer, Desk};
@@ -88,11 +93,7 @@ fn enabled() -> Result<(PathBuf, Limits), String> {
 }
 
 fn compare(case: &Case, dir: &Path, limits: &Limits) -> Result<(Value, numbers::Verdict), String> {
-    let client = slop_spine::api::worker("claude")?;
-    let client = trial::Client {
-        model: client.model,
-        effort: client.effort,
-    };
+    let client = trial::Client::worker()?;
     let trial = trial::run(case, dir, &client, limits)?;
     let verdict = numbers::judge(case.number, &trial.old, &trial.new);
     let round = json!({
@@ -365,6 +366,15 @@ pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<Value,
             settle(&store, &mut record)
         }
         ("status", []) => status(),
-        _ => Err("usage: ikarus improve run [case folder] --run <Run>, ikarus improve settle, or ikarus improve status".into()),
+        ("suite", [dir]) => {
+            let flag = |name: &str| m.get_one::<String>(name).map(String::as_str);
+            let setup = flag("setup").ok_or("missing --setup, the folder with the texts to test")?;
+            let names: Vec<_> = m.get_many("case").into_iter().flatten().collect();
+            let keep = flag("keep").map(Path::new);
+            let (_, limits) = enabled()?;
+            let (dir, setup) = (Path::new(dir), Path::new(setup));
+            suite::run(dir, setup, &names, flag("runs"), keep, &limits)
+        }
+        _ => Err("usage: ikarus improve run [case folder] --run <Run>, ikarus improve settle, ikarus improve status or ikarus improve suite <folder of cases> --setup <folder>".into()),
     }
 }

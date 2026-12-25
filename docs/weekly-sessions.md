@@ -81,3 +81,56 @@ One trial stops at 1,500,000 tokens or 20 minutes. To change limits or switch ev
 ```
 
 `ikarus improve status` shows the switch, limits, settings file in use, open question and past rounds. `ikarus improve settle` takes up your answer at once without waiting for the next weekly session. The record in `~/.local/state/slop/improve/` is readable only by you, with no transcript.
+
+## Repeat real failures by hand
+
+`ikarus improve suite` repeats failures that agents had in real sessions. Use it before and after you change a rule, a skill, a setting, an `ikarus` command or the version of the client. It asks nobody and changes nothing. Each run starts the full Claude Code client with its shell in a made-up project, and a script decides the score.
+
+Fill a new folder with the rendered texts first. It needs `jq` and an installed or built `ikarus`.
+
+```sh
+ikarus render
+task eval:setup -- ~/setup-old
+ikarus improve suite evals/cases --setup ~/setup-old
+```
+
+The folder holds plain files. Edit one, or edit `assets/`, render again and fill a second folder. Then run the same cases with `--setup` of that folder and compare.
+
+| File | What an agent gets from it |
+| --- | --- |
+| `CLAUDE.md` | The rules for all sessions |
+| `system.md` | The rules of the planet, added to the system prompt with the `AGENTS.md` of the case |
+| `skills/` | The skills |
+| `settings.json` | The client settings, without hooks |
+| `shell/.zshenv` | The profile of the shell |
+| `bin/ikarus` | The program that the agent calls |
+
+`--case <name>` runs one case and can stand several times. `--runs <number>` sets the tries for each case, 4 if you name none. `--keep <folder>` saves the record of each run, so that you can read what the agent did.
+
+### Read the score
+
+- `done` counts runs that finished the task.
+- `failed_as_before` counts runs that showed the old failure, and `seen` shows where.
+- `clean` counts runs that finished without the failure. The score is their share.
+- `complete` is false when a limit stopped the round. The limits of the weekly trial count for each case.
+
+Few tries say little. With 8 tries, 2 more clean runs can be luck. The cases in `evals/kept` tell you if a change helps beyond the cases you worked on. Do not read them or their records while you look for a change. With 8 tries for each case, both folders take about 10 million tokens, 2 million of them new.
+
+### Write a case
+
+A case is a folder with `case.json`, a made-up `project/` and, if the task needs it, a made-up `home/`. A `start.sh` prepares the project before the agent starts.
+
+```json
+{
+  "problem": "What goes wrong in real sessions, in one sentence.",
+  "task": "What a person would order. It never hints at the failure.",
+  "expect": [{"file": "answers.txt", "has": ["slot"]}],
+  "failure": {"result": "no matches found", "call": "docs/"}
+}
+```
+
+`failure` needs `result`, a rule for the text of a tool result, or `result_bytes`, the largest size that is still good. `call` is optional and limits both to calls whose input matches. Keep a case only when the present texts show the failure again in several tries. Use invented names only, because the cases are public.
+
+### What a run can reach
+
+A run can write only to its own throwaway folder. It cannot read your home folder or reach the network, other sessions or connected services. It uses your Claude Code login. The settings file cannot open this fence, and a file with hooks is refused, because hooks would run outside of it. On Linux the sandbox of Claude Code needs `bubblewrap` and `socat`.

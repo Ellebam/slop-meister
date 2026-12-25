@@ -54,14 +54,49 @@ pub(super) struct Client {
     pub effort: String,
 }
 
+impl Client {
+    pub fn worker() -> Result<Self, String> {
+        let worker = slop_spine::api::worker("claude")?;
+        Ok(Self {
+            model: worker.model,
+            effort: worker.effort,
+        })
+    }
+}
+
 /// The tokens of the client's last answer, new ones and all.
-fn tokens(reply: &Value, model: &str) -> Option<(u64, u64)> {
+pub(super) fn tokens(reply: &Value, model: &str) -> Option<(u64, u64)> {
     let models = reply["modelUsage"].as_object()?;
     // Another model after a switch would make the two sides unequal.
     models.get(model)?;
     let sum = |key: &str| -> Option<u64> { models.values().map(|m| m[key].as_u64()).sum() };
     let fresh = sum("inputTokens")? + sum("cacheCreationInputTokens")? + sum("outputTokens")?;
     Some((fresh, fresh + sum("cacheReadInputTokens")?))
+}
+
+/// A folder below /tmp, because the client tells the agent about the Git project around its folder.
+pub(super) fn folder() -> Result<tempfile::TempDir, String> {
+    let bad = |e: std::io::Error| format!("cannot create the copy: {e}");
+    let copy = tempfile::Builder::new()
+        .prefix("trial-")
+        .tempdir_in(Path::new("/tmp").canonicalize().map_err(bad)?)
+        .map_err(bad)?;
+    if copy.path().ancestors().any(|p| p.join(".git").exists()) {
+        return Err("/tmp is inside a Git project, so a trial would see it".into());
+    }
+    Ok(copy)
+}
+
+/// The client with nothing of the user but the login, the network and the language.
+pub(super) fn client(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_clear();
+    for name in KEPT {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    cmd
 }
 
 fn once(
@@ -71,25 +106,12 @@ fn once(
     new: bool,
     left: Duration,
 ) -> Result<Run, String> {
-    let bad = |e: std::io::Error| format!("cannot create the copy: {e}");
-    // Below /tmp, because the client tells the agent about the Git project around its folder.
-    let copy = tempfile::Builder::new()
-        .prefix("trial-")
-        .tempdir_in(Path::new("/tmp").canonicalize().map_err(bad)?)
-        .map_err(bad)?;
-    if copy.path().ancestors().any(|p| p.join(".git").exists()) {
-        return Err("/tmp is inside a Git project, so a trial would see it".into());
-    }
+    let copy = folder()?;
     let work = copy.path().join("project");
     case.copy(dir, &work, new)?;
-    let mut cmd = Command::new("claude");
-    cmd.current_dir(&work).env_clear();
-    for name in KEPT {
-        if let Some(value) = std::env::var_os(name) {
-            cmd.env(name, value);
-        }
-    }
-    cmd.args(["-p", "--safe-mode", "--restricted", "--strict-mcp-config"])
+    let mut cmd = self::client(Path::new("claude"));
+    cmd.current_dir(&work)
+        .args(["-p", "--safe-mode", "--restricted", "--strict-mcp-config"])
         .args(["--setting-sources", "", "--disable-slash-commands"])
         .args(["--tools", "Read,Grep,Glob,Edit,Write"])
         .args([
@@ -120,7 +142,7 @@ fn once(
     let tokens = tokens(&reply, &client.model);
     let error = output.is_none_or(|o| o.code != 0) || reply["is_error"] != false;
     Ok(Run {
-        solved: !error && case.solved(&work),
+        solved: !error && case::solved(&case.expect, &work),
         error,
         fresh: tokens.map(|t| t.0),
         all: tokens.map_or(0, |t| t.1),
