@@ -72,15 +72,24 @@ impl Pin {
         }
         ensure(&root.join("launch-refs"))?;
         let path = reference(&root, ws, m.dev(), m.ino());
-        // Nothing here reads the release. After a rollback the older program compares it with the state
-        // and refuses every further key, so a finished launch leaves none.
-        let mut record =
-            json!({"version":1,"workspace":ws,"dev":m.dev(),"ino":m.ino(),"release":self.release});
+        let mut record = json!({"version":1,"workspace":ws,"dev":m.dev(),"ino":m.ino()});
+        // Only `state.json` names the release. A reference of an older program has a copy, and the
+        // automatic restart can still run that program. It compares the copy with the state and
+        // refuses any other key, so the copy stays correct and a finished launch leaves no `hooks`.
+        // A restored folder has another identity but the same state. A new workspace has no state yet.
+        let known = references(ws)?;
+        let copied =
+            |old: &PathBuf| state::load::<Value>(old).is_ok_and(|old| old.get("release").is_some());
+        if crate::workspace::location(ws).is_ok_and(|dir| dir.join("state.json").exists())
+            && known.iter().any(copied)
+        {
+            record["release"] = json!(self.release);
+        }
         if !hooks.is_empty() {
             record["hooks"] = json!(hooks);
         }
         state::save(&path, &record).map_err(|_| "cannot save the launch reference")?;
-        for old in references(ws)?.iter().filter(|old| **old != path) {
+        for old in known.iter().filter(|old| **old != path) {
             drop_file(old)?;
         }
         // An older program removes releases only by this file, and it would miss this workspace.

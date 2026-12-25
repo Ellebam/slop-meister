@@ -15,12 +15,16 @@ const digits = length => String(randomInt(10 ** (length - 1), 10 ** length))
 async function hand(state, text) {
   const env = {HOME: state, PATH: process.env.PATH, SLOPMEISTER_SESSION_WORKSPACE: process.cwd()}
   const child = spawn(binary, ['browser', 'code', state], {env, stdio: ['pipe', 'pipe', 'inherit']})
+  // Without a waiting fill the program ends before it reads its input.
+  let unread
+  child.stdin.on('error', error => { unread = error })
   child.stdin.end(text)
   let out = ''
   child.stdout.on('data', chunk => { out += chunk })
   const [status] = await once(child, 'close')
   assert.ok(!text.trim() || !out.includes(text.trim()))
   const {result, reason, since} = JSON.parse(out)
+  assert.ok(!unread || (unread.code === 'EPIPE' && status === 1 && reason === 'BROWSER_CODE_NOT_WAITING'), unread)
   assert.equal(status, result === 'BROWSER_BLOCKED' ? 1 : 0)
   if (since) assert.ok(Math.abs(Date.now() - Date.parse(since)) < 60000)
   return reason ?? (since ? result + ' since' : result)

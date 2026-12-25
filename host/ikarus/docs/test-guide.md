@@ -1,6 +1,6 @@
 # Test guide for the Star Map
 
-These scenarios show that the Star Map draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Every scenario checks the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
+These scenarios show that the Star Map draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Scenarios that open the page check the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
 
 ## Set up a fresh checkout
 
@@ -118,7 +118,7 @@ task host:test
 task check
 ```
 
-Expect both to pass. `task host:test` checks the syntax of every file of the Star Map and runs every test of it, so it covers the scenarios above in one go.
+Expect both to pass. `task host:test` checks the syntax of every `.mjs` file in `host/ikarus/` and runs every test of it, so it covers the scenarios above in one go.
 
 ## Checks on a real deployment
 
