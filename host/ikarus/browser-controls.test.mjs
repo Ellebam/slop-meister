@@ -56,13 +56,18 @@ test('touch and mouse gestures drive the camera, scene click opens a card, and D
       const camera = () => page.evaluate(() => { const {cam, cs} = window.__ikarus; cs.auto = cs.home = false; cs.vy = cs.vp = 0;
         return {target: [cam.tx, cam.ty, cam.tz], dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch}; });
       const moved = (a, b) => Math.hypot(...a.target.map((v, i) => v - b.target[i])), near = (a, b, label) => assert.ok(Math.abs(a - b) < 1e-3, `${label} ${a} ${b}`);
+      // Where the heart stands in the window, and whether every thing is in the picture. The camera first comes to rest.
+      const rest = () => page.waitForFunction(() => { const {cam} = window.__ikarus, now = [cam.dist, cam.yaw, cam.pitch, cam.tx, cam.ty, cam.tz].map(v => v.toFixed(4)).join(), same = window.lastCam === now; window.lastCam = now; return same; }, null, {polling: 150});
+      const heart = () => page.evaluate(() => { const {cam, W} = window.__ikarus; cam.update(cam.w, cam.h); const p = cam.project(W.core.x, W.core.y, W.core.z); return [p.x, p.y]; }), still = (a, b, label) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1, `${label} ${a} ${b}`);
+      const outside = () => page.evaluate(() => { const {cam, W} = window.__ikarus; return W.objs.filter(o => o.vis > .5).filter(o => { const p = cam.project(o.x, o.y, o.z); return !p || p.x < 0 || p.y < 0 || p.x > innerWidth || p.y > innerHeight; }).map(o => o.id); });
       if (cdp) {
         const x = viewport.width / 2, y = viewport.height / 2;
         const ground = at => page.evaluate(at => { const {cam} = window.__ikarus; cam.update(cam.w, cam.h); at ??= [cam.tx, cam.ty, cam.tz]; const o = cam.project(...at), e = cam.project(at[0] + 10, at[1], at[2]);
           return {at, o, span: Math.hypot(e.x - o.x, e.y - o.y)}; }, at);
-        let before = await camera(); await swipe([[x, y]], [[x + 60, y + 40]]); let after = await camera();
+        let h0 = await heart(), before = await camera(); await swipe([[x, y]], [[x + 60, y + 40]]); let after = await camera();
         assert.ok(before.yaw - after.yaw > .1, `one finger to the right turns like a mouse drag ${before.yaw} ${after.yaw}`); assert.ok(after.pitch > before.pitch, 'one finger down tilts like a mouse drag');
-        assert.equal(moved(before, after), 0, 'one finger does not move'); near(after.dist, before.dist, 'one finger keeps the zoom');
+        await rest(); still(await heart(), h0, 'one finger does not move the heart'); assert.deepEqual(await outside(), [], 'a turn of the whole picture keeps it whole');
+        await page.evaluate(() => { const E = window.__ikarus; E.cs.whole = false; E.cam.dist = 120; }); h0 = await heart(); before = await camera(); await swipe([[x, y]], [[x - 60, y - 40]]); after = await camera(); near(after.dist, before.dist, 'one finger keeps a chosen zoom'); still(await heart(), h0, 'one finger does not move the heart of a closer view');
         await page.evaluate(() => { window.__ikarus.cam.pitch = 1.5; }); before = await camera(); let g0 = await ground(); await swipe([[x, y - 30], [x, y + 30]], [[x, y - 90], [x, y + 90]]); after = await camera(); let g1 = await ground(g0.at);
         assert.ok(after.dist < before.dist, 'a pinch zooms in'); assert.ok(g1.span > g0.span * 2, `spread fingers enlarge the picture ${g0.span} ${g1.span}`);
         near(after.pitch, before.pitch, 'a pinch keeps the tilt'); near(after.yaw, before.yaw, 'a pinch keeps the turn'); assert.ok(Math.hypot(g1.o.x - g0.o.x, g1.o.y - g0.o.y) < 3, `a centred pinch keeps the pivot in place`);
@@ -71,12 +76,15 @@ test('touch and mouse gestures drive the camera, scene click opens a card, and D
         before = await camera(); await swipe([[x - 50, y], [x + 50, y]], [[x, y - 50], [x, y + 50]]); after = await camera(); near(after.yaw, before.yaw, 'a twist does not turn');
         await page.evaluate(() => { window.__ikarus.cam.dist = 120; }); before = await camera(); await swipe([[x - 40, y], [x + 40, y]], [[x + 10, y + 30], [x + 90, y + 30]]); after = await camera();
         near(after.dist, before.dist, 'two fingers keep a middle zoom'); near(after.yaw, before.yaw, 'two fingers at a middle zoom do not turn'); assert.ok(moved(before, after) > 1, 'two fingers at a middle zoom move');
-        await page.evaluate(() => { const E = window.__ikarus; E.cam.dist = E.zoomMax(); }); before = await camera(); g0 = await ground(); await swipe([[x - 40, y], [x + 40, y]], [[x + 10, y + 30], [x + 90, y + 30]]); after = await camera(); g1 = await ground(g0.at);
+        await page.evaluate(() => { const E = window.__ikarus; E.cam.dist = E.zoomMax(); }); await swipe([[x - 40, y], [x + 40, y]], [[x - 41, y], [x + 41, y]]); h0 = await heart(); await swipe([[x - 40, y], [x + 40, y]], [[x + 10, y + 30], [x + 90, y + 30]]); assert.ok(Math.hypot(...(await heart()).map((v, i) => v - h0[i])) < 2, 'two fingers leave the heart of the whole picture in its place');
+        await page.evaluate(() => { window.__ikarus.cam.dist = 60; }); before = await camera(); g0 = await ground(); await swipe([[x - 40, y], [x + 40, y]], [[x + 10, y + 30], [x + 90, y + 30]]); after = await camera(); g1 = await ground(g0.at);
         const fx = (g1.o.x - g0.o.x) / 50, fy = (g1.o.y - g0.o.y) / 30; assert.ok(fx > .9 && fx < 1.05 && fy > .9 && fy < 1.05, `two fingers move the picture with them ${fx} ${fy}`);
         near(after.yaw, before.yaw, 'two fingers do not turn'); near(after.pitch, before.pitch, 'two fingers do not tilt'); near(after.dist, before.dist, 'two fingers keep the zoom');
       } else {
-        let before = await camera(); await page.mouse.move(640, 400); await page.mouse.down(); await page.mouse.move(700, 400, {steps: 5}); await page.mouse.up();
-        let after = await camera(); assert.ok(Math.abs(after.yaw - before.yaw) > .1, 'a mouse drag turns'); assert.equal(moved(before, after), 0, 'a mouse drag does not move');
+        const [ex, ey] = await page.evaluate((([x0, y0, dx, dy]) => { const E = window.__ikarus, m = E.cs.m, free = (x, y) => !E.pick(x, y) && !E.ringAt(x, y, 24) && E.W.objs.every(o => { const p = o.tvis > .3 && E.cam.project(o.x, o.y, o.z); return !p || Math.hypot(p.x - x, p.y - y) > 44; });
+      for (let r = 0; r < 700; r += 8) for (let a = 0; a < 6.28; a += .2) { const x = Math.round(x0 + r * Math.cos(a)), y = Math.round(y0 + r * Math.sin(a)); if (x > 14 && x + dx < innerWidth - 14 && y > m.t && y + dy < innerHeight - m.b && document.elementFromPoint(x, y)?.id === 'ov' && free(x, y)) return [x, y]; } throw new Error('no empty place'); }), [640, 400, 60, 0]), h0 = await heart();
+        let before = await camera(); await page.mouse.move(ex, ey); await page.mouse.down(); await page.mouse.move(ex + 60, ey, {steps: 5}); await page.mouse.up();
+        let after = await camera(); assert.ok(Math.abs(after.yaw - before.yaw) > .1, 'a mouse drag turns'); await rest(); still(await heart(), h0, 'a mouse drag does not move the heart'); after = await camera();
         before = after; await page.locator('#ov').focus(); await page.keyboard.press('ArrowLeft'); after = await camera(); near(after.yaw, before.yaw - .12, 'a key turns');
       }
       // Demo toggle lives in #brand and marks invented mode without calling /api/.
