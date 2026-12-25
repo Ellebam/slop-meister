@@ -67,6 +67,9 @@ fn config(home: &Path, workspace: &Path) -> Result<PathBuf> {
 /// and a delivery takes it back. The board itself says whether it is open.
 pub(super) fn reviewed(home: &Path, workspace: &Path) -> bool {
     let read = || -> Result<Vec<Value>> {
+        if !workspace.starts_with(home) || workspace.canonicalize()? != workspace {
+            return Err("workspace".into());
+        }
         let file = config(home, workspace)?.join("stages.json");
         Ok(serde_json::from_slice(&small(&file, 65536, true)?)?)
     };

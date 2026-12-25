@@ -157,7 +157,9 @@ fn reviews(
         .filter(|agent| native::reviewed(home, Path::new(text(&agent["worktreePath"]))))
         .map(|mut agent| agent["handle"].take())
         .filter(|agent| {
-            let mut own = runs.iter().filter(|r| r["coordinator_handle"] == *agent);
+            let mut own = runs
+                .iter()
+                .filter(|run| run["coordinator_handle"] == *agent && handle(text(&run["id"])));
             own.any(|run| open(text(&run["id"])).unwrap_or_else(|_| before.contains(agent)))
         })
         .collect()
@@ -490,5 +492,23 @@ mod tests {
         fs::remove_file(home.join("run_silent")).unwrap();
         assert_eq!(read(&["silent".into()]), ["asked", "silent"]);
         assert_eq!(read(&["answered".into()]), ["asked"]);
+        // A Run without a real number has no answer, so it cannot keep the last one either.
+        runs.push(json!({"id":"--all","coordinator_handle":"answered"}));
+        let last = ["answered".into()];
+        let kept = reviews(board.as_os_str(), &home, &trees, &runs, &last);
+        assert_eq!(kept, ["asked"]);
+        // A folder outside the home folder counts neither when its Git file points into it.
+        let inside = home.join("asked");
+        fs::rename(
+            inside.join(".slopmeister-config"),
+            inside.join("slopmeister-config"),
+        )
+        .unwrap();
+        fs::write(inside.join(".git"), format!("gitdir: {}", inside.display())).unwrap();
+        fs::copy(inside.join(".git"), home.join("answered/.git")).unwrap();
+        answer("run_answered", "open", "review");
+        let read = |home: &Path| reviews(board.as_os_str(), home, &trees, &runs, &[]);
+        assert_eq!(read(&home), ["asked", "answered"]);
+        assert_eq!(read(&inside), ["asked"]);
     }
 }
