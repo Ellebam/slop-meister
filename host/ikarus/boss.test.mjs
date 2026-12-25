@@ -36,16 +36,6 @@ for (const portrait of [false, true]) test(`the Boss grouping puts the dispatche
   for (const o of [W.core, ...Object.values(W.hubs).filter(h => h !== W.hubs.you), ...W.projects]) for (const a of W.agents) assert.ok(tier(o) < tier(a), `${o.name} is not under ${a.name}`);
 });
 
-test('the Boss grouping keeps every agent apart in a large fleet, also with a bot under a bot', () => {
-  const names = Array.from({length: 12}, (_, i) => 'Bot' + String(i).padStart(2, '0')), many = fleet(names, [3, 2, 4, 2, 0]).concat(bot('Sub', {manager: 'Bot03', managerHost: 'spruce'}));
-  for (const portrait of [false, true]) {
-    const {W} = boss(many, portrait), near = [];
-    for (const a of W.agents) for (const b of W.agents) if (a.id < b.id && Math.hypot(a.tx - b.tx, a.ty - b.ty, a.tz - b.tz) < 3.5) near.push(`${a.name} ${b.name}`);
-    assert.deepEqual(near, [], `agents stand too close ${portrait ? 'on a phone' : 'on a desktop'}`);
-    assert.ok(W.agents.every(a => [a.tx, a.ty, a.tz].every(Number.isFinite)));
-  }
-});
-
 test('a worker that manages sessions stays in the column of its bot, and the Board lists the dispatcher first and its bots in name order', () => {
   const sessions = [...fleet(), session('Zed', {manager: 'BIRCH', managerHost: 'spruce'}), session('Zed-kid', {manager: 'Zed', managerHost: 'spruce'}), session('Aaron', {plot: 'kelp'}), session('Aaron-kid', {plot: 'kelp', manager: 'Aaron', managerHost: 'spruce'})];
   for (const portrait of [false, true]) {

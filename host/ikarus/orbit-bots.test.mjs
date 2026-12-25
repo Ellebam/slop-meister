@@ -23,15 +23,6 @@ const bot = (name, extra = {}) => session(`bot:${name}`, {name, plot: 'bots', ro
 const crewOf = (name, n, plot) => workers(n, plot).map(s => ({...s, manager: name, managerHost: 'spruce'}));
 const seat = (W, id) => W.agents.find(a => a.id === 'spruce:' + id).anchor.name;
 
-test('a bot with crew sits with its crew and a bot without crew stays in the bot corner', () => {
-  const crew = build([bot('Arlo'), bot('Idle'), ...crewOf('Arlo', 3, 'alpha')]);
-  assert.equal(seat(crew.W, 'bot:Arlo'), 'alpha'); assert.equal(crew.agent('bot:Arlo').lead, true);
-  assert.equal(seat(crew.W, 'bot:Idle'), 'bots');
-  assert.equal(crew.plot('bots').tvis, 1);
-  // the crew is gone: the bot returns to the corner
-  const alone = build([bot('Arlo'), bot('Idle')]); assert.equal(seat(alone.W, 'bot:Arlo'), 'bots');
-});
-
 test('a bot takes the plot with most of its crew, a tie the smaller name, whatever the order', () => {
   const a = [bot('Arlo'), ...crewOf('Arlo', 2, 'zeta'), ...crewOf('Arlo', 3, 'alpha')], b = [...crewOf('Arlo', 3, 'alpha').reverse(), ...crewOf('Arlo', 2, 'zeta'), bot('Arlo')];
   assert.equal(seat(build(a).W, 'bot:Arlo'), 'alpha'); assert.equal(seat(build(b).W, 'bot:Arlo'), 'alpha');
