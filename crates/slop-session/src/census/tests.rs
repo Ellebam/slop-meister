@@ -528,6 +528,10 @@ fn known_failures_count_by_their_own_error_line() {
     let mut late = output("late", glob);
     late["timestamp"] = "2026-01-02T00:00:00Z".into();
     rows.push(late);
+    // Only a result row of the client counts, not a copy in another row.
+    let mut copy = output("copy", glob);
+    copy["type"] = "assistant".into();
+    rows.push(copy);
     // Results without an ID are different calls at different times.
     for time in ["2026-01-01T04:00:00Z", "2026-01-01T05:00:00Z"] {
         let mut row = output("", glob);
@@ -550,6 +554,8 @@ fn known_failures_count_by_their_own_error_line() {
                 "c1",
                 json!([{"type":"input_text","text":"Script failed"},{"type":"input_text","text":glob}]),
             ),
+            json!({"type":"event_msg","timestamp":"2026-01-01T03:00:00Z","payload":{"type":"function_call_output","call_id":"copy","output":glob}}),
+            response(json!({"type":"message","call_id":"text","output":glob})),
             result("c2", json!(packed)),
             // Codex can leave spaces, and an error inside the output has its own quotes.
             result(
