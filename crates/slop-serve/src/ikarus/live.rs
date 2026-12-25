@@ -1,6 +1,8 @@
 use super::Config;
 use crate::receive::{
-    fresh, read,
+    fresh,
+    platform::aged,
+    read,
     snapshot::{iso, millis, now, text},
 };
 use serde_json::{Value, json};
@@ -85,6 +87,49 @@ impl Live {
         true
     }
 
+    /// The block of this computer's own collector for the moment `at`. A paired computer cannot send one.
+    fn platform(&self, cfg: &Config, at: i64) -> Option<Value> {
+        let mut block = self.nodes.get(cfg.nodes.last()?)?.get("platform")?.clone();
+        aged(&mut block, at);
+        for c in block["computers"].as_array_mut().into_iter().flatten() {
+            let id = text(&c["id"]).to_owned();
+            c["label"] = cfg.labels[&id].as_str().unwrap_or(&id).into()
+        }
+        for e in block["events"].as_array_mut().into_iter().flatten() {
+            let branch = e.as_object_mut().and_then(|e| e.remove("branch"));
+            e["session"] = branch.and_then(|b| self.worker(text(&b))).into()
+        }
+        Some(block)
+    }
+
+    /// The one connected worker on this branch. Two of them, or a shared branch, belong to nobody.
+    fn worker(&self, branch: &str) -> Option<String> {
+        if matches!(branch, "" | "main" | "master") {
+            return None;
+        }
+        let mut found = self
+            .nodes
+            .values()
+            .flat_map(|v| v["sessions"].as_array().into_iter().flatten())
+            .filter(|s| s["role"] == "worker" && s["status"] == "connected")
+            // A computer that sends no branches has the branch as the folder name of the worker.
+            .filter(|s| s.get("branch").unwrap_or(&s["name"]) == branch);
+        let id = text(&found.next()?["id"]).to_owned();
+        found.next().is_none().then_some(id)
+    }
+
+    /// The state as it is right now. Without this a page that opens late would take an old sample for a young one.
+    /// It leaves the kept state alone, because `sync` finds by that one what the open pages still have to get.
+    pub fn current(&self) -> Value {
+        let mut state = self.state.clone();
+        if let Some(block) = state.get_mut("platform") {
+            let at = now();
+            aged(block, at);
+            state["sampledAt"] = json!(iso(at))
+        }
+        state
+    }
+
     pub fn sync(&mut self, cfg: &Config, can_show: bool) -> bool {
         let mut changed = self.state["canShow"] != can_show;
         let t = now();
@@ -96,6 +141,10 @@ impl Live {
                 changed |= before != events.len()
             }
         }
+        // A sample can get too old while nothing new arrives. The files above can be younger than `t`.
+        let at = now();
+        let platform = self.platform(cfg, at);
+        changed |= platform.as_ref() != self.state.get("platform");
         if !changed {
             return false;
         }
@@ -111,6 +160,7 @@ impl Live {
                 for mut s in value["sessions"].as_array().into_iter().flatten().cloned() {
                     if let Some(obj) = s.as_object_mut() {
                         obj.remove("icon");
+                        obj.remove("branch");
                     }
                     sessions.push(s);
                 }
@@ -136,7 +186,10 @@ impl Live {
             .flatten()
             .collect();
         self.state = json!({"hosts":hosts,"contexts":contexts,"sessions":sessions,"events":events,"aliases":aliases,
-            "gap":gap,"sequence":self.sequence,"canShow":can_show,"sampledAt":iso(t)});
+            "gap":gap,"sequence":self.sequence,"canShow":can_show,"sampledAt":iso(at)});
+        if let Some(block) = platform {
+            self.state["platform"] = block
+        }
         true
     }
     pub fn icon(&self, id: &str) -> Option<(&str, &str)> {

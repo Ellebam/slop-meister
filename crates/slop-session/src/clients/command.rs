@@ -236,6 +236,8 @@ pub(crate) fn script(
                 "start".into(),
                 "--model".into(),
                 choice.model.clone(),
+                super::provider::SESSION.into(),
+                session.into(),
                 "--".into(),
                 client,
                 ws.to_string_lossy().into_owned(),

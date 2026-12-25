@@ -98,6 +98,7 @@ impl Sender {
         }
         let mut command = Command::new("/usr/bin/ssh");
         command
+            .env_remove("CREDENTIALS_DIRECTORY")
             .args(["-F", "/dev/null", "-T", "-i"])
             .arg(home.join(".ssh/ikarus-sender"));
         for option in [

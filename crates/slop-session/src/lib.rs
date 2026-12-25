@@ -5,6 +5,7 @@ pub mod census;
 pub mod claims;
 pub mod clients;
 pub mod dispatch;
+pub mod improve;
 pub mod kickoff;
 pub mod launch;
 pub mod mail;
@@ -38,6 +39,7 @@ pub const COMMANDS: &[&[slop_core::Command]] = &[
     meter::COMMANDS,
     usage::COMMANDS,
     census::COMMANDS,
+    improve::COMMANDS,
     node::COMMANDS,
     turn_end::COMMANDS,
 ];

@@ -683,17 +683,18 @@ fn clients_require_the_rendered_guards() {
                 "{unsent}"
             );
             t.env.remove("TEST_UNSENT");
-            // A session of another folder is no proof.
-            t.env.insert("TEST_FOREIGN", "1".into());
-            let foreign = t.launch(&["--confirm"]);
-            assert!(
-                foreign["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("check the name of the model"),
-                "{foreign}"
-            );
-            t.env.remove("TEST_FOREIGN");
+            // A session of another folder is no proof, and neither is another session of this one.
+            for other in ["TEST_FOREIGN", "TEST_OTHER"] {
+                t.env.insert(other, "1".into());
+                let refused = t.launch(&["--confirm"]);
+                assert!(
+                    refused["error"]
+                        .as_str()
+                        .is_some_and(|e| e.contains("check the name of the model")),
+                    "{other}: {refused}"
+                );
+                t.env.remove(other);
+            }
             // The check waits when the kickoff arrives only after its first look.
             t.env.insert("TEST_LATE", "1".into());
             let late = t.launch(&["--confirm"]);
@@ -702,12 +703,11 @@ fn clients_require_the_rendered_guards() {
         } else {
             t.launch(&args)
         };
-        assert!(
-            reply["result"]["session"]
-                .as_str()
-                .is_some_and(|id| id.ends_with("0002")),
-            "{tool}: {reply}"
-        );
+        let session = match tool {
+            "opencode" => text(t.home.join("imported")),
+            _ => "00000000-0000-4000-8000-000000000002".into(),
+        };
+        assert_eq!(reply["result"]["session"], session, "{tool}: {reply}");
         let mailbox = t.state.join(format!("{name}.run"));
         assert_eq!(text(&mailbox).trim(), "run_fixture");
         assert_eq!(
@@ -725,6 +725,25 @@ fn clients_require_the_rendered_guards() {
             &t.home,
             &["workspace", "check", "--verify-only", path(&t.ws)],
         );
+        if tool == "opencode" {
+            // Only a start needs --standalone. The running worker stays when its restart is refused.
+            t.env.insert("TEST_OLD_CLIENT", "old".into());
+            let refused = t.launch(&["--redispatch"]);
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("does not know --standalone")),
+                "{refused}"
+            );
+            assert!(t.state.join("live").exists());
+            let reloaded = t.launch(&["--reload"]);
+            assert_eq!(reloaded["ok"], true, "{reloaded}");
+            let handoff = t.ws.join("handoff.md");
+            put(&handoff, "Next: go on.\n");
+            let ended = t.launch(&["--abandon", "--handoff", path(&handoff)]);
+            assert_eq!(ended["result"]["abandoned"], true, "{ended}");
+            assert!(!t.state.join("live").exists());
+        }
     }
 }
 

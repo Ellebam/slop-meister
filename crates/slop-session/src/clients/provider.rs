@@ -98,13 +98,15 @@ pub(crate) fn required(home: &Path) -> Result<References, String> {
     Ok(selected)
 }
 
+/// The helper and the window name the session with the same option.
+pub(super) const SESSION: &str = "--session";
+
 /// The window has no option for the model, but a session keeps its own.
 /// So the window opens an empty session that already has the named model.
-fn session(window: &Command, ws: &str, model: &str) -> Result<String, String> {
+fn import(window: &Command, ws: &str, model: &str, id: &str) -> Result<(), String> {
     let (provider, model) = model
         .split_once('/')
         .ok_or("OpenCode needs provider/model")?;
-    let id = format!("ses_{}", super::uuid().replace('-', ""));
     let now = std::time::UNIX_EPOCH
         .elapsed()
         .map_err(|_| "invalid clock")?
@@ -129,7 +131,7 @@ fn session(window: &Command, ws: &str, model: &str) -> Result<String, String> {
     let out =
         slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(60), 1024 * 1024);
     if out.is_ok_and(|out| out.code == 0) {
-        return Ok(id);
+        return Ok(());
     }
     Err("OpenCode did not take the named model, so it does not start with another one. Check the installed OpenCode, see docs/opencode.md".into())
 }
@@ -137,6 +139,7 @@ fn session(window: &Command, ws: &str, model: &str) -> Result<String, String> {
 pub(crate) fn start(
     args: &[&str],
     model: Option<&String>,
+    session: Option<&String>,
     restore: bool,
 ) -> Result<serde_json::Value, String> {
     let (binary, tail) = args.split_first().ok_or("expected -- <command>")?;
@@ -166,8 +169,10 @@ pub(crate) fn start(
             cmd.args(["op", "run", "--"])
                 .arg(slop)
                 .args(["opencode", "start", "--restore"]);
-            if let Some(model) = model {
-                cmd.args(["--model", model]);
+            for (option, value) in [("--model", model), (SESSION, session)] {
+                if let Some(value) = value {
+                    cmd.args([option, value]);
+                }
             }
             cmd.arg("--").args(args);
             let mut other = References::new();
@@ -196,8 +201,11 @@ pub(crate) fn start(
     }
     if let Some(model) = model {
         let ws = tail.first().ok_or("missing workspace")?;
-        let id = session(&cmd, ws, model)?;
-        cmd.args(["--session", &id]);
+        let id = session
+            .filter(|id| crate::meter::identity::session("opencode", id))
+            .ok_or("missing or invalid OpenCode session")?;
+        import(&cmd, ws, model, id)?;
+        cmd.args([SESSION, id]);
     }
     cmd.args(tail);
     Err(format!("OpenCode start failed: {}", cmd.exec().kind()))

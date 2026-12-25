@@ -11,6 +11,7 @@ import {receive} from './receive.mjs';
 import {LiveState} from './live-state.mjs';
 import {sendSnapshot} from './send.mjs';
 import {createWorld} from './sim.mjs';
+import {distances} from './rings.mjs';
 import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 
@@ -72,18 +73,18 @@ test('the viewer lists every configured sender beside itself, a sender that neve
   } finally { await rm(root, {recursive: true}); }
 });
 
-test('many Macs stand in rows of four, apart from each other, so the machine view stays compact', () => {
-  for (const count of [1, 2, 8, 16]) {
-    const W = createWorld({seed: 3}); W.setMachines([...Array.from({length: count}, (_, i) => ({id: i ? `mac-${i}` : 'mac'})), {id: 'spruce', role: 'viewer'}]); W.layout('machine');
-    const macs = W.machines.filter(m => m.tone === 'sender'), span = Math.max(...macs.map(m => m.tz)) - Math.min(...macs.map(m => m.tz));
-    assert.equal(macs.length, count); assert.ok(span <= 96, `${count} Macs span ${span}`);
-    if (count === 1) assert.deepEqual([macs[0].tx, macs[0].tz], [-21, 0]);
-    for (const a of macs) for (const b of macs) if (a !== b) assert.ok(Math.hypot(a.tx - b.tx, a.tz - b.tz) >= 32, `${a.id} and ${b.id} overlap`);
+// The drawn block is 1.6 times as wide as its radius.
+test('many computers share the inner ring: they get smaller together, stay apart and never leave the ring', () => {
+  for (const count of [1, 2, 8, 16]) for (const wide of [0, .35, 1, 2]) {
+    const W = createWorld({seed: 3}); W.shape = {wide, small: 0}; W.setMachines([...Array.from({length: count}, (_, i) => ({id: i ? `mac-${i}` : 'mac'})), {id: 'spruce', role: 'viewer'}]); W.layout('project');
+    assert.equal(W.machines.length, count + 1); assert.equal(new Set(W.machines.map(m => m.r)).size, 1, 'one size for all');
+    const {ia, ib, ic} = distances(wide), all = [...W.machines, W.hubs.you, W.hubs.vault];
+    for (const a of all) { assert.ok(Math.abs(Math.hypot(a.tx / ia, (a.tz - ic) / ib) - 1) < 1e-9, `${a.id} left the ring`);
+      for (const b of all) if (a !== b) assert.ok(Math.hypot(a.tx - b.tx, a.tz - b.tz) > (a.r + b.r) * .8, `${count} at ${wide}: ${a.id} and ${b.id} overlap`); }
   }
 });
 
-// Six rows of Macs on a tall phone need the camera farther out than any fixed zoom limit fit for one Mac.
-test('the machine view on a phone zooms out until 24 Macs and spruce are all on screen', {timeout: 120000}, async () => {
+test('Plot on a phone shows 24 Macs and spruce on the screen', {timeout: 120000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-macs-'))), config = {host: '', origin: ''};
   const live = new LiveState({host: 'spruce', senders: Array.from({length: 24}, (_, i) => i ? `mac-${i}` : 'mac')}), server = await viewer(directory, live, config);
   let browser;
@@ -91,7 +92,7 @@ test('the machine view on a phone zooms out until 24 Macs and spruce are all on 
     await server.sync(); browser = await chromium.launch({headless: true});
     const page = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true}), errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(config.origin + '/'); await page.waitForFunction(() => window.__ikarus?.W?.machines?.length === 25, null, {timeout: 60000});
-    await page.getByRole('button', {name: 'Machine', exact: true}).click(); await page.locator('#b-board').click(); await page.keyboard.press('Escape');
+    await page.locator('#b-board').click(); await page.keyboard.press('Escape');
     const outside = () => page.evaluate(() => { const {W, cam} = window.__ikarus;
       return W.machines.filter(m => { const p = cam.project(m.x, m.y, m.z); return !p || p.x < 0 || p.y < 0 || p.x > cam.w || p.y > cam.h; }).map(m => m.id); });
     // The camera glides through views that show every machine, so only its view at rest counts.

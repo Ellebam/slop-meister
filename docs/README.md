@@ -19,12 +19,7 @@ What would you like to do? Pick a bed.
 2. [One session, start to finish](session-walkthrough.md) follows a search box from the first message to the merge.
 3. [Orca and bots](orca.md) explains the chat in which you hand out the work.
 
-Four words come up everywhere. A **bot** is the manager you talk to, and it starts and leads agents. A **worker** is an agent with one task. A **planet** is the set of rules for one project. Its files, its settings, the commands and the picture below call it plot. The **vault** is an optional folder of notes that every agent can read and each task can add to.
-
-<picture>
-  <source media="(max-width: 1099px)" srcset="../assets/who-is-who-phone.webp" width="420">
-  <img src="../assets/who-is-who.webp" width="838" alt="The four words as a garden. The bot in the straw hat talks to you and starts agents. The worker waters one bed, it is an agent with one task. The bed with its rule sign is the plot, the rules for one project. The shed is the vault, an optional folder of notes.">
-</picture>
+Four words come up everywhere. A **bot** is the manager you talk to, and it starts and leads agents. A **worker** is an agent with one task. A **planet** is the set of rules for one project. Its files, its settings and the commands call it plot. The **vault** is an optional folder of notes that every agent can read and each task can add to.
 
 ## Set up my computer
 

@@ -1146,24 +1146,7 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
 
     // 3. Switching to OpenCode when a stale .tier file exists must not reject confirmation.
     let oc_bin = t.tools.join("opencode");
-    executable(
-        &oc_bin,
-        r#"#!/bin/sh
-if [ "$1" = "--help" ]; then
-    echo "  --standalone"
-    exit 0
-fi
-if [ "$1" = "session" ] && [ "$2" = "list" ]; then
-    printf '[{"id":"00000000-0000-4000-8000-000000000002","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
-    exit 0
-fi
-if [ "$1 $2 $3" = "session export 00000000-0000-4000-8000-000000000002" ]; then
-    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","location":{"directory":"%s"}},"messages":[{"type":"user","text":"Mode: freeform\\n\\nCheck it."},{"type":"assistant","model":{"providerID":"p","id":"m"}}]}\n' "$TEST_WS"
-    exit 0
-fi
-exit 0
-"#,
-    );
+    executable(&oc_bin, OPENCODE);
     put(
         t.state.join(format!("{name}.tier")),
         r#"{"tier":"light","kind":"routine","reason":"","model":"gpt-6.1-terra","branches":["slopmeister-edge"]}"#,
@@ -1184,6 +1167,42 @@ exit 0
     put(companion.join("opencode.json"), "{}");
     let plain_oc = t.launch(&["--redispatch"]);
     assert_eq!(plain_oc["ok"], true, "{plain_oc}");
+
+    // A saved number that OpenCode does not make restarts nothing.
+    let saved = t.home.join(format!(
+        ".local/state/slop/launch/{}.json",
+        sha256(path(ws))
+    ));
+    let good = read(&saved);
+    let mut bad = good.clone();
+    bad["session_id"] = "ses_../0".into();
+    put(&saved, bad.to_string());
+    let refused = t.launch(&["--redispatch"]);
+    assert_eq!(refused["error"], "unconfirmed task identity", "{refused}");
+    put(&saved, good.to_string());
+
+    // 5. A program that cannot run the start command is named before the worker stops.
+    installed(&t.home, OLDER);
+    let older = t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(older["ok"], true, "{older}");
+    put(t.home.join("older"), "");
+    let state = text(t.config(ws).join("state.json"));
+    // First the installed program is the old one, then only the one of the workspace.
+    for (args, way) in [
+        (&["--redispatch", "--upgrade"][..], "`ikarus update`"),
+        (&["--redispatch"], "--redispatch --upgrade"),
+    ] {
+        let refused = t.launch(args);
+        assert!(
+            refused["error"].as_str().is_some_and(|e| e.contains(way)),
+            "{way}: {refused}"
+        );
+        assert!(t.state.join("live").exists());
+        assert_eq!(text(t.config(ws).join("state.json")), state);
+        installed(&t.home, "# newer");
+    }
+    let upgraded = t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
 }
 
 #[test]
@@ -2352,6 +2371,13 @@ fn a_reload_refuses_a_changed_acceptance() {
     let line = |value: &str| {
         format!("\nAutopilot (old name Hypergrowth) acceptance for this plot is {value}.\n")
     };
+    // The line of versions 1.0.0 and 1.1.0, and the one of the builds between them and the new name.
+    let long = |value: &str| {
+        format!(
+            "\nHypergrowth acceptance for this plot is {value}, as the Hypergrowth rule of the plot-session skill defines it.\n"
+        )
+    };
+    let short = |value: &str| format!("\nHypergrowth acceptance for this plot is {value}.\n");
     // Another text in the delivered agreement, with the hash that the launch would have saved.
     let rewrite = |t: &World, tree: &Path, from: &str, to: &str| {
         let agreement = tree.join("AGENTS.md");
@@ -2420,9 +2446,12 @@ fn a_reload_refuses_a_changed_acceptance() {
         plot(&t, old);
         assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
         for tree in &trees {
-            // One member has another value, or its program was too old to name one.
+            // One member has another value, a line that no program wrote, or no line at all.
+            let foreign = format!("{old}, as another rule defines it");
             for (value, shown) in [
                 (line("proof"), "proof"),
+                (long("proof"), "proof"),
+                (short(&foreign), &foreign),
                 ("\nNo value.\n".into(), "unknown"),
             ] {
                 rewrite(&t, tree, &line(old), &value);
@@ -2430,14 +2459,22 @@ fn a_reload_refuses_a_changed_acceptance() {
                 assert!(error.contains(path(tree)), "{error}");
                 rewrite(&t, tree, &value, &line(old));
             }
+            // Only this member still has the line of an older version, with the same value.
+            rewrite(&t, tree, &line(old), &long(old));
+            assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
+            assert!(text(tree.join("AGENTS.md")).contains(&line(old)));
         }
         assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
 
-        // The program before the new name wrote the line with the old one only. The table with the
-        // new name and the same value changes nothing.
-        let older = format!("\nHypergrowth acceptance for this plot is {old}.\n");
+        // All members have an older line. The table with the new name and the same value changes
+        // nothing.
         let renamed = format!("{PLOT}\n[autopilot]\nacceptance = \"{old}\"\n");
-        for (rules, value) in [(PLOT, old), (&renamed, "")] {
+        for (older, rules, value) in [
+            (long(old), PLOT, old),
+            (long(old), &*renamed, ""),
+            (short(old), PLOT, old),
+            (short(old), &*renamed, ""),
+        ] {
             for tree in &trees {
                 rewrite(&t, tree, &line(old), &older);
             }

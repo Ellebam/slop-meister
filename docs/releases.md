@@ -193,7 +193,36 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 - Change reviews first test the running program. Each pull request gets at most two plan checks, two change reviews, and two final reviews, and you can allow one more. Security reviews have no limit.
 - You now have 30 minutes instead of 10 to approve a secret request on your phone.
 - In the Star Map, the live picture of your agents, you can swipe between questions and screenshots, follow one agent, and replay its last 30 seconds.
+- The Star Map now shows three rings. Your own things (you, the Vault, and your computers) are in the middle, then come the planets, and outside are services such as Claude and GitHub. It can also show the load of each computer, the jobs of your own CI runner, and events from GitHub after you [set them up](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/ikarus-live-data.md#settings-of-the-collector). Anything without fresh data says unknown.
 - TestFlight feedback now includes its screenshots, build, and tester.
+- The weekly recap can now test one fix a week for a problem that came back. It runs a small made-up task 8 times with the old instruction text and 8 times with the new one. If the new text is clearly better, you get one question on your decision board. Ikarus changes the file only after your yes from a confirmed phone or computer, and it checks the result again a week later. The [guide](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/weekly-sessions.md#one-tested-improvement-a-week) shows how it decides.
+
+### New names
+
+| New name | Old name |
+| --- | --- |
+| Ikarus | Slopmeister |
+| Planet, the settings of one project | Plot |
+| Autopilot, the permission that lets a bot decide routine questions for you, `[autopilot]` in `plot.toml` | Hypergrowth, `[hypergrowth]` |
+| Star Map, the live page of your agents, which still shows Ikarus as its title | Ikarus |
+
+Nine skills (instructions your agent loads by name) have new names.
+
+| New skill name | Old skill name |
+| --- | --- |
+| `flight-plan` | `sow` |
+| `launch-agent` | `plot-session` |
+| `dock` | `harvest` |
+| `probe` | `ripe` |
+| `starlog` | `glean` |
+| `recalibrate` | `groom` |
+| `filter` | `rinse` |
+| `offload` | `prune` |
+| `hologram` | `bloom` |
+
+Old skill names and `[hypergrowth]` keep working. Use only one name in each place. Ikarus refuses a `plot.toml` with both tables. It also refuses two private folders for one skill, such as `skills/dock/` and `skills/harvest/`. Update all computers before you use the new names in `plot.toml` or the bot list (`bots.toml`). Version 1.1.0 refuses them there.
+
+Guides call the settings folder `~/.config/ikarus`. Your existing `~/.config/slop` keeps working. Use only one of the two. As soon as `~/.config/ikarus` exists, Ikarus ignores `~/.config/slop`. Version 1.1.0 reads only `~/.config/slop`. Leave `~/.config/slopmeister` as it is.
 
 ### Fixed
 
@@ -217,13 +246,14 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 2. If you approve secret requests through Home Assistant, update your service before you update Ikarus. Your service must keep a question open for the time in `seconds` and take it back when `withdraw` is `true`, as the [access guide](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/1password-access.md#home-assistant-route) describes. Without this change, a question still ends after 10 minutes while the command waits for up to 30. Give your own scripts that call `op tier-two` more than 30 minutes.
 3. If you use the Star Map with more than one machine, complete this step first on the machine that serves it. Update Orca on each computer because the Star Map and the mail between agents use newer Orca commands. Then [download and check the file](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release) and update as the guide shows.
 4. Run `cd ~/.local/share/slop/current` and then `ikarus install --diff`. Review the changes and [install](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/home-install.md) the ones you want. `agy` workers do not start without the new entry in `~/.gemini/config/hooks.json`. Ikarus refuses that file as a single choice. Only `ikarus install` without file names adds the entry. That command skips all changes that `ikarus install --diff` marks with `review` or `preserve`, because you edited those files. To apply the `review` changes, run `ikarus install` with `--adopt` and the value that `ikarus install --diff` shows. If you want to approve every plan, say so in your project rules.
-5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. Ikarus refuses a second session with the same name while the first workspace exists.
+5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. Ikarus refuses a second session with the same name while the first workspace exists. A session that 1.1.0 started keeps its old rules and skill names, even after you restart it with `--redispatch --upgrade`. After that restart, run `ikarus launch <repo> <plot> <name> --reload` to load the new ones, for a session without a repository `ikarus launch <plot> <name> --directory --reload`, and tell the session to [read its rules again](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/launcher-recovery.md#reload-rules).
 6. If you installed the weekly jobs without setting them up, they now fail. Create `weekly-paused` and `glean-paused` in `~/.config/slopmeister/` to switch them off.
 7. If you choose your Claude account with `CLAUDE_CONFIG_DIR`, check which account is active in Orca because that account now comes first.
 8. If your own scripts read results from Ikarus, check these changes. `ikarus ci rerun` exits with 3 while the run continues. `ikarus review run` can exit with 0 and `"started": false`. `ikarus meter census` exits with 1 when it cannot read a log. `asc-read` puts linked records under `related` and accepts a `--limit` of at most 50. `ikarus launch` with `--issue` or `--note` refuses piped text, so add `< /dev/null` in scripts. `ikarus node gc` exits with an error when it cannot tell which versions are in use.
-9. If you start workers with OpenCode, name the model with `--model <provider/model>` or set it in your worker settings. Update OpenCode when Ikarus says that it does not know `--standalone`.
+9. If you start workers with OpenCode, name the model with `--model <provider/model>` or set it in your worker settings. Update OpenCode when Ikarus says that it does not know `--standalone`. Update Ikarus on every computer before you start OpenCode workers there with `--host`. If 1.1.0 started an OpenCode session without a model, restart it with `--redispatch --upgrade --repin --tool opencode --model <provider/model>`.
+10. If you use the weekly recap, it now also runs these tests with your Claude Code login. One test stops at about 1,500,000 tokens or 20 minutes. To switch the tests off, put `{"enabled": false}` into a file named `improve.json` in the settings folder that you use now, `~/.config/slop` or `~/.config/ikarus`. Do not create `~/.config/ikarus` only for this file, because Ikarus would then ignore `~/.config/slop`.
 
-To go back to 1.1.0, first finish any workers that you started or restarted with 1.2.0 because 1.1.0 may not restart them. Run `ikarus update --rollback`. Then remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json` and the table `[orders]` from `~/.config/slop/spine.toml` if you have them. Rolling back does not restore your rules and settings in the home folder, so do step 4 again with `slop` instead of `ikarus`, the only command that 1.1.0 knows, and install the old ones you want.
+To go back to 1.1.0, first finish any workers that you started or restarted with 1.2.0 because 1.1.0 may not restart them. Change any [new names](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#new-names) in `plot.toml` or the bot list, and any renamed settings folder, back to the old names. Run `ikarus update --rollback`. Then remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json` and the table `[orders]` from `~/.config/slop/spine.toml` if you have them. Rolling back does not restore your rules and settings in the home folder, so do step 4 again with `slop` instead of `ikarus`, the only command that 1.1.0 knows, and install the old ones you want.
 
 ### Where these files come from
 

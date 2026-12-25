@@ -377,7 +377,7 @@ esac
     let msg = refused["error"].as_str().unwrap();
     for expected in [
         "The worker has proof in",
-        "the plot now says operator",
+        "the planet now says operator",
         "ikarus launch slopmeister slopmeister-<new-name> --directory --tool codex --host sample < <kickoff-file>",
     ] {
         assert!(msg.contains(expected), "missing {expected:?} in {msg}");

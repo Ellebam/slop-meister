@@ -51,6 +51,7 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
+pub(crate) mod desk;
 mod pickup;
 mod post;
 pub(crate) mod review;

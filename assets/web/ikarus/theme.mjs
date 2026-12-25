@@ -46,16 +46,23 @@ export function makeMix() {
     for (let i = 0; i < n; i++) { const u0 = -half + (i + gap / 2) * w, u1 = u0 + w * (1 - gap), f = clamp(fill - i, 0, 1), ax = x + R[0] * u0, az = z + R[2] * u0;
       E.seg(ax, y, az, x + R[0] * u1, y, z + R[2] * u1, -px, cOpen, .2 * A, .2 * A);
       if (f > 0) { const u = u0 + (u1 - u0) * f; E.seg(ax, y, az, x + R[0] * u, y, z + R[2] * u, -px, c, .95 * A, .95 * A); } } }
+  // every computer and every service is the same upright block
+  const block = (E, o, c, A) => shard(E, o.x, o.y - o.r * 1.35, o.z, 0, 1, 0, o.r * 2.9, o.r * .92, c, .9 * A, .13 * A, E.ta * .1 + .5, 4);
+  // Without fresh data only a dashed outline stays, in the plain grey, without light and without a face.
+  const PENT = [[-.64, -1.2, 4], [.64, -1.2, 5], [.8, .7, 3], [0, 1.45, 3], [-.8, .7, 5]];
+  function unknown(E, o, A) { if (E.W.health?.(o) !== 'unknown') return false; const R = E.cam.right, U = E.cam.up, at = ([x, h]) => [o.x + (R[0] * x + U[0] * h) * o.r, o.y + (R[1] * x + U[1] * h) * o.r, o.z + (R[2] * x + U[2] * h) * o.r];
+    PENT.forEach((from, i) => { const a = at(from), b = at(PENT[(i + 1) % 5]), n = from[2], p = (k, d) => lerp(a[d], b[d], k / n);
+      for (let k = 0; k < n; k++) E.seg(p(k, 0), p(k, 1), p(k, 2), p(k + .55, 0), p(k + .55, 1), p(k + .55, 2), -1.4, E.C.gone, .9 * A, .9 * A); }); return true; }
   const strength = (E, o) => E.follow && !E.inFocus(o) ? .16 * o.vis : o.vis;
   const gas = (E, o, c, R0, list, A) => { const t = E.ta; for (const p of list) { const a = p[4] + t * p[5] * .2, ca = cos(a), sa = sin(a); E.sp(o.x + (p[0] * ca - p[2] * sa) * R0, o.y + p[1] * R0, o.z + (p[0] * sa + p[2] * ca) * R0, R0 * p[3] * .8, c, .11 * A, 0); } };
   return {
     id: 'space', name: 'Mix A · Space', seed: 23, orbit: 3.6, strength,
     look: {bg0: [.05, .03, .095], bg1: [.008, .004, .02], bloom: 1.04, thr: .37, expo: 1.2, grain: .03},
-    colors: {sender: '#86d6ff', viewer: '#ffae80', files: '#4cc9ff', run: '#ffb833', model: '#b78bff', talk: '#2ce6b8', world: '#ff6fa8', you: '#fff2a8', need: '#ffd24a', fail: '#ff5a5a', ok: '#78ff5c', over: '#ff4d1a', gone: '#9aa7bd'},
+    colors: {computer: '#ffae80', files: '#4cc9ff', run: '#ffb833', model: '#b78bff', talk: '#2ce6b8', world: '#ff6fa8', you: '#fff2a8', need: '#ffd24a', fail: '#ff5a5a', ok: '#78ff5c', over: '#ff4d1a', gone: '#9aa7bd'},
     // one palette for an agent's state, in the scene, the labels and the Board: a state names a colour above
     state: {fail: 'fail', need: 'need', work: 'files', think: 'model', done: 'ok', harvest: 'ok', idle: 'gone', gone: 'gone'},
     css: {accent: '#8fd8ff', panel: 'rgba(12,9,26,.66)', rad: '10px'}, chipR: 6,
-    cam: {pitch: .5, pitchP: 1.0, yaw: -.25}, cloudN: [130, 80], coreN: [806, 520],
+    cloudN: [130, 80], coreN: [806, 520],
     init(E) { const r = mulberry(8), g = 1.618;
       // a small screen gets less glow, so the forms stay firm
       if (E.phone) { this.look.bloom *= .68; this.look.thr += .1; }
@@ -81,7 +88,7 @@ export function makeMix() {
         // life cycle. Harvest: the cloud falls into its core before the burst. Deletion: the colour drains and the cloud unravels. Birth: the cloud grows.
         const q = E.t - a.phaseT, dy = a.state === 'gone', hv = a.end === 'harvest'; let A = strength(E, a), sc = 1, puff = 1, gn = 1, lc = L.c;
         if (dy && hv) { const c = clamp(q / .9, 0, 1); if (mo) sc = 1 - .8 * c * c; gn = 1 + 1.4 * c; A *= clamp(1 - (q - .9) / .25, 0, 1); }
-        else if (dy) { const c = clamp(q / 2.6, 0, 1), m = min(1, q / 1.2), mc = C[a.machine.tone]; for (let i = 0; i < 3; i++) DC[i] = lerp(mc[i], C.gone[i], m); lc = DC; if (mo) puff = 1 + 1.2 * c; gn = 1 - .6 * c; A *= 1 - c * c; }
+        else if (dy) { const c = clamp(q / 2.6, 0, 1), m = min(1, q / 1.2), mc = C.computer; for (let i = 0; i < 3; i++) DC[i] = lerp(mc[i], C.gone[i], m); lc = DC; if (mo) puff = 1 + 1.2 * c; gn = 1 - .6 * c; A *= 1 - c * c; }
         else if (a.phase === 'born' && mo) sc = .25 + .75 * easeIO(clamp(q / 1.5, 0, 1));
         if (A < .01) return;
         // an extra round swells the cloud. `live` hides the instruments of an agent that ends.
@@ -122,18 +129,12 @@ export function makeMix() {
         }
         if (a.state === 'wait') E.beacon({x, y, z, why: a.why, vis: co}, rad * 2.3); },
       // from Crystal: one clear form per target
-      hub(E, o) { const A = strength(E, o), C = E.C, t = E.ta, id = o.key, k = 1 + o.kick * .4, c = id === 'you' ? C.you : id === 'vault' ? C.files : id === 'claude' || id === 'gpt' || id === 'gemini' ? C.model : C.world, y = o.y;
+      hub(E, o) { const A = strength(E, o); if (unknown(E, o, A)) return; const C = E.C, t = E.ta, id = o.key, k = 1 + o.kick * .4, c = id === 'you' ? C.you : id === 'vault' ? C.files : id === 'claude' || id === 'gpt' || id === 'gemini' ? C.model : C.world, y = o.y;
         E.sp(o.x, y, o.z, o.r * 2.1 * k, c, .2 * A, 0); E.sp(o.x, y, o.z, o.r * .23, WHITE, 1.15 * A, 1);
-        if (id === 'claude') gem(E, o.x, y, o.z, o.r * 1.5, o.r * 1.5, o.r * .85, c, .9 * A, .16 * A, t * .6, 4);
-        else if (id === 'gpt') gem(E, o.x, y, o.z, o.r * 1.2, o.r * 1.2, o.r, c, .9 * A, .16 * A, -t * .5, 6);
-        else if (id === 'gemini') gem(E, o.x, y, o.z, o.r * .72, o.r * 1.6, o.r * 1.12, c, .9 * A, .21 * A, t * .45, 5);
-        else if (id === 'vault') shard(E, o.x, y - o.r * .8, o.z, 0, 1, 0, o.r * 1.7, o.r * .8, c, .9 * A, .14 * A, t * .3, 4);
-        else if (id === 'github') shard(E, o.x, y - o.r * .9, o.z, 0, 1, 0, o.r * 2, o.r * .62, c, .9 * A, .14 * A, t * .3, 6);
-        else if (id === 'web') gem(E, o.x, y, o.z, o.r * 1.1, o.r * 1.1, o.r * .9, c, .9 * A, .14 * A, t * .7, 3);
+        if (id !== 'you') block(E, o, c, A);
         else { gem(E, o.x, y, o.z, o.r * .7, o.r * 1.3, o.r, c, A, .2 * A, t * .4, 8); E.sp(o.x, y, o.z, o.r * 3, c, .7 * A, 2); } },
-      // a machine is one tall four-sided block, so it does not look like a project cluster
-      machine(E, o) { const A = strength(E, o), c = E.C[o.tone], y0 = o.y - o.r * 1.4, len = o.r * 3;
-        E.sp(o.x, y0 + len * .5, o.z, o.r * 3.4, c, .12 * A, 0); shard(E, o.x, y0, o.z, 0, 1, 0, len, o.r * .95, c, .9 * A, .1 * A, E.ta * .08, 4); E.sp(o.x, y0 + len, o.z, o.r * .9, c, .9 * A, 2); },
+      machine(E, o) { const A = strength(E, o), c = E.C.computer; if (unknown(E, o, A)) return;
+        E.sp(o.x, o.y, o.z, o.r * 2.1, c, .2 * A, 0); E.sp(o.x, o.y, o.z, min(o.r, 2) * .23, WHITE, 1.15 * A, 1); block(E, o, c, A); },
       core(E, o) { const A = strength(E, o), t = E.ta * .12, ct = cos(t), st = sin(t), s = o.r * .86, y = o.y, c = TINT[0];
         E.sp(o.x, y, o.z, o.r * 2.6, c, .09 * A, 0); o.cloud.draw(E.R, o.x, y, o.z, o.r, E.ta, WHITE, 0, (E.phone ? 1.15 : 1.45) * A, E.dens);
         for (const e of IE) { const a = ICO[e[0]], b = ICO[e[1]]; E.seg(o.x + (a[0] * ct + a[2] * st) * s, y + a[1] * s, o.z + (a[2] * ct - a[0] * st) * s, o.x + (b[0] * ct + b[2] * st) * s, y + b[1] * s, o.z + (b[2] * ct - b[0] * st) * s, -1, c, .32 * A, .32 * A); } },
@@ -145,7 +146,7 @@ export function makeMix() {
     fx(E, x, k) { const o = x.o, C = E.C, T = x.type, r = o.r, mo = !E.reduce, ph = E.phone, X = o.x, y = o.y, Z = o.z;
       if (T === 'impact') return false;
       // with reduced motion every life-cycle event is one still ring that fades
-      if (!mo && (T === 'finish' || T === 'over' || T === 'nova' || T === 'dissolve' || T === 'born' || T === 'erase')) { const c = T === 'over' ? C.over : T === 'dissolve' || T === 'erase' ? C.gone : T === 'born' ? C[o.machine.tone] : C.ok, f = T === 'nova' ? clamp(k * 3, 0, 1) : k;
+      if (!mo && (T === 'finish' || T === 'over' || T === 'nova' || T === 'dissolve' || T === 'born' || T === 'erase')) { const c = T === 'over' ? C.over : T === 'dissolve' || T === 'erase' ? C.gone : T === 'born' ? C.computer : C.ok, f = T === 'nova' ? clamp(k * 3, 0, 1) : k;
         E.bbArc(X, y, Z, r * (T === 'nova' ? 3.2 : 2.6), 0, TAU, -1.8, c, (1 - f) * .9, 40); if (T === 'nova') E.sp(X, y, Z, r * .4, WHITE, (1 - k) * .9, 1); return true; }
       // task done: a green ignition, two rings and a crown of sparkles that rises
       if (T === 'finish') { const c = C.ok, k1 = min(1, k * 3.2), fl = (1 - k1) * (1 - k1), e = 1 - (1 - k) * (1 - k);
@@ -182,7 +183,7 @@ export function makeMix() {
         for (let i = 0; i < 7; i++) { const p = bb(E, X, y, Z, hash(i, x.seed) * TAU, r * (.8 + 1.6 * k * (.5 + .5 * hash(i + 7, x.seed))), 0); E.sp(p[0], p[1] - r * 1.6 * k * k, p[2], r * .2, c, (1 - k) * .95 * o.vis, 4); }
         return true; }
       // birth: lights spiral in, a ring contracts and the cloud grows
-      if (T === 'born') { const c = C[o.machine.tone], e = easeIO(k);
+      if (T === 'born') { const c = C.computer, e = easeIO(k);
         for (let i = 0; i < 22; i++) { const kk = clamp((k - hash(i, x.t0) * .35) / .65, 0, 1), ee = kk * kk; if (kk >= 1) continue; const p = bb(E, X, y, Z, hash(i + 30, x.t0) * TAU + ee * 2.2, r * (6.5 * (1 - ee) + .3), 0); E.sp(p[0], p[1], p[2], r * .26, i % 3 ? c : WHITE, min(1, kk * 5) * (1 - ee * .5), 0); }
         E.bbArc(X, y, Z, r * (1.4 + 4 * (1 - e)), 0, TAU, -1.5, c, k * (1 - k) * 2.6, 40); if (k > .55) { const f = (k - .55) / .45; E.sp(X, y, Z, r * (1.5 + 3 * f), c, (1 - f) * (1 - f) * .9, 0); }
         return true; }

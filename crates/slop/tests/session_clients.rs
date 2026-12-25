@@ -126,17 +126,29 @@ printf '%s\n' "$@" >"$HOME/window"
     );
     let ws = home.join("work");
     fs::create_dir(&ws).unwrap();
-    let mut start = cli(&home);
-    for (name, value) in cmd.get_envs() {
-        start.env(name, value.unwrap());
-    }
-    start
-        .env_remove("PROVIDER")
-        .args(["opencode", "start", "--model", "one/two/three", "--"])
-        .arg(&client)
-        .arg(&ws)
-        .args(["--standalone", "--prompt", "a b"]);
+    let start = |id: &str| {
+        let mut start = cli(&home);
+        for (name, value) in cmd.get_envs() {
+            start.env(name, value.unwrap());
+        }
+        start
+            .env_remove("PROVIDER")
+            .args(["opencode", "start", "--model", "one/two/three"])
+            .args(["--session", id, "--"])
+            .arg(&client)
+            .arg(&ws)
+            .args(["--standalone", "--prompt", "a b"]);
+        start
+    };
     let window = home.join("window");
+    // A number that the launcher could not read again reaches no client.
+    let refused = start("ses_../0").output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("invalid OpenCode session"),
+        "{refused:?}"
+    );
+    assert!(!window.exists() && !home.join("session.json").exists());
+    let mut start = start("ses_one");
     let refused = start.env("IMPORT_EXIT", "1").output().unwrap();
     assert!(!refused.status.success() && !window.exists() && marker.is_file());
     assert!(
@@ -153,9 +165,9 @@ printf '%s\n' "$@" >"$HOME/window"
         serde_json::json!({"id":"two/three","providerID":"one"})
     );
     assert_eq!(info["location"]["directory"], ws.to_str().unwrap());
+    assert_eq!(info["id"], "ses_one");
     let expected = format!(
-        "--session\n{}\n{}\n--standalone\n--prompt\na b\n",
-        info["id"].as_str().unwrap(),
+        "--session\nses_one\n{}\n--standalone\n--prompt\na b\n",
         ws.display()
     );
     assert_eq!(fs::read_to_string(&window).unwrap(), expected);

@@ -99,6 +99,9 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
             .map(|v| (0, v))
             .map_err(|e| (1, e)),
         ["meter", "census"] if args.is_empty() => crate::census::run(matches).map_err(|e| (1, e)),
+        ["improve", command] => crate::improve::run(command, &args, matches)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
         ["hook", "turn-end"] => return Some(crate::turn_end::run()),
         ["board", command] if args.is_empty() => return Some(crate::board::run(command, matches)),
         ["mail", command] if args.is_empty() => crate::mail::run(command, matches),
@@ -108,6 +111,7 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
         ["opencode", "start"] => crate::clients::provider::start(
             &args,
             matches.get_one::<String>("model"),
+            matches.get_one::<String>("session"),
             matches.get_flag("restore"),
         )
         .map(|v| (0, v))

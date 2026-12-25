@@ -441,7 +441,9 @@ fn main() {
 }"#,
     )
     .unwrap();
-    let program = ws.join("opencode");
+    // A folder with a space must not hide the name of the program.
+    let program = ws.join("a b/opencode");
+    fs::create_dir(ws.join("a b")).unwrap();
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let built = Command::new(rustc)
         .arg("-o")
@@ -481,6 +483,7 @@ fn main() {
     for args in [
         &["serve", "--port", "0"][..],
         &["run", "serve", "--stdio"],
+        &["--prompt", "/opencode serve --stdio"],
         &["--session", "one"],
     ] {
         let (own, other, _two) = window(args);

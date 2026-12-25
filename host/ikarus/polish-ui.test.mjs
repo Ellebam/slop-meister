@@ -87,9 +87,9 @@ test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and 
     await page.mouse.move(freeX, 450); await page.mouse.down(); await page.mouse.move(freeX + 50, 450, {steps: 4}); await page.mouse.up();
     await page.mouse.wheel(0, -120);
     assert.equal(await page.locator('#dz').isVisible(), true, 'drag/wheel on scene must not close half-open #dz');
-    // The camera alone fits the map into the free right half in Plot, Machine, and Boss modes.
+    // The camera alone fits the map into the free right half in Plot and in Boss.
     await page.locator('#b-home').click();
-    for (const mode of ['project', 'machine', 'boss']) {
+    for (const mode of ['project', 'boss']) {
       await page.locator(`#controls button[data-mode="${mode}"]`).click();
       await waitSettled(page);
       const layout = await page.evaluate(() => {
@@ -179,7 +179,7 @@ test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and 
   }
 });
 
-test('Comment 2: every known bot stays visible and drawn across Plot, Machine, and Boss through SSE reconnect and reload on desktop and iPhone', {timeout: 240000}, async () => {
+test('Comment 2: every known bot stays visible and drawn across Plot and Boss through SSE reconnect and reload on desktop and iPhone', {timeout: 240000}, async () => {
   const ikarus = await startIkarus({host: 'mac', sessions: FLEET, contexts: CONTEXTS, browser});
   let ctx;
   try {
@@ -189,7 +189,7 @@ test('Comment 2: every known bot stays visible and drawn across Plot, Machine, a
       await page.goto(ikarus.origin);
       await clearSoftware3d(page);
       const checkAllViews = async phase => {
-        for (const mode of ['project', 'machine', 'boss']) {
+        for (const mode of ['project', 'boss']) {
           await page.locator(`#controls button[data-mode="${mode}"]`).click();
           await waitSettled(page);
           // The first projected coordinates can still be outside the viewport while the group moves into place.

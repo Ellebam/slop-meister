@@ -10,7 +10,7 @@ const state = sessions => ({sessions, events: [], aliases: {}, contexts: [], hos
 const workers = (n, plot = 'fixture') => Array.from({length: n}, (_, i) => session(`term-${plot}-${i}`, {plot}));
 
 function build(sessions, portrait = false) {
-  const W = liveWorld({seed: 3}, () => START); W.link = true; W.portrait = portrait;
+  const W = liveWorld({seed: 3}, () => START); W.link = true; W.shape = {wide: portrait ? 0 : 1, small: portrait ? 1 : 0};
   W.apply(state(sessions)); W.layout('project');
   return {W, agent: id => W.agents.find(a => a.id === 'cedar:' + id), plot: name => W.projects.find(p => p.name === name)};
 }
@@ -72,8 +72,8 @@ test('a lead change, a reload and a round trip through another layout never move
   // a page that loads later, with the lead already known, puts the lead at the same place
   const fresh = build(team); fresh.W.t = W.t; fresh.W.epoch = W.epoch;
   offset(W, a, W.t).forEach((v, i) => { const b = fresh.agent('boss'); assert.ok(Math.abs(v - offset(fresh.W, b, W.t)[i]) < 1e-9, 'reload'); });
-  // a round trip through the machine layout puts the agent back
-  const home = offset(W, a, W.t); W.layout('machine'); W.layout('project');
+  // a round trip through Boss puts the agent back
+  const home = offset(W, a, W.t); W.layout('boss'); W.layout('project');
   offset(W, a, W.t).forEach((v, i) => assert.ok(Math.abs(v - home[i]) < 1e-9, 'round trip'));
   // reduced motion still places the agent at its start angle
   assert.equal(a.held, 0);
@@ -98,20 +98,6 @@ test('a lead circles inside the workers, and an inferred lead change keeps the f
   const solo = build([session('boss', {plot: 'p'})]).agent('boss'), mgr = build([session('boss', {plot: 'p'}), session('helper', {plot: 'p', manager: 'boss', managerHost: 'cedar'})]).agent('boss');
   assert.equal(solo.lead, false); assert.equal(mgr.lead, true); assert.ok(mgr.orad < solo.orad);
   assert.equal(solo.otilt, mgr.otilt); assert.equal(solo.oang, mgr.oang);
-});
-
-// the machine rings keep the shared clock: the old formula, also for an agent that joins late and with reduced motion
-const ring = (W, a, t) => { const g = a.oang + (W.epoch + t) * a.ospeed * OK; return [Math.cos(g) * a.orad, Math.sin(g) * a.orad * Math.sin(a.otilt), Math.sin(g) * a.orad * Math.cos(a.otilt)]; };
-test('machine mode keeps its old flat rings on the shared clock', () => {
-  const {W} = build(workers(4)); W.layout('machine'); const a = W.agents[0];
-  assert.equal(a.onode, 0);
-  ring(W, a, 5).forEach((v, i) => assert.ok(Math.abs(v - offset(W, a, 5)[i]) < 1e-9));
-  // an agent that joins after a minute starts on the same clock as the others
-  W.t = 60; W.apply(state([...workers(4), session('late')])); W.layout('machine');
-  const late = W.agents.find(x => x.id === 'cedar:late');
-  ring(W, late, 60).forEach((v, i) => assert.ok(Math.abs(v - offset(W, late, 60)[i]) < 1e-9));
-  // reduced motion holds the old frozen place, whatever the clock says
-  for (const x of W.agents) ring({epoch: 0}, x, 40).forEach((v, i) => assert.ok(Math.abs(v - offset(W, x, 900, true)[i]) < 1e-9));
 });
 
 test('a reload puts every agent at the angle it had, whatever the page time', () => {

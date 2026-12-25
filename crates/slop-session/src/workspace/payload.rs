@@ -83,6 +83,9 @@ const ACCEPTANCE: [&str; 2] = [
     "Hypergrowth acceptance for this plot is ",
 ];
 
+/// Versions 1.0.0 and 1.1.0 wrote this between the value and the full stop.
+const ACCEPTANCE_RULE: &str = ", as the Hypergrowth rule of the plot-session skill defines it";
+
 /// The acceptance that a delivered agreement names. The plot text stands before that line, so the
 /// last one counts.
 pub(super) fn delivered_acceptance(text: &str) -> Option<&str> {
@@ -91,7 +94,8 @@ pub(super) fn delivered_acceptance(text: &str) -> Option<&str> {
             .iter()
             .find_map(|name| str::strip_prefix(l, *name))
     };
-    text.lines().rev().find_map(value)?.strip_suffix('.')
+    let named = text.lines().rev().find_map(value)?.strip_suffix('.')?;
+    Some(named.strip_suffix(ACCEPTANCE_RULE).unwrap_or(named))
 }
 
 fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> Result<String, String> {

@@ -22,7 +22,7 @@ test('each row names its step and the time in it, while a session without a reco
   assert.equal(W.since(agent('due').startAt), '1 h 06 min'); assert.equal(W.since(agent('free').startAt), 'unknown');
 });
 
-test('every sender the viewer lists stands as its own machine beside the viewer, under its label, and W.tag omits the Live prefix', () => {
+test('every sender the viewer lists is a computer of its own in the inner ring, under its label, and W.tag omits the Live prefix', () => {
   const {W, run} = world(), mac = (host, id) => session(id, {id: `${host}:${id}`, host});
   const hosts = [{id: 'mac', label: 'Mac', status: 'live', progress: {status: 'read'}}, {id: 'mac-studio', label: 'Mac studio', status: 'unavailable'}, {id: 'spruce', role: 'viewer', status: 'live', progress: {status: 'read'}}];
   W.apply({...state([mac('mac', 'one'), mac('mac-studio', 'two'), session('three')], []), hosts}); run(.05);
@@ -30,8 +30,7 @@ test('every sender the viewer lists stands as its own machine beside the viewer,
   assert.deepEqual(['mac:one', 'mac-studio:two', 'spruce:three'].map(id => W.agents.find(a => a.id === id)?.machine.id), ['mac', 'mac-studio', 'spruce']);
   assert.deepEqual(W.machines.map(W.hostText), ['live · progress read', 'host unknown', 'live · progress read']);
   assert.match(W.tag(), /^2 of 3 hosts · quiet$/);
-  W.layout('machine'); const [a, b, c] = W.machines;
-  assert.ok(a.tz !== b.tz && a.tx === b.tx && c.tx > a.tx, 'the senders stand side by side, the viewer apart');
+  W.layout('project'); for (const m of W.machines) assert.ok(Math.hypot(m.tx, m.tz) > 5 && Math.hypot(m.tx, m.tz) < Math.min(...W.projects.map(p => Math.hypot(p.tx, p.tz))), `${m.id} left the inner ring`);
   W.apply({...state([session('three')], []), hosts: hosts.slice(1)}); run(.05);
   assert.deepEqual(W.machines.map(m => m.id), ['mac-studio', 'spruce']);
   assert.match(W.tag(), /^1 of 2 hosts · quiet$/);
