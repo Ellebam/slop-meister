@@ -50,7 +50,7 @@ fn add(
             "Try the change of a case folder in made-up copies, or compare an agreed change again. Post one question when the numbers are clearly better.",
         ),
         ("improve", "settle") => Some(
-            "Take up the answer to the open question and say what comes next: wait, check or case.",
+            "Take up the answer to the open question and say what comes next: wait, later, check or case.",
         ),
         ("improve", "status") => Some(
             "Show the switch, the limits, the file that changes them, the open change and past rounds.",
