@@ -76,7 +76,6 @@ texts = [
     '\bpermissions\.claude\.slopmeister\.mode\b',
     '\[slopmeister\]\(\.\./assets/plots/slopmeister/\)',
     '\bslopmeister/CONTEXT\.md\b',
-    '--(profile|directory) slopmeister\b',
     '\bslopmeister-start-',
     '''(<repo-root>|checkout'|/tmp/repo) slopmeister slopmeister-''',
     '\bslopmeister-(123-|<|resume|test\b)',

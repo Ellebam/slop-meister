@@ -355,6 +355,47 @@ pub(crate) fn retry_command(
     parts.join(" ")
 }
 
+/// The command that starts another worker with the role, the manager, the slot and the host of the
+/// saved one.
+pub(crate) fn new_worker(o: &Options, repo: Option<&Path>, saved: &Value) -> String {
+    let entry = if saved["allocation"].is_null() {
+        "ikarus launch"
+    } else {
+        "ikarus slot up"
+    };
+    let mut parts = vec![entry.to_owned()];
+    parts.extend(repo.map(|repo| safe_arg(&repo.to_string_lossy())));
+    parts.push(format!("{0} {0}-<new-name>", safe_arg(&o.plot)));
+    if repo.is_none() {
+        parts.push("--directory".into());
+    }
+    parts.push(format!("--tool {}", safe_arg(o.tool())));
+    if o.tool() == "opencode" {
+        parts.push("--model <provider/model>".into());
+    }
+    for (key, option) in [
+        ("weekly_update", "--weekly-update"),
+        ("weekly_housekeeping", "--weekly-housekeeping"),
+    ] {
+        if saved[key] == true {
+            parts.push(option.into());
+        }
+    }
+    for (value, option) in [
+        (&saved["manager_run"], "--managed-by"),
+        (&saved["proof_owner"]["name"], "--proof-for"),
+    ] {
+        if let Some(value) = value.as_str().filter(|v| !v.is_empty()) {
+            parts.push(format!("{option} {}", safe_arg(value)));
+        }
+    }
+    if let Some(host) = o.get("host") {
+        parts.push(format!("--host {}", safe_arg(host)));
+    }
+    parts.push("< <kickoff-file>".into());
+    parts.join(" ")
+}
+
 pub(crate) fn describe_existing(ws: &Path, terminal_note: &str) -> String {
     let mut items = Vec::new();
     if ws.exists() {
@@ -992,6 +1033,26 @@ mod tests {
     }
 
     #[test]
+    fn a_new_opencode_worker_names_its_model() {
+        for (tool, model) in [("opencode", " --model <provider/model>"), ("codex", "")] {
+            let opts = Options {
+                repo: None,
+                plot: "shop".into(),
+                name: "shop-old".into(),
+                slot: false,
+                flags: [("tool".into(), vec![tool.into()])].into(),
+                native: vec![],
+            };
+            assert_eq!(
+                new_worker(&opts, Some(Path::new("/tmp/repo")), &serde_json::json!({})),
+                format!(
+                    "ikarus launch /tmp/repo shop shop-<new-name> --tool {tool}{model} < <kickoff-file>"
+                )
+            );
+        }
+    }
+
+    #[test]
     fn retry_command_preserves_claude_resume_without_stdin_placeholder() {
         let mut flags = std::collections::BTreeMap::new();
         flags.insert("redispatch".into(), vec![]);
@@ -1032,5 +1093,47 @@ mod tests {
         saved.flags.insert("proof-for".into(), vec!["owner".into()]);
         let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
         assert!(cmd.contains("fresh proof launch"), "{cmd}");
+    }
+
+    #[test]
+    fn a_new_worker_keeps_the_kind_of_the_saved_one() {
+        let opts = Options {
+            repo: None,
+            plot: "shop".into(),
+            name: "shop-1".into(),
+            slot: false,
+            flags: [("tool".to_owned(), vec!["codex".to_owned()])].into(),
+            native: vec![],
+        };
+        let repo = Some(Path::new("/tmp/my shop"));
+        let start = "'/tmp/my shop' shop shop-<new-name> --tool codex";
+        for (repo, saved, want) in [
+            (repo, json!({}), format!("ikarus launch {start}")),
+            (
+                None,
+                json!({"manager_run":""}),
+                "ikarus launch shop shop-<new-name> --directory --tool codex".into(),
+            ),
+            (
+                repo,
+                json!({"allocation":".slot.env","manager_run":"bot:sample"}),
+                format!("ikarus slot up {start} --managed-by bot:sample"),
+            ),
+            (
+                repo,
+                json!({"proof_owner":{"name":"shop-owner"}}),
+                format!("ikarus launch {start} --proof-for shop-owner"),
+            ),
+            (
+                repo,
+                json!({"weekly_update":true}),
+                format!("ikarus launch {start} --weekly-update"),
+            ),
+        ] {
+            assert_eq!(
+                new_worker(&opts, repo, &saved),
+                format!("{want} < <kickoff-file>")
+            );
+        }
     }
 }

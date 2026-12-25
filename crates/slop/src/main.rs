@@ -46,6 +46,15 @@ fn add(
         ("meter", "census") => Some(
             "Count requests, prompts, usage limits and vault calls from --since to --until (exclusive). The stops field counts refused actions by cause and covers Claude only. Status 1 with counts means that a named source exists but could not be read.",
         ),
+        ("improve", "run") => Some(
+            "Try the change of a case folder in made-up copies, or compare an agreed change again. Post one question when the numbers are clearly better.",
+        ),
+        ("improve", "settle") => Some(
+            "Take up the answer to the open question and say what comes next: wait, later, check or case.",
+        ),
+        ("improve", "status") => Some(
+            "Show the switch, the limits, the file that changes them, the open change and past rounds.",
+        ),
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),
         ("serve", "board-notify") => Some("Deliver pending Board notices"),

@@ -1,9 +1,12 @@
 use super::*;
 #[path = "actions.rs"]
 mod actions;
+#[path = "improve.rs"]
+mod improve;
 const LOGIN: &str = "Tailscale-User-Login: operator@example.invalid";
 const VIEWER: &str = "https://viewer.invalid";
 const HOST: &str = "board.invalid";
+const MAC: &str = "X-Forwarded-For: 192.0.2.1";
 
 pub(super) fn setup(home: &Path, user: u32) {
     let uid = user.to_string();
@@ -410,6 +413,26 @@ pub(super) fn local(home: &Path, port: u16, actions: bool) {
     assert_eq!(b.call("stop", json!({}))["stopped"], true);
 }
 
+/// Names the device behind an address, as the private network does.
+fn devices(home: &Path) {
+    let listener = std::os::unix::net::UnixListener::bind(home.join("run/whois.sock")).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            while !line.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            }
+            let last = if line.contains("192.0.2.1 ") { 1 } else { 3 };
+            let device = if last == 1 { "test-mac" } else { "other" };
+            let node =
+                json!({"Node":{"StableID":device,"Addresses":[format!("192.0.2.{last}/32")]}});
+            write!(stream, "HTTP/1.0 200 OK\r\n\r\n{node}").unwrap();
+        }
+    });
+}
+
 #[test]
 fn a_review_press_counts_once_for_its_exact_target() {
     let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
@@ -437,23 +460,8 @@ fn a_review_press_counts_once_for_its_exact_target() {
             json!({"question":{"title":"Both?","actions":mixed}}),
         );
     }
-    let listener = std::os::unix::net::UnixListener::bind(home.join("run/whois.sock")).unwrap();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            while !line.ends_with("\r\n\r\n") {
-                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-            }
-            let last = if line.contains("192.0.2.1 ") { 1 } else { 3 };
-            let device = if last == 1 { "test-mac" } else { "other" };
-            let node =
-                json!({"Node":{"StableID":device,"Addresses":[format!("192.0.2.{last}/32")]}});
-            write!(stream, "HTTP/1.0 200 OK\r\n\r\n{node}").unwrap();
-        }
-    });
-    let mac = "X-Forwarded-For: 192.0.2.1";
+    devices(home);
+    let mac = MAC;
     for (fresh, counts) in [
         (shown.clone(), true),
         (review("other", "end", 2), false),

@@ -95,7 +95,7 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Trust choices
 
-- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `~/.config/ikarus/config.toml`, omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
+- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `config.toml` in your [settings folder](home-install.md#the-settings-folder), omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
 - For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the embedded [release key](../crates/slop-setup/src/update/release.pub) or [trial key](#the-trial-key) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
 - For unsigned development in a trusted checkout, use `slop update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
 
@@ -153,6 +153,8 @@ digest=$({ sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } | cut -d' '
     ~/.local/bin/slop --version
 ```
 
+These commands keep another program at `~/.local/bin/ikarus` without a message. Run `readlink ~/.local/bin/ikarus` to check. If it does not print `../share/slop/current/slop`, use `slop`, or move that program away and run `~/.local/bin/slop install .local/bin/ikarus`.
+
 Put `~/.local/bin` first on `PATH`. This does it for this terminal and for each new Bash terminal. With Zsh, use `~/.zshrc`.
 
 ```sh
@@ -193,6 +195,33 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 - In the Star Map, the live picture of your agents, you can swipe between questions and screenshots, follow one agent, and replay its last 30 seconds.
 - TestFlight feedback now includes its screenshots, build, and tester.
 
+### New names
+
+| New name | Old name |
+| --- | --- |
+| Ikarus | Slopmeister |
+| Planet, the settings of one project | Plot |
+| Autopilot, the permission that lets a bot decide routine questions for you, `[autopilot]` in `plot.toml` | Hypergrowth, `[hypergrowth]` |
+| Star Map, the live page of your agents, which still shows Ikarus as its title | Ikarus |
+
+Nine skills (instructions your agent loads by name) have new names.
+
+| New skill name | Old skill name |
+| --- | --- |
+| `flight-plan` | `sow` |
+| `launch-agent` | `plot-session` |
+| `dock` | `harvest` |
+| `probe` | `ripe` |
+| `starlog` | `glean` |
+| `recalibrate` | `groom` |
+| `filter` | `rinse` |
+| `offload` | `prune` |
+| `hologram` | `bloom` |
+
+Old skill names and `[hypergrowth]` keep working. Use only one name in each place. Ikarus refuses a `plot.toml` with both tables. It also refuses two private folders for one skill, such as `skills/dock/` and `skills/harvest/`. Update all computers before you use the new names in `plot.toml` or the bot list (`bots.toml`). Version 1.1.0 refuses them there.
+
+Guides call the settings folder `~/.config/ikarus`. Your existing `~/.config/slop` keeps working. Use only one of the two. As soon as `~/.config/ikarus` exists, Ikarus ignores `~/.config/slop`. Version 1.1.0 reads only `~/.config/slop`. Leave `~/.config/slopmeister` as it is.
+
 ### Fixed
 
 - If a launch, upgrade, or removal stops partway through, run the same command again. Ikarus continues, starts over, or tells you which command you need.
@@ -215,12 +244,13 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 2. If you approve secret requests through Home Assistant, update your service before you update Ikarus. Your service must keep a question open for the time in `seconds` and take it back when `withdraw` is `true`, as the [access guide](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/1password-access.md#home-assistant-route) describes. Without this change, a question still ends after 10 minutes while the command waits for up to 30. Give your own scripts that call `op tier-two` more than 30 minutes.
 3. If you use the Star Map with more than one machine, complete this step first on the machine that serves it. Update Orca on each computer because the Star Map and the mail between agents use newer Orca commands. Then [download and check the file](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#install-or-update-from-a-release) and update as the guide shows.
 4. Run `cd ~/.local/share/slop/current` and then `ikarus install --diff`. Review the changes and [install](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/home-install.md) the ones you want. `agy` workers do not start without the new entry in `~/.gemini/config/hooks.json`. Ikarus refuses that file as a single choice. Only `ikarus install` without file names adds the entry. That command skips all changes that `ikarus install --diff` marks with `review` or `preserve`, because you edited those files. To apply the `review` changes, run `ikarus install` with `--adopt` and the value that `ikarus install --diff` shows. If you want to approve every plan, say so in your project rules.
-5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. Ikarus refuses a second session with the same name while the first workspace exists.
+5. Start fresh sessions because running workers keep their old version until you [restart them](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/launcher-recovery.md#switch-the-worker-build). Use each session name only once on a computer, even across projects. Ikarus refuses a second session with the same name while the first workspace exists. A session that 1.1.0 started keeps its old rules and skill names, even after you restart it with `--redispatch --upgrade`. After that restart, run `ikarus launch <repo> <plot> <name> --reload` to load the new ones and tell the session to [read its rules again](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/launcher-recovery.md#reload-rules).
 6. If you installed the weekly jobs without setting them up, they now fail. Create `weekly-paused` and `glean-paused` in `~/.config/slopmeister/` to switch them off.
 7. If you choose your Claude account with `CLAUDE_CONFIG_DIR`, check which account is active in Orca because that account now comes first.
 8. If your own scripts read results from Ikarus, check these changes. `ikarus ci rerun` exits with 3 while the run continues. `ikarus review run` can exit with 0 and `"started": false`. `ikarus meter census` exits with 1 when it cannot read a log. `asc-read` puts linked records under `related` and accepts a `--limit` of at most 50. `ikarus launch` with `--issue` or `--note` refuses piped text, so add `< /dev/null` in scripts. `ikarus node gc` exits with an error when it cannot tell which versions are in use.
+9. If you start workers with OpenCode, name the model with `--model <provider/model>` or set it in your worker settings. Update OpenCode when Ikarus says that it does not know `--standalone`. If 1.1.0 started an OpenCode session without a model, restart it with `--redispatch --upgrade --repin --tool opencode --model <provider/model>`.
 
-To go back to 1.1.0, first finish any workers that you started or restarted with 1.2.0 because 1.1.0 may not restart them. Run `ikarus update --rollback`. Then remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json` and the table `[orders]` from `~/.config/slop/spine.toml` if you have them. Rolling back does not restore your rules and settings in the home folder, so do step 4 again with `slop` instead of `ikarus`, the only command that 1.1.0 knows, and install the old ones you want.
+To go back to 1.1.0, first finish any workers that you started or restarted with 1.2.0 because 1.1.0 may not restart them. Change any [new names](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/releases.md#new-names) in `plot.toml` or the bot list, and any renamed settings folder, back to the old names. Run `ikarus update --rollback`. Then remove the entry `slopmeister-turn-end` from `~/.gemini/config/hooks.json` and the table `[orders]` from `~/.config/slop/spine.toml` if you have them. Rolling back does not restore your rules and settings in the home folder, so do step 4 again with `slop` instead of `ikarus`, the only command that 1.1.0 knows, and install the old ones you want.
 
 ### Where these files come from
 
@@ -429,16 +459,13 @@ Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main histor
 
 GitHub is the normal way. A tag like v1.2.0 starts a GitHub workflow for Ikarus. That workflow tests and builds the Linux file and the Mac file. It also attests where it built both. When all tests are green, the `sign` job waits for the owner to approve it in the `release-signing` environment. The owner approves it on GitHub only for a version they want to release. The job then signs both files on a separate machine without running them. It keeps them as `signed-binaries` for seven days.
 
-The `release.sh` script in this version publishes only files that our own Mac built. Use the script from commit `bcc2d269` to publish files that GitHub signed. It is older than the file names with `ikarus`, so the command below puts them in. A launched Mac worker or the owner runs it after the owner says yes for this version and the whole workflow run is green. It needs a clean checkout at the tag on the Mac, Rust, `jq` and an authenticated GitHub CLI. `RUN_ID` is the number of the tag's workflow run. `HOST` is the same SSH alias as for a trial.
+After the owner's yes for this version, a launched Mac worker or the owner publishes these files. This needs a clean checkout at the tag on the Mac, Rust and a signed-in GitHub CLI. `RUN_ID` is the number of the tag's workflow run, and the whole run must be green. `HOST` is the same SSH alias as for a trial.
 
 ```sh
-old=$(mktemp) &&
-    git show bcc2d269:.github/scripts/release.sh | sed 's/=slop-/=ikarus-/' > "$old" &&
-    grep -q '^linux=ikarus-' "$old" &&
-    bash "$old" "$TAG" "$RUN_ID" "$HOST"
+bash .github/scripts/release.sh --publish "$TAG" "$HOST" "$RUN_ID"
 ```
 
-The script checks the tag and the run and installs both signed files on both hosts. Next, it requires a real first reply from Claude, Codex and agy on both hosts. A missing check or a failed reply stops publication. After that, it checks the tag and the files again. Then it publishes the binaries, signatures, checksums and notes for this version. If the script stops, inspect the installed version on both hosts and roll back if needed. Look at the release on GitHub before you run it again.
+The command first checks the tag, the run, the files and both signatures. If one of them is wrong, it stops with a reason and installs nothing. Then it installs the files on both hosts. Next, it requires a real first reply from Claude, Codex and agy on both hosts. A missing check or a failed reply stops publication. After that, it checks the tag and the files again and publishes the binaries, signatures, checksums and notes of this version. If it stops, inspect the installed version on both hosts and roll back if needed. Look at the release on GitHub before you run it again.
 
 ### The spare way over our own Mac
 
@@ -462,7 +489,7 @@ The command has three parts. Each part needs a clean checkout at the tag on the 
 
    Compare the version, the commit and both hashes with the ones the worker reported. Type `sign`, then approve the release key in 1Password with Touch ID. Refuse any other request for this key. Close the window afterwards, because 1Password can keep it unlocked for some minutes. A file that changed since the build or a wrong key leaves no signature for this release.
 
-3. **Publish.** After the owner's yes for this version, a launched Mac worker or the owner runs this. `HOST` is the same SSH alias as for a trial.
+3. **Publish.** After the owner's yes for this version, a launched Mac worker or the owner runs this. `HOST` is the same SSH alias as for a trial. Without `RUN_ID` the command takes the files of our own Mac.
 
    ```sh
    bash .github/scripts/release.sh --publish "$TAG" "$HOST"

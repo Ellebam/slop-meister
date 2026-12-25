@@ -2,7 +2,7 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["opencode", "start"],
-    flags: &[("restore", 0)],
+    flags: &[("model", 1), ("restore", 0)],
 }];
 
 use serde_json::Value;
@@ -260,9 +260,9 @@ pub use reply::verify_opening;
 pub(crate) use reply::{WRONG, first_reply};
 mod terminal;
 pub(crate) use terminal::{
-    RetryPhase, StartMode, close, describe_existing, format_post_write, known, preflight_start,
-    proof_owner, register, retry_command, sender, settle, start, stop, strip_retry_marker, taken,
-    write,
+    RetryPhase, StartMode, close, describe_existing, format_post_write, known, new_worker,
+    preflight_start, proof_owner, register, retry_command, sender, settle, start, stop,
+    strip_retry_marker, taken, write,
 };
 pub(crate) mod provider;
 
@@ -295,12 +295,12 @@ pub(crate) fn validate(
         .ok_or_else(|| format!("{tool} worker has invalid service_actions"))?;
     if tool == "opencode" && !actions.is_empty() {
         return Err(
-            "opencode worker cannot use service actions yet (issue #286, docs/opencode.md: opencode uses a shared background server unless launched standalone)"
-                .into(),
+            "opencode worker cannot use service actions yet (issue #286, docs/opencode.md)".into(),
         );
     }
     if tool == "opencode" {
         provider::required(home)?;
+        standalone(home)?;
     } else if s["unattended"] != true {
         return Err("agy worker cannot honor ask-first".into());
     }
@@ -335,6 +335,27 @@ pub(crate) fn validate(
     } else {
         Ok(Policy::OpenCode(policy::opencode(&source, home, s)?))
     }
+}
+
+/// With this option the window has its own server, which reads the rules of this launch.
+const STANDALONE: &str = "--standalone";
+
+fn standalone(home: &Path) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(binary("opencode", home).ok_or("missing client")?);
+    let help = slop_core::api::process::run(
+        cmd.arg("--help"),
+        std::time::Duration::from_secs(10),
+        1024 * 1024,
+    );
+    if help.is_ok_and(|out| {
+        out.code == 0
+            && String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .any(|word| word == STANDALONE)
+    }) {
+        return Ok(());
+    }
+    Err("the installed OpenCode does not know --standalone, which Ikarus needs for its rules. Update OpenCode and launch again, see docs/opencode.md".into())
 }
 
 pub(crate) fn foreign(tool: &str, root: &Path) -> Result<(), String> {

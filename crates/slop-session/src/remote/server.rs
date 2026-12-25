@@ -242,6 +242,9 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 }
                 _ => return Err(route_error()),
             }
+            // The launch prints a command for the sender, and that one needs this host.
+            let mut options = options;
+            options.flags.insert("host".into(), vec![host.clone()]);
             let mut written = None;
             let result = launch::execute(
                 &options,

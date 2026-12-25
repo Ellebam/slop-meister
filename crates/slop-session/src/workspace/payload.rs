@@ -76,6 +76,28 @@ pub(super) fn continuation(body: &str) -> Option<String> {
     Some(format!("# Agreement (continued)\n{}", &body[start..]))
 }
 
+/// How an agreement names who may accept finished work. New ones carry the first text, workers of
+/// older programs the second.
+const ACCEPTANCE: [&str; 2] = [
+    "Autopilot (old name Hypergrowth) acceptance for this plot is ",
+    "Hypergrowth acceptance for this plot is ",
+];
+
+/// Versions 1.0.0 and 1.1.0 wrote this between the value and the full stop.
+const ACCEPTANCE_RULE: &str = ", as the Hypergrowth rule of the plot-session skill defines it";
+
+/// The acceptance that a delivered agreement names. The plot text stands before that line, so the
+/// last one counts.
+pub(super) fn delivered_acceptance(text: &str) -> Option<&str> {
+    let value = |l| {
+        ACCEPTANCE
+            .iter()
+            .find_map(|name| str::strip_prefix(l, *name))
+    };
+    let named = text.lines().rev().find_map(value)?.strip_suffix('.')?;
+    Some(named.strip_suffix(ACCEPTANCE_RULE).unwrap_or(named))
+}
+
 fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> Result<String, String> {
     let commit = if s["directory"] == true {
         DIRECTORY_COMMIT
@@ -87,7 +109,7 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> Result<String, 
     let ship = shipping(s);
     let acceptance = crate::plots::acceptance(plot)?;
     text.truncate(text.trim_end_matches('\n').len());
-    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with ikarus cellar commit, also when this plot denies commits.\nAutopilot (old name Hypergrowth) acceptance for this plot is {acceptance}.\n{TERMINAL_INPUT}\n"));
+    text.push_str(&format!("\n\n{commit}\n{ship}\nCommit vault notes with ikarus cellar commit, also when this plot denies commits.\n{}{acceptance}.\n{TERMINAL_INPUT}\n", ACCEPTANCE[0]));
     text.push_str(if s["unattended"] == true {
         BYPASS
     } else {
