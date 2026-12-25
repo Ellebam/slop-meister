@@ -35,7 +35,7 @@ With a release installed, `ikarus install --diff .local/bin/op` previews the Rus
 
 A full `slop install` or `slop install .local/bin/ikarus` links `~/.local/bin/ikarus` to the active release. It leaves any other file or link there untouched and prints `preserve foreign`. Debian and Ubuntu have a Scheme compiler package with the same name. `slop doctor` warns you when another `ikarus` comes first in `PATH`. Run `slop install --rollback .local/bin/ikarus` to undo a new link.
 
-Use `task home:install` only for an approved full installation. It checks the render before invoking `slop install --all`. Review the [permissions](permissions.md) and [bot definitions](orca.md#bots) separately.
+Use `task home:install` only for an approved full installation. It checks the render before invoking `ikarus install --all`. Review the [permissions](permissions.md) and [bot definitions](orca.md#bots) separately.
 
 After editing `bots.toml`, refresh all local bot profiles. Every profile records the hash of the whole roster. Run `ikarus install --diff` and review each changed `.orca/bots/<folder>/.slop/bot.json`. To refresh just these files, pass their paths to the preview and then to `ikarus install`. Check the registered name and host against the roster. A [settings change in Orca](orca.md#switch-a-bot-or-restore-its-defaults) needs no refresh. A stale roster, a changed identity or an edited profile blocks bot access to 1Password.
 
