@@ -6,7 +6,7 @@ Run the census once per host from the Ikarus checkout. The end is exclusive. W1 
 ikarus meter census --since <W1 start Sunday>T18:00:00Z --until <W2 end Sunday>T18:00:00Z --host <host label>
 ```
 
-Request the same command on the paired host by peer mail, as [Read both machines](../workstation/SKILL.md#read-both-machines) describes, and ask for the `messages`, `cells`, `stops`, `limit_only_runs`, `vault` and `coverage` fields only, and for the lint line of [Vault](#vault). A missing or failed reply makes that host's figures `not read`. Counts with status 1 stay valid.
+Request the same command on the paired host by peer mail, as [Read both machines](../workstation/SKILL.md#read-both-machines) describes, and ask for the `messages`, `cells`, `stops`, `failures`, `limit_only_runs`, `vault` and `coverage` fields only, and for the lint line of [Vault](#vault). A missing or failed reply makes that host's figures `not read`. Counts with status 1 stay valid.
 
 From each output take:
 
@@ -14,6 +14,7 @@ From each output take:
 - `cells`, requests, input and output tokens per planet, role and `model`. Sum tokens per model and week over both hosts and report each model's input share.
 - `coverage`. Name unreadable files or roots and `left_out_files`, changed logs over 5,000 per source, helpers first. Helper figures are then too low.
 - `stops`, refused Claude actions per week, planet and cause.
+- `failures`, known failures of agents per week, tool, planet and kind, counted once per call by the exact error line. `file-pattern` is a file pattern without a match and `shell-alias` a function with the name of an alias, both only in the standard shell of macOS. `ikarus-command` is a command, option or argument that Ikarus does not know or misses, and `mail-address` a refused receiver. A missing kind is zero. An error that the agent cut or filtered out of the output is not counted. Codex and Claude count, `agy` and OpenCode do not.
 - `limit_only_runs`, per week the runs whose only answer in both weeks was a usage limit. Add `unnamed`, the runs without a name.
 
 ## Session speed and cost
