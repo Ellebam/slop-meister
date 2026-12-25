@@ -259,7 +259,6 @@ const KEEP: &[(&str, &str, &str)] = &[
         FIRST,
     ),
     ("docs/home-install.md", "`slop doctor`", FIRST),
-    ("docs/home-install.md", "`slop install --all`", TASK),
     ("docs/upgrading-to-2.0.0.md", "`slop --version`", FIRST),
     (
         "docs/upgrading-to-2.0.0.md",
@@ -276,16 +275,12 @@ const KEEP: &[(&str, &str, &str)] = &[
         "slop update --rollback",
         FIRST,
     ),
-    ("CONTRIBUTING.md", "`slop launch --help`", FIRST),
-    ("CONTRIBUTING.md", "`slop update --to", FIRST),
-    ("CONTRIBUTING.md", "`slop update --rollback`", FIRST),
 ];
 const HOOK: &str = "installed hook command, compared or hashed as it is";
 const PATH: &str = "a path to the installed file, which keeps its name";
 const RUNNING: &str = "sent to a running bot or worker";
 const BOARD: &str = "stored with a board question, compared at pickup and run by a running worker";
 const RULE: &str = "a rule for the old word, which still works";
-const TASK: &str = "the command that the task runs";
 const FIRST: &str = "the second name can be missing there or lead to another program";
 
 #[test]

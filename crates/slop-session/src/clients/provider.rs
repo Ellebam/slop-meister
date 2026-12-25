@@ -128,12 +128,21 @@ fn import(window: &Command, ws: &str, model: &str, id: &str) -> Result<(), Strin
             None => cmd.env_remove(name),
         };
     }
-    let out =
-        slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(60), 1024 * 1024);
+    let mut import =
+        || slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(60), 1024 * 1024);
+    let mut out = import();
+    // On its first start OpenCode creates its database. When the launcher looks for the session at
+    // the same moment, one of the two servers stops. The next one finds the database ready.
+    if out.as_ref().is_ok_and(|out| {
+        out.code != 0 && String::from_utf8_lossy(&out.stderr).contains("server exited before")
+    }) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        out = import();
+    }
     if out.is_ok_and(|out| out.code == 0) {
         return Ok(());
     }
-    Err("OpenCode did not take the named model, so it does not start with another one. Check the installed OpenCode, see docs/opencode.md".into())
+    Err("OpenCode could not open the session for this worker, so its window stays closed. Check the installed OpenCode, see docs/opencode.md".into())
 }
 
 pub(crate) fn start(
