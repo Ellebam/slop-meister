@@ -341,6 +341,7 @@ sed 's/^/      /' "$log/last"
 list back
 check "old version selected" selected "$old_hash"
 knows || check "the name ikarus is gone" test ! -L "$home/.local/bin/ikarus"
+names
 check "own entries still there" entries
 leftover
 check "every hook starts with the old program" hooks

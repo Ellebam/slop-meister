@@ -12,6 +12,12 @@ to = "## Publishing"
 texts = ['Slopmeister|slop-?meister']
 
 [[keep]]
+name = "Table of old and new names"
+reason = "A person who comes from 1.1.0 looks for the name they know."
+files = '^docs/upgrading-to-2\.0\.0\.md$'
+texts = ['^\| Ikarus \| Slopmeister \|']
+
+[[keep]]
 name = "Address of the project before it moved"
 reason = "A signed build and its proof keep the address of their signing time, so the program and the guide still have to know it."
 files = '^(crates/slop-setup/src/update/mod\.rs|xtask/src/install\.rs|docs/releases\.md)$'

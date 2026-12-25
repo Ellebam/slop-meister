@@ -43,13 +43,19 @@ An order that opens a hard limit starts with `override:` or, as before, with `pl
 
 ## What still works
 
-The old command and `[hypergrowth]` still work. The old skill names stay valid for good. `slop` and `ikarus` start the same program with the same rules, in scripts too. In Claude Code, `/dock` and `/harvest` open the same skill. In Codex, `$dock` and `$harvest` do.
+The old command and `[hypergrowth]` still work. The old skill names stay valid for good. `slop` and `ikarus` start the same program with the same rules, in scripts too. In a session that you start with the new version, `/dock` and `/harvest` open the same skill in Claude Code. In Codex, `$dock` and `$harvest` do.
 
 Use one name in each place. The program refuses a `plot.toml` with both `[autopilot]` and `[hypergrowth]`. It also refuses private versions of one skill in two folders, such as `skills/dock/` and `skills/harvest/`. One private folder under either name still replaces the shared skill.
 
-Folders, settings, variables and the signature label keep their old names, and so do commands with the word plot. The release files now start with `ikarus-`, such as `ikarus-aarch64-apple-darwin`. Version 1.1.0 can still check and install them.
+Variables, the signature label and most folders keep their old names, and so do commands with the word plot. The release files now start with `ikarus-`, such as `ikarus-aarch64-apple-darwin`. Version 1.1.0 can still check and install them.
 
 A bot list takes both names of a skill. Version 1.1.0 refuses the new words in a bot list and in `plot.toml`. Update every computer first, then use the new words there.
+
+## Your settings folder
+
+Guides now name `~/.config/ikarus` as the folder for your own settings. Your computer has `~/.config/slop`, and Ikarus keeps using it. Read `~/.config/slop` wherever a guide says `~/.config/ikarus`.
+
+Use one of the two folders. As soon as `~/.config/ikarus` exists, Ikarus reads only that one, and `ikarus doctor` reports that both exist. You can rename `~/.config/slop` to `~/.config/ikarus` when every session on this computer runs version 1.2.0 or later. Version 1.1.0 reads only `~/.config/slop`.
 
 ## Update
 
@@ -85,11 +91,21 @@ From 1.1.0, use the release file as the steps below show. `slop update --to` wor
 
 A running session keeps the version it started with, also after a normal restart. You do not have to stop it before the update.
 
-To move a session to the new version, [switch the worker build](launcher-recovery.md#switch-the-worker-build) by repeating its launch command with `--redispatch --upgrade`.
+To move a session to the new version, [switch the worker build](launcher-recovery.md#switch-the-worker-build) by repeating its launch command with `--redispatch --upgrade`. It still has the rules and skills it started with. If version 1.1.0 started it, use the old skill names there, such as `/harvest`.
+
+To give it the new rules and skills too, [reload its rules](launcher-recovery.md#reload-rules) and tell the session to read them again. Use the repository, plot and session name of its launch command.
+
+```sh
+ikarus launch <repo> <plot> <name> --reload
+```
+
+The program refuses the reload and changes nothing if you have changed who may accept finished work since the session started.
+
+An OpenCode session needs a named model now. If you started one without a model, restart it with `--redispatch --upgrade --repin --tool opencode --model <provider/model>`.
 
 ## Go back
 
-Before you go back to 1.1.0, change `[autopilot]` in `plot.toml` to `[hypergrowth]` and change the new skill names in a bot list to the old ones. Version 1.1.0 refuses the new words. Use `slop` again in your own scripts.
+Before you go back to 1.1.0, change `[autopilot]` in `plot.toml` to `[hypergrowth]` and change the new skill names in a bot list to the old ones. Version 1.1.0 refuses the new words. If you renamed the settings folder, name it `~/.config/slop` again. Use `slop` again in your own scripts.
 
 Switch back with this command.
 
