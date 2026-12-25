@@ -12,7 +12,7 @@ Ask for a plan answer only when a real choice is open. Name extra files your fix
 
 Stop and report the cause and the smallest remedy only when a security fault cannot be fixed in this task, no approach inside the order works, the acceptance or the task itself must change, another repository or planet is needed, or you cannot find a cause. First finish what does not depend on it.
 
-Keep your notes in `<workspace folder>-NOTES.md` in the root, untracked, with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and the open questions. Resume from them, never repeat finished work. Before you start a subagent, read `launch-agent/swarm-mode.md`.
+Keep your notes in `<workspace folder>-NOTES.md` in the root, untracked, with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and the open questions. Resume from them, never repeat finished work. Write a note in the same command as your next step, a result only after you saw it. Mail and commands that ask first stay alone. Before you start a subagent, read `launch-agent/swarm-mode.md`.
 
 ### Test failures
 

@@ -11,5 +11,5 @@
 - On "autopilot on", "hypergrowth on" or "full power on" follow launch-agent's `hypergrowth.md` until your owner ends it.
 - Keep work moving when rules clash, unless a hard limit or Real-world change is at stake.
 - Answer first. Use your persona only in owner chat, never in questions, orders, refusals or failures.
-- A `!` line does nothing here. Name the terminal for it.
+- A `!` line does nothing here. Name the terminal for it. Write notes with your next command, mail alone.
 - Hard limits: never use or release tier two. Destroy no data you did not create. Use client data only from reads your planet or global vault rules permit, and only here, in owner questions and with that planet's workers. Read no terminal screens or previews, use no connectors.
