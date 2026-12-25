@@ -13,7 +13,7 @@ const state = sessions => ({sessions, events: [], aliases: {}, contexts: [], hos
 const workers = (n, plot = 'fixture') => Array.from({length: n}, (_, i) => session(`term-${plot}-${i}`, {plot}));
 
 function build(sessions, portrait = false) {
-  const W = liveWorld({seed: 3}, () => START); W.link = true; W.portrait = portrait;
+  const W = liveWorld({seed: 3}, () => START); W.link = true; W.shape = {wide: portrait ? 0 : 1, small: portrait ? 1 : 0};
   W.apply(state(sessions)); W.layout('project');
   return {W, agent: id => W.agents.find(a => a.id === 'spruce:' + id), plot: name => W.projects.find(p => p.name === name)};
 }
@@ -94,14 +94,14 @@ test('an action goes to the plot a session has now, and only a bot uses its crew
 });
 
 // ---- the plots a bot oversees
-const slotsOf = (W, n = W.projects.length) => Object.fromEntries(W.projects.map(p => [p.name, ((Math.round((Math.atan2(p.tz / 25.5, p.tx / 36) + Math.PI / 2 - .2) / (2 * Math.PI) * n) % n) + n) % n]));
+const slotsOf = (W, n = W.projects.length) => Object.fromEntries(W.projects.map(p => [p.name, ((Math.round((Math.atan2(p.tz / p.turn.rz, p.tx / p.turn.rx) + Math.PI / 2 - .2) / (2 * Math.PI) * n) % n) + n) % n]));
 const ringOf = (W, names) => names.slice().sort((a, b) => slotsOf(W)[a] - slotsOf(W)[b]);
 
-test('the slopmeister and hollow plots stand side by side whatever order they appear in, and the other plots keep their order, and one of them alone changes nothing', () => {
+test('the slopmeister and hollow plots stand side by side at the slot of the first of them, all plots go by name whatever order they appear in, and one of them alone changes nothing', () => {
   const ring = order => ringOf(build(order.flatMap(n => workers(1, n))).W, order);
-  assert.deepEqual(ring(['alpha', 'hollow', 'beta', 'slopmeister', 'gamma']), ['alpha', 'slopmeister', 'hollow', 'beta', 'gamma']);
-  assert.deepEqual(ring(['alpha', 'slopmeister', 'beta', 'hollow', 'gamma']), ['alpha', 'slopmeister', 'hollow', 'beta', 'gamma']);
-  assert.deepEqual(ring(['alpha', 'hollow', 'beta']), ['alpha', 'hollow', 'beta']);
+  assert.deepEqual(ring(['alpha', 'hollow', 'kelp', 'slopmeister', 'tundra']), ['alpha', 'slopmeister', 'hollow', 'kelp', 'tundra']);
+  assert.deepEqual(ring(['tundra', 'slopmeister', 'kelp', 'hollow', 'alpha']), ['alpha', 'slopmeister', 'hollow', 'kelp', 'tundra']);
+  assert.deepEqual(ring(['kelp', 'hollow', 'alpha']), ['alpha', 'hollow', 'kelp']);
 });
 
 test('the pair keeps its slots when the bot corner hides or returns', () => {
@@ -113,18 +113,21 @@ test('the pair keeps its slots when the bot corner hides or returns', () => {
   const slots = slotsOf(hidden.W); assert.equal(Math.abs(slots.hollow - slots.slopmeister), 1);
 });
 
-test('Arlo circles the point between the slopmeister and hollow plots, whatever his crew, keeps his seat for actions and stays in the camera fit', () => {
+test('Arlo circles the middle of the way between the slopmeister and hollow plots, whatever his crew, keeps his seat for actions and stays in the camera fit', () => {
   const sessions = [bot('Arlo'), bot('Idle'), ...workers(1, 'hollow'), ...crewOf('Arlo', 2, 'slopmeister')];
   const {W, agent, plot} = build(sessions), arlo = agent('bot:Arlo'), s = plot('slopmeister'), h = plot('hollow');
-  const mid = ['tx', 'ty', 'tz'].map(k => (s[k] + h[k]) / 2);
   assert.equal(arlo.anchor.name, 'slopmeister and hollow'); assert.equal(arlo.seat, s); assert.equal(W.local(arlo), s);
   // the orbit centre is the midpoint and the agent moves on it: one radius away, and not in the same place at two times
   const p0 = offset(W, arlo, 10), p1 = offset(W, arlo, 300);
-  assert.deepEqual(['x', 'y', 'z'].map(k => arlo.anchor[k]), mid);
+  // the middle lies on the ring itself, as far from the one plot as from the other, and it turns with them
+  const far = p => Math.atan2(p.tz / p.turn.rz, p.tx / p.turn.rx), way = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  for (const t of [0, 100, 555]) { W.t = t; W.place(OK, false); const {x, z} = arlo.anchor, own = Math.atan2(z / s.turn.rz, x / s.turn.rx); assert.ok(Math.abs(Math.hypot(x / s.turn.rx, z / s.turn.rz) - 1) < 1e-9, 'the middle left the ring');
+    assert.ok(Math.abs(way(own, far(s)) - way(own, far(h))) < 1e-9 && way(own, far(s)) < way(far(s), far(h)), `the middle is not between the plots at ${t} s`); }
   assert.ok(Math.abs(len(p0) - arlo.orad) < 1e-9 && Math.abs(len(p1) - arlo.orad) < 1e-9, `${len(p0)} ${len(p1)} ${arlo.orad}`);
   assert.ok(len(p0.map((v, i) => v - p1[i])) > .5, 'the bot does not move');
   for (const o of W.objs) o.tvis = 1;
-  assert.ok(W.fitSpheres().some(f => Math.hypot(f.x - mid[0], f.y - mid[1], f.z - mid[2]) < 1e-9 && f.r >= arlo.orad), 'no fit sphere around the midpoint orbit');
+  // the camera frames the whole ring with room for the widest orbit, so it stands still while the plots turn
+  const ring = W.fitSpheres().filter(f => Math.abs(Math.hypot(f.x / s.turn.rx, f.z / s.turn.rz) - 1) < 1e-9); assert.ok(ring.length >= 16 && ring.every(f => f.r >= arlo.orad), 'the camera leaves no room for his orbit');
   // a bot without crew in either plot stays between them too, and another bot keeps its own seat
   const idle = build([bot('Arlo'), bot('Idle'), ...workers(1, 'hollow'), ...workers(1, 'slopmeister')]);
   assert.equal(idle.agent('bot:Arlo').anchor.name, 'slopmeister and hollow'); assert.equal(idle.agent('bot:Idle').anchor.name, 'bots');

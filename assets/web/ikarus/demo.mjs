@@ -1,17 +1,27 @@
 // Ikarus page, Demo mode: an invented fleet with a random driver. It shows what the picture can do.
 // Nothing here comes from the feed, and nothing here proves the feed or the live picture.
 import {createWorld} from './sim.mjs';
+import {addPlatform} from './platform.mjs';
 import {floor, max} from './gl.mjs';
 
 export const DEMO_TAG = 'invented data, not the live fleet';
 const PROJECTS = [['atlas', 12, 7, 410], ['harbor', 8, 3, 75], ['lumen', 10, 6, 200], ['quill', 5, 1, 30], ['tundra', 9, 4, 8]];
-// Two invented machines: a laptop that sends and the server that shows the picture.
-const MACHINES = [{id: 'laptop', label: 'Laptop', role: 'sender'}, {id: 'server', label: 'server', role: 'viewer'}];
+// Six invented computers, two of them with agents. They go through the same block as the live ones, docs/ikarus-live-data.md describes it.
+const HOSTS = [{id: 'laptop', label: 'Laptop', role: 'sender'}, {id: 'pine', label: 'Pine', role: 'viewer'}];
+const COMPUTERS = [['laptop', 'Laptop', 24, 58], ['pine', 'Pine', 41, 16], ['oak', 'Oak', 3, 21], ['elm', 'Elm', null, null], ['birch', 'Birch', 5, 10], ['willow', 'Willow', 72, 12]];
+const JOBS = ['passed', 'failed', 'running', 'running', 'queued'], EVENTS = ['run started', 'push', 'run passed', 'pull request', 'run failed', 'merge'], SEND = 9;
 const AGENTS = [['atlas', 'laptop', 'claude', 1], ['atlas', 'laptop', 'codex'], ['atlas', 'laptop', 'claude'], ['atlas', 'laptop', 'codex'], ['harbor', 'laptop', 'claude', 1], ['harbor', 'laptop', 'codex'], ['harbor', 'laptop', 'claude'],
-  ['lumen', 'laptop', 'codex'], ['lumen', 'laptop', 'claude'], ['quill', 'laptop', 'claude'], ['tundra', 'server', 'claude', 1], ['tundra', 'server', 'codex'], ['tundra', 'server', 'claude'], ['lumen', 'server', 'codex']];
+  ['lumen', 'laptop', 'codex'], ['lumen', 'laptop', 'claude'], ['quill', 'laptop', 'claude'], ['tundra', 'pine', 'claude', 1], ['tundra', 'pine', 'codex'], ['tundra', 'pine', 'claude'], ['lumen', 'pine', 'codex']];
 
-export function demoWorld(opts) {
-  const W = createWorld(opts); W.setMachines(MACHINES);
+export function demoWorld(opts, clock = Date.now) {
+  const W = createWorld(opts); addPlatform(W, clock, id => W.agents.find(a => a.id === id && a.state !== 'gone')); W.epoch = clock() / 1000;
+  // One send in two carries an event of an agent, the next one an event that belongs to nobody.
+  let sends = 0, nextSend = 0;
+  function send() { const now = clock(), iso = ms => new Date(ms).toISOString(), n = sends++, up = {state: 'up', sampledAt: iso(now - 4000)}; nextSend = W.t + SEND;
+    W.setPlatform({sampledAt: iso(now), platform: {services: [{id: 'github', ...up}], ci: {computer: 'willow', ...up, jobs: JOBS.map((state, i) => ({id: String(i), state}))},
+      computers: COMPUTERS.map(([id, label, cpu, memory]) => ({id, label, cpu, memory, ...(cpu === null ? {state: 'unknown', sampledAt: null} : up)})),
+      events: n ? [{id: 'demo:' + n, kind: EVENTS[n % EVENTS.length], at: iso(now), session: n % 2 ? 'a' + n % AGENTS.length : null}] : []}}); }
+  send(); W.setMachines(HOSTS, W.computers);
   const {rnd, launch, setState, finish, moreWork, harvest, stop, birth, workersOf} = W, pick = a => a[floor(rnd() * a.length)];
   const projects = new Map(PROJECTS.map(([name, total, done, tick]) => [name, W.addProject({id: '#p:' + name, name, total, done, tick})]));
   AGENTS.forEach(([p, m, tool, lead], i) => { const P = projects.get(p), a = W.addAgent({id: 'a' + i, name: '', project: P, machine: W.machines.find(x => x.id === m), tool, lead, progress: .1 + rnd() * .75});
@@ -54,7 +64,7 @@ export function demoWorld(opts) {
   }
   // an agent that ended comes back with the next ticket of its project
   W.onGone = a => W.pending.push({at: W.t + 5 + rnd() * 5, fn() { birth(a); }});
-  W.drive = dt => {
+  W.drive = dt => { if (W.t >= nextSend) send();
     for (const a of W.agents) { a.stateT -= dt; if (a.stateT <= 0) nextState(a); if (a.rateNow > 0) { a.next -= dt; if (a.next <= 0) { act(a); a.next = -Math.log(1 - rnd()) / a.rateNow; } } }
     for (const l of W.leads) { const ws = workersOf(l); l.progress = ws.reduce((s, w) => s + w.progress, 0) / max(1, ws.length); }
   };

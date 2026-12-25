@@ -185,13 +185,12 @@ test('phone 393x852@3x keeps visible orbs, tight plot/hub labels, and separate 9
     await page.waitForFunction(() => window.__ikarus.W.agents.every(a => a.faded || a.vis > 0.96), null, {timeout: 15000});
     await page.evaluate(() => {
       const E = window.__ikarus;
-      window.__sw = {minVis: 1, routedFrames: 0, swappedFrames: 0, landmarkSlid: false};
+      window.__sw = {minVis: 1, routedFrames: 0, landmarkSlid: false};
       const orig = E.onDraw;
       E.onDraw = (...a) => {
         const sw = window.__sw;
-        for (const o of [...E.W.projects, ...Object.values(E.W.hubs), E.W.core]) { if (o.route) sw.landmarkSlid = true; if (o.swap) sw.swappedFrames++; }
+        for (const o of [...E.W.projects, ...Object.values(E.W.hubs), E.W.core]) if (o.route) sw.landmarkSlid = true;
         for (const o of E.W.agents) {
-          if (o.swap) sw.swappedFrames++;
           if (o.route) {
             sw.routedFrames++;
             if (!o.faded && o.vis < sw.minVis) sw.minVis = o.vis;
@@ -201,17 +200,17 @@ test('phone 393x852@3x keeps visible orbs, tight plot/hub labels, and separate 9
       };
     });
     await page.locator('#controls button[data-mode="boss"]').click();
-    await page.waitForFunction(() => window.__ikarus.W.mode === 'boss' && window.__ikarus.W.objs.every(o => !o.route && !o.swap) && window.__ikarus.cs.rest, null, {timeout: 20000});
+    await page.waitForFunction(() => window.__ikarus.W.mode === 'boss' && window.__ikarus.W.objs.every(o => !o.route) && window.__ikarus.cs.rest, null, {timeout: 20000});
     const bossStrip = await page.evaluate(() => {
       const E = window.__ikarus, leg = document.getElementById('legend');
       return {missing: E.W.projects.filter(p => p.vis > .5 && !E.placed.some(r => r[4] === p.name.toUpperCase())).map(p => p.name), rows: new Set([...leg.querySelectorAll(':scope > span')].map(s => Math.round(s.getBoundingClientRect().y))).size, overflowX: leg.scrollWidth > leg.clientWidth};
     });
     assert.deepEqual(bossStrip, {missing: [], rows: 2, overflowX: false}, `Boss floor labels and 4x2 phone legend must stay clean: ${JSON.stringify(bossStrip)}`);
     await page.locator('#controls button[data-mode="project"]').click();
-    await page.waitForFunction(() => window.__ikarus.W.mode === 'project' && window.__ikarus.W.objs.every(o => !o.route && !o.swap) && window.__ikarus.cs.rest, null, {timeout: 20000});
+    await page.waitForFunction(() => window.__ikarus.W.mode === 'project' && window.__ikarus.W.objs.every(o => !o.route) && window.__ikarus.cs.rest, null, {timeout: 20000});
     const sw = await page.evaluate(() => window.__sw);
     assert.equal(sw.landmarkSlid, true, 'the landmarks must move into formation');
-    assert.ok(sw.routedFrames > 10 && sw.swappedFrames === 0, `expected visible travel for shared objects: ${JSON.stringify(sw)}`);
+    assert.ok(sw.routedFrames > 10, `expected visible travel for shared objects: ${JSON.stringify(sw)}`);
     assert.ok(sw.minVis > 0.95, `gliding agents must stay visible: ${JSON.stringify(sw)}`);
     await waitReady(9, 2);
     assertStage(await inspectScene(page), 'after mode switches', {expectedBots: 9, expectedHosts: 2});

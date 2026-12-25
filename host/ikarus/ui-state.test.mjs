@@ -54,7 +54,7 @@ test('desktop (1440x900) persists Decisions fullscreen/width/sort, Agents sort/o
     await page.locator('#dz-tools [data-sort="agent"]').click();
     await page.locator('#dz-close').click();
     assert.equal(await page.locator('#dz').isHidden(), true);
-    await page.locator('#controls button[data-mode="machine"]').click();
+    await page.locator('#controls button[data-mode="boss"]').click();
     await page.locator('#b-auto').click();
     await page.locator('#b-labels').click();
     await page.locator('#g-dz').click();
@@ -65,7 +65,7 @@ test('desktop (1440x900) persists Decisions fullscreen/width/sort, Agents sort/o
     await page.locator('#dz').waitFor();
     assert.equal(await page.locator('#dz').getAttribute('data-full'), '1');
     assert.equal(await page.locator('#dz-tools [data-sort="agent"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(await page.locator('#controls button[data-mode="machine"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#controls button[data-mode="boss"]').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('#b-auto').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#b-labels').getAttribute('aria-pressed'), 'false');
 
