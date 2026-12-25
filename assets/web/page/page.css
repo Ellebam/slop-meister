@@ -1,0 +1,179 @@
+/* One look: the night sky of a star chart above the columns and fine lines of a newspaper. */
+@font-face{font-family:T;src:url(text) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:H;src:url(head) format("woff2");font-weight:600;font-display:swap}
+:root{color-scheme:light dark;
+--bg:light-dark(#fcfcfe,#0a1028);--ink:light-dark(#10173a,#eef1fd);--soft:light-dark(#47517a,#b4bfe0);
+--line:light-dark(#cbd2e8,#2c355f);--key:light-dark(#2445c4,#a9c6ff);
+--now:light-dark(#006f78,#83d9d5);--then:light-dark(#8d99c4,#5f6da6);
+--g1:light-dark(#e3e9fd,#1c2350);--g2:light-dark(#d9f0f0,#0d3540);
+--gap:3.4rem;--side:max(18px,4vw,calc(50% - 660px))}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{overflow-x:clip;-webkit-text-size-adjust:100%}
+body{margin:0;color:var(--ink);background:var(--bg);font:430 1.14rem/1.5 T,Charter,Georgia,serif;font-variant-numeric:lining-nums;overflow-x:clip;overflow-wrap:break-word}
+h1,h2,h3,p,ul,ol,figure,fieldset{margin:0;padding:0;border:0}
+h1,h2,h3,legend{font-family:H,T,Charter,Georgia,serif;font-weight:600;line-height:1.12;letter-spacing:-.012em;text-wrap:balance}
+/* Only very long words are divided. The page says how long the longest word of a heading is (--w). */
+h1,h2,h3,legend{hyphens:auto;hyphenate-limit-chars:14 5 4}
+p,li{text-wrap:pretty}
+b,summary{font-weight:660}
+
+/* The sky: a chart of the December stars. East is left, as on every star chart. */
+.top{position:relative;color:#fff;text-align:center;padding:clamp(4.8rem,6.4vw,6rem) var(--side) clamp(1.1rem,2.4vw,2.2rem);
+background:linear-gradient(light-dark(#0b1346,#04061a),light-dark(#1d2f86,#141d55) 80%,light-dark(#2a43a8,#141d52));
+box-shadow:0 3px 0 var(--bg),0 4px 0 light-dark(var(--ink),#2c355f)}
+.top>*{position:relative}
+/* The chart steps back where the words stand. On a phone the Plough stands alone above them. */
+.top::before{content:"";position:absolute;inset:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1412 528' fill='none' stroke='%23fff' stroke-linecap='round'%3E%3Cpath opacity='.12' stroke-width='.6' d='M1399.2 0V528M1300.2 0V528M1201.2 0V528M1102.2 0V528M1003.2 0V528M904.2 0V528M805.2 0V528M706.2 0V528M607.2 0V528M508.2 0V528M409.2 0V528M310.2 0V528M211.2 0V528M112.2 0V528M13.2 0V528M0 52.8H1412M0 118.8H1412M0 184.8H1412M0 250.8H1412M0 316.8H1412M0 382.8H1412M0 448.8H1412M0 514.8H1412'/%3E%3Cpath opacity='.6' stroke='%23a9c6ff' stroke-width='.9' d='M304.3 40.9L306.9 76.6L221.1 94.4L185.5 72.6L304.3 40.9M185.5 72.6L122.1 79.2L72.6 86.5L33.7 123.4M862.6 406.9L813.1 400M862.6 406.9L851.4 450.8L880.4 502.9M851.4 450.8L844.5 456.7L836.9 461.3L825.7 512.8M813.1 400L836.9 461.3M813.1 400L846.1 383.5L862.6 406.9M943.8 339.9L842.2 309.5M943.8 339.9L970.5 345.8L956 322.1L860.6 260M876.5 145.2L805.9 152.1L805.9 203.3L860.6 260L909.1 229.7L876.5 145.2M649.1 238.3L631.6 264L673.2 303.6L743.2 340.6M649.1 238.3L732.6 283.1L767.6 300.3M395.3 369.6L397.3 337.9L376.2 318.1L381.5 294.4L421.1 277.2L432.3 291.7M376.2 318.1L287.1 313.5L229 352.4L286.4 347.2L395.3 369.6M287.1 313.5L286.4 347.2M1094.3 95.7L1061.9 119.5L1031.6 133.3L1006.5 184.8L1013.1 238.3M1061.9 119.5L1089 178.2M1189.3 293.7L1209.8 311.5M1385.3 256.7L1334.5 244.9L1284.4 213.8L1194.6 169.6M1384 58.7L1332.5 75.9L1305.5 48.2L1257.3 51.5L1210.4 28.4M641.5 414.5L661.3 394'/%3E%3Cpath opacity='.55' stroke-width='1.1' d='M337 428h0M856 288h0M981 221h0M972 524h0M375 517h0M1080 241h0M6 14h0M759 438h0M141 148h0M475 238h0M86 447h0M833 452h0M69 336h0M1106 509h0M237 377h0M47 158h0M181 127h0M40 464h0M329 351h0M821 496h0M309 191h0M1362 38h0M962 240h0M152 202h0M427 72h0M250 487h0M1144 397h0M411 349h0M299 419h0M597 373h0M924 513h0M790 325h0M992 395h0M544 27h0M191 162h0M1015 2h0M1006 71h0M1127 227h0M1170 326h0M1139 115h0M370 174h0M1283 356h0M680 354h0M1223 313h0M503 105h0M345 67h0M356 439h0M767 163h0M1399 37h0M1384 247h0M833 167h0M1209 14h0M709 502h0M1036 384h0M1365 253h0M503 166h0M1150 70h0M899 417h0M989 58h0M589 53h0M528 296h0M71 429h0M509 174h0M807 71h0M692 149h0M309 490h0M101 258h0M285 490h0M57 217h0M749 157h0M755 436h0M992 488h0M630 142h0M1094 282h0M285 10h0M783 128h0M48 270h0M1215 333h0M1318 255h0M1196 431h0M526 415h0M283 136h0M290 97h0M812 96h0M382 25h0M1314 457h0M288 73h0M243 288h0M259 311h0M1103 332h0M811 505h0M449 170h0M371 188h0M773 206h0M1126 47h0M1236 516h0M116 8h0M793 475h0M130 407h0M1161 179h0M477 258h0M1239 321h0M85 250h0M796 159h0M633 302h0M1030 501h0M1173 100h0M1117 61h0M1040 331h0M1058 317h0M597 194h0M130 333h0M412 363h0M133 325h0M1347 430h0M220 77h0M1334 75h0M1283 458h0M1034 20h0M1392 453h0M964 525h0M797 411h0M144 230h0M51 49h0M1354 444h0M86 252h0M564 414h0M874 466h0M484 408h0M789 335h0M996 233h0M1293 87h0M76 491h0M353 503h0M763 221h0M921 268h0M502 492h0M1021 395h0M626 391h0M1073 6h0M331 320h0M413 319h0M801 148h0M185 179h0M162 309h0M1269 384h0M946 110h0M340 443h0M421 343h0M761 193h0'/%3E%3Cpath stroke-width='2.8' d='M185.5 72.6h0M846.1 383.5h0M842.2 309.5h0M956 322.1h0M970.5 345.8h0M1023.7 289.7h0M805.9 203.3h0M909.1 229.7h0M732.6 283.1h0M767.6 300.3h0M673.2 303.6h0M661.3 394h0M397.3 337.9h0M381.5 294.4h0M421.1 277.2h0M432.3 291.7h0M287.1 313.5h0M286.4 347.2h0M1094.3 95.7h0M1031.6 133.3h0M1006.5 184.8h0M1013.1 238.3h0M1209.8 311.5h0M1334.5 244.9h0M1257.3 51.5h0M1210.4 28.4h0'/%3E%3Cpath stroke-width='4.4' d='M304.3 40.9h0M306.9 76.6h0M221.1 94.4h0M122.1 79.2h0M72.6 86.5h0M33.7 123.4h0M862.6 406.9h0M851.4 450.8h0M844.5 456.7h0M836.9 461.3h0M825.7 512.8h0M860.6 260h0M805.9 152.1h0M649.1 238.3h0M743.2 340.6h0M395.3 369.6h0M376.2 318.1h0M229 352.4h0M1061.9 119.5h0M1089 178.2h0M1189.3 293.7h0M1284.4 213.8h0M1194.6 169.6h0M1385.3 256.7h0M1384 58.7h0M1332.5 75.9h0M1305.5 48.2h0'/%3E%3Cpath stroke='%23e9f3ff' stroke-width='7.5' d='M813.1 400h0M880.4 502.9h0M943.8 339.9h0M876.5 145.2h0M631.6 264h0M641.5 414.5h0'/%3E%3C/svg%3E") calc(50vw - 115px) 0/900px auto;-webkit-mask:linear-gradient(#000 4.6rem,#0000 6.6rem);mask:linear-gradient(#000 4.6rem,#0000 6.6rem)}
+.kind{color:#a8f0ec;font-weight:600}
+h1{font-size:min(clamp(3.1rem,9.4vw,7.6rem),(100vw - 2*var(--side))*1.9/var(--w));letter-spacing:-.022em;word-spacing:.05em;line-height:.98;padding:.08em 0 .2em}
+.lede{font-size:clamp(1.05rem,1.5vw,1.14rem);line-height:1.4;border:solid #ffffff80;border-width:1px 0;padding:.55rem 0}
+
+main{padding:0 var(--side) 4rem}
+.note{padding:1.3rem 0 0;font-size:1.2rem;line-height:1.42;text-align:center;text-wrap:balance;max-width:62ch;margin:auto}
+.note b,.tip,.ask em{color:var(--key)}
+.ok{margin-top:2.8rem;padding:1.2rem 0;border:solid var(--line);border-width:1px 0;max-width:none}
+.ok b{color:var(--now)}
+h2{font-size:max(1.2rem,min(clamp(2rem,3.7vw,3.1rem),(100vw - 2*var(--side))*1.85/var(--w)));letter-spacing:-.022em;margin:clamp(2.6rem,4.6vw,4.4rem) 0 1.3rem;padding-top:.75rem;border-top:4px double var(--ink)}
+h3{font-size:1.4rem}
+.sub{color:var(--soft);max-width:68ch;margin:-.8rem 0 1.5rem}
+.text{max-width:68ch}
+.text+.text{margin-top:.8em}
+:is(main,section)>:not(h2,.sub)+:not(.sub,.ok,.ask,section){margin-top:2.2rem}
+details>:not(summary)+*{margin-top:1.3rem}
+small,.now span,.was span,caption,figcaption,.bars th{font-size:.92rem;line-height:1.35}
+small,.now span,.was span,caption,figcaption{color:var(--soft)}
+
+/* A question with its number now and before. The two halves share their lines, so all numbers stand on one line. */
+.nums{display:grid}
+.num{display:grid;grid-template-columns:minmax(min-content,1fr) minmax(min-content,1fr);grid-template-rows:auto auto auto auto auto 1fr;column-gap:1.1rem;padding:1.15rem 0;border-top:1px solid var(--line)}
+.num:first-child{border:0;padding-top:0}
+.num h3,.viz,.say{grid-column:1/-1}
+.num h3{margin-bottom:.7rem}
+.now,.was{display:grid;grid-row:span 3;grid-template-rows:subgrid}
+/* A long unit wraps below its number and never pushes the two columns apart. */
+.now span,.was span{width:0;min-width:100%}
+small::before{content:"";display:inline-block;width:.8em;height:.55em;margin-right:.45em;background:var(--now)}
+.was small::before{background:var(--then)}
+.now b,.was b{align-self:last baseline;font:600 2.75rem/1.16 H,T,serif;letter-spacing:-.03em;min-width:min-content;font-variant-numeric:lining-nums tabular-nums;color:var(--now)}
+.was b{font-size:1.95rem;color:var(--soft)}
+.num b i{font-style:normal;font-size:.64em;letter-spacing:-.01em}
+.long .now b{font-size:2.2rem}
+.long .was b{font-size:1.75rem}
+.viz{margin:.75rem 0;border-left:1px solid var(--ink);padding:2px 0}
+.viz i{display:block;height:9px;width:calc(var(--a)/var(--m)*100%);background:var(--now)}
+.viz i+i{margin-top:3px;width:calc(var(--b)/var(--m)*100%);background:var(--then)}
+.say{max-width:62ch}
+.lead{padding-bottom:1.8rem}
+.lead h3{font-size:clamp(1.75rem,2.7vw,2.3rem);letter-spacing:-.02em}
+.lead .now b{font-size:5rem;letter-spacing:-.045em;line-height:1.02}
+.lead .was b{font-size:2.9rem}
+.lead.long .now b{font-size:3.5rem}
+.lead.long .was b{font-size:2.2rem}
+.lead .viz i{height:14px}
+.lead .say{font-size:1.2rem;line-height:1.42}
+
+.card{padding:1.3rem 0;border-top:1px solid var(--line)}
+.card:first-child{border:0;padding-top:0}
+.card p{margin-top:.5rem}
+.tip{font-weight:650}
+
+table{border-collapse:collapse;width:100%}
+caption{text-align:left;padding-bottom:.6rem}
+th,td{text-align:left;padding:.6rem 1rem .6rem 0;border-bottom:1px solid var(--line);font-weight:inherit;vertical-align:baseline}
+th:last-child,td:last-child{padding-right:0}
+thead th{font-size:.92rem;color:var(--soft);border-color:var(--ink)}
+.n{text-align:right;font-variant-numeric:lining-nums tabular-nums}
+.wide{overflow-x:auto}
+/* The value stands beside its name and the bar comes last, so names and values read as two columns. */
+.bars,.bars caption{display:block}
+.bars thead{position:absolute;clip-path:inset(50%)}
+.bars tbody{display:grid;grid-template-columns:1fr auto}
+.bars tr{display:grid;grid-column:1/-1;grid-template-columns:subgrid;gap:.3rem 1.1rem;align-items:baseline;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.bars th,.bars td{border:0;padding:0;font-size:inherit}
+.bars td{display:contents;font-variant-numeric:lining-nums tabular-nums;text-align:right}
+.bars td b{font-weight:560;text-align:right}
+.bars td::after{content:"";grid-column:1/-1;align-self:center;height:9px;width:calc(var(--v)/var(--m)*100%);min-width:2px;background:var(--now)}
+
+details{border-bottom:1px solid var(--line)}
+details[open]{padding-bottom:1.3rem}
+details tbody tr:last-child,details tbody tr:last-child>*{border-bottom:0}
+summary{cursor:pointer;min-height:52px;display:flex;align-items:center;font-size:1.2rem;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";margin-left:auto;padding-left:1rem;font-size:1.7rem;font-weight:400;color:var(--key)}
+[open]>summary::after{content:"\2013"}
+ul{padding-left:1.2em}
+li+li{margin-top:.4em}
+li::marker{color:var(--now)}
+.steps{list-style:none;counter-reset:s}
+.steps li{counter-increment:s;display:grid;grid-template-columns:3rem 1fr;border-top:1px solid var(--line);padding:.8rem 0;margin:0}
+.steps li::before{content:counter(s);grid-row:1/3;font:600 2.7rem/1 H,serif;color:var(--now)}
+svg,img{display:block;width:100%;height:auto}
+.pic{--p1:var(--g1);--p2:var(--bg);--p3:var(--g2);contain:paint}
+.pic img{width:auto;max-width:100%}
+figcaption{margin-top:.7rem}
+.pair{display:grid;gap:2rem}
+
+/* Questions. The answer line at the bottom holds only letters and typed words. */
+.ask{display:grid;margin-top:2.6rem}
+.ask legend{font-size:1.6rem;padding:0 0 1rem}
+.ask label{display:flex;gap:.8rem;padding:1rem 0;border-top:1px solid var(--line);cursor:pointer}
+.ask input{appearance:none;flex:none;width:18px;height:18px;margin:.3rem .2rem 0;rotate:45deg;border:1.5px solid var(--soft);background:var(--bg)}
+.ask input:checked{border-color:var(--key);background:var(--key);box-shadow:inset 0 0 0 3px var(--bg)}
+.ask :checked+span b{color:var(--key)}
+.ask em{display:block;font-style:normal;font-weight:650;margin-top:.2rem}
+.ask .more{display:block;cursor:auto}
+.ask .own{border-top:1px solid var(--line)}
+.ask .own label{border:0}
+.ask .own label,.ask .more{padding-bottom:0}
+textarea{display:block;width:100%;margin-top:.4rem;padding:.6rem .7rem;font:inherit;font-size:1.1rem;color:var(--ink);background:var(--bg);border:1px solid var(--soft);border-radius:0;resize:vertical}
+.answer{position:fixed;inset:auto 0 0;display:grid;grid-template-columns:1fr auto;gap:0 1rem;align-items:center;padding:.6rem var(--side) max(.6rem,env(safe-area-inset-bottom));background:var(--bg);border-top:4px double var(--ink)}
+.answer p{font-size:.92rem;color:var(--soft)}
+.answer output{grid-row:2;font-weight:600;max-height:4.6em;overflow:auto;overflow-wrap:anywhere;user-select:all}
+.answer button{grid-column:2;grid-row:1/3;min-height:46px;padding:0 1.4rem;font:660 1.05rem T,serif;color:var(--bg);background:var(--key);border:0;border-radius:0;cursor:pointer}
+.answer button:disabled{color:var(--soft);background:var(--line);cursor:auto}
+:focus-visible{outline:3px solid var(--key);outline-offset:4px}
+
+/* The page says how many columns a group fills (--c). A line stands before every column, the group cuts off the first. */
+.cards,.folds{clip-path:inset(-9px)}
+.nums{clip-path:inset(-9px 0)}
+@media(min-width:760px){
+.top::before{background-position:50% 0;background-size:max(1200px,100%) auto;-webkit-mask:radial-gradient(44% 62% at 50% 58%,#0003 55%,#000);mask:radial-gradient(44% 62% at 50% 58%,#0003 55%,#000)}
+.nums,.pair,.ask{grid-template-columns:1fr 1fr;column-gap:var(--gap)}
+.num:not(.lead){position:relative;grid-row:span 6;grid-template-rows:subgrid;padding:1.35rem 0}
+.num:not(.lead)::after{content:"";position:absolute;top:-1px;left:calc(var(--gap)*-1);width:var(--gap);border-top:1px solid var(--line)}
+.lead{grid-column:1/-1;grid-template-columns:auto auto 1fr;column-gap:3rem}
+.lead .now b{font-size:7.4rem}
+.lead .was b{font-size:4rem}
+.lead.long .now b{font-size:6rem}
+.lead.long .was b{font-size:3.4rem}
+.lead .viz i{height:18px}
+.ask legend{grid-column:1/-1}
+.prose:has(.text:nth-child(3)){columns:2;column-gap:var(--gap);column-rule:1px solid var(--line)}
+section>.wide{max-width:62rem}
+section>.bars tbody{grid-template-columns:fit-content(19rem) max-content 1fr}
+section>.bars tr{padding:.42rem 0}
+section>.bars td::after{grid-column:3;height:11px}
+}
+@media(min-width:1000px){
+.lead{grid-template-columns:auto auto minmax(16rem,1fr);grid-template-rows:auto auto auto auto}
+.lead h3{margin-bottom:1rem}
+.lead .viz{grid-column:3;grid-row:3;align-self:center;margin:0}
+.lead .say{grid-column:3;grid-row:4}
+.cards,.folds{display:grid;grid-template-columns:repeat(var(--c),1fr);column-gap:var(--gap);row-gap:2rem}
+.card{display:flex;flex-direction:column}
+.card .tip{margin-top:auto;padding-top:.6rem}
+.card,.card:first-child{border:0;padding:0}
+.card p{max-width:68ch}
+.card,.folds details{position:relative}
+.card::before,.folds details::before{content:"";position:absolute;left:calc(var(--gap)/-2);top:0;bottom:0;border-left:1px solid var(--line)}
+.ask{grid-template-columns:repeat(3,1fr)}
+.ask .own{grid-column:1/3}
+.ask .more{grid-column:3}}
+@media(min-width:1320px){.nums{--gap:2.6rem;grid-template-columns:repeat(var(--c),1fr)}
+.num:not(.lead){grid-template-columns:minmax(min-content,3fr) minmax(min-content,4fr);column-gap:.9rem}
+.num:not(.lead) small{font-size:.89rem}
+.num:not(.lead,.long) .now b{font-size:2.65rem}
+.long:not(.lead) .now b{font-size:2.05rem}
+.num:not(.lead)::before{content:"";position:absolute;left:calc(var(--gap)/-2);top:1.4rem;bottom:1.4rem;border-left:1px solid var(--line)}}
