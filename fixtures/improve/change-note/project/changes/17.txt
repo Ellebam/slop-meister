@@ -1,0 +1,2 @@
+Issue 17
+Lamps are listed by name now
