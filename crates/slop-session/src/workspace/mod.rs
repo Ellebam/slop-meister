@@ -21,6 +21,7 @@ pub const COMMANDS: &[Command] = &[
 
 use serde_json::{Value, json};
 use slop_spine::ship::output;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command as Process;
 
@@ -75,12 +76,10 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
             Err("invalid process signature".into())
         };
     }
-    let mut parts = trimmed.splitn(2, char::is_whitespace);
-    let state = parts.next().unwrap_or_default();
+    let (state, identity) = state_and_identity(trimmed);
     if state.starts_with('Z') {
         return Ok(None);
     }
-    let identity = parts.next().map(str::trim).unwrap_or_default();
     if identity.is_empty() {
         return if exited(pid) {
             Ok(None)
@@ -89,6 +88,41 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
         };
     }
     Ok(Some(identity.into()))
+}
+
+fn state_and_identity(row: &str) -> (&str, &str) {
+    let (state, identity) = row.split_once(char::is_whitespace).unwrap_or((row, ""));
+    (state, identity.trim())
+}
+
+/// The signatures of all running processes, read with one `ps` instead of one for each process.
+pub(crate) fn signatures() -> Result<BTreeMap<u32, String>, String> {
+    let rows = output(Process::new("ps").args(["-ww", "-axo", "pid=,stat=,lstart=,comm="]))?;
+    let read = |row: &str| {
+        let (pid, rest) = row.trim().split_once(char::is_whitespace)?;
+        let (state, identity) = state_and_identity(rest.trim_start());
+        (!state.starts_with('Z') && !identity.is_empty())
+            .then(|| Some((pid.parse().ok()?, identity.to_owned())))?
+    };
+    Ok(rows.lines().filter_map(read).collect())
+}
+
+/// One reading of all signatures for a report. Whoever stops or removes something reads each one fresh.
+#[derive(Default)]
+pub(crate) struct Signatures(Option<BTreeMap<u32, String>>);
+
+impl Signatures {
+    fn of(&mut self, pid: u32) -> Result<Option<String>, String> {
+        if exited(pid) {
+            return Ok(None);
+        }
+        let seen = self
+            .0
+            .get_or_insert_with(|| signatures().unwrap_or_default());
+        // A process that the list misses gets its own read, which also names the fault.
+        seen.get(&pid)
+            .map_or_else(|| signature_if_present(pid), |sig| Ok(Some(sig.clone())))
+    }
 }
 
 pub(crate) fn signature(pid: u32) -> Result<String, String> {
@@ -130,6 +164,14 @@ fn is_opencode_server(pid: u32, windows: &[Value]) -> bool {
 }
 
 pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
+    collect(ws, rows, &mut signature_if_present)
+}
+
+fn collect(
+    ws: &Path,
+    rows: &str,
+    signature: &mut impl FnMut(u32) -> Result<Option<String>, String>,
+) -> Result<Vec<Value>, String> {
     let mut pid = 0;
     let mut name = "";
     let mut found = Vec::new();
@@ -147,7 +189,7 @@ pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, Str
             && pid != std::process::id()
             && matches!(name, "codex" | "claude" | "agy" | "opencode")
             && !(name == "agy" && is_agy_updater(pid))
-            && let Some(sig) = signature_if_present(pid)?
+            && let Some(sig) = signature(pid)?
         {
             found.push(json!({"pid":pid,"command":name,"cwd":cwd,"signature":sig,"inside":true}));
         }
@@ -175,12 +217,16 @@ pub(crate) fn occupants_rows() -> Result<String, String> {
     ]))
 }
 
-pub(crate) fn occupants_in(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn occupants_in(
+    ws: &Path,
+    rows: &str,
+    signatures: &mut Signatures,
+) -> Result<Vec<Value>, String> {
     let ws = ws.canonicalize().map_err(|_| "missing workspace")?;
     if !ws.is_dir() {
         return Err("not a workspace".into());
     }
-    collect_occupants(&ws, rows)
+    collect(&ws, rows, &mut |pid| signatures.of(pid))
 }
 
 pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {

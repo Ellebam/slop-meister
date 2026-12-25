@@ -340,6 +340,19 @@ fn disappearing_pid_is_skipped_without_failing_occupants() {
     assert_eq!(found[0]["pid"], live_pid);
     assert_eq!(found[0]["signature"], live_sig);
 
+    // One reading of all processes finds the same, also a process that started after it.
+    let all = super::signatures().unwrap();
+    assert_eq!(all.get(&live_pid), Some(&live_sig));
+    assert!(!all.contains_key(&zombie_pid));
+    let mut seen = super::Signatures::default();
+    let shared = super::occupants_in(&ws, &rows, &mut seen).unwrap();
+    assert_eq!(shared, found);
+    let late = Reap(Command::new("/bin/sleep").arg("30").spawn().unwrap());
+    let rows = format!("p{}\ncclaude\nn{}\n", late.0.id(), ws.display());
+    let shared = super::occupants_in(&ws, &rows, &mut seen).unwrap();
+    assert_eq!(shared, super::collect_occupants(&ws, &rows).unwrap());
+    assert_eq!(shared.len(), 1);
+
     // Explicitly reap zombie before continuing.
     let _ = zombie.0.wait();
 
@@ -519,6 +532,9 @@ fn failing_ps_guest() {
     // Live PID with ps exit 1 must fail closed with ps failed (1).
     let live_rows = format!("p{live_pid}\ncclaude\nn{}\n", ws.display());
     let err = super::collect_occupants(&ws, &live_rows).unwrap_err();
+    assert!(err.contains("ps failed (1)"), "{err}");
+    let mut seen = super::Signatures::default();
+    let err = super::occupants_in(&ws, &live_rows, &mut seen).unwrap_err();
     assert!(err.contains("ps failed (1)"), "{err}");
 }
 

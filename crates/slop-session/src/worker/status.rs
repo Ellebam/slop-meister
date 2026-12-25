@@ -1,12 +1,19 @@
-use super::{BTreeMap, MINUTE, Operation, Value, json, now, observe, stamp, valid};
+use super::{BTreeMap, MINUTE, Operation, Value, json, now, observe_in, stamp, valid};
 pub(super) fn status(host: &str) -> Result<Value, String> {
     let target = if super::is_local_host(host) {
         "local"
     } else {
         host
     };
+    let mut read = None;
+    let mut occupants = || {
+        if read.is_none() {
+            read = Some(crate::workspace::occupants_rows()?);
+        }
+        read.clone().ok_or_else(String::new)
+    };
     let config = if target == "local" {
-        crate::account::sessions()
+        crate::account::sessions_in(&mut occupants)
     } else {
         crate::remote::request(
             target,
@@ -28,7 +35,7 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
             }
         }
     }
-    let (mut rows, scope) = observe(target, None)?;
+    let (mut rows, scope) = observe_in(target, None, &mut occupants)?;
     let mut counts = BTreeMap::new();
     for row in &rows {
         *counts
