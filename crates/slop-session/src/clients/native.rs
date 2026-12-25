@@ -11,14 +11,8 @@ fn delivered(prompt: &str, expected: &str) -> bool {
     prompt == expected || prompt.strip_suffix(NOTICE) == Some(expected)
 }
 
-/// Only the session that this launch made for the window counts.
-fn opencode(
-    home: &Path,
-    ws: &Path,
-    id: &str,
-    text: &str,
-    deadline: Instant,
-) -> Option<Vec<(String, String)>> {
+/// The messages of the session that this launch made for the window. No other session counts.
+fn messages(home: &Path, ws: &Path, id: &str, deadline: Instant) -> Option<Vec<Value>> {
     let mut cmd = Command::new(binary("opencode", home)?);
     cmd.current_dir(ws)
         .args(["session", "export", id, STANDALONE]);
@@ -29,23 +23,56 @@ fn opencode(
     if out.code != 0 {
         return None;
     }
-    let data: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let mut data: Value = serde_json::from_slice(&out.stdout).ok()?;
     if data["info"]["location"]["directory"] != json!(ws) || data["info"]["id"] != id {
         return None;
     }
-    let messages = data["messages"].as_array()?;
-    // The start creates the session empty, before the window sends the kickoff.
+    match data["messages"].take() {
+        Value::Array(messages) => Some(messages),
+        _ => None,
+    }
+}
+
+/// The answer to the kickoff.
+fn opencode(messages: &[Value], text: &str) -> Option<Value> {
     let user = messages.iter().find(|m| m["type"] == "user")?;
     if !delivered(user["text"].as_str()?, text) {
         return None;
     }
-    let model = &messages.iter().find(|m| m["type"] == "assistant")?["model"];
-    let model = format!(
-        "{}/{}",
-        model["providerID"].as_str()?,
-        model["id"].as_str()?
-    );
-    Some(vec![(id.into(), model)])
+    let mut answers = messages.iter().filter(|m| m["type"] == "assistant");
+    let first = answers.clone().next()?;
+    Some(
+        answers
+            .find(|m| m["error"].is_null())
+            .unwrap_or(first)
+            .clone(),
+    )
+}
+
+/// The model of an answer. An answer that is only an error of the provider is no worker at work.
+/// The text of the error can hold a part of the key, so only its kind and number are shown.
+fn answered(answer: &Value) -> Result<Option<String>, String> {
+    let error = &answer["error"];
+    if !error.is_null() {
+        let kind = error["type"].as_str().filter(|kind| {
+            kind.len() <= 40
+                && kind
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        });
+        return Err(format!(
+            "the kickoff arrived, but the answer of the model ended with an error ({}, status {}). Check the key and the name of the model, see docs/opencode.md",
+            kind.unwrap_or("unknown"),
+            error["status"]
+                .as_u64()
+                .map_or("unknown".into(), |n| n.to_string()),
+        ));
+    }
+    let model = &answer["model"];
+    Ok(model["providerID"]
+        .as_str()
+        .zip(model["id"].as_str())
+        .map(|(provider, id)| format!("{provider}/{id}")))
 }
 
 fn first(path: &Path, kind: &str) -> Option<Value> {
@@ -122,6 +149,13 @@ fn agy(home: &Path, ws: &Path, after: u64, text: &str) -> Option<Vec<(String, St
     Some(found)
 }
 
+pub(super) enum Found {
+    Proof(Value),
+    /// The start creates the session empty, before the window sends the kickoff.
+    Empty,
+    Nothing,
+}
+
 pub(super) fn find(
     home: &Path,
     ws: &Path,
@@ -129,23 +163,30 @@ pub(super) fn find(
     text: &str,
     model: &str,
     deadline: Instant,
-) -> Result<Option<Value>, String> {
+) -> Result<Found, String> {
     let after = start["time"].as_u64().ok_or("missing launch time")?;
     let tool = start["tool"].as_str().ok_or("missing native tool")?;
     let candidates = match tool {
         "agy" => agy(home, ws, after, text),
         "opencode" => {
             let id = start["session"].as_str().ok_or("missing session")?;
-            opencode(home, ws, id, text, deadline)
+            let messages = messages(home, ws, id, deadline);
+            if messages.as_ref().is_some_and(Vec::is_empty) {
+                return Ok(Found::Empty);
+            }
+            match messages.and_then(|messages| opencode(&messages, text)) {
+                Some(answer) => answered(&answer)?.map(|model| vec![(id.to_owned(), model)]),
+                None => None,
+            }
         }
         _ => return Err("unknown native store".into()),
     };
     let Some(found) = candidates else {
-        return Ok(None);
+        return Ok(Found::Nothing);
     };
     let [(id, actual)] = found.as_slice() else {
         return if found.is_empty() {
-            Ok(None)
+            Ok(Found::Nothing)
         } else {
             Err("multiple matching native sessions".into())
         };
@@ -167,5 +208,5 @@ pub(super) fn find(
         json!({"sessionId":id,"cwd":ws,"type":"user","message":{"role":"user","content":text}});
     let response = json!({"sessionId":id,"cwd":ws,"type":"assistant","message":{"model":actual}});
     terminal::write(&path, &format!("{user}\n{response}\n"), 0o600)?;
-    Ok(Some(json!({"session":id,"evidence":path})))
+    Ok(Found::Proof(json!({"session":id,"evidence":path})))
 }

@@ -1,5 +1,5 @@
 // Ikarus page, part 3: the drawing helpers that the theme uses.
-import {TAU, sin, cos, abs, max, clamp} from './gl.mjs';
+import {TAU, sin, cos, abs, min, max, clamp} from './gl.mjs';
 import {stateKey} from './sim.mjs';
 
 const ringCache = new Map();
@@ -20,7 +20,9 @@ export function addDrawing(E) {
     for (let i = 0; i <= n; i++) { const dx = (full ? full[i * 2] : cos(a0 + frac * TAU * i / n)) * rad, dz = (full ? full[i * 2 + 1] : sin(a0 + frac * TAU * i / n)) * rad, nx = x + dx * cn + dz * ct * sn, ny = y + dz * st, nz = z - dx * sn + dz * ct * cn;
       if (i) R.seg(px, py, pz, nx, ny, nz, w, c[0], c[1], c[2], al, al); px = nx; py = ny; pz = nz; } };
   // the ring of our own things, very faint. The outside services stand without a line.
-  const rings = () => { for (const [a, b, z] of E.W.rings || []) for (let i = 0; i < 96; i++) { const p = i / 96 * TAU, q = (i + 1) / 96 * TAU; E.seg(a * sin(p), 0, z + b * cos(p), a * sin(q), 0, z + b * cos(q), -1.1, C.gone, .2, .2); } };
+  // A ring that is taken lights up and moves with everything on it.
+  const rings = () => (E.W.rings || []).forEach(([a, b, z], k) => { const g = E.fling?.rings[k], [x, y, dz] = g?.add || [0, 0, 0], al = .2 + .5 * min(1, g?.kick || 0);
+    for (let i = 0; i < 96; i++) { const p = i / 96 * TAU, q = (i + 1) / 96 * TAU; E.seg(x + a * sin(p), y, z + dz + b * cos(p), x + a * sin(q), y, z + dz + b * cos(q), -1.1, C.gone, al, al); } });
   E.orbits = () => {
     rings(); let count = 0;
     for (const a of E.W.agents) {

@@ -9,6 +9,8 @@ const session = '00000000-0000-4000-8000-00000000000' + (owner ? 2 : process.env
 const live = base+'/live'
 // A test writes the row of a tab that has another handle by now.
 const tab = () => ({handle,...JSON.parse(fs.readFileSync(live,'utf8') || '{}')})
+// What Orca says otherwise about the tab or its screen, after this word in TEST_FIELD.
+const said = word => (process.env.TEST_FIELD || '').startsWith(word) ? JSON.parse(process.env.TEST_FIELD.slice(word.length)) : {}
 const bot = process.env.TEST_BOT || 'sample'
 const name = path.basename(ws)
 fs.appendFileSync(base+'/calls',key+'\n')
@@ -58,6 +60,24 @@ switch (key) {
     result = {truncated:false,terminals:[]}
     if (fs.existsSync(live)) result.terminals.push({title:'worker',worktreePath:ws,...tab()})
     if (owner) result.terminals.push({handle:'term_fixture',worktreePath:owner})
+    break
+  // TEST_FIELD names what stands in the tab of an OpenCode worker, or what Orca says otherwise.
+  case 'terminal show':
+    result = {terminal:{handle,worktreePath:ws,connected:true,writable:true,orphaned:false,incarnationId:process.env.TEST_FIELD === 'a new tab at each look' ? ''+Date.now() : 'one',...said('tab ')}}
+    break
+  case 'terminal read': {
+    fs.appendFileSync(base+'/reads',Date.now()+'\n')
+    const first = +fs.readFileSync(base+'/reads','utf8').split('\n')[0]
+    const field = process.env.TEST_FIELD
+    const lines = fs.readFileSync(base+'/'+name+'.md','utf8').trimEnd().split('\n')
+    if (field === 'another text' || field === 'a text that changes' && Date.now() > first+3000) lines.push('Wait.')
+    const tail = ['  New session   +','  ┃',...lines.map(line=>('  ┃  '+line).trimEnd()),'  ┃','  ┃  Build · model','  ╹'+'▀'.repeat(90),'  ~/shop  ctrl+p commands']
+    if (field === 'question') tail.splice(1,0,'  Which colour do you want?')
+    result = {terminal:{handle,status:'running',source:'screen',limited:false,tail,...said('screen ')}}
+    break
+  }
+  case 'terminal send':
+    fs.appendFileSync(base+'/entered',process.argv.slice(4).join(' ')+' '+Date.now()+'\n')
     break
   case 'terminal close':
     result = {close:{handle:tab().handle,ptyKilled:!process.env.TEST_ORCA_KEPT}}
@@ -110,6 +130,13 @@ switch (key) {
     if (process.env.TEST_SILENT) break
     if (process.env.TEST_TOOL) execFileSync(base+'/'+name+'.command',[],{
       env:{...process.env,ORCA_TERMINAL_HANDLE:handle},timeout:15000})
+    if (process.env.TEST_FIELD) {
+      const id = process.env.TEST_FIELD === 'foreign process' ? 'ses_other' : fs.readFileSync(process.env.HOME+'/imported','utf8')
+      const window = require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)','opencode','--session',id],{detached:true,stdio:'ignore'})
+      fs.writeFileSync(base+'/window',''+window.pid)
+      window.unref()
+      if (process.env.TEST_FIELD === 'second process') fs.writeFileSync(process.env.HOME+'/second','\n'.repeat(1000))
+    }
     if (process.env.TEST_TOOL === 'claude') {
       const command = fs.readFileSync(base+'/'+name+'.command','utf8')
       const [dir, sessionId] = [/CLAUDE_CONFIG_DIR=(\S+)/,/--session-id ([a-f0-9-]+)/].map(v=>command.match(v)[1])

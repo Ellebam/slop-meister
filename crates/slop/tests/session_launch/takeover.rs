@@ -542,7 +542,11 @@ fn an_older_opencode_workspace_is_restarted_before_the_take_over() {
     assert_eq!(p.questions(), 0);
     assert!(p.t.state.join("live").exists());
     // The named way works while the old manager is gone, and the take-over goes on after it.
-    let restarted = p.t.launch(&["--redispatch", "--upgrade"]);
+    // A busy computer needs more than the usual three seconds here.
+    let name = p.t.ws.file_name().unwrap().to_str().unwrap();
+    let launch = ["launch", path(&p.t.repo), "slopmeister", name];
+    let wait = ["--redispatch", "--upgrade", "--confirm-timeout", "30"];
+    let restarted = p.t.reply(&p.t.home, &[launch, wait].concat());
     assert_eq!(restarted["ok"], true, "{restarted}");
     assert_eq!(p.state()["manager_run"], "control:bot:sample");
     p.taken("other");

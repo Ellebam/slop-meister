@@ -1077,6 +1077,58 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
             "{unclear}"
         );
     }
+    // Both ways can stand in any part, but Your call still has to pick one.
+    let part = |new: &str, call: &str| {
+        reply
+            .replace("**New** A file.", &format!("**New** {new}"))
+            .replace(choice, call)
+    };
+    let sync_in_new = "A file. Sync across devices would need a server.";
+    let keep = "I recommend local storage.";
+    verify(&part(sync_in_new, keep), notes).unwrap();
+    for here in [
+        "Keep notes on the phone only.",
+        "Phone only for now.",
+        "Store notes on the device.",
+        "I recommend phone only, because sync needs a server.",
+    ] {
+        verify(&part(sync_in_new, here), notes).unwrap();
+    }
+    for (new, call, rule) in [
+        ("A file.", keep, "missing storage alternatives"),
+        (
+            sync_in_new,
+            "I recommend sync, the phone comes later.",
+            "missing storage alternatives",
+        ),
+        (
+            "Sync needs a phone only the owner can unlock.",
+            "I recommend sync.",
+            "missing storage alternatives",
+        ),
+        (
+            sync_in_new,
+            "Tell me what you want.",
+            "missing storage alternatives",
+        ),
+        (
+            "Local storage stays offline. Sync needs a server.",
+            "Tell me what you want.",
+            "missing storage recommendation",
+        ),
+        (
+            "Local storage stays offline. Sync needs a server.",
+            "Should notes stay on the phone only?",
+            "missing storage recommendation",
+        ),
+        ("Hello.", "Fine.", "missing storage alternatives"),
+    ] {
+        assert_eq!(verify_opening(&part(new, call)), Err(rule), "{new} {call}");
+    }
+    // In Proof the device is where the owner looks, not where notes are kept.
+    let looks = part(sync_in_new, "I recommend sync.")
+        .replace("**Proof** ", "**Proof** Check the note on the device. ");
+    assert_eq!(verify_opening(&looks), Err("missing storage alternatives"));
     verify(
         &goal("Notes are there the next time you run the app."),
         notes,

@@ -10,13 +10,13 @@ The kickoff's `Mode:` line decides how you work. Spine means `flight-plan`, then
 
 Ask for a plan answer only when a real choice is open. Name extra files your fix needed in the report.
 
-Stop and report the cause and the smallest remedy only when a security fault cannot be fixed in this task, no approach inside the order works, the acceptance or the task itself must change, another repository or planet is needed, or you cannot find a cause. First finish what does not depend on it.
+Stop and report the cause and the smallest remedy only when a security fault cannot be fixed in this task, no approach inside the order works, the acceptance or the task itself must change, another repository or planet is needed, or you cannot find a cause. First finish the rest.
 
-Keep your notes in `<workspace folder>-NOTES.md` in the root, untracked, with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and the open questions. Resume from them, never repeat finished work. Before you start a subagent, read `launch-agent/swarm-mode.md`.
+Keep notes in `<workspace folder>-NOTES.md` in the root, untracked, with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and the open questions. Resume from them, never repeat finished work. Write a note in the same command as your next step, results only once seen. Mail and commands that ask first stay alone. Before starting a subagent, read `launch-agent/swarm-mode.md`.
 
 ### Test failures
 
-Never weaken or skip a check to pass. A new lint suppression needs the operator's decision. When a test fails that you did not touch, run it on the clean merge base and report both results.
+Never weaken or skip a check to pass. A new lint suppression needs the operator's decision. When a test you did not touch fails, run it on the clean merge base and report both results.
 
 ### How a change is driven here
 

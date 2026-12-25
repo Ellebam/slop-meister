@@ -9,6 +9,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("evidence-file", 1),
     ],
 }];
+pub(crate) mod carry;
 use crate::{Result, candidate, digest, gate::place::Places, lock::Session, profile::Hook};
 use serde::{Deserialize, Serialize};
 use slop_core::api::{lock::Lock, process};

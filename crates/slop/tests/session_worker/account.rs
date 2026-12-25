@@ -53,6 +53,18 @@ int main(void) {
             .success()
     );
     let status = || result(w.slop(&["account", "status"]).current_dir(&ws), 0)["sessions"].clone();
+    let bin = w.home.join("counted");
+    fs::create_dir_all(&bin).unwrap();
+    let reads = w.home.join("reads");
+    let old = std::env::var("PATH").unwrap();
+    for tool in ["ps", "lsof"] {
+        let text = format!(
+            "#!/bin/sh\necho \"{tool} $*\" >> '{}'\nPATH='{old}:/usr/sbin' exec {tool} \"$@\"\n",
+            reads.display()
+        );
+        write_file(&bin.join(tool), text, 0o700);
+    }
+    let path = format!("{}:{old}", bin.display());
     let expected = |state: &str| json!([{"workspace":ws,"launchConfiguration":state}]);
     for settings in [true, false] {
         let mut cmd = w.command(client.to_str().unwrap());
@@ -84,6 +96,26 @@ int main(void) {
                 "needs-redispatch"
             })
         );
+        let trees = json!({"truncated":false,"worktrees":[{"path":ws,"agents":[
+            {"agentType":"claude","hasLivePty":true,"state":"working"}]}]});
+        let mut cmd = w.slop(&["worker", "status"]);
+        let shown = result(
+            cmd.env("PATH", &path)
+                .env("TEST_WORKERS", trees.to_string()),
+            0,
+        );
+        assert_eq!(
+            shown["workers"][0]["launchConfiguration"],
+            status()[0]["launchConfiguration"]
+        );
+        // One status call reads the process list once and all signatures together.
+        let reads = fs::read_to_string(&reads).unwrap();
+        assert_eq!(reads.matches("lsof ").count(), 1, "{reads}");
+        let alone = format!("-p {} -o stat=", parent.id());
+        assert!(!reads.contains(&alone), "{reads}");
+        fs::remove_file(w.home.join("reads")).unwrap();
+        // The stop below must be the first to call Orca.
+        fs::remove_file(&calls).unwrap();
         let payload =
             json!({"hook_event_name":"SessionStart","source":"resume","session_id":session});
         write!(parent.stdin.take().unwrap(), "!{payload}").unwrap();

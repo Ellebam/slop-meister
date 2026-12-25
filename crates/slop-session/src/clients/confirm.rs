@@ -1,4 +1,4 @@
-use super::{orca, scan};
+use super::{native::Found, orca, scan};
 use crate::workspace;
 use serde_json::{Value, json};
 use std::{
@@ -172,6 +172,10 @@ fn orca_session(ws: &Path) -> Result<String, String> {
     }
 }
 
+/// The server of a short OpenCode command can count as a worker in the moment it ends.
+/// So another process stops the check only when it is still there after this time.
+const SETTLE: Duration = Duration::from_secs(2);
+
 pub(super) fn wait(
     root: &Path,
     ws: &Path,
@@ -179,6 +183,7 @@ pub(super) fn wait(
     text: &str,
     model: &str,
     seconds: u64,
+    mut unsent: Option<super::unsent::Unsent>,
 ) -> Result<Value, String> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let tool = start["tool"].as_str().ok_or("missing tool")?;
@@ -191,8 +196,7 @@ pub(super) fn wait(
     loop {
         let live = workspace::occupants(ws)?;
         if live.len() > 1 {
-            // The server of a short OpenCode command can count as a worker in the moment it ends.
-            if several.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2) {
+            if several.get_or_insert_with(Instant::now).elapsed() >= SETTLE {
                 return Err("multiple client processes".into());
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -203,8 +207,16 @@ pub(super) fn wait(
             && row["command"] == tool
             && row["cwd"] == json!(ws)
         {
+            let mut empty = false;
             let proof = if matches!(tool, "opencode" | "agy") {
-                super::native::find(root, ws, start, text, model, deadline)?
+                match super::native::find(root, ws, start, text, model, deadline)? {
+                    Found::Proof(proof) => Some(proof),
+                    Found::Empty => {
+                        empty = true;
+                        None
+                    }
+                    Found::Nothing => None,
+                }
             } else {
                 let mut proof = None;
                 for file in transcripts(root, start["time"].as_u64().ok_or("missing launch time")?)?
@@ -231,11 +243,20 @@ pub(super) fn wait(
                 }
                 proof
             };
+            if proof.is_none()
+                && let Some(unsent) = &mut unsent
+            {
+                unsent.look(row, empty);
+            }
             if let Some(mut proof) = proof
                 && let Ok(session) = orca_session(ws)
             {
-                if workspace::occupants(ws)? != live {
-                    return Err("client changed during confirmation".into());
+                let changed = Instant::now();
+                while workspace::occupants(ws)? != live {
+                    if changed.elapsed() >= SETTLE {
+                        return Err("client changed during confirmation".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
                 }
                 proof["tool"] = json!(tool);
                 proof["pid"] = row["pid"].clone();

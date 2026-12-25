@@ -33,6 +33,19 @@ fn complete(bytes: &[u8], mac: &str, linux: &str, run: &str) -> bool {
     })
 }
 
+/// The one fixed line in which the program names the host, the tool and the refused rule.
+/// It never holds text of an answer, so a longer or odd line is dropped.
+fn reason(bytes: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let line = v["error"].as_str()?;
+    (!line.is_empty()
+        && line.len() <= 160
+        && line
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b" :,.-".contains(&c)))
+    .then(|| line.into())
+}
+
 pub(super) fn run(args: &[String]) -> Result<()> {
     if env::var_os("CI").is_some() || env::var_os("GITHUB_ACTIONS").is_some() {
         return Err("live starts run only on a local Mac".into());
@@ -104,7 +117,11 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     let mut bytes = Vec::new();
     output.take(8193).read_to_end(&mut bytes)?;
     if !status.success() || bytes.len() > 8192 || !complete(&bytes, mac, linux, &run) {
-        return Err("live starts failed. Inspect both hosts and rerun all six checks.".into());
+        let why = reason(&bytes).map_or_else(String::new, |line| format!(" {line}."));
+        return Err(format!(
+            "live starts failed.{why} Inspect both hosts and rerun all six checks."
+        )
+        .into());
     }
     for host in ["Mac", "Linux"] {
         println!(
@@ -139,4 +156,31 @@ fn both_hosts_must_report_the_same_fresh_run() {
     }
     response["result"]["linux"] = Value::Null;
     assert!(!valid(&response));
+}
+
+#[test]
+fn a_failure_names_its_reason_and_no_answer() {
+    let read = |error: Value| {
+        reason(
+            json!({"v":1,"ok":false,"error":error})
+                .to_string()
+                .as_bytes(),
+        )
+    };
+    for line in [
+        "codex live start failed during first reply: missing storage alternatives",
+        "Linux: agy live start failed during permission check",
+        "missing client",
+    ] {
+        assert_eq!(read(json!(line)).as_deref(), Some(line));
+    }
+    for odd in [
+        json!(""),
+        json!("**Goal** Keep notes.\n**Plan** Save them."),
+        json!("word ".repeat(40)),
+        Value::Null,
+    ] {
+        assert_eq!(read(odd), None);
+    }
+    assert_eq!(reason(b"no json"), None);
 }

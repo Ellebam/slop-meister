@@ -9,6 +9,7 @@ import {addLabels} from './labels.mjs';
 import {makeCardFiller} from './card.mjs';
 import {attachSheet} from './sheets.mjs';
 import {pickAt} from './pick.mjs';
+import {createFling} from './fling.mjs';
 import {createUiState} from './ui-state.mjs';
 import {shapeOf, sizeOf} from './rings.mjs';
 
@@ -56,36 +57,61 @@ export function boot(THEME, makeWorld, tag) {
   const rig = createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, OK});
   const {TV, G, shiftOf, fit, basePitch, baseYaw, zoomMax, camStep, takeover, goHome, pan, syncLayout} = rig;
   const playback = addPlayback(E, $, o => select(o, {openCard: false}));
-  const fitAll = () => { select(null); goHome(); };
+  const fitAll = () => { release(); const calm = !card.hidden; select(null); goHome(0, calm); };
   E.relayout = () => { rig.relayout(W.mode); E.markDirty(); };
 
   // ---- input: drag turns, right/middle/Shift-drag pans; on touch one finger turns and pinch/two-finger pan measure from gesture start so zoom limits keep spread and pivot; tap picks or closes half-open Decisions.
+  // A pull that starts on a thing takes it at once, a pull beside it turns the view.
+  const fling = E.fling = createFling({E, W, cam, planeAt: rig.planeAt, tv: TV, margins: () => cs.m, reduce}); let keyed = null;
+  const say = txt => { $('say').textContent = txt; };
+  // What the keyboard holds falls back: on Enter, Space or Escape, on the way home and when the picture loses the focus.
+  const release = () => { const o = keyed; keyed = null; if (!o || fling.held() !== o) return; say(o.name + ' falls back.'); fling.letGo(); E.markDirty(); };
+  // A thing in flight wins over one that rests below it: the eye follows the flight. Only the heart wins over what passes behind it.
+  const thingAt = e => { const l = W.objs.filter(o => W.movable(o) || o === W.core && W.mode === 'project'), at = m => pickAt(m, cam.project, e.clientX, e.clientY, E.phone || e.pointerType === 'touch'); const o = at(l), f = o === W.core ? o : at(l.filter(o => o.fling)) || o; if (!f?.fling || W.mode !== 'project') return f; const c = cam.project(W.core.x, W.core.y, W.core.z), q = cam.project(f.x, f.y, f.z); return c && q && q.w >= c.w && hypot(c.x - e.clientX, c.y - e.clientY) < W.core.r * c.s * 1.2 ? W.core : f; };
+  // The line of a drawn ring under the point. The mouse takes it at once, a finger has to rest on it, because on a phone a pull that turns the view often starts on one.
+  const ringAt = (x, y, reach) => { if (W.mode !== 'project' || !W.rings) return null; let best = null, near = reach; W.rings.forEach(([a, b, z0 = 0], k) => { const g = fling.rings[k].add || [0, 0, 0]; let p = null; for (let i = 0; i <= 96; i++) { const t = i / 96 * TAU, q = cam.project(g[0] + a * sin(t), g[1], g[2] + z0 + b * cos(t));
+    if (p && q) { const dx = q.x - p.x, dy = q.y - p.y, u = clamp(((x - p.x) * dx + (y - p.y) * dy) / (dx * dx + dy * dy || 1), 0, 1), d = hypot(p.x + dx * u - x, p.y + dy * u - y); if (d < near) { near = d; best = fling.rings[k]; } } p = q; } }); return best; }; E.ringAt = ringAt;
+  const takeRing = (r, x, y, t) => { fling.take(r, x, y); fling.move(x, y, t); r.kick = 1; }; let resting = 0, over = 1;
   let tap = null, pinch = null, lastEmpty = -9, lastMoveT = 0;
   const pair = () => { const [a, b] = [...ptrs.values()]; return {d: hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}; };
   const pick = E.pick = (x, y) => pickAt(W.objs, cam.project, x, y, E.phone);
   ov.addEventListener('pointerdown', e => { ov.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY, pan: e.button === 1 || e.button === 2 || e.shiftKey});
-    tap = ptrs.size === 1 ? {x: e.clientX, y: e.clientY, t: performance.now(), userUntil: cs.userUntil, home: cs.home} : null;
+    tap = ptrs.size === 1 ? {x: e.clientX, y: e.clientY, at: e.timeStamp, t: performance.now(), userUntil: cs.userUntil, home: cs.home} : null;
+    // A second finger lets go, then both zoom. A thing in flight stops under the finger.
+    clearTimeout(resting); keyed = null; fling.letGo(); over = cos(cam.pitch) < 0 ? -1 : 1; if (tap && e.button === 0 && !e.shiftKey) { tap.o = thingAt(e); if (tap.o?.fling) { fling.take(tap.o, e.clientX, e.clientY); fling.move(e.clientX, e.clientY, e.timeStamp); }
+      else if (!tap.o) { const touch = e.pointerType === 'touch', ring = ringAt(e.clientX, e.clientY, touch ? 18 : 7); if (ring && !touch) tap.ring = ring; else if (ring) resting = setTimeout(() => { if (tap && ptrs.size === 1) { tap = null; takeRing(ring, e.clientX, e.clientY, e.timeStamp); E.markDirty(); } }, 300); } }
     takeover(); E.markDirty(); cs.vy = cs.vp = 0; pinch = null; ov.style.cursor = e.button === 1 || e.button === 2 || e.shiftKey ? 'move' : 'grabbing'; });
   ov.addEventListener('contextmenu', e => e.preventDefault()); ov.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
   ov.addEventListener('pointermove', e => { const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y, now = performance.now(), dtm = max(.008, (now - lastMoveT) / 1000); lastMoveT = now; takeover();
-    if (ptrs.size === 1) { if (tap && hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap = null; if (!tap && p.pan) { cs.drag = true; pan(dx, dy); } else if (!tap) { cs.drag = true; cs.manual = true; rig.clearPanelSaved(); if (W.sel && card.hidden) { cs.free = true; cs.flyDist = 0; } const ry = -dx * .0055, rp = dy * .0045; cam.yaw += ry; cam.pitch = clamp(cam.pitch + rp, .06, 1.5); cs.vy = lerp(cs.vy, ry / dtm, .5); cs.vp = lerp(cs.vp, rp / dtm, .5); } p.x = e.clientX; p.y = e.clientY; }
+    if (ptrs.size === 1) { if (tap && hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) { if (tap.o && !fling.held() && W.movable(tap.o)) { fling.take(tap.o, tap.x, tap.y); fling.move(tap.x, tap.y, tap.at); } else if (tap.ring && !fling.held()) takeRing(tap.ring, tap.x, tap.y, tap.at); clearTimeout(resting); tap = null; }
+      if (fling.held()) { for (const c of e.getCoalescedEvents?.() || []) fling.move(c.clientX, c.clientY, c.timeStamp); fling.move(e.clientX, e.clientY, e.timeStamp); E.markDirty(); }
+      else if (!tap && p.pan) { cs.drag = true; pan(dx, dy); } else if (!tap) { cs.drag = true; if (!cs.manual) cs.whole = true; cs.manual = true; rig.clearPanelSaved(); if (W.sel && card.hidden) { cs.free = true; cs.flyDist = 0; } const ry = -dx * .0055 * over, rp = dy * .0045; rig.turn(ry, rp); cs.vy = lerp(cs.vy, ry / dtm, .5); cs.vp = clamp(lerp(cs.vp, rp / dtm, .5), -2, 2); } p.x = e.clientX; p.y = e.clientY; }
     else if (ptrs.size === 2) { const a = pair(); p.x = e.clientX; p.y = e.clientY; const b = pair(); pinch ??= {dist: cam.dist, d: a.d, x: a.x, y: a.y, t: [cam.tx, cam.ty, cam.tz]};
-      if (pinch.d > 0 && b.d > 0) { const zLim = b.d >= pinch.d ? max(zoomMax(), pinch.dist) : zoomMax(); cam.dist = clamp(pinch.dist * pinch.d / b.d, 9, zLim); cs.flyDist = 0; } [cam.tx, cam.ty, cam.tz] = pinch.t; pan(b.x - pinch.x, b.y - pinch.y); cs.drag = true; } });
-  const up = e => { if (!ptrs.delete(e.pointerId)) return; pinch = null; if (ptrs.size) return; ov.style.cursor = 'grab'; if (performance.now() - lastMoveT > 90) cs.vy = cs.vp = 0; if (reduce) cs.vy = cs.vp = 0; cs.drag = false;
-    if (tap && e.type === 'pointerup' && e.button === 0 && performance.now() - tap.t < 350) {
+      cs.whole = false; if (pinch.d > 0 && b.d > 0) { cam.dist = clamp(pinch.dist * pinch.d / b.d, 9, max(zoomMax(), pinch.dist, cam.dist)); /* A view that already stands beyond the limit never jumps closer when the fingers ask for more. */ cs.flyDist = 0; } [cam.tx, cam.ty, cam.tz] = pinch.t; pan(b.x - pinch.x, b.y - pinch.y); rig.centre(); cs.drag = true; } });
+  const up = e => { if (!ptrs.delete(e.pointerId)) return; pinch = null; clearTimeout(resting); fling.letGo(e.type === 'pointerup' && !tap ? e.timeStamp : undefined); if (ptrs.size) return; ov.style.cursor = 'grab'; if (performance.now() - lastMoveT > 90) cs.vy = cs.vp = 0; if (reduce) cs.vy = cs.vp = 0; cs.drag = false;
+    if (tap && e.type === 'pointerup' && e.button === 0 && (tap.o || performance.now() - tap.t < 350)) {
       if (!dz.hidden && dz.dataset.full !== '1' && E.closeDecisions) { cs.userUntil = tap.userUntil; cs.home = tap.home; E.closeDecisions(); }
-      else { const o = pick(e.clientX, e.clientY); if (o) select(o); else { if (E.now - lastEmpty < .4) fitAll(); else closeCard(); lastEmpty = E.now; } }
+      else { const o = tap.o && W.objs.includes(tap.o) ? tap.o : pick(e.clientX, e.clientY); if (o) select(o); else { if (E.now - lastEmpty < .4) fitAll(); else closeCard(); lastEmpty = E.now; } }
     } tap = null; };
   ov.addEventListener('pointerup', up); ov.addEventListener('pointercancel', up); ov.addEventListener('lostpointercapture', up);
   // Pointerup can open a card under the finger. Don't let the same touch click its controls.
-  ov.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, {passive: false});
-  addEventListener('blur', () => { ptrs.clear(); pinch = null; tap = null; cs.drag = false; ov.style.cursor = 'grab'; });
-  ov.addEventListener('wheel', e => { e.preventDefault(); takeover(); E.markDirty(); cs.manual = true; rig.clearPanelSaved(); if (W.sel && card.hidden) cs.free = true; if (e.deltaY) { const zLim = e.deltaY < 0 ? max(zoomMax(), cam.dist) : zoomMax(); cam.dist = clamp(cam.dist * exp(e.deltaY * (e.ctrlKey ? .01 : .0012)), 9, zLim); cs.flyDist = 0; } }, {passive: false});
-  ov.addEventListener('keydown', e => { const k = e.key; let used = true;
+  for (const type of ['touchstart', 'touchmove', 'touchend']) ov.addEventListener(type, e => { if (type === 'touchstart' && document.activeElement?.matches?.('input,textarea')) document.activeElement.blur(); if (e.cancelable) e.preventDefault(); }, {passive: false});
+  for (const type of ['selectstart', 'dragstart']) document.addEventListener(type, e => { const n = e.target.nodeType === 1 ? e.target : e.target.parentElement; if (!n?.closest('input,textarea,#card-body,#board-body,#dz')) e.preventDefault(); });
+  // Keyboard, on purpose small: M takes the next thing or ring, an arrow pulls it, Enter, Space or Escape lets go.
+  ov.addEventListener('keydown', e => { const k = e.key; if (e.ctrlKey || e.metaKey || e.altKey || W.mode !== 'project') return; if (fling.held() !== keyed) keyed = null; let used = true;
+    if (k === 'm' || k === 'M') { const rank = o => ['machine', 'project', 'hub', 'ring', 'agent'].indexOf(o.type), l = [...W.objs.filter(W.movable), ...fling.rings].sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : 1)); if (!l.length) return; fling.letGo(); keyed = l[(l.indexOf(keyed || tookLast) + 1) % l.length]; tookLast = keyed; fling.take(keyed); say(keyed.name + ' taken. An arrow key pulls it, Enter lets go.'); }
+    else if (keyed && k.startsWith('Arrow')) { fling.nudge(k === 'ArrowLeft' ? -60 : k === 'ArrowRight' ? 60 : 0, k === 'ArrowUp' ? 60 : k === 'ArrowDown' ? -60 : 0); }
+    else if (keyed && (k === 'Enter' || k === ' ' || k === 'Escape')) release(); else used = false;
+    if (used) { if (!cs.home || keyed) takeover(); E.markDirty(); e.preventDefault(); e.stopImmediatePropagation(); } }); let tookLast = null; // letting go does not cancel a way home that waited for the hand
+  ov.addEventListener('blur', release);
+  ov.addEventListener('pointermove', e => { const o = thingAt(e); if (e.pointerType === 'mouse' && !ptrs.size) ov.style.cursor = o && W.movable(o) || !o && ringAt(e.clientX, e.clientY, 7) ? 'grab' : 'default'; });
+  addEventListener('blur', () => { fling.letGo(); keyed = null; ptrs.clear(); pinch = null; tap = null; cs.drag = false; ov.style.cursor = 'grab'; });
+  ov.addEventListener('wheel', e => { e.preventDefault(); takeover(); E.markDirty(); cs.manual = true; rig.clearPanelSaved(); if (W.sel && card.hidden) cs.free = true; cs.whole = false; if (e.deltaY) rig.zoom(exp(e.deltaY * (e.ctrlKey ? .01 : .0012))); }, {passive: false});
+  ov.addEventListener('keydown', e => { const k = e.key; let used = true, step = 0;
     if (e.shiftKey && k.startsWith('Arrow')) pan(k === 'ArrowLeft' ? 48 : k === 'ArrowRight' ? -48 : 0, k === 'ArrowUp' ? 48 : k === 'ArrowDown' ? -48 : 0);
-    else if (k === 'ArrowLeft') cam.yaw -= .12; else if (k === 'ArrowRight') cam.yaw += .12; else if (k === 'ArrowUp') cam.pitch += .08; else if (k === 'ArrowDown') cam.pitch -= .08;
-    else if (k === '+' || k === '=') { cam.dist = max(9, cam.dist * .88); cs.flyDist = 0; } else if (k === '-' || k === '_') { cam.dist = clamp(cam.dist * 1.14, 9, zoomMax()); cs.flyDist = 0; } else if (k === 'Home') { fitAll(); e.preventDefault(); return; } else used = false;
-    if (used) { e.preventDefault(); takeover(); E.markDirty(); cs.manual = true; rig.clearPanelSaved(); if (W.sel && card.hidden) cs.free = true; } });
+    else if (k === 'ArrowLeft') rig.turn(-.12, 0); else if (k === 'ArrowRight') rig.turn(.12, 0); else if (k === 'ArrowUp') rig.turn(0, .08); else if (k === 'ArrowDown') rig.turn(0, -.08);
+    else if (k === '+' || k === '=') step = .88; else if (k === '-' || k === '_') step = 1.14; else if (k === 'Home') { fitAll(); e.preventDefault(); return; } else used = false;
+    if (used) { e.preventDefault(); takeover(); E.markDirty(); cs.manual = true; rig.clearPanelSaved(); if (W.sel && card.hidden) cs.free = true; if (step) rig.zoom(step); } });
   addEventListener('keydown', e => { if (e.key === 'Escape') { if (E.follow || E.historyView) playback.exit(); else if (!card.hidden) closeCard(); else if (!board.hidden) bd.toggle(false); } });
 
   // ---- labels & HUD
@@ -110,9 +136,9 @@ export function boot(THEME, makeWorld, tag) {
   const bd = addBoard(E, {$, el, setTxt, pct, fill, margins, select: o => select(o)}), fillCard = makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS});
   const cardSheet = attachSheet({panel: card, grip: $('card-grip'), fullBtn: $('card-full'), defaultFrac: 0.46, initialHeight: saved.card.height, initialFull: saved.card.full,
     onChange: ({height, full}) => uiState.update(s => { s.card.height = height; s.card.full = full; }), onLayout: margins});
-  function select(o, {openCard = true, quiet = false, fly = true} = {}) { if (o && o.phase === 'gone') return; playback.clear(); bd.ret = false; const had = Boolean(W.sel || !card.hidden); W.sel = o;
+  function select(o, {openCard = true, quiet = false, fly = true} = {}) { if (o && o.phase === 'gone') return; playback.clear(); bd.ret = false; const had = Boolean(W.sel || !card.hidden), near = W.sel && !cs.free; W.sel = o;
     if (!quiet) { pendingCard = null; uiState.update(s => { s.card.id = o && openCard ? o.id : null; }); }
-    if (!o) { cs.flyDist = 0; cs.free = false; if (!card.hidden) card.hidden = true; if (had) { margins(); if (!fly) { if (cs.manual) cs.userUntil = max(cs.userUntil, E.now + 10); } else if (!cs.manual) goHome(); else cs.userUntil = max(cs.userUntil, E.now + 10); } return; }
+    if (!o) { cs.flyDist = 0; cs.free = false; if (!card.hidden) card.hidden = true; if (had) { margins(); if (!fly) { if (cs.manual) cs.userUntil = max(cs.userUntil, E.now + 10); } else if (!cs.manual) goHome(0, true); else { cs.userUntil = max(cs.userUntil, E.now + 10); if (near) rig.recentre(); } } return; }
     $('b-focus').hidden = o.type !== 'agent' || o.state === 'gone';
     if (openCard) { if (E.phone && !board.hidden) bd.toggle(false); card.hidden = false; cardSheet.apply(); fillCard(); } else if (!card.hidden) card.hidden = true;
     if (!fly) { cs.free = true; cs.flyDist = 0; margins(); return; }
@@ -120,9 +146,10 @@ export function boot(THEME, makeWorld, tag) {
     cs.flyDist = (o.type === 'project' ? 58 : o.type === 'core' ? 50 : 42) * (W.portrait ? 1.3 : 1); }
   E.select = select;
   function closeCard() { const back = bd.ret; select(null); if (back) bd.toggle(true); }
-  function setMode(mode) { playback.exit(); rig.clearPanelSaved(); const travel = rig.relayout(mode); E.markDirty(); uiState.update(s => { s.view.mode = mode; });
+  function setMode(mode) { playback.exit(); clearTimeout(resting); fling.letGo(); keyed = null; rig.clearPanelSaved(); const changed = mode !== W.mode, travel = rig.relayout(mode); E.markDirty(); uiState.update(s => { s.view.mode = mode; });
     if (mode === 'boss' || (!E.phone && !dz.hidden && dz.dataset.full !== '1' && card.hidden)) { cs.free = true; cs.flyDist = 0; goHome(travel); }
     else if (cs.auto && !cs.manual && !W.sel && E.now >= cs.userUntil) goHome(travel);
+    else if (changed) rig.recentre(travel);
     rig.syncTree();
     for (const b of document.querySelectorAll('.seg button[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
     if (!board.hidden) bd.build(); }
@@ -193,11 +220,11 @@ export function boot(THEME, makeWorld, tag) {
     // Finish shader setup, but give a pending snapshot the first frame instead of drawing an empty map.
     if (W.hasState === false && !last && nowMs < firstPaintDeadline) { schedule(); return; }
     if (!wasActive && !sceneDirty && !dirty && !woke && !cs.drag && !cs.home && !cs.flyDist && !rig.isGliding() && !reduce && nowMs - lastDrawMs < 29) { schedule(); return; }
-    woke = false;
+    woke = false; fling.off();
     const gap = last ? (nowMs - last) / 1000 : 1 / 60, real = clamp(gap, .001, 1), dt = min(real, .1); last = nowMs; if (gap > 1) W.epoch += gap - 1; E.now = nowMs / 1000; E.dt = dt; E.frames++;
     for (let rest = real; rest > 1e-6; rest -= .1) { W.step(min(rest, .1)); playback.record(); }
     E.t = W.t; E.ta = reduce ? 40 : W.t; if (dirty) { W.place(OK, reduce); settle(); } rig.stepShape(dt); W.place(OK, reduce);
-    const vdt = !wasActive ? min(dt, 1 / 30) : dt, moving = rig.stepObjects(vdt);
+    const vdt = !wasActive ? min(dt, 1 / 30) : dt, moving = rig.stepObjects(vdt) | fling.step(min(real, .25));
     playback.update();
     camStep(vdt); cam.update(innerWidth, innerHeight);
     // The camera that follows a selected plot moves as slowly as the plot, so only a change of the distance between the two counts as motion.

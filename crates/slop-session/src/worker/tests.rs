@@ -2552,3 +2552,42 @@ fn a_wait_gets_one_wake_after_its_time() {
     assert_eq!(p.wait(&w, &ended, 13 * HOUR), None);
     assert_eq!(p.wait(&w, &row("build", 14 * HOUR), 15 * HOUR), None);
 }
+
+#[test]
+fn files_of_one_folder_all_count_and_a_linked_folder_never_does() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let ws = root.join("demo");
+    let git = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("git");
+        assert!(cmd.current_dir(&ws).args(args).status().unwrap().success());
+    };
+    for dir in ["demo/a", "demo/b", "outside"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        for name in ["one", "two"] {
+            std::fs::write(root.join(dir).join(name), name).unwrap();
+        }
+    }
+    git(&["init", "-q"]);
+    git(&["add", "a", "b"]);
+    std::fs::remove_dir_all(ws.join("b")).unwrap();
+    std::os::unix::fs::symlink(root.join("outside"), ws.join("b")).unwrap();
+    let after = |file: &str, mode: u32| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(root.join(file), mode).unwrap();
+        activity::read(&ws, now()).unwrap()["removed"].clone()
+    };
+    let first = after("demo/a/two", 0o644);
+    let changed = after("demo/a/two", 0o600);
+    assert_ne!(first, changed);
+    for file in ["outside/one", "outside/two"] {
+        assert_eq!(after(file, 0o600), changed, "{file}");
+    }
+    // A deleted file, a deleted folder and a file in its place are no fault either.
+    std::fs::remove_file(ws.join("a/one")).unwrap();
+    std::fs::remove_file(ws.join("b")).unwrap();
+    assert!(after("demo/a/two", 0o600).is_string());
+    std::fs::write(ws.join("b"), "file").unwrap();
+    assert!(after("demo/a/two", 0o600).is_string());
+}
