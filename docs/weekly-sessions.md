@@ -133,4 +133,4 @@ A case is a folder with `case.json`, a made-up `project/` and, if the task needs
 
 ### What a run can reach
 
-A run can write only to its own throwaway folder. It cannot read your home folder or reach the network, other sessions or connected services. It uses your Claude Code login. The settings file cannot open this fence, and a file with hooks is refused, because hooks would run outside of it. On Linux the sandbox of Claude Code needs `bubblewrap` and `socat`.
+A run can write only to its own throwaway folder. It cannot read your home folder or reach the network, other sessions or connected services. It uses the stored login of Claude Code, which the agent cannot read. A login by an environment variable does not work here, because the shell of the agent could print it. The settings file cannot open this fence, and a file with hooks is refused, because hooks would run outside of it. On Linux the sandbox of Claude Code needs `bubblewrap` and `socat`.

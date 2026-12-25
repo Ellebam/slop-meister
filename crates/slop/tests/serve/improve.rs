@@ -635,6 +635,38 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     assert_eq!(fence["network"]["deniedDomains"], json!(["*"]));
     assert_eq!(fence["filesystem"]["denyRead"], json!([home]));
 
+    // A login outside of the home folder stays closed too, and no token reaches the agent.
+    let other = Sandbox::new(Path::new(SLOP)).unwrap();
+    let outside = other.home().canonicalize().unwrap();
+    let mut cmd = s.w.sandbox.command(SLOP);
+    cmd.args(["improve", "suite", s.cases.to_str().unwrap(), "--setup"])
+        .arg(&s.setup)
+        .args(["--runs", "1", "--case", "guess"])
+        .env("CLAUDE_CONFIG_DIR", &outside);
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ] {
+        cmd.env(name, "made-up-token");
+    }
+    assert!(cmd.output().unwrap().status.success());
+    let settings = s.files("settings.");
+    let outside = outside.to_str().unwrap();
+    let ours: Vec<_> = settings.iter().filter(|t| t.contains(outside)).collect();
+    assert_eq!(ours.len(), 1);
+    let ours: Value = serde_json::from_str(ours[0]).unwrap();
+    assert_eq!(
+        ours["sandbox"]["filesystem"]["denyRead"],
+        json!([home, outside])
+    );
+    assert_eq!(ours["permissions"]["deny"].as_array().unwrap().len(), 4);
+    assert!(
+        s.files("seen.")
+            .iter()
+            .all(|t| !t.contains("made-up-token"))
+    );
+
     let runs = s.files("seen.").len();
     let refused = |more: &[&str], word: &str| {
         let error = s.call(more).unwrap_err();

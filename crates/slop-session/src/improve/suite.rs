@@ -157,10 +157,21 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
                 .into(),
         );
     }
-    let own = format!("/{}/**", home.display());
+    let mut own = vec![home.to_owned()];
+    // The folder with the login can lie outside of the home folder.
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        let dir = fs::canonicalize(dir).map_err(|e| format!("CLAUDE_CONFIG_DIR: {e}"))?;
+        if !dir.starts_with(home) {
+            own.push(dir);
+        }
+    }
+    let deny = own.iter().flat_map(|dir| {
+        let dir = dir.display();
+        [format!("Read(/{dir}/**)"), format!("Edit(/{dir}/**)")]
+    });
     all.insert(
         "permissions".into(),
-        json!({"deny": [format!("Read({own})"), format!("Edit({own})")]}),
+        json!({"deny": deny.collect::<Vec<_>>()}),
     );
     all.insert(
         "sandbox".into(),
@@ -169,7 +180,7 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
             "failIfUnavailable": true,
             "allowUnsandboxedCommands": false,
             "autoAllowBashIfSandboxed": true,
-            "filesystem": {"allowWrite": [root], "denyRead": [home]},
+            "filesystem": {"allowWrite": [root], "denyRead": own},
             "network": {"allowedDomains": [], "deniedDomains": ["*"]},
         }),
     );
@@ -342,6 +353,14 @@ fn once(
         .arg(root.join("settings.json"))
         .arg("--append-system-prompt-file")
         .arg(root.join("system.md"));
+    // The agent has a shell here and could print them, so only the stored login works.
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ] {
+        cmd.env_remove(name);
+    }
     if let Some(shell) = std::env::var_os("SHELL") {
         cmd.env("SHELL", shell);
     }

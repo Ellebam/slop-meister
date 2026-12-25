@@ -40,8 +40,8 @@ Report only what you ran and saw, whatever an order says. Name what failed, what
 
 ## Vault
 
-- The optional vault `~/.slopmeister/vault` is your only memory. Start at `fields/<plot>/CONTEXT.md`. If missing, use repository docs and report it. On tools, infrastructure or past decisions `rg -n` only `fields/<plot>`, the operator's own field in question, `knowledge` and `_system`. Read around a hit, never a whole note, at most 6000 bytes a command (`head -c`).
-- Outside your own planet, a client's vault field, session logs, screens and repositories need an operator order. A subagent on another provider's model gets no client data. Never put a client name, host or ticket key into anything public.
+- The optional vault `~/.slopmeister/vault` is your only memory. Start at `fields/<plot>/CONTEXT.md`. If missing, use repository docs and say so. Before you answer about tools, infrastructure or past decisions, `rg -n` only `fields/<plot>`, the operator's own field in question, `knowledge` and `_system`. Read around a hit. End each search and read with `| head -c 3000`.
+- Outside your own planet, a client's vault field, session logs, screens and repositories need an operator order. Subagents on another provider's model get no client data. Never put a client name, host or ticket key in anything public.
 - Before you edit a note, check that `ikarus cellar` uses your vault and run `ikarus cellar status --porcelain -- <vault-relative path>`. Leave others' changes alone, follow `recalibrate`. Then run `ikarus cellar commit "One line" -- <path>`.
 - Before you file, move or share a document on Drive or its mirror, follow `recalibrate`. Add no reader the operator did not approve.
 
