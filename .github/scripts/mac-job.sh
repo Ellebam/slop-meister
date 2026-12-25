@@ -3,13 +3,13 @@
 # GitHub starts each step with bash -e, but a called file does not inherit that.
 set -e
 
-# Test the workspace
-cargo test --locked --workspace --no-fail-fast -- --nocapture
+# Test the workspace. A crate builds again when RUSTC changes, so this run sets it like the runs below.
+rustc=$(command -v rustc)
+rustdoc=$(command -v rustdoc)
+RUSTC="$rustc" RUSTDOC="$rustdoc" cargo test --locked --workspace --no-fail-fast -- --nocapture
 
 # Test with TMPDIR unset and short PATH
 cargo=$(command -v cargo)
-rustc=$(command -v rustc)
-rustdoc=$(command -v rustdoc)
 node_dir=$(dirname "$(command -v node)")
 npm_dir=$(dirname "$(command -v npm)")
 env -u TMPDIR PATH="/usr/bin:/bin" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop-transcripts -p slop-spine -p slop-session -p slop-serve -p slop-setup -p slop --lib --test workflow --test bots --test workspace
