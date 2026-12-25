@@ -40,6 +40,8 @@ const BLOCKED: &[&str] = &[
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "IFS",
+    "IKARUS_BASH_ENV",
+    "IKARUS_ZDOTDIR",
     "JAVA_TOOL_OPTIONS",
     "JDK_JAVA_OPTIONS",
     "LUA_INIT",

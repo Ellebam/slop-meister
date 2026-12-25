@@ -60,8 +60,8 @@ jobs:
         with:
           node-version: "24"
       - &sandbox
-        name: Install Markdown sandbox
-        run: sudo apt-get install -y bubblewrap
+        name: Install Markdown sandbox and Zsh
+        run: sudo apt-get install -y bubblewrap zsh
       - id: hotfix
         name: Test the changed crate
         if: >-

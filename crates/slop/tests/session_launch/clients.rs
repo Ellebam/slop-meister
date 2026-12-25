@@ -1238,6 +1238,245 @@ command -v op > "$HOME/selected"
     }
 }
 
+/// Starts a worker and returns the environment that its client got.
+fn session(t: &mut World, own: &[(&'static str, &str)]) -> BTreeMap<String, String> {
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    // The program knows by its name that it is `op`.
+    let program =
+        b"#!/bin/sh\ncase $0 in */op) set -- op \"$@\" ;; esac\nexec \"$TEST_SLOP\" \"$@\"\n";
+    release(&t.home, program, true);
+    executable(
+        t.home.join(".local/bin/codex"),
+        "#!/bin/sh\nenv -0 > \"$HOME/session\"\n",
+    );
+    executable(t.home.join(".local/bin/op"), "#!/bin/sh\necho other\n");
+    t.env.insert("TEST_TOOL", "codex".into());
+    for (name, value) in own {
+        t.env.insert(name, (*value).into());
+    }
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert!(reply["result"].get("warnings").is_none(), "{reply}");
+    let saved = text(t.home.join("session"));
+    let vars = saved
+        .split_terminator('\0')
+        .map(|v| v.split_once('=').unwrap());
+    vars.map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+}
+
+/// What a new shell of that session prints. It must not say anything else.
+fn shell(env: &BTreeMap<String, String>, args: &[&str]) -> String {
+    let mut cmd = Command::new(args[0]);
+    let out = cmd.env_clear().envs(env).args(&args[1..]).output().unwrap();
+    assert!(
+        out.status.success() && out.stderr.is_empty(),
+        "{args:?} {out:?}"
+    );
+    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+}
+
+const FIND: &str = "command -v op";
+
+#[test]
+fn a_new_shell_finds_the_op_of_its_session_after_the_files_of_the_user() {
+    let mut t = World::new("slopmeister-shells");
+    let first = "export PATH=\"$HOME/.local/bin:$PATH\"\n";
+    for file in [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile"] {
+        put(t.home.join(file), first);
+    }
+    let mut env = session(&mut t, &[]);
+    let pin = env["PATH"].split(':').next().unwrap().to_owned();
+    let op = format!("{pin}/op");
+    assert!(op.contains("/.local/state/slop/op-"), "{op}");
+    for shell_and_form in [
+        &["/bin/zsh", "-c"][..],
+        &["/bin/zsh", "-lc"],
+        &["/bin/zsh", "-ic"],
+        &["/bin/zsh", "-lic"],
+        &["/bin/zsh", "-o", "pipefail", "-euc"],
+        &["/bin/bash", "-c"],
+        &["/bin/bash", "-lc"],
+        &["/bin/bash", "-o", "pipefail", "-euc"],
+        &["/bin/bash", "-o", "pipefail", "-elc"],
+    ] {
+        let found = shell(&env, &[shell_and_form, &[FIND]].concat());
+        assert_eq!(found, op, "{shell_and_form:?}");
+    }
+    // The system file of macOS changes PATH between the first and the second file of the user.
+    let system = "source $ZDOTDIR/.zshenv; PATH=$HOME/.local/bin:$PATH; source $ZDOTDIR/.zprofile";
+    let system = format!("{system}; {FIND}");
+    assert_eq!(shell(&env, &["/bin/zsh", "-fc", &system]), op);
+    let nested = "/bin/bash -lc '/bin/zsh -lc \"command -v op\"'";
+    assert_eq!(shell(&env, &["/bin/zsh", "-c", nested]), op);
+
+    // This op asks for the identity of the session and refuses without it.
+    let config = t.home.join(".config/slop/config.toml");
+    put(
+        &config,
+        "[features]\nonepassword=true\nhome_assistant=true\n",
+    );
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    let tiers = t.home.join(".config/slopmeister/op/tiers.json");
+    put(&tiers, r#"{"tier-one":[],"tier-two":[{"name":"T2"}]}"#);
+    fs::set_permissions(&tiers, fs::Permissions::from_mode(0o600)).unwrap();
+    let runtime = t.home.join("runtime");
+    private_dir(&runtime);
+    env.insert("XDG_RUNTIME_DIR".into(), path(&runtime).into());
+    // The provider that would get the request is made up too.
+    let provider = t.root.join("provider");
+    executable(provider.join("op"), "#!/bin/sh\necho asked\n");
+    let shell_path = env["PATH"].clone();
+    env.insert(
+        "PATH".into(),
+        shell_path.replacen(':', &format!(":{}:", provider.display()), 1),
+    );
+    fs::remove_dir_all(t.home.join(".local/state/slop/launch")).unwrap();
+    let ask = "LOOKUP=op://T2/Demo/value op tier-two --reason 'Check the identity' -- op run -- /bin/echo ran";
+    let mut cmd = Command::new("/bin/zsh");
+    let out = cmd
+        .env_clear()
+        .envs(&env)
+        .args(["-c", ask])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    let refused = "op: launcher identity unavailable: no record";
+    assert!(error.contains(refused), "{error}");
+
+    // A command that puts an op of its own first keeps it.
+    let own = t.root.join("own");
+    executable(own.join("op"), "#!/bin/sh\necho own\n");
+    put(t.home.join(".zshenv"), "");
+    env.insert("PATH".into(), format!("{}:{}", own.display(), env["PATH"]));
+    for program in ["/bin/zsh", "/bin/bash"] {
+        assert_eq!(shell(&env, &[program, "-euc", "op"]), "own", "{program}");
+    }
+    // Without these files and without a home a shell still opens.
+    let files = PathBuf::from(env["ZDOTDIR"].clone());
+    env.remove("HOME");
+    for gone in [false, true] {
+        for program in ["/bin/zsh", "/bin/bash"] {
+            assert_eq!(
+                shell(&env, &[program, "-euc", "op"]),
+                "own",
+                "{program} {gone}"
+            );
+        }
+        if !gone {
+            fs::remove_dir_all(&files).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_session_keeps_the_zdotdir_and_bash_env_of_the_user() {
+    let mut t = World::new("slopmeister-own-shell");
+    let first = "export PATH=\"$HOME/.local/bin:$PATH\"\n";
+    put(t.home.join("z/.zshenv"), format!("{first}OWN=env\n"));
+    put(t.home.join("z/.zshrc"), "OWN=\"$OWN rc $ZDOTDIR\"\n");
+    put(t.home.join("own env"), format!("{first}OWN=bash\n"));
+    let dir = t.home.join("z");
+    let own = [("ZDOTDIR", path(&dir)), ("BASH_ENV", "$HOME/own env")];
+    let mut env = session(&mut t, &own);
+    let op = format!("{}/op", env["PATH"].split(':').next().unwrap());
+    let files = PathBuf::from(env["ZDOTDIR"].clone());
+    let history = |dir: &Path| path(&dir.join(".zsh_history")).to_owned();
+    let print = "echo \"$OWN $HISTFILE\"; command -v op";
+    let wanted = format!("env rc {} {}\n{op}", dir.display(), history(&dir));
+    // The second round is a session that was started from the first one.
+    for round in 0..2 {
+        // The system file of macOS names the history this way.
+        env.insert("HISTFILE".into(), history(&files));
+        assert_eq!(shell(&env, &["/bin/zsh", "-ic", print]), wanted, "{round}");
+        let nested = format!("/bin/zsh -ic '{print}'");
+        assert_eq!(shell(&env, &["/bin/zsh", "-c", &nested]), wanted, "{round}");
+        env.remove("HISTFILE");
+        for form in ["-c", "-lc"] {
+            let found = shell(&env, &["/bin/bash", form, print]);
+            assert_eq!(found, format!("bash \n{op}"), "{form} {round}");
+        }
+        shell(
+            &env,
+            &[path(&t.state.join("slopmeister-own-shell.command"))],
+        );
+        let saved = text(t.home.join("session"));
+        env = saved
+            .split_terminator('\0')
+            .map(|v| v.split_once('=').unwrap())
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+    }
+
+    // Each start writes the files again and follows no link.
+    assert_eq!(
+        files.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let file = files.join(".zshenv");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let good = text(&file);
+    fs::write(&file, "exit 9\n").unwrap();
+    let again = ["--tool", "codex", "--redispatch"];
+    assert_eq!(t.launch(&again)["result"]["confirmed"], true);
+    assert_eq!(text(&file), good);
+    fs::remove_file(&file).unwrap();
+    symlink(t.home.join("z/.zshenv"), &file).unwrap();
+    let refused = t.launch(&again);
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("unsafe launch file"), "{refused}");
+    assert!(text(t.home.join("z/.zshenv")).ends_with("OWN=env\n"));
+}
+
+#[test]
+fn a_launch_names_another_op_before_the_worker_starts() {
+    let mut t = World::new("slopmeister-other-op");
+    let other = t.home.join(".local/bin/op");
+    executable(other.clone(), "#!/bin/sh\necho other\n");
+    // This shell has files that Ikarus does not know.
+    let own = t.tools.join("own-shell");
+    let start = "#!/bin/sh\nPATH=\"$HOME/.local/bin:$PATH\"\n";
+    executable(own.clone(), format!("{start}eval \"$2\"\n"));
+    t.env.insert("SHELL", path(&own).into());
+    let args = ["--tool", "codex", "--model", "fixture-model"];
+    let state = t.home.join(".local/state/slop");
+    let ready = t.launch(&[&args[..], &["--preflight"]].concat());
+    let warnings = ready["result"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{ready}");
+    for name in [&own, &other] {
+        assert!(
+            warnings[0].as_str().unwrap().contains(path(name)),
+            "{ready}"
+        );
+    }
+    let left = |dir: &Path| {
+        let names = dir.read_dir().unwrap().map(|e| e.unwrap().file_name());
+        names
+            .filter(|n| n.to_string_lossy().starts_with("shell-"))
+            .count()
+    };
+    assert_eq!(left(&state), 0);
+
+    // The launcher dies when it asks for the terminal, so it said this before the worker could start.
+    t.env.insert("TEST_KILL", "terminal create".into());
+    executable(
+        own,
+        format!("{start}alias op='hidden-value op'\neval \"$2\"\n"),
+    );
+    let name = t.ws.file_name().unwrap().to_str().unwrap().to_owned();
+    let repo = path(&t.repo).to_owned();
+    let mut cmd = t.cmd(&t.home, SLOP);
+    cmd.args(["launch", &repo, "slopmeister", &name]).args(args);
+    let out = run_with_input(&mut cmd, t.kickoff);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        said.contains("finds an alias or function named op"),
+        "{said}"
+    );
+    assert!(!said.contains("hidden-value"), "{said}");
+}
+
 #[test]
 fn omitted_tool_keeps_profile_refusal() {
     let t = World::new("slopmeister-pinned");
