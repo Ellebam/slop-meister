@@ -118,7 +118,9 @@ test "$PROVIDER" = fixture
 if [ "$1 $2" = "session import" ]; then
     test "$4" = --standalone
     cp "$3" "$HOME/session.json"
-    exit "${IMPORT_EXIT-0}"
+    echo "$3" >>"$HOME/imports"
+    [ "$(wc -l <"$HOME/imports")" -gt "${IMPORT_FAILS-0}" ] || { echo "Error: ${IMPORT_ERROR-Standalone server exited before reporting readiness} secret-output" >&2; exit 1; }
+    exit 0
 fi
 printf '%s\n' "$@" >"$HOME/window"
 "#,
@@ -149,14 +151,40 @@ printf '%s\n' "$@" >"$HOME/window"
     );
     assert!(!window.exists() && !home.join("session.json").exists());
     let mut start = start("ses_one");
-    let refused = start.env("IMPORT_EXIT", "1").output().unwrap();
-    assert!(!refused.status.success() && !window.exists() && marker.is_file());
-    assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("did not take the named model"),
-        "{refused:?}"
-    );
-    let out = start.env_remove("IMPORT_EXIT").output().unwrap();
+    let imports = home.join("imports");
+    let calls = || fs::read_to_string(&imports).unwrap().lines().count();
+    // Only a server that stopped at once gets a second import, any other error is final.
+    for (error, count) in [
+        ("Standalone server exited before reporting readiness", 2),
+        ("Failed to import session: Bad Request", 1),
+    ] {
+        let refused = start
+            .env("IMPORT_FAILS", "2")
+            .env("IMPORT_ERROR", error)
+            .output()
+            .unwrap();
+        assert!(!refused.status.success() && !window.exists() && marker.is_file());
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            stderr.contains("could not open the session") && stderr.contains("docs/opencode.md"),
+            "{refused:?}"
+        );
+        assert!(
+            !stderr.contains("model") && !stderr.contains("secret-output"),
+            "{refused:?}"
+        );
+        assert_eq!(calls(), count, "{error}");
+        fs::remove_file(&imports).unwrap();
+    }
+    start.env_remove("IMPORT_ERROR");
+    // Another OpenCode that creates the database at the same moment can break the first import.
+    let out = start.env("IMPORT_FAILS", "1").output().unwrap();
     assert!(out.status.success(), "{out:?}");
+    assert_eq!(calls(), 2);
+    fs::remove_file(&imports).unwrap();
+    let out = start.env_remove("IMPORT_FAILS").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(calls(), 1);
     let session: serde_json::Value =
         serde_json::from_slice(&fs::read(home.join("session.json")).unwrap()).unwrap();
     let info = &session["info"];
