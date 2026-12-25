@@ -37,8 +37,12 @@ function device(s, {args, input}) {
   }
   if (args.slice(0,3).join(' ') === 'shell input tap') {
     s.tapped = true
-    if (args[4] === '175') s.signed = s.entered === s.number
-    else assert.equal(args[4], '125')
+    if (args[4] !== '175') assert.equal(args[4], '125')
+    else {
+      s.presses++
+      if (s.test === 'broken') return 'canary'
+      s.signed = s.entered === s.number
+    }
   } else {
     assert.equal(args[0],'shell')
     assert.ok(args[1].startsWith('read '))
@@ -74,8 +78,11 @@ async function tool(home, name, args) {
     const response = await fetch(url,{method:'POST',body:JSON.stringify(data),signal:AbortSignal.timeout(60000)})
     return response.json()
   }
-  if (name === 'adb') console.log(await request('/device',{args,input:fs.readFileSync(0,'utf8').trim()}))
-  else if (args.includes('eval')) console.log('### Result\n'+JSON.stringify(JSON.stringify(await request('/page',{})))+'\n###')
+  if (name === 'adb') {
+    const answer = await request('/device',{args,input:fs.readFileSync(0,'utf8').trim()})
+    if (answer === 'canary') process.exitCode = 3
+    console.log(answer)
+  } else if (args.includes('eval')) console.log('### Result\n'+JSON.stringify(JSON.stringify(await request('/page',{})))+'\n###')
   else if (basename(args[0]) === 'playwright-cli.js') {
     fs.appendFileSync(home+'/calls',args.slice(1).join(' ')+'\n')
     if (args[1] === '-s=keep') keeper(home,args[2])
@@ -251,10 +258,10 @@ async function test(binary, home, state, runtime, server, s) {
   await once(s.browser,'listening')
   const owner = state+'/owner.json'
   fs.writeFileSync(owner,JSON.stringify({profile,worktree:process.cwd(),own:'owned',mode:'playwright',filtered:true}),{mode:0o600})
-  for (const test of ['other','foreign','expired','code','mismatch','match']) {
+  for (const test of ['other','foreign','expired','code','mismatch','broken','match']) {
     Object.assign(s,{test,code:String(randomInt(100000,1000000)),number:String(randomInt(100,1000)),
-      signed:false,tapped:false,submitted:false,entered:''})
-    const action = ['match','mismatch'].includes(test) ? 'approve' : 'code'
+      signed:false,tapped:false,presses:0,submitted:false,entered:''})
+    const action = ['match','mismatch','broken'].includes(test) ? 'approve' : 'code'
     const ok = ['match','code'].includes(test)
     env.BROWSER_LOGIN_OTP = s.code
     const {stdout,stderr,code=0} = await invoke(['authenticator',action,state,'--account',account])
@@ -263,7 +270,12 @@ async function test(binary, home, state, runtime, server, s) {
     assert.equal(s.signed,ok,test)
     if (ok) assert.equal(JSON.parse(stdout).result,test === 'match' ? 'AUTHENTICATOR_APPROVED' : 'AUTHENTICATOR_CODE_ENTERED')
     assert.ok(!fs.readFileSync(owner,'utf8').includes(s.code))
-    assert.equal(s.tapped,test === 'match')
+    if (test === 'broken') {
+      assert.equal(JSON.parse(stdout).result,'AUTHENTICATOR_UNCONFIRMED')
+      assert.equal(stderr,'Phone helper: ended with exit status: 3\n')
+    }
+    assert.equal(s.tapped,['match','broken'].includes(test))
+    assert.equal(s.presses,s.tapped ? 1 : 0)
     assert.equal(s.submitted,['code','expired'].includes(test))
   }
   await gone(invoke,home,state,runtime,s.browser)

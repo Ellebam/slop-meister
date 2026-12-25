@@ -150,6 +150,11 @@ fn host(digest: &Digest, nonce: &str, render: Renderer) -> Result<Value, String>
             };
             let rule = reason.strip_prefix(clients::WRONG);
             let stage = rule.map_or(stage.into(), |rule| format!("first reply: {rule}"));
+            let stage = if reason_is_fixed(&stage) {
+                stage
+            } else {
+                "first reply".into()
+            };
             format!("{tool} live start failed during {stage}")
         })?;
     }
@@ -159,17 +164,19 @@ fn host(digest: &Digest, nonce: &str, render: Renderer) -> Result<Value, String>
     Ok(receipt(digest, nonce))
 }
 
+/// The only reasons that a live check may print. `xtask` reads the same list.
+pub(crate) fn reason_is_fixed(reason: &str) -> bool {
+    include_str!("live-reasons.txt")
+        .lines()
+        .any(|fixed| fixed == reason)
+}
+
 /// The line in which the other host names the tool and the stage. Anything else stays unnamed.
 fn failure(output: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(output).ok()?;
     let line = v["error"].as_str()?;
     let (tool, stage) = line.split_once(" live start failed during ")?;
-    (TOOLS.contains(&tool)
-        && stage.len() <= 80
-        && stage
-            .bytes()
-            .all(|c| c.is_ascii_alphabetic() || b" :".contains(&c)))
-    .then(|| line.into())
+    (TOOLS.contains(&tool) && reason_is_fixed(stage)).then(|| line.into())
 }
 
 fn complete(output: &[u8], digest: &Digest, nonce: &str) -> bool {
@@ -246,6 +253,8 @@ fn names_only_the_fixed_reason_of_the_other_host() {
         "missing client",
         "other live start failed during launch",
         "codex live start failed during first reply: \"Keep notes.\"",
+        "codex live start failed during first reply: my private words",
+        "codex live start failed during my private words",
         &format!("codex live start failed during {}", "word ".repeat(20)),
     ] {
         assert_eq!(read(other), None, "{other}");

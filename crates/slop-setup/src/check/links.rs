@@ -537,7 +537,7 @@ fn read(text: &str) -> Page {
     page
 }
 
-/// Names every link of `README.md` and `docs/` that reaches no file or no heading among `files`.
+/// Names every link of `README.md`, `CONTRIBUTING.md` and `docs/` that reaches no file or no heading among `files`.
 pub(super) fn check(root: &Path, files: &[PathBuf]) -> io::Result<()> {
     let names: BTreeSet<&Path> = files
         .iter()
@@ -553,7 +553,11 @@ pub(super) fn check(root: &Path, files: &[PathBuf]) -> io::Result<()> {
             .map(|text| read(&text))
             .map_err(|_| io::Error::other(shown(&format!("{}: not UTF-8", name.display()))))
     };
-    let own = |name: &Path| name == Path::new("README.md") || name.starts_with("docs");
+    let own = |name: &Path| {
+        name == Path::new("README.md")
+            || name == Path::new("CONTRIBUTING.md")
+            || name.starts_with("docs")
+    };
     let mut pages: BTreeMap<PathBuf, Page> = BTreeMap::new();
     for name in names.iter().filter(|n| markdown(n) && own(n)) {
         pages.insert(name.to_path_buf(), load(name)?);
@@ -710,10 +714,11 @@ fn a_wrong_link_is_named_with_file_and_line() {
     // A heading that got a new name breaks the link in the other file, and one run names each wrong link.
     assert_eq!(
         verdict(&[
+            ("CONTRIBUTING.md", "[a](gone.md)\n"),
             ("docs/other.md", "[a](guide.md#first-step)\n[b](gone.md)\n"),
             ("docs/guide.md", "# Guide\n\n## Begin here\n"),
         ]),
-        "docs/other.md:1: missing heading: guide.md#first-step\ndocs/other.md:2: missing file: gone.md"
+        "CONTRIBUTING.md:1: missing file: gone.md\ndocs/other.md:1: missing heading: guide.md#first-step\ndocs/other.md:2: missing file: gone.md"
     );
     // Each spelling reaches the same file, and a page that no link asks for is not read.
     assert_eq!(

@@ -195,6 +195,15 @@ pub(super) fn wait(
     let mut several = None;
     loop {
         let live = workspace::occupants(ws)?;
+        let worker = match live.as_slice() {
+            [row] if row["command"] == tool && row["cwd"] == json!(ws) => Some(row),
+            _ => None,
+        };
+        if worker.is_none()
+            && let Some(unsent) = &mut unsent
+        {
+            unsent.unclear();
+        }
         if live.len() > 1 {
             if several.get_or_insert_with(Instant::now).elapsed() >= SETTLE {
                 return Err("multiple client processes".into());
@@ -203,10 +212,7 @@ pub(super) fn wait(
             continue;
         }
         several = None;
-        if let [row] = live.as_slice()
-            && row["command"] == tool
-            && row["cwd"] == json!(ws)
-        {
+        if let Some(row) = worker {
             let mut empty = false;
             let proof = if matches!(tool, "opencode" | "agy") {
                 match super::native::find(root, ws, start, text, model, deadline)? {

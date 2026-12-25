@@ -692,7 +692,8 @@ fn clients_require_the_rendered_guards() {
             );
             t.env.remove("TEST_UNSENT");
             // A session of another folder is no proof, and neither is another session of this one.
-            for other in ["TEST_FOREIGN", "TEST_OTHER"] {
+            // An answer that still runs is none yet either.
+            for other in ["TEST_FOREIGN", "TEST_OTHER", "TEST_RUNNING"] {
                 t.env.insert(other, "1".into());
                 let refused = t.launch(&["--confirm"]);
                 assert!(
@@ -811,6 +812,7 @@ fn an_unsent_kickoff_gets_one_enter_and_nothing_else_gets_one() {
         ("kickoff", "", 0, true),
         ("kickoff", "until Enter", 1, true),
         ("kickoff", "stays", 1, false),
+        ("short second process", "until Enter", 1, true),
         ("another text", "until Enter", 0, false),
         ("a text that changes", "until Enter", 0, false),
         ("question", "until Enter", 0, false),
@@ -932,9 +934,14 @@ fn ends_without_the_key(t: &mut World) {
         assert!(
             refused["error"]
                 .as_str()
-                .is_some_and(|e| e.contains(expected) && !e.contains("secret-output")),
+                .is_some_and(|e| e.contains(expected)
+                    && e.contains(&format!("{KEY} is not set in this shell"))
+                    && e.contains("Start from a new shell")
+                    && !e.contains("secret-output")),
             "{state}: {refused}"
         );
+        let confirmed = t.launch(&["--confirm"]);
+        assert_eq!(confirmed["ok"], true, "{state}: {confirmed}");
         assert!(t.state.join("live").exists(), "{state}");
         let ended = t.launch(&["--abandon", "--handoff", path(&handoff)]);
         assert_eq!(ended["result"]["abandoned"], true, "{state}: {ended}");
