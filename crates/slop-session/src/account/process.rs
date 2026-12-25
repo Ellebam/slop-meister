@@ -17,6 +17,32 @@ pub(super) fn arguments(pid: u32, sig: &str) -> Option<String> {
     let args = ps(&["-ww", "-p", &pid.to_string(), "-o", "args="]).ok()?;
     (workspace::signature(pid).ok()? == sig).then(|| args.trim().to_owned())
 }
+/// The arguments of all processes, read with one `ps`.
+pub(super) struct Arguments {
+    args: BTreeMap<u32, String>,
+    after: BTreeMap<u32, String>,
+}
+impl Arguments {
+    pub(super) fn read() -> Self {
+        let rows = ps(&["-ww", "-axo", "pid=,args="]).unwrap_or_default();
+        let args = rows
+            .lines()
+            .filter_map(|row| {
+                let (pid, args) = row.trim().split_once(char::is_whitespace)?;
+                Some((pid.parse().ok()?, args.trim().to_owned()))
+            })
+            .collect();
+        // Read after the arguments, because a process number can be used again.
+        let after = workspace::signatures().unwrap_or_default();
+        Self { args, after }
+    }
+    pub(super) fn of(&self, pid: u32, sig: &str) -> Option<String> {
+        match self.args.get(&pid) {
+            Some(args) if self.after.get(&pid).is_some_and(|s| s == sig) => Some(args.clone()),
+            _ => arguments(pid, sig),
+        }
+    }
+}
 pub(super) fn table() -> Result<BTreeMap<u32, (u32, String)>, String> {
     let mut out = BTreeMap::new();
     for row in ps(&["-axo", "pid=,ppid=,comm="])?.lines() {
@@ -121,4 +147,24 @@ pub(super) fn terminate(i: &Identity, pid: u32, sig: &str) -> Result<(), String>
         }
     }
     Err("process stop unconfirmed".into())
+}
+
+#[test]
+fn a_reused_process_number_gives_no_wrong_arguments() {
+    let mut child = Command::new("/bin/sleep").arg("31").spawn().unwrap();
+    let pid = child.id();
+    let sig = workspace::signature(pid).unwrap();
+    let read = Arguments::read();
+    let found = read.of(pid, &sig);
+    // The number belonged to another process when the caller read its signature.
+    let earlier = read.of(pid, "Mon Jan  1 00:00:00 2024 claude");
+    // The number went to this process after its arguments were read.
+    let args = BTreeMap::from([(pid, "claude --resume old".to_owned())]);
+    let after = BTreeMap::from([(pid, "another process".to_owned())]);
+    let changed = Arguments { args, after }.of(pid, &sig);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(found.as_deref(), Some("/bin/sleep 31"));
+    assert_eq!(earlier, None);
+    assert_eq!(changed.as_deref(), Some("/bin/sleep 31"));
 }

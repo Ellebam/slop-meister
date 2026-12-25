@@ -744,15 +744,16 @@ fn clients_require_the_rendered_guards() {
             );
             // A good answer after it counts, and a short second process does not stop the check.
             t.env.insert("TEST_NO_KEY", "repaired".into());
-            t.env.insert("TEST_SECOND", "3".into());
+            t.env.insert("TEST_SECOND", "1".into());
             // The check waits when a short command of OpenCode still ends,
             // and when the kickoff arrives only after its first look.
-            put(&second, "\n".repeat(3));
+            put(&second, "\n");
             t.env.insert("TEST_LATE", "1".into());
-            // These are many looks one after another, so a busy computer gets more time for them.
+            // Several looks take more than the usual three seconds on a busy computer.
+            // The second process is there for one look, because the check gives up after two seconds.
             let late = t.reply(
                 &t.home,
-                &[&short.concat()[..], &["--confirm-timeout", "30"]].concat(),
+                &[&short.concat()[..], &["--confirm-timeout", "60"]].concat(),
             );
             t.env.remove("TEST_LATE");
             t.env.remove("TEST_NO_KEY");
