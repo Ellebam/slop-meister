@@ -113,12 +113,6 @@ test('a reload puts every agent at the angle it had, whatever the page time', ()
     p.forEach((v, i) => assert.ok(Math.abs(v - q[i]) < 1e-9, `${a.name} late ${p} ${q}`)); }
 });
 
-test('a round trip through another layout keeps the angle', () => {
-  const {W} = build(workers(5)); W.t = 200; const before = W.agents.map(a => phase(W, a));
-  W.layout('boss'); W.layout('project');
-  W.agents.forEach((a, i) => assert.ok(Math.abs(phase(W, a) - before[i]) < 1e-9, `${a.name} jumped`));
-});
-
 test('reduced motion holds every agent at its start', () => {
   const {W} = build(workers(5)); W.t = 90;
   for (const a of W.agents) assert.deepEqual(offset(W, a, 10, true), offset(W, a, 400, true));

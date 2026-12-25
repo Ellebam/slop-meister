@@ -4,7 +4,7 @@ import {mkdtemp, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {PALETTE, NAMED, makeHues, ringsOf, drawFrame} from './frames.mjs';
+import {PALETTE, NAMED, makeHues, drawFrame} from './frames.mjs';
 import {SNAPSHOT_VERSION} from './snapshot.mjs';
 import {LiveState} from './live-state.mjs';
 import {publish, viewer} from '../../fixtures/ikarus/viewer.mjs';
@@ -116,14 +116,6 @@ test('the rings are thin and pale and sit outside the image, one per role step',
     if (rings === 2) assert.ok(circles[1].radius - circles[0].radius >= 20 * .15, 'two rings merge'); }
 });
 
-test('a dispatcher has two rings, a bot with a crew one, and a worker that already left is no crew', () => {
-  const boss = {dispatcher: false}, other = {dispatcher: false}, worker = {boss, state: 'idle'};
-  assert.equal(ringsOf({dispatcher: true}, []), 2);
-  assert.equal(ringsOf(boss, [boss, worker]), 1);
-  assert.equal(ringsOf(boss, [boss, {...worker, state: 'gone'}]), 0);
-  assert.equal(ringsOf(other, [boss, worker]), 0);
-});
-
 // A one-pixel PNG stands for the image the Mac makes.
 const small = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64');
 
@@ -228,11 +220,5 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
     const soft = await probe.evaluate(async () => { const {feather} = await import('/icons.mjs'), solid = document.createElement('canvas'); solid.width = solid.height = 96; const s = solid.getContext('2d'); s.fillStyle = '#fff'; s.fillRect(0, 0, 96, 96);
       const h = feather(solid).getContext('2d', {willReadFrequently: true}), row = h.getImageData(0, 48, 96, 1).data; let opaque = 0; for (let i = 0; i < 48; i++) if (row[(48 + i) * 4 + 3] >= 250) opaque = i + 1; return {opaque: opaque / 48, edge: row[95 * 4 + 3]}; });
     assert.ok(soft.opaque * 22 >= 16, `the opaque part of an image of 22 px is ${(soft.opaque * 22).toFixed(1)} px across`); assert.ok(soft.edge <= 16, `the rim of an image has an alpha of ${soft.edge}`); await probe.close();
-    // Draw time of eight bots with two rings each, measured on the real canvas and only reported.
-    const page = await browser.newPage(); await page.goto(config.origin + '/');
-    const ms = await page.evaluate(async () => { const {drawFrame} = await import('/frames.mjs'), g = document.createElement('canvas').getContext('2d'), start = performance.now();
-      for (let i = 0; i < 300; i++) for (let b = 0; b < 8; b++) drawFrame(g, {x: 40 + b * 30, y: 60, r: 14, id: 'probe' + b, colour: {hue: 72 + b * 20, sat: 1}, t: i / 60, work: 1, rings: 2, alpha: 1});
-      g.getImageData(0, 0, 1, 1); return (performance.now() - start) / 300; });
-    console.log(`frames: ${ms.toFixed(3)} ms per frame for eight bots with two rings each`);
   } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });

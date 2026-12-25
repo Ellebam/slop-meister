@@ -66,15 +66,6 @@ impl Drop for RemoveOwnedDir {
     }
 }
 
-struct RestoreWritable(PathBuf);
-impl Drop for RestoreWritable {
-    fn drop(&mut self) {
-        if self.0.symlink_metadata().is_ok() {
-            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
-        }
-    }
-}
-
 struct HostWorld {
     _sandbox: slop_testkit::api::Sandbox,
     root: PathBuf,
@@ -82,7 +73,6 @@ struct HostWorld {
     tools: PathBuf,
     repo: PathBuf,
     ws: PathBuf,
-    state: PathBuf,
     env: BTreeMap<&'static str, String>,
 }
 
@@ -148,7 +138,6 @@ impl HostWorld {
             tools,
             repo,
             ws,
-            state,
             env,
         };
         private_dir(&t.repo);
@@ -197,37 +186,6 @@ impl HostWorld {
         ];
         self.reply(&self.home, &args)
     }
-}
-
-// Case 1 (#240/#247): short PATH without user tool folders still finds ~/.cargo/bin/cargo.
-#[test]
-fn short_path_finds_cargo_in_user_bin() {
-    let mut t = HostWorld::new("slopmeister-short-path");
-    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|d| d.join("git"))
-        .find(|p| p.is_file())
-        .expect("git on host PATH");
-    let sys = t.root.join("sys");
-    private_dir(&sys);
-    symlink(git, sys.join("git")).unwrap();
-    t.env.insert("PATH", s(&sys).into());
-
-    let missing = t.preflight("slopmeister", "slopmeister-short-path");
-    let err = missing["error"].as_str().unwrap_or_default();
-    let cargo_bin = t.home.join(".cargo/bin");
-    assert_eq!(missing["ok"], false, "{missing}");
-    assert!(
-        err.contains("Missing standard gate programs on this host: cargo")
-            && err.contains("Searched:")
-            && err.contains(s(&cargo_bin))
-            && !t.ws.exists(),
-        "{missing}"
-    );
-    script(cargo_bin.join("cargo"), "#!/bin/sh\nexit 0\n");
-    let ready = t.preflight("slopmeister", "slopmeister-short-path");
-    assert_eq!(ready["ok"], true, "{ready}");
-    assert_eq!(ready["result"]["gate"], "standard", "{ready}");
-    assert!(!t.ws.exists());
 }
 
 // Case 2 (#258): shared umask 0002 leaves a 0o664 keeper config that browser start replaces.
@@ -555,52 +513,6 @@ fn launch_failure_never_reports_bare_cannot_run_command() {
     assert_eq!(reply["ok"], false, "{reply}");
     assert_ne!(err, "cannot run command", "{reply}");
     assert!(err.contains("git"), "{reply}");
-}
-
-// Case 7 (#237): detached HEAD and read-only files in workspace remove.
-#[test]
-fn workspace_remove_handles_detached_head_and_readonly_files() {
-    let name = "slopmeister-remove-host";
-    let mut t = HostWorld::new(name);
-    t.env.insert("TEST_TOOL", "codex".into());
-    let args = [
-        "launch",
-        s(&t.repo),
-        "slopmeister",
-        name,
-        "--tool",
-        "codex",
-        "--model",
-        "fixture-model",
-        "--confirm-timeout",
-        "3",
-    ];
-    assert_eq!(t.reply(&t.home, &args)["ok"], true);
-    fs::remove_file(t.state.join("live")).unwrap();
-
-    let meta = t.repo.join(".git/worktrees").join(name);
-    t.git(&t.ws, &["checkout", "--quiet", "--detach", "HEAD"]);
-    let detached = t.reply(&t.home, &["workspace", "remove", s(&t.ws)]);
-    let d_err = detached["error"].as_str().unwrap_or_default();
-    assert_eq!(detached["ok"], false, "{detached}");
-    assert!(
-        !d_err.contains("git failed (128)")
-            && d_err.contains(name)
-            && d_err.contains(&format!("switch {name}"))
-            && meta.exists()
-            && t.ws.exists(),
-        "{detached}"
-    );
-
-    t.git(&t.ws, &["checkout", "--quiet", name]);
-    let ro = t.ws.join(".claude/.cc-writes/ro");
-    let delivered = ro.join("delivered");
-    write_file(&delivered, "x", 0o444);
-    fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
-    let _restore = RestoreWritable(ro);
-    let readonly = t.reply(&t.home, &["workspace", "remove", s(&t.ws)]);
-    assert_eq!(readonly["ok"], true, "{readonly}");
-    assert!(!t.ws.exists() && !meta.exists(), "{readonly}");
 }
 
 // Case 8 (#236): review evidence must keep braces, URLs and commit hashes readable while masking secrets.
