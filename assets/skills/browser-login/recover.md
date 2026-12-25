@@ -45,16 +45,16 @@ An interrupted task can leave its tab open and its session attached, which keeps
 
 ## Keep the login file correct
 
-Keep the service flow in its owning vault note. If the planet already uses `fields/<plot>/logins.md`, use that file. Read only the notes for this task.
+Keep the service flow in the entry that the [login index](SKILL.md#bound-the-task) names. A new entry goes into `fields/<plot>/logins.md` of the planet that owns the account. Read only the index and the entries this task needs, in a client planet only its own login notes.
 
 ```markdown
 ## <Service>
 Start: <address>
-Creds: <op references, never values>
+Creds: <op references, never values, and the source of the one-time code>
 Flow: <each page's URL, selectors and control>
 Proof: <what shows a real login, for this service>
-Reach: agent | operator only | item missing
+Reach: agent | operator only | reference unknown
 Notes: <what surprised the last session>
 ```
 
-After a first successful login that the operator ordered, update the service's existing note using the entry format above. After a failed or changed login, correct the flow, proof and notes in the vault. A new host or credential reference needs the operator's word.
+After a new login worked, write its entry in the format above and its row in the login index at once. A client planet writes only the entry. After a failed or changed login, correct the flow, proof and notes in the vault. A new host or credential reference needs the operator's word.
