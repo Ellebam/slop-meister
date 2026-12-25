@@ -6,9 +6,9 @@
 
 | Tool | Start | Delivery proof |
 |---|---|---|
-| Claude Code, the default | `--remote-control=<name>` so the phone can reach it, `-n <name>` for the prompt box and `/resume` picker, a pinned `--session-id`, `--strict-mcp-config` with the selected native writers, the plot through `--append-system-prompt-file`, `--setting-sources user,project` to skip local settings, and protected settings through `--settings`. | The kickoff as a user message in the transcript under the selected Claude store's `projects/`. The store is the account that is active in [Orca](claude-accounts.md), else your own `CLAUDE_CONFIG_DIR`, else `~/.claude`. Every start reads that selection again. |
+| Claude Code, the default | `--remote-control=<name>` so the phone can reach it, `-n <name>` for the prompt box and `/resume` picker, a pinned `--session-id`, `--strict-mcp-config` with the selected native writers, the planet through `--append-system-prompt-file`, `--setting-sources user,project` to skip local settings, and protected settings through `--settings`. | The kickoff as a user message in the transcript under the selected Claude store's `projects/`. The store is the account that is active in [Orca](claude-accounts.md), else your own `CLAUDE_CONFIG_DIR`, else `~/.claude`. Every start reads that selection again. |
 | Codex, `--tool codex` | A standalone `--no-daemon` process with the launcher's pinned `CODEX_HOME`, at the prepared root with `project_root_markers=["AGENTS.md"]` and no fallback instruction files. Codex has no name flag, so the session name is the kickoff's first line. | The kickoff in the rollout under `$CODEX_HOME/sessions/`. The report prints a matching resume command. |
-| OpenCode, `--tool opencode` | The kickoff as `--prompt`, Claude-compatibility files off, permission rules passed inline. No extra tool arguments, no trust store. `--redispatch` keeps the saved model. | `opencode export` of the one session carrying the kickoff. See [OpenCode](opencode.md). |
+| OpenCode, `--tool opencode` | The kickoff as `--prompt`, Claude-compatibility files off, permission rules passed inline. No extra tool arguments, no trust store. `--redispatch` keeps the saved model. | `opencode session export` of the one session carrying the kickoff. See [OpenCode](opencode.md). |
 | agy, `--tool agy` | `--no-server` with the kickoff as `-i`, permission rules and the workspace's trust in a pinned `0400` `.agents/agy-settings.json` passed through `--settings`, granted roots as file rules instead of added folders, and selected native writers in a `0400` `.agents/plugins/slop-service-actions/` plugin. No extra tool arguments. `--redispatch` keeps the saved model, `--abandon` stops the agy process. | agy's own store, the one conversation of the workspace carrying the kickoff. See [Antigravity CLI](agy.md). |
 
 Codex can look in the main checkout for hooks in a linked worktree. On startup and redispatch, the launcher supplies the pinned guard and notice with their trust hashes as process settings. It checks the generated file first and refuses changed or disabled hooks. The shared store never gets an approval for command-line hooks.
@@ -17,7 +17,7 @@ The launcher checks the transcript store before opening a terminal. Claude `proj
 
 Claude also excludes memory discovery under the workspace and granted roots through `claudeMdExcludes`. Codex has no strict MCP switch, so turn off unused user-scope servers in `~/.codex/config.toml` with `enabled = false`, and on the Claude side remove them with `claude mcp remove <name> -s user`. The launcher refuses native tail arguments that would override these controls, the working directory, session identity, tool selection, hosting or configuration sources. Repository paths must name the actual root. A symlink to that root is accepted, but a nested directory is refused before allocation.
 
-A fresh Claude worker, proof session or dispatcher uses `--dangerously-skip-permissions` by default. An explicit ask-first selection uses auto mode. The Bash sandbox stays off. [Permissions](permissions.md) covers the role limits, [Orca bots](orca.md#bots), and the optional standing dispatcher. A manager bot gets its helper rules from its rendered bot settings. An optional standalone dispatcher keeps its full MCP surface, its delivered `autoMode.allow` for operator-requested launches and [automatic context recovery](launcher-recovery.md), and its Claude launch and removal helper rules ([role rules](permissions.md)). Other launch and native approval requirements remain.
+A fresh Claude worker, proof session or dispatcher uses `--dangerously-skip-permissions` by default. An explicit ask-first selection uses auto mode. The Bash sandbox stays off. [Permissions](permissions.md) covers the role limits, [Orca bots](orca.md#bots), and the optional standing dispatcher. A manager bot gets its helper rules from its rendered bot settings. An optional standalone dispatcher keeps its full MCP surface and its delivered `autoMode.allow` for operator-requested launches and [automatic context recovery](launcher-recovery.md) ([role rules](permissions.md)). Other launch and native approval requirements remain.
 
 ## Native write startup
 
@@ -39,7 +39,7 @@ slop launch "$repo" "$plot" "$name" --tool codex < "$kickoff"
 slop --json workspace check --verify-only "$repo/.worktrees/$name"
 ```
 
-Expect the selected worker and release, then a confirmed session and `verified: true`. For a managed issue, launch from the test bot with `--managed-by "bot:$bot" --issue-id "$issue"`. Use `slop slot up` for resource plots.
+Expect the selected worker and release, then a confirmed session and `verified: true`. For a managed issue, launch from the test bot with `--managed-by "bot:$bot" --issue-id "$issue"`. Use `slop slot up` for resource planets.
 
 From the new worktree, check the [Git identity and signing settings](launcher.md#git-in-a-prepared-worktree) for this checkout.
 

@@ -8,7 +8,7 @@ export const SNAPSHOT_LIMIT = 512 * 1024;
 export const SNAPSHOT_VERSION = 2, TOKEN_LIMIT = 1e9, TOKEN_TOTAL_LIMIT = 1e12;
 const TOKEN_TOOLS = ['claude', 'codex', 'antigravity'];
 export const programNames=new Set(['bash','zsh','sh','node','python','python3','go','git','task','rg','cat','sed','ssh','curl','gh','op','npm','uv','slopmeister','claude','codex','agy','pytest']);
-// The stages of a task in their order, as the Slopmeister timing reading names them.
+// The stages of a task in their order, as the slop timing reading names them.
 export const STAGES = ['resume', 'frame', 'answer', 'plan-review', 'implement', 'proof', 'test-guide', 'tester', 'ship',
   'diff-review', 'fix-pass', 'accept', 'finalize'];
 // The flavour words of an event. Only a word of these lists leaves a host, never the command or the path it came from.
@@ -62,7 +62,7 @@ const tokenUseOf = value => {
   return Object.keys(out).length ? out : null;
 };
 // The tasks a host harvested in the last day. A task the viewer cannot read makes the whole list unavailable, so a dropped task never reads as less work.
-// A name or project Slopmeister withheld stays null; an empty project means no repository.
+// A name or project slop withheld stays null; an empty project means no repository.
 const finishedTask = task => {
   if (!object(task) || !['Claude Code', 'Codex', 'Antigravity'].includes(task.tool) || whole(task.start, TIME_LIMIT) === null || whole(task.end, TIME_LIMIT) === null ||
     task.end < task.start || whole(task.seconds, TIME_LIMIT) === null || (task.name !== null && !sessionName(task.name)) ||

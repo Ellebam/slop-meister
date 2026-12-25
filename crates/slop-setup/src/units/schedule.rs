@@ -28,8 +28,7 @@ fn directory(home: &Path, path: &Path) -> io::Result<PathBuf> {
 }
 
 fn paused(home: &Path, job: &str) -> io::Result<bool> {
-    for folder in [".config/slop", ".config/slopmeister"] {
-        let dir = home.join(folder);
+    for dir in [Paths::new(home)?.config(), home.join(".config/slopmeister")] {
         install::parents(&dir, false)?;
         match dir.join(format!("{job}-paused")).symlink_metadata() {
             Ok(_) => return Ok(true),
@@ -74,7 +73,7 @@ pub(super) fn prepare(home: &Path, job: &str) -> io::Result<Option<Command>> {
     } = serde_json::from_slice(&data)
         .map_err(|_| io::Error::other("set checkout, repository and plot in the schedule file"))?;
     if !slop_core::validate::is_slug(&plot, 64) {
-        return Err(io::Error::other("invalid plot name"));
+        return Err(io::Error::other("invalid planet name"));
     }
     let checkout = directory(home, &checkout)?;
     let repository = directory(home, &repository)?;
@@ -114,7 +113,7 @@ pub(crate) fn run(matches: &clap::ArgMatches) -> io::Result<String> {
         .next()
         .and_then(|a| a.to_str())
         .filter(|_| args.next().is_none())
-        .ok_or_else(|| io::Error::other("usage: slop node schedule weekly|glean"))?;
+        .ok_or_else(|| io::Error::other("usage: ikarus node schedule weekly|glean"))?;
     let home = config::home()?;
     match prepare(&home, job)? {
         None if paused(&home, job)? => Ok(format!("{job} paused")),

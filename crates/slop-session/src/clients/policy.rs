@@ -1,5 +1,6 @@
 use crate::workspace;
 use serde_json::{Value, json};
+use slop_core::api::names;
 use slop_policy::api::{Client, render};
 use std::path::Path;
 
@@ -7,12 +8,15 @@ fn gates(s: &Value) -> Vec<String> {
     if s["directory"] == true || s["commit"] == "allow" && s["shipping"] == "allow" {
         return Vec::new();
     }
-    let mut rules = vec![
-        "slop deliver".to_owned(),
-        "*/slop deliver".to_owned(),
-        "slop --json deliver".to_owned(),
-        "*/slop --json deliver".to_owned(),
-    ];
+    let mut rules: Vec<_> = [
+        "slop deliver",
+        "*/slop deliver",
+        "slop --json deliver",
+        "*/slop --json deliver",
+    ]
+    .into_iter()
+    .flat_map(names::both)
+    .collect();
     for cmd in [
         "push",
         "commit",
@@ -64,7 +68,7 @@ fn forms(rule: &str, literal: &[&str]) -> Vec<String> {
     result
 }
 
-pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, String> {
+pub(crate) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, String> {
     // Preserve insertion order across the JSON round trip. OpenCode applies the last match.
     let bytes = render(Client::OpenCode, source).map_err(|_| "invalid OpenCode policy")?;
     let mut policy: toml::Table =
@@ -149,8 +153,9 @@ pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, S
             }
         }
     }
-    for rule in gates(s) {
-        for form in forms(&rule, &[]) {
+    // OpenCode reads `X *` as X with or without arguments. The configuration must fit one environment variable.
+    for rule in gates(s).iter().filter(|rule| rule.ends_with(" *")) {
+        for form in forms(rule, &[]) {
             guarded.insert(form, "deny".into());
         }
     }
@@ -206,14 +211,14 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
     let settings = workspace::read(&root.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .ok_or_else(|| format!("~/{AGY_SETTINGS} is not valid JSON, run slop install"))?;
+        .ok_or_else(|| format!("~/{AGY_SETTINGS} is not valid JSON, run ikarus install"))?;
     // Install drops a false useG1Credits and adds its own denies, so absent counts as off and extra denies only tighten.
     if settings
         .get("useG1Credits")
         .is_some_and(|value| value != false)
     {
         return Err(format!(
-            "~/{AGY_SETTINGS} lets agy spend paid credits, run slop install"
+            "~/{AGY_SETTINGS} lets agy spend paid credits, run ikarus install"
         ));
     }
     let missing = policy["permissions"]["deny"]
@@ -224,7 +229,7 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
         .count();
     if missing > 0 {
         return Err(format!(
-            "~/{AGY_SETTINGS} missing required deny rules ({missing}), run slop install"
+            "~/{AGY_SETTINGS} missing required deny rules ({missing}), run ikarus install"
         ));
     }
     let hooks: Value = workspace::read(&home.join(".gemini/config/hooks.json"))
@@ -234,13 +239,13 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
     for (name, hook) in agy_home() {
         if hooks[name] != hook {
             return Err(format!(
-                "~/.gemini/config/hooks.json lacks the current {name} hook, run slop install"
+                "~/.gemini/config/hooks.json lacks the current {name} hook, run ikarus install"
             ));
         }
     }
     let handler = AGY_GUARD;
     const PROBE: &str = "slopmeister-agy-guard-probe";
-    const FAILED: &str = "~/.local/bin/slop hook agy-guard failed its probe, run slop install";
+    const FAILED: &str = "~/.local/bin/slop hook agy-guard failed its probe, run ikarus install";
     for (rules, decision) in [
         (json!([]), "allow"),
         (json!([format!("command({PROBE})")]), "deny"),
@@ -345,6 +350,10 @@ fn restricted_clients_gate_delivery_with_and_without_arguments() {
         "*/slop deliver",
         "slop --json deliver",
         "*/slop --json deliver",
+        "ikarus deliver",
+        "*/ikarus deliver",
+        "ikarus --json deliver",
+        "*/ikarus --json deliver",
         "python3 *.agents/skills/deliver/scripts/deliver.py",
     ] {
         assert!(rules.contains(&command.to_string()), "{command}");
@@ -369,6 +378,10 @@ fn opencode_agent_rules_keep_global_defaults_denies_under_size_limit() {
         .as_object()
         .unwrap();
     for key in [
+        "git push *",
+        "?git? ?push? *",
+        "slop deliver *",
+        "*/ikarus? ?--json? ?deliver? *",
         "defaults *write -g *",
         "defaults *write ?NSGlobalDomain?*",
         "env *defaults *write -g *",

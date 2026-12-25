@@ -7,26 +7,44 @@ const ws = process.cwd()
 const {HOME, TEST_TOOL, PLOT_SESSION_STATE_DIR: base} = process.env
 const id = '00000000-0000-4000-8000-000000000002'
 const args = process.argv.slice(2)
+if (args[0] === '--help') {
+  console.log(process.env.TEST_OLD_CLIENT === 'old' ? '  --auto' : '  --standalone  Run with a private server')
+  process.exit(process.env.TEST_OLD_CLIENT === 'broken' ? 1 : 0)
+}
 const text = fs.readFileSync(base+'/'+path.basename(ws)+'.md','utf8').trimEnd()
-if (args[0] === 'session') {
+if (args[0] === 'session' && args[1] === 'import') {
+  assert.equal(args.at(-1),'--standalone')
+  assert.ok(process.env.OPENCODE_CONFIG_CONTENT)
+  const {info,messages} = JSON.parse(fs.readFileSync(args[2],'utf8'))
+  assert.deepEqual(info.model,{id:'model',providerID:'fixture'})
+  assert.equal(info.location.directory,ws)
+  assert.deepEqual(messages,[])
+  if (process.env.TEST_NO_IMPORT) process.exit(1)
+  fs.writeFileSync(HOME+'/imported',info.id)
+} else if (args[0] === 'session' && args[1] === 'list') {
+  assert.equal(args.at(-1),'--standalone')
   console.log(JSON.stringify([{created:Date.now(),directory:ws,id}]))
-} else if (args[0] === 'export') {
-  console.log(JSON.stringify({info:{id,directory:ws},messages:[
-    {info:{role:'user'},parts:[{type:'text',text}]},
-    {info:{role:'assistant',providerID:'fixture',modelID:'model'}}]}))
+} else if (args[0] === 'session') {
+  assert.deepEqual(args.slice(1),['export',id,'--standalone'])
+  const late = process.env.TEST_LATE && !fs.existsSync(HOME+'/looked')
+  if (late) fs.writeFileSync(HOME+'/looked','')
+  const directory = process.env.TEST_FOREIGN ? HOME : ws
+  console.log(JSON.stringify({info:{id,location:{directory}},messages:process.env.TEST_UNSENT || late ? [] : [
+    {type:'user',text},{type:'assistant',model:{providerID:'fixture',id:'model'}}]}))
 } else {
   assert.equal(process.env.SLOPMEISTER_PROMPT_ROUTE,'')
   assert.equal(process.env.SLOPMEISTER_SECRET_BROKER,'1')
   assert.equal(args.at(-1),text)
   for (const tree of ['.agents','.claude']) {
     const skill = tree+'/skills/ci-rerun/'
-    assert.ok(fs.readFileSync(skill+'SKILL.md','utf8').includes('slop ci rerun --run'))
+    assert.ok(fs.readFileSync(skill+'SKILL.md','utf8').includes('ikarus ci rerun --run'))
     assert.ok(!fs.existsSync(skill+'scripts'))
   }
   const ships = process.env.TEST_SHIPS === '1'
-  const gates = ['git push *','slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *']
+  const gates = ['git push *','slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *',
+    'ikarus deliver *','*/ikarus deliver *','ikarus --json deliver *','*/ikarus --json deliver *']
   if (TEST_TOOL === 'opencode') {
-    assert.deepEqual(args.slice(0,-1),[ws,'-m','fixture/model','--prompt'])
+    assert.deepEqual(args.slice(0,-1),['--session',fs.readFileSync(HOME+'/imported','utf8'),ws,'--standalone','--prompt'])
     const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
     assert.equal(config.permission.bash['fixture blocked *'],'deny')
     for (const rule of gates.slice(ships ? 1 : 0)) assert.equal(config.permission.bash[rule] === 'deny',!ships)

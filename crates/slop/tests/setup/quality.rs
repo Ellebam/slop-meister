@@ -49,6 +49,18 @@ fn render_and_check_detect_single_faults() {
         ),
         (
             "src/skills/prepare/SKILL.md",
+            "slop render --check",
+            "ikarus typo --check",
+            "unknown command",
+        ),
+        (
+            "src/skills/prepare/SKILL.md",
+            "slop render --check",
+            "ikarus render --bad",
+            "unknown flag",
+        ),
+        (
+            "src/skills/prepare/SKILL.md",
             "#publish",
             "#wrong",
             "missing anchor",
@@ -179,4 +191,25 @@ Use `slop check --root=. --json` before `slop cellar commit`.
         t.ok(&["render"]);
         t.check(&["check"], "link outside");
     }
+}
+
+#[test]
+fn check_names_dead_links_in_the_public_docs() {
+    let mut t = Setup::new();
+    t.cwd = t.root.join("work");
+    put(t.root.join("patterns"), "SYNTHETIC_99\n");
+    fs::create_dir(&t.cwd).unwrap();
+    copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"), &t.cwd);
+    put(t.cwd.join("README.md"), "[Guide](docs/guide.md#begin)\n");
+    put(t.cwd.join("docs/guide.md"), "# Guide\n\n## Begin\n");
+    t.ok(&["check", "--kind", "quality"]);
+    put(t.cwd.join("docs/guide.md"), "# Guide\n\n## Start\n");
+    t.check(
+        &["check", "--kind", "quality"],
+        "README.md:1: missing heading: docs/guide.md#begin",
+    );
+    // Another workspace keeps its own rules, which know no picture in an HTML tag.
+    let t = minimal();
+    put(t.cwd.join("docs/guide.md"), "<img src=\"gone.png\">\n");
+    t.ok(&["check", "--kind", "quality"]);
 }

@@ -9,11 +9,11 @@ Agents use `glab` for GitLab as they use `gh` for GitHub, including self-managed
 3. Store the token and bare host name, without `https://`, in your own 1Password item. Copy [the neutral reference example](../examples/glab.env.example) to `~/.config/slopmeister/glab.env`, outside the checkout, and set mode `0600`. Set `SLOPMEISTER_GLAB_TOKEN` and `SLOPMEISTER_GLAB_HOST` to your `op://` references. Keep actual values and account-specific references out of this repository.
 4. Sign in through the operator's approved `glab auth login` flow. Use the host's secure credential store. Keep the token out of command arguments, output and version control. Verify the selected host with `glab auth status` in the operator terminal before using the integration.
 
-Run `slop doctor` to check tool availability.
+Run `ikarus doctor` to check tool availability.
 
 ## Read
 
-Name projects with `-R <host>/<group>/<project>`. Group reads use `GITLAB_HOST=<host>` and `--group <group>`. Add `-F json` to `issue` and `mr` for JSON. Use these named reads when they provide the requested result. Write an API-only repository or tracker read inside the project's checkout as `glab api -X GET <endpoint>` with the query in the URL. Claude reviews the request under the [permission rules](permissions.md). GitLab API credential routes are denied, also with full permission. A read from another host, or from outside a checkout of that host, is written as `glab api --method GET --hostname <host> <endpoint>` and runs by the same rule. In ask-first mode a typed field (`-F`) asks the operator. A known credential endpoint is denied. The read request supplies task authority without a separate write order. GET alone does not make an endpoint safe. [`glab api`](https://docs.gitlab.com/cli/api/) has no `--jq`, so pipe its JSON to `jq`.
+Name projects with `-R <host>/<group>/<project>`. Group reads use `GITLAB_HOST=<host>` and `--group <group>`. Add `-F json` to `issue` and `mr` for JSON. Use these named reads when they provide the requested result. Write an API-only repository or tracker read inside the project's checkout as `glab api -X GET <endpoint>` with the query in the URL. The agent's tool checks the request under the [permission rules](permissions.md). GitLab API credential routes are denied, also with full permission. A read from another host, or from outside a checkout of that host, is written as `glab api --method GET --hostname <host> <endpoint>` and runs by the same rule. In ask-first mode a typed field (`-F`) asks the operator. A known credential endpoint is denied. The read request supplies task authority without a separate write order. GET alone does not make an endpoint safe. [`glab api`](https://docs.gitlab.com/cli/api/) has no `--jq`, so pipe its JSON to `jq`.
 
 | Command | Expected output, exit 0 |
 |---|---|
@@ -31,7 +31,7 @@ For an existing GitLab task branch with a different name, add `--push-branch /pa
 
 ## Ship a branch
 
-Launch the worker with a branch belonging to the selected repository. With the plot's commit and shipping grants, its fixed deliver helper can push the saved non-default branch. Use the forge's normal merge-request route for review. The [delivery procedure](../assets/skills/deliver/SKILL.md) lists the allowed targets and required checks.
+Launch the worker with a branch belonging to the selected repository. With the planet's commit and shipping grants, its fixed deliver helper can push the saved non-default branch. Use the forge's normal merge-request route for review. The [delivery procedure](../assets/skills/deliver/SKILL.md) lists the allowed targets and required checks.
 
 ## Write
 
@@ -39,7 +39,7 @@ Use `glab` writes only on the operator's order, including mutations through `gla
 
 The existing [operator-order exception](../assets/claude/settings.json) covers External System Writes. [The permission contract](launcher.md#the-permission-contract) keeps GitLab writes behind operator intent. `glab auth` and `glab config` remain refused because they change the stored login or can print the token. Prefix matching is not a security boundary. [assets/permissions.toml](../assets/permissions.toml) owns the command decisions.
 
-Every outward text goes through `rinse` first.
+Every outward text goes through `filter` first.
 
 Save the exact comment or replacement description in a file and show its contents before the order. Pass that file with `-F "body=@<body-file>"` or `-F "description=@<description-file>"`. The [API command](https://docs.gitlab.com/cli/api/) reads the file as the field value. Specify `-X` explicitly because adding a field otherwise changes the default method to `POST`.
 
@@ -62,11 +62,11 @@ Check the returned ID and text against the approved action. For a thread reply, 
 
 ## In Orca
 
-Orca's Tasks view runs on `glab` and uses the same login. No second credential and no Orca setting is needed, because Orca lists GitLab among its task sources by default.
+Orca's Tasks view runs on `glab`, uses the same login and lists GitLab among its task sources by default.
 
 Orca finds GitLab work through a registered repository whose Git remote points at the host. No settings file can hold these steps.
 
-1. Clone the project that holds the issues, over SSH, outside every Slopmeister worktree.
+1. Clone the project that holds the issues, over SSH, outside every Ikarus worktree.
 2. Register it with `orca repo add --path <clone>`.
 3. Open Tasks, choose GitLab, and select only GitLab repositories in the repository selector. One selected GitHub repository fails the whole list with `None of the git remotes configured for this repository point to a known GitLab host`.
 
@@ -78,11 +78,11 @@ Orca finds GitLab work through a registered repository whose Git remote points a
 | Work items | Shown as issues only |
 | Epics, boards, iterations | Not shown. Read epics and iterations with `glab`, and boards in the browser |
 
-Leave Orca's start-a-workspace action on a GitLab item unused, as [Orca onboarding](orca.md#working-in-orca) says for every Orca launch. A worker starts through the launcher. Orca does not link a GitLab item to a launcher workspace, because that workspace belongs to the plot's repository and `orca worktree set` links GitHub and Linear items only. Name the item in the kickoff instead.
+Leave Orca's start-a-workspace action on a GitLab item unused, as [Orca onboarding](orca.md#working-in-orca) says for every Orca launch. A worker starts through the launcher. Orca does not link a GitLab item to a launcher workspace, because that workspace belongs to the planet's repository and `orca worktree set` links GitHub and Linear items only. Name the item in the kickoff instead.
 
 ## Tasks from GitLab
 
-No plot declares GitLab as its task source. A plot whose work is tracked there keeps `tasks = "manual"`, and its vault context note names the project. Start a worker from a work item with a kickoff file that opens with the mode chosen for the work and carries the item's text. The example below is for a change to ship. [Task briefs](contracts.md) owns what a kickoff needs.
+No planet declares GitLab as its task source. A planet whose work is tracked there keeps `tasks = "manual"`, and its vault context note names the project. Start a worker from a work item with a kickoff file that opens with the mode chosen for the work and carries the item's text. The example below is for a change to ship. [Task briefs](contracts.md) owns what a kickoff needs.
 
 ```bash
 { printf 'Mode: spine\n\n'; glab issue view <n> -R <host>/<group>/<project>; } > <kickoff file>

@@ -20,8 +20,8 @@ impl Lock {
         Self::acquire_mode(path, true)
     }
 
-    /// Retry a busy `acquire` or `acquire_shared` until `wait` has passed.
-    pub fn within(wait: Duration, acquire: impl Fn() -> io::Result<Self>) -> io::Result<Self> {
+    /// Retry a busy `acquire`, `acquire_shared` or a step that begins with one until `wait` has passed.
+    pub fn within<T>(wait: Duration, acquire: impl Fn() -> io::Result<T>) -> io::Result<T> {
         let deadline = Instant::now() + wait;
         loop {
             match acquire() {

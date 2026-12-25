@@ -15,7 +15,7 @@ const LIMIT: u64 = 64 * 1024;
 
 fn report() -> Result<String, String> {
     if std::io::stdin().is_terminal() {
-        return Err("pipe a harvest report to --self".into());
+        return Err("pipe a docking report to --self".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -29,15 +29,15 @@ fn report() -> Result<String, String> {
     });
     let text = rx
         .recv_timeout(WAIT)
-        .map_err(|_| "harvest report timed out")?
-        .map_err(|_| "invalid harvest report")?;
+        .map_err(|_| "docking report timed out")?
+        .map_err(|_| "invalid docking report")?;
     if text.trim().is_empty()
         || text.len() > LIMIT as usize
         || text
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
     {
-        return Err("invalid or empty harvest report".into());
+        return Err("invalid or empty docking report".into());
     }
     Ok(text)
 }
@@ -90,8 +90,8 @@ fn detach(ws: &Path, stop_only: bool) -> Result<Value, String> {
         .map_err(|_| "cannot create retirement log")?;
     writeln!(file, "{text}")
         .and_then(|_| file.as_file().sync_all())
-        .map_err(|_| "cannot save harvest report")?;
-    let (output, log) = file.keep().map_err(|_| "cannot retain harvest report")?;
+        .map_err(|_| "cannot save docking report")?;
+    let (output, log) = file.keep().map_err(|_| "cannot retain docking report")?;
     let mut child = Command::new(env::current_exe().map_err(|_| "missing launcher")?)
         .args(env::args_os().skip(1))
         .env(PARENT, std::process::id().to_string())

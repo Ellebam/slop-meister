@@ -1,6 +1,8 @@
 # Decision board
 
-See [board access](board-access.md) and [image limits](../assets/skills/board/formats.md#images). Remove sensitive data before posting. Open [Ikarus Decisions](../host/ikarus/README.md#decisions) to view screenshots. The local board’s own answer page cannot display them.
+The board collects open questions from all your agents on one page. Each question shows a number, a recommendation and options. You answer when it suits you, and the agent continues with your answer. You can run the board on your computer alone, or host it on a Linux computer so you can answer from your phone.
+
+See [board access](board-access.md) and [image limits](../assets/skills/board/formats.md#images). Remove sensitive data before posting. Open [Decisions in the Star Map](../host/ikarus/README.md#decisions) to view screenshots. The local board’s own answer page cannot display them.
 
 Sessions ask on the board first. Use chat when the board is unavailable or cannot grant a decision. The [board skill](../assets/skills/board/SKILL.md) owns session commands and the [host guide](../host/README.md#decision-board) owns remote deployment.
 
@@ -9,9 +11,9 @@ Sessions ask on the board first. Use chat when the board is unavailable or canno
 The board runs in one of two modes, with the same code and the same SQLite store layout.
 
 - `local` is a board on this machine for its one user, with no Tailscale and no sudo, on macOS and Linux. It listens on `127.0.0.1` only and serves its own answer page at `http://127.0.0.1:8447/` by default. It has no notifier, so a session picks up an answer by its number on its own. This is the default on a machine without a remote board.
-- `remote` is the board on one Linux machine of your [hosts file](agent-hosts.md#the-hosts-file). The operator answers in Ikarus Decisions on the phone or the computer over Tailscale. [Ikarus](../host/ikarus/README.md) is the optional live page of your agent sessions, and Decisions is its view of the open board questions. The board's own address answers with one line that points to Ikarus Decisions.
+- `remote` is the board on one Linux machine of your [hosts file](agent-hosts.md#the-hosts-file). The operator answers in Decisions in the Star Map on the phone or the computer over Tailscale. The [Star Map](../host/ikarus/README.md) is the optional live page of your agent sessions, and Decisions is its panel for the open board questions. The board's own address answers with one line that points to Decisions in the Star Map.
 
-`slop board` reads `board.json`, `host` and `hosts.json` from `~/.config/slop/`. The file `board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
+`ikarus board` reads `board.json`, `host` and `hosts.json` from the [settings folder](home-install.md#the-settings-folder) `~/.config/ikarus/`. The file `board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
 
 ```json
 {"mode": "local", "port": 8447, "actions": false, "ikarus_origins": "http://127.0.0.1:8790"}
@@ -23,18 +25,18 @@ Without the file or its `mode`, the mode is `remote` when the hosts file names a
 
 ## Fallback order
 
-`slop board` stops on remote failure. For legacy remote settings, run `slop onboard --adopt-existing`. Switching to local requires `--board local`.
+`ikarus board` stops on remote failure. For legacy remote settings, run `ikarus onboard --adopt-existing`. Switching to local requires `--board local`.
 
 Use the same board for posting and pickup. Never send a second question after an uncertain result.
 
-After a lost reply, `slop board post` lists the same Run on the same board. Only one matching question without attached images permits one identical post to recover the URL. The number must match. On `uncertain_mutation`, check that board before acting. Never switch boards.
+After a lost reply, `ikarus board post` lists the same Run on the same board. Only one matching question without attached images permits one identical post to recover the URL. The number must match. On `uncertain_mutation`, check that board before acting. Never switch boards.
 
 `post` prints `"board": "remote"` or `"board": "local"` with the number. Record that board next to each question number in the task notes. Each board issues its own numbers, so `pickup` and `withdraw` need `--board remote` or `--board local`, the board that issued the number. `list` takes the same flag and reads the configured mode without it. The two boards are never synced. After each failure to reach a board, [the board skill](../assets/skills/board/SKILL.md#when-no-board-takes-the-question) owns the next step and decides whether that rerun is still allowed.
 
 ## How a question travels
 
-1. A Claude Code, Codex or `agy` session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session plot. It gets a number and belongs to the asking Orca Run, the task's mailbox, on the asking machine. A number is never issued twice.
-2. The operator opens Ikarus Decisions, or the local board's page in local mode. It shows the open questions, newest first, with each plot, through the [board data routes](board-data.md). The first answer is stored. A later answer changes nothing and gets the outcome `taken`.
+1. A session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session planet. It gets a number and belongs to the asking Orca Run, the task's mailbox, on the asking machine. A number is never issued twice.
+2. The operator opens Decisions in the Star Map, or the local board's page in local mode. It shows the open questions with each planet, through the [board data routes](board-data.md). The first answer is stored. A later answer changes nothing and gets the outcome `taken`.
 3. In remote mode, the notifier mails the question number through Orca. On the board's machine it addresses the asking Run directly. For a question from another machine it looks up the Run's current coordinator in that machine's paired Orca environment before sending. The mail never carries the answer. If the mail fails, the board tries again after five minutes, and the answer stays available meanwhile.
 4. The asking session picks up the answer by its number. Ordinary pickup prints the answer first and removes the question and the answer afterwards, so a lost reply can be repeated. The board keeps no history.
 5. Withdraw a question if the operator answered in chat or it no longer applies. If the board already has an answer, withdrawal fails. Pick up that answer. To change an open question, withdraw it and post another.
@@ -42,7 +44,7 @@ After a lost reply, `slop board post` lists the same Run on the same board. Only
 
 ## Question and answer formats
 
-Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the plot. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../assets/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
+Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the planet. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../assets/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
 
 On a Rust board, put `#!opendil/v1` on the first line of `context`. Keep a readable title and use the normal answer fields. This question returns the selected integer in `value`.
 
@@ -54,7 +56,7 @@ On a Rust board, put `#!opendil/v1` on the first line of `context`. Keep a reada
 }
 ```
 
-See [OpenDIL documents](board-data.md#opendil-documents) for images, other controls and Bloom.
+See [OpenDIL documents](board-data.md#opendil-documents) for images, other controls and holograms.
 
 ## Action buttons
 
@@ -66,13 +68,13 @@ See [OpenDIL documents](board-data.md#opendil-documents) for images, other contr
 
 ## Who can do what
 
-In remote mode, Ikarus Decisions reaches the board's HTTPS address from the operator's phone or computer. Tailscale Serve, the part of Tailscale that puts a local service on a private HTTPS address, sets the login of a signed-in device and the connecting peer address, and forwards the request over a root-only Unix socket. A device that the tailnet policy tags has no login. For such a request the board asks the local Tailscale daemon on every read and submit, and admits only the node that `operator_device_id` names. Every process on that computer has the same access. Other devices receive a refusal, and so does a request that arrived through Funnel, Tailscale's public route. Without a matching device ID, the operator login still permits routine answers.
+In remote mode, Decisions in the Star Map reaches the board's HTTPS address from the operator's phone or computer. Tailscale Serve, the part of Tailscale that puts a local service on a private HTTPS address, sets the login of a signed-in device and the connecting peer address, and forwards the request over a root-only Unix socket. A device that the tailnet policy tags has no login. For such a request the board asks the local Tailscale daemon on every read and submit, and admits only the node that `operator_device_id` names. Every process on that computer has the same access. Other devices receive a refusal, and so does a request that arrived through Funnel, Tailscale's public route. Without a matching device ID, the operator login still permits routine answers.
 
 The service runs under its own locked account, which alone owns the SQLite store. It has no network. Sessions reach it through a second Unix socket that admits the agent account alone and offers post, read, take, withdraw, remove, list and the notifier's two calls. It has no call that stores an answer or removes a question for the operator.
 
 A question belongs to its Run and its asking machine's alias together. A session reads, picks up, lists or withdraws only the questions of its own Run on its own machine, so two bots of one name on two machines keep their questions apart. This is addressing, not a login. Every session on one machine runs under the same account, so any of them can name another Run and reach that Run's question. A secret per Run would give little protection because the same account could read it.
 
-Ikarus Decisions sends each answer or removal with that question's token, and the board accepts it only from the operator and an allowed origin, see [board data routes](board-data.md). A login removes from the pinned phone when `operator_phone_device_id` is set, and from any device without that pin. The pinned computer removes without a login.
+Decisions in the Star Map sends each answer or removal with that question's token, and the board accepts it only from the operator and an allowed origin, see [board data routes](board-data.md). A login removes from the pinned phone when `operator_phone_device_id` is set, and from any device without that pin. The pinned computer removes without a login.
 
 In local mode, the board answers only a request with exactly one `Host` header equal to its own `127.0.0.1:<port>`, and records every answer with the source `local`. It never asks Tailscale. Its agent socket admits the user alone, and only that socket accepts the `stop` call.
 
@@ -91,7 +93,7 @@ Keep secrets and credentials off the board, screenshots included, and use their 
 | One request | 16 KiB |
 | One connection | 10 seconds |
 
-Questions never expire. After a session stops, the operator can still remove its question. Its Run and machine can withdraw an open question or pick up an answer or removal. Both stay stored until pickup. Ikarus hides removals.
+Questions never expire. After a session stops, the operator can still remove its question. Its Run and machine can withdraw an open question or pick up an answer or removal. Both stay stored until pickup. The Star Map hides removals.
 
 ## Setup
 

@@ -1,6 +1,6 @@
-# Ikarus test guide
+# Test guide for the Star Map
 
-These scenarios show that Ikarus draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Every scenario checks the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
+These scenarios show that the Star Map draws real agent work without leaking private data, without slowing the agents down and without losing actions after a pause. Scenarios that open the page check the picture and the feed in Live mode. Demo shows invented data and proves only its own button.
 
 ## Set up a fresh checkout
 
@@ -65,9 +65,9 @@ Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, y
 node --test host/ikarus/labels.test.mjs host/ikarus/pick.test.mjs host/ikarus/board-page.test.mjs host/ikarus/camera-page.test.mjs host/ikarus/mobile-labels.test.mjs host/ikarus/panel-recenter.test.mjs host/ikarus/layout-panel.test.mjs
 ```
 
-Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or plots. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
+Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or planets. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
 
-### Decisions: you answer the board inside Ikarus
+### Decisions: you answer the board inside the Star Map
 
 ```sh
 node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-release.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs host/ikarus/decisions-flip.test.mjs
@@ -82,7 +82,7 @@ With three questions, two of them with a draft and one with four screenshots, sw
 
 The second command starts the real decision board from this checkout with disposable state. Check that pickup after **Super cryptic** returns the fixed note with both `choice` and `option` null. The local board serves both screenshots and clears them after the answer. Expect the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
 
-The OpenDIL test starts a disposable Rust board. Check that the local page shows the rating question and decodes its private PNG at desktop and phone widths. Set 7, press Send and expect the owner to pick up 7 once. In Decisions, press Undo after Send. The board must still show an open question and the draft and slider must both show 7. Move the slider to 8 and back to 7. Press the title to unlock Send and send again. Bloom uses the same document in Grove without a board request. Run `cargo test --locked -p slop --test serve` for invalid documents and pickup through the Rust client.
+The OpenDIL test starts a disposable Rust board. Check that the local page shows the rating question and decodes its private PNG at desktop and phone widths. Set 7, press Send and expect the owner to pick up 7 once. In Decisions, press Undo after Send. The board must still show an open question and the draft and slider must both show 7. Move the slider to 8 and back to 7. Press the title to unlock Send and send again. Hologram uses the same document in Grove without a board request. Run `cargo test --locked -p slop --test serve` for invalid documents and pickup through the Rust client.
 
 ### Bot images and colours
 
@@ -108,7 +108,7 @@ task host:test
 task check
 ```
 
-Expect both to pass. `task host:test` checks the syntax of every Ikarus file and runs every Ikarus test, so it covers the scenarios above in one go.
+Expect both to pass. `task host:test` checks the syntax of every `.mjs` file in `host/ikarus/` and runs every test of it, so it covers the scenarios above in one go.
 
 ## Checks on a real deployment
 

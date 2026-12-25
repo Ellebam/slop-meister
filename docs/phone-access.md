@@ -17,19 +17,19 @@ A Claude phone session can also request tier-two secrets and item metadata direc
 
 Pair Orca Mobile following [Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold). Once paired:
 
-1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Hypergrowth](../assets/skills/plot-session/hypergrowth.md).
+1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Autopilot](../assets/skills/launch-agent/hypergrowth.md).
 2. In Orca Mobile's **Workspace options**, enable **Hide sleeping** and disable **Except default branch**. Your list then shows only workspaces with a live terminal, an unread dot, or an active status, hiding idle checkouts across all your devices.
 3. Open **Agent Dashboard** to see sessions under **Working**, **Needs You**, and **Done**. Keep mobile OS push notifications off under the [privacy rule](orca.md#steps-the-managed-settings-cannot-hold).
 
 ### Orca Mobile's two network paths
 
-Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `slop doctor`.
+Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `ikarus doctor`.
 
 Orca's phone connection and Home Assistant approval notifications are completely separate. Follow the [host guide](../host/README.md#home-assistant-and-private-https) for Tailscale certificates, HA proxy trust, and companion URLs, and test both from your phone with Wi-Fi off.
 
 ## Setting up the Claude app route
 
-On macOS, a `launchd` user agent keeps `claude remote-control` running inside your Slopmeister checkout. On Ubuntu, a `systemd` user service does the same.
+On macOS, a `launchd` user agent keeps `claude remote-control` running inside your Ikarus checkout. On Ubuntu, a `systemd` user service does the same.
 
 | Platform | Source template | Installed unit | Status / restart |
 |---|---|---|---|
@@ -47,7 +47,7 @@ The service connects outbound to the Anthropic API for your signed-in account, e
 5. Sign into the Claude app on your phone with the same account and verify this Mac appears.
 6. Sitting at the Mac, open a phone session and have it run `task dispatch -- --open claude --host-name`. Confirm the Orca terminal opens without an OS prompt on screen, then close that terminal if you do not need it.
 
-The shipped templates expect `~/.local/bin/claude` and the `~/.slopmeister/checkout` link. If you move Slopmeister, [repair the link](home-install.md). If Claude lives elsewhere, update the template before installing. Because output goes to `/dev/null`, a broken path fails silently every minute, so check `launchctl print` first whenever the Mac stops appearing on the phone.
+The shipped templates expect `~/.local/bin/claude` and the `~/.slopmeister/checkout` link. If you move Ikarus, [repair the link](home-install.md). If Claude lives elsewhere, update the template before installing. Because output goes to `/dev/null`, a broken path fails silently every minute, so check `launchctl print` first whenever the Mac stops appearing on the phone.
 
 > [!WARNING]
 > **Stale binary after a Claude CLI update:** A running `launchd` job can keep using the older binary even while `launchctl print` shows `state = running` and `workstation doctor` shows `ok` (both check liveness, not binary version). If the phone app reports `failed to start session`, check the job and your current Claude login, then restart only this agent when no phone session is active (`launchctl kickstart -k gui/$(id -u)/local.claude-remote-control`). Never run `task home:install` from inside a phone session, because reloading the unit disconnects the session you are typing in.
@@ -62,8 +62,8 @@ For multi-machine setups, see [Remote dispatch](remote-dispatch.md).
 
 If you do not use Orca bots and want a standalone dispatcher terminal:
 
-- **From Orca Mobile:** Open the Slopmeister workspace on your target host and run the **Claude dispatcher** or **Codex dispatcher** Quick Command. It names the session from the machine's [alias](agent-hosts.md#set-the-machine-alias) (such as `mac-claude` or `linux-codex`).
-- **From the Claude app:** Ask the phone session to open a separate Orca terminal in the Slopmeister checkout:
+- **From Orca Mobile:** Open the Ikarus workspace on your target host and run the **Claude dispatcher** or **Codex dispatcher** Quick Command. It names the session from the machine's [alias](agent-hosts.md#set-the-machine-alias) (such as `mac-claude` or `linux-codex`).
+- **From the Claude app:** Ask the phone session to open a separate Orca terminal in the Ikarus checkout:
 
 ```bash
 task dispatch -- --open claude --host-name

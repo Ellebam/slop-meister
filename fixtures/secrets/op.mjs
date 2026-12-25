@@ -35,7 +35,7 @@ const server = createServer(async (req, res) => {
     reads.push(req.headers.authorization === 'Bearer inert')
     if (verdict === 'lost') return res.writeHead(404).end()
     if (verdict === 'changed') {
-      writeFileSync(home+'/stage/slop-aarch64-apple-darwin','changed')
+      writeFileSync(home+'/stage/ikarus-aarch64-apple-darwin','changed')
       verdict = 'approved'
     }
     res.end(JSON.stringify({ attributes: { decisions: { [questions.at(-1).id]: verdict } } }))
@@ -148,7 +148,7 @@ async function trial() {
   mkdirSync(key, {recursive:true})
   mkdirSync(stage)
   const targets = ['aarch64-apple-darwin', 'x86_64-unknown-linux-gnu']
-  for (const target of targets) writeFileSync(stage+'/slop-'+target, target)
+  for (const target of targets) writeFileSync(stage+'/ikarus-'+target, target)
   const sign = process.cwd()+'/.github/scripts/sign.sh'
   writeFileSync(home+'/bin/git', '#!/bin/sh\necho "'+revision+'\trefs/heads/main"\n',{mode:0o700})
   await run('ssh-keygen',['-q','-t','ed25519','-N','','-f',home+'/disposable'],{env})
@@ -170,7 +170,7 @@ async function trial() {
     if (decision === 'changed') assert.ok(result.stdout.includes('FAILED'))
     assert.equal(questions.length,asked ? 1 : 0,result.stderr)
     for (const target of targets) {
-      assert.equal(existsSync(stage+'/slop-'+target+'.sig'),status === 0)
+      assert.equal(existsSync(stage+'/ikarus-'+target+'.sig'),status === 0)
       if (!asked) continue
       const digest = createHash('sha256').update(target).digest('hex')
       assert.ok(result.stdout.includes(digest))
@@ -195,9 +195,9 @@ async function trial() {
   await attempt(revision,'approved','lost',1)
   await attempt(revision,'lost',true,1)
   await attempt(revision,'changed',true,1)
-  writeFileSync(stage+'/slop-'+targets[0],targets[0])
+  writeFileSync(stage+'/ikarus-'+targets[0],targets[0])
   await attempt(revision,'approved',true,0)
-  for (const target of targets) rmSync(stage+'/slop-'+target+'.sig')
+  for (const target of targets) rmSync(stage+'/ikarus-'+target+'.sig')
   await new Promise(resolve => server.close(resolve))
   await attempt(revision,'offline',true,1)
   rmSync(home+'/disposable')

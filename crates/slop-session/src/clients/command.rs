@@ -229,18 +229,18 @@ pub(crate) fn script(
                 return Err("missing OpenCode policy".into());
             };
             env.push("OPENCODE_DISABLE_CLAUDE_CODE=1".into());
-            env.push(format!("OPENCODE_CONFIG_CONTENT={}", config));
+            env.push(format!("OPENCODE_CONFIG_CONTENT={config}"));
             argv = vec![
                 slop.clone(),
                 "opencode".into(),
                 "start".into(),
+                "--model".into(),
+                choice.model.clone(),
                 "--".into(),
                 client,
                 ws.to_string_lossy().into_owned(),
+                super::STANDALONE.into(),
             ];
-            if !choice.model.is_empty() {
-                argv.extend(["-m".into(), choice.model.clone()]);
-            }
             prompt = "--prompt";
         }
         "agy" => {
@@ -274,7 +274,7 @@ pub(crate) fn script(
                 [
                     "/usr/bin/systemd-inhibit",
                     "--what=idle",
-                    "--who=slopmeister",
+                    "--who=Ikarus",
                     "--why=dispatcher at work",
                     "--mode=block",
                 ]

@@ -11,8 +11,8 @@ use std::{
 };
 
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/scripts");
-const MAC: &str = "slop-aarch64-apple-darwin";
-const LINUX: &str = "slop-x86_64-unknown-linux-musl";
+const MAC: &str = "ikarus-aarch64-apple-darwin";
+const LINUX: &str = "ikarus-x86_64-unknown-linux-musl";
 
 struct World {
     _sandbox: Sandbox,
@@ -68,8 +68,8 @@ version="slop 9.9.9 ($(git rev-parse --short=7 HEAD))"
 # The user has the name of the GitHub owner. A public address is no leak.
 extra="https://github.com/QuietFox/tool of QuietFox/tool"
 [ ! -e "$HOME/job" ] || . "$HOME/job"
-printf '#!/bin/sh\necho "%s"\n# %s\n' "$version" "$extra" > "slop-$TARGET"
-chmod 755 "slop-$TARGET"
+printf '#!/bin/sh\necho "%s"\n# %s\n' "$version" "$extra" > "ikarus-$TARGET"
+chmod 755 "ikarus-$TARGET"
 "#,
         );
         fs::copy(
@@ -116,10 +116,11 @@ chmod 755 "slop-$TARGET"
 case "$1 $2" in
 'config get') cat "$HOME/$3" 2>/dev/null; exit 0 ;;
 'run download')
-    [ "$3 $6 $7" = "7 --name binary-x86_64-unknown-linux-musl" ] || exit 1
     mkdir -p "$9"
-    printf 'slop 9.9.9 (%.7s)\0' "$(git rev-parse HEAD)" > "$9/slop-x86_64-unknown-linux-musl"
-    [ ! -e "$HOME/linux" ] || cp "$HOME/linux" "$9/slop-x86_64-unknown-linux-musl"
+    [ "$3 $6 $7" != "7 --name signed-binaries" ] || { cp -P "$HOME/signed"/* "$9"; exit; }
+    [ "$3 $6 $7" = "7 --name binary-x86_64-unknown-linux-musl" ] || exit 1
+    printf 'slop 9.9.9 (%.7s)\0' "$(git rev-parse HEAD)" > "$9/ikarus-x86_64-unknown-linux-musl"
+    [ ! -e "$HOME/linux" ] || cp "$HOME/linux" "$9/ikarus-x86_64-unknown-linux-musl"
     exit ;;
 'release create')
     [ ! -e "$HOME/publishing" ] || . "$HOME/publishing"
@@ -208,19 +209,53 @@ ln -sfn "releases/$(shasum -a 256 "$3" | cut -d ' ' -f 1)" "$HOME/.local/share/s
         fs::read_to_string(self.home.join("log")).unwrap_or_default()
     }
     fn stage(&self) -> PathBuf {
-        self.home.join(".local/state/slop/release/v9.9.9")
+        self.home.join(".local/state/ikarus/release/v9.9.9")
+    }
+    /// GitHub built and signed both files in run 7, and every job is green.
+    fn signed_by_github(&self) {
+        self.run_of_tag("push", "v9.9.9", &self.sha(), "slop.yml", Some("success"));
+        fs::create_dir(self.home.join("signed")).unwrap();
+        for file in [MAC, LINUX] {
+            self.put(&format!("signed/{file}"), file);
+            self.sign(file, "release", &self.sha());
+        }
+    }
+    fn sign(&self, file: &str, key: &str, sha: &str) {
+        let target = file.strip_prefix("ikarus-").unwrap();
+        let _ = fs::remove_file(self.home.join(format!("signed/{file}.sig")));
+        let out = Command::new("ssh-keygen")
+            .args(["-q", "-Y", "sign", "-f"])
+            .arg(self.home.join(key))
+            .args(["-n", &format!("slop-release-{target}-{sha}")])
+            .arg(self.home.join("signed").join(file))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    fn run_of_tag(&self, event: &str, tag: &str, sha: &str, file: &str, end: Option<&str>) {
+        self.answer(
+            "actions_runs_7",
+            json!({"event": event, "head_branch": tag, "head_sha": sha,
+                "path": format!(".github/workflows/{file}"), "conclusion": end}),
+        );
     }
     /// Runs one part in a terminal and types `answer` into it.
     fn part(&self, part: &str, answer: &str, extra: &[(&str, &str)]) -> Output {
         let rest = match part {
-            "build" => " 7",
-            "publish" => " pair",
-            _ => "",
+            "build" => "v9.9.9 7".to_owned(),
+            // "publish 7" takes the files of run 7.
+            _ if part.starts_with("publish") => part.replacen("publish", "v9.9.9 pair", 1),
+            _ => "v9.9.9".to_owned(),
         };
-        let line = format!("bash .github/scripts/release.sh --{part} v9.9.9{rest}");
+        let part = part.split(' ').next().unwrap();
+        let line = format!("bash .github/scripts/release.sh --{part} {rest}");
         let mut command = Command::new("/usr/bin/script");
         if cfg!(target_os = "macos") {
-            command.args(["-q", "/dev/null"]).args(line.split(' '));
+            // No shell reads the line here, so an empty argument loses its quotes by hand.
+            let args = line
+                .split(' ')
+                .map(|arg| if arg == "''" { "" } else { arg });
+            command.args(["-q", "/dev/null"]).args(args);
         } else {
             command.args(["-qec", &line, "/dev/null"]);
         }
@@ -524,7 +559,7 @@ fn wrong_builds_leave_nothing_to_sign() {
         ("two builds at the same time", "exists", &|w| {
             w.put(
                 "job",
-                "mkdir -p \"$HOME/.local/state/slop/release/v9.9.9\"\n",
+                "mkdir -p \"$HOME/.local/state/ikarus/release/v9.9.9\"\n",
             )
         }),
         ("a checkout without the tag", "has no tag", &|w| {
@@ -637,7 +672,11 @@ fn a_signature_that_is_missing_or_foreign_is_not_published() {
             .args(["-q", "-Y", "sign", "-f"])
             .arg(w.home.join("release"))
             .arg("-n")
-            .arg(format!("slop-release-{}-{}", &file[5..], "b".repeat(40)))
+            .arg(format!(
+                "slop-release-{}-{}",
+                file.strip_prefix("ikarus-").unwrap(),
+                "b".repeat(40)
+            ))
             .arg(w.stage().join(file))
             .output()
             .unwrap();
@@ -645,6 +684,125 @@ fn a_signature_that_is_missing_or_foreign_is_not_published() {
     }
     w.stops("another commit", "publish", "signature");
     assert_eq!(w.log(), "");
+}
+
+#[test]
+fn files_signed_by_github_are_published_from_a_green_run() {
+    let w = World::new();
+    w.signed_by_github();
+    // A repeated Mac job is fine here, and a stop does not hide the publication.
+    w.mac_checks(&["failure", "success"]);
+    w.put(
+        "publishing",
+        "kill -INT \"$PPID\"; kill -TERM \"$PPID\"; sleep 1\n",
+    );
+    w.passes("publish 7");
+    let log = w.log();
+    let steps: Vec<_> = log.lines().map(|l| &l[..11]).collect();
+    assert_eq!(
+        steps,
+        ["install lin", "install mac", "run --locke", "publish rel"],
+        "{log}"
+    );
+    for file in [MAC, LINUX] {
+        assert!(log.contains(&format!("/{file} ")), "{log}");
+        assert!(log.contains(&format!("/{file}.sig")), "{log}");
+    }
+    assert!(!w.stage().exists());
+    assert_eq!(left_in(&w.home.join("tmp")), [""; 0]);
+}
+
+#[test]
+fn a_wrong_run_of_github_installs_nothing() {
+    let cases: [Case; 15] = [
+        ("a red run", "no green build", &|w| {
+            w.run_of_tag("push", "v9.9.9", &w.sha(), "slop.yml", Some("failure"))
+        }),
+        ("a run that is not over", "no green build", &|w| {
+            w.run_of_tag("push", "v9.9.9", &w.sha(), "slop.yml", None)
+        }),
+        ("a run of another tag", "no green build", &|w| {
+            w.run_of_tag("push", "v9.9.8", &w.sha(), "slop.yml", Some("success"))
+        }),
+        ("a run of another commit", "no green build", &|w| {
+            w.run_of_tag(
+                "push",
+                "v9.9.9",
+                &"b".repeat(40),
+                "slop.yml",
+                Some("success"),
+            )
+        }),
+        ("another workflow", "no green build", &|w| {
+            w.run_of_tag("push", "v9.9.9", &w.sha(), "check.yml", Some("success"))
+        }),
+        ("a pull request", "no green build", &|w| {
+            w.run_of_tag(
+                "pull_request",
+                "v9.9.9",
+                &w.sha(),
+                "slop.yml",
+                Some("success"),
+            )
+        }),
+        ("an unknown run", "no green build", &|w| {
+            fs::remove_file(w.home.join("api/actions_runs_7.json")).unwrap()
+        }),
+        ("files that are gone", "no signed files", &|w| {
+            fs::remove_dir_all(w.home.join("signed")).unwrap()
+        }),
+        ("a missing signature", "is missing", &|w| {
+            fs::remove_file(w.home.join(format!("signed/{LINUX}.sig"))).unwrap()
+        }),
+        ("a link", "is a link", &|w| {
+            let file = w.home.join("signed").join(MAC);
+            fs::rename(&file, w.home.join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink(w.home.join("elsewhere"), file).unwrap();
+        }),
+        ("a changed file", "signature", &|w| {
+            w.put(&format!("signed/{LINUX}"), "changed")
+        }),
+        ("another key", "signature", &|w| {
+            w.sign(MAC, "other", &w.sha())
+        }),
+        ("a signature for another commit", "signature", &|w| {
+            w.sign(MAC, "release", &"b".repeat(40))
+        }),
+        ("a tag that is not on main", "not on main", &|w| {
+            w.answer(
+                &format!("compare_{}...main", w.sha()),
+                json!({"status": "diverged"}),
+            )
+        }),
+        ("another commit at GitHub", "another commit", &|w| {
+            w.answer("commits_tags_v9.9.9", json!({"sha": "b".repeat(40)}))
+        }),
+    ];
+    for (name, reason, change) in cases {
+        let w = World::new();
+        w.signed_by_github();
+        change(&w);
+        w.stops(name, "publish 7", reason);
+        assert_eq!(w.log(), "", "{name}");
+    }
+    let w = World::new();
+    w.signed_by_github();
+    for run in ["7x", "''"] {
+        w.stops(
+            "a wrong number",
+            &format!("publish {run}"),
+            "number of the tag run",
+        );
+    }
+    w.stops("no run", "publish", "is missing");
+    assert_eq!(w.log(), "");
+    w.program("fake/cargo", &moved());
+    w.stops(
+        "a tag that moves before the end",
+        "publish 7",
+        "another commit",
+    );
+    assert!(!w.log().contains("publish"), "{}", w.log());
 }
 
 #[test]

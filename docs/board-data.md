@@ -1,6 +1,6 @@
 # Board data routes
 
-This page owns the JSON routes on the [decision board](board.md)'s address that the Ikarus Decisions page and the local answer page use, and the origins they accept. An origin is the scheme, name and port of a web page, such as `https://viewer.example.ts.net:8444`.
+This page owns the JSON routes on the [decision board](board.md)'s address that the Decisions panel of the Star Map and the local answer page use, and the origins they accept. An origin is the scheme, name and port of a web page, such as `https://viewer.example.ts.net:8444`.
 
 ## Reading questions
 
@@ -42,13 +42,13 @@ Start single choices unselected. Give each option its position as a string, star
 
 Add `<AsyncImage query="Map" attachment="1"/>` for the first image. A radio can wrap the image and its caption. The agent route takes base64 PNG or JPEG files in `question.images`. The local page and Decisions fetch each image through its authenticated route. They give only the document and image data to the isolated frame. The parent holds the form token and sends the ordinary answer fields. The server checks them against the stored question.
 
-### Bloom
+### Hologram
 
-Run `node host/dil/bloom.mjs < question.json > bloom-map.html` in a private workspace with the HTML file ignored. Use the same checked question object and inline base64 images. Review the text and images before publishing through Bloom. The page includes its own renderer and a copy of the images. It has no answer channel. Grove serves the page in its scripts-only sandbox.
+Run `node host/dil/bloom.mjs < question.json > bloom-map.html` in a private workspace with the HTML file ignored. Use the same checked question object and inline base64 images. Review the text and images before publishing through `hologram`. The page includes its own renderer and a copy of the images. It has no answer channel. Grove serves the page in its scripts-only sandbox.
 
 ### Updating the renderer
 
-The local board and Decisions load the same renderer as Bloom. Rust serves `host/dil/bloom.js.gz` at `/dil/renderer.js`. The board opens it in a sandboxed frame with a private message channel. Grove already supplies its own sandbox, so Bloom includes the renderer directly.
+The local board and Decisions load the same renderer as `hologram`. Rust serves `host/dil/bloom.js.gz` at `/dil/renderer.js`. The board opens it in a sandboxed frame with a private message channel. Grove already supplies its own sandbox, so `hologram` includes the renderer directly.
 
 Build the matching OpenDIL revision with Node 24, `npm ci`, `node rust/generate.mjs --check` and `npm run build:package` in its checkout. From this checkout run `node host/dil/build.mjs /path/to/opendil --check` to verify the Rust source and vocabulary, browser assets, notices and hashes. Omit `--check` only when updating them together. Ordinary Rust builds use the committed files.
 
@@ -60,6 +60,6 @@ The reply is `{"number", "outcome"}`, or status 400 with `{"number", "error"}`, 
 
 ## Allowed origins
 
-The data routes check the operator, the token and the device source of each request. In remote mode, they also accept only a request whose `Origin` is listed in the setting `ikarus_origins`, one string of space-separated HTTPS origins, which the deploy writes from `decision_board_ikarus_origin`. Every other origin, `null` and a missing `Origin` get status 403 without `Access-Control-Allow-Origin`. An allowed reply names its origin in that header with `Vary: Origin`. A browser sends no `Origin` with a same-origin read, so Ikarus reads the board cross-origin. The board answers no preflight, so Ikarus sends only a plain GET and a form-encoded POST without custom headers. The tailnet connection carries the identity, so no credentials mode is needed.
+The data routes check the operator and the device source of each request. An answer or a removal also needs the question's token. In remote mode, they also accept only a request whose `Origin` is listed in the setting `ikarus_origins`, one string of space-separated HTTPS origins, which the deploy writes from `decision_board_ikarus_origin`. Every other origin, `null` and a missing `Origin` get status 403 without `Access-Control-Allow-Origin`. An allowed reply names its origin in that header with `Vary: Origin`. A browser sends no `Origin` with a same-origin read, so the Star Map reads the board cross-origin. The board answers no preflight, so the Star Map sends only a plain GET and a form-encoded POST without custom headers. The tailnet connection carries the identity, so no credentials mode is needed.
 
-In local mode, the board's own origin is `http://127.0.0.1:<port>`, and `ikarus_origins` in `board.json` may add more, such as an Ikarus viewer on this machine. Every request needs exactly one `Host` header equal to `127.0.0.1:<port>`, so `localhost`, another name or a second header gets 403. A read without `Origin` gets its reply without `Access-Control-Allow-Origin`. A read with `Origin`, and every answer or removal, needs exactly one allowed `Origin`, else 403 without that header. `GET /` serves the built-in answer page. It uses these routes, runs only its own script, which its Content Security Policy allows by its hash, and sets every value as text.
+In local mode, the board's own origin is `http://127.0.0.1:<port>`, and `ikarus_origins` in `board.json` may add more, such as a Star Map on this machine. Every request needs exactly one `Host` header equal to `127.0.0.1:<port>`, so `localhost`, another name or a second header gets 403. A read without `Origin` gets its reply without `Access-Control-Allow-Origin`. A read with `Origin`, and every answer or removal, needs exactly one allowed `Origin`, else 403 without that header. `GET /` serves the built-in answer page. It uses these routes, runs only its own script, which its Content Security Policy allows by its hash, and sets every value as text.

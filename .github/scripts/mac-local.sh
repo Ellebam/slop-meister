@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Replaces a mac job that GitHub dropped at least twice, on your own Mac. See docs/testing.md.
+# Replaces a mac job that GitHub dropped, on your own Mac. See docs/testing.md.
 # Run a reviewed copy of main, never the copy of the tested change.
 #   look      ends with 0 when there is news for the bot, else with 1. Starts no test.
 #   seen      prints the news once: "run SHA", "wait SHA REASON" or a fault of the looks
@@ -7,13 +7,18 @@
 # MAC_LOCAL_STATE is a private folder. MAC_LOCAL_FREE is the full path of a program that runs its
 # arguments and keeps the computer for them, or ends with 75 when the computer is busy.
 set -euo pipefail
+# File 9 is the lock of a run. One that the caller left open would make every look find a busy computer.
+exec 9>&-
 
-repo=Ellebam/slop-meister
+repo=Ellebam/ikarus
 free=${MAC_LOCAL_FREE:?}
 umask 077
 mkdir -p "${MAC_LOCAL_STATE:?}"
 cd "$MAC_LOCAL_STATE"
 export GIT_CONFIG_GLOBAL=/dev/null GH_PROMPT_DISABLED=1
+# A look during a run fetches main too, so each command has its own branch for it.
+# Only a full name is safe, because Git takes a tag before a branch of the same name.
+main=refs/heads/main-${1-}
 
 # A command substitution forgets set -e, so the functions below pass each failure on themselves.
 # Nothing but the program that keeps the computer may inherit file 9, the lock of a run.
@@ -41,7 +46,7 @@ heads() {
 # Prints "SECONDS-SINCE-THE-DROP TESTS-JOB MAC-JOB VERDICT" for a build whose mac job was dropped.
 # Only the verdict "ready" lets our Mac replace the job.
 judge() {
-    local jobs age tests failed ids id notes red given drops=0
+    local jobs age tests failed id notes red given
     jobs=$(api "actions/runs/$2/jobs?filter=all&per_page=100" --jq '.jobs[]' --paginate | jq -rs '
         def newest(n): [.[] | select(.name == n)] | max_by(.run_attempt);
         [.[] | select(.name == "mac")] as $mac |
@@ -50,14 +55,11 @@ judge() {
         select(newest("build").conclusion == "success" and newest("tests").conclusion == "failure" and
             ($drops | length) > 0 and all($mac[]; .status == "completed" and .conclusion != "success")) |
         [(now - ($drops[-1].completed_at | fromdateiso8601) | floor), newest("tests").id,
-            any($mac[]; .conclusion != "cancelled" or (.runner_id // 0) > 0), $drops[].id] | join(" ")') || return
+            any($mac[]; .conclusion != "cancelled" or (.runner_id // 0) > 0), $drops[-1].id] | join(" ")') || return
     [[ -n $jobs ]] || return 0
-    read -r age tests failed ids <<< "$jobs"
-    for id in $ids; do
-        notes=$(api "check-runs/$id/annotations" --jq '.[].message') || return
-        [[ $notes != *'not acquired by Runner'* ]] || drops=$((drops + 1))
-    done
+    read -r age tests failed id <<< "$jobs"
     # The last try counts here. A build that a person or a newer push stopped has another note.
+    notes=$(api "check-runs/$id/annotations" --jq '.[].message') || return
     [[ $notes == *'not acquired by Runner'* ]] || return 0
     # This finds every try in every build of the same commit, with one line for each page.
     red=$(api "commits/$1/check-runs?check_name=mac&filter=all&per_page=100" --jq \
@@ -65,11 +67,10 @@ judge() {
     given=$(api "commits/$1/status?per_page=100" --jq \
         'any(.statuses[]; .context == "mac-local" and .state == "success")' --paginate) || return
     [[ -d git ]] || git init -q --bare git || return
-    git -C git fetch -q "https://github.com/$repo.git" +main:refs/heads/main "$1" || return
+    git -C git fetch -q "https://github.com/$repo.git" "+refs/heads/main:$main" "$1" || return
     if [[ $failed$red == *true* ]]; then id+=' failed-before'
     elif [[ $given == *true* ]]; then id+=' status-set'
-    elif ((drops < 2)); then id+=' one-try'
-    elif ! git -C git merge-tree --write-tree main "$1" > /dev/null; then id+=' conflict'
+    elif ! git -C git merge-tree --write-tree "$main" "$1" > /dev/null; then id+=' conflict'
     else id+=' ready'; fi
     echo "$age $tests $id"
 }
@@ -102,8 +103,8 @@ look() {
                         touch "$sha.said"
                     fi
                     continue
-                fi
-                verdict=busy
+                elif (($? == 75)); then verdict=busy
+                else verdict="free-failed"; fi
             fi
             if ((age >= 3600)) && [[ ! -e $sha.wait && ($verdict != busy || ! -e $sha.log) ]]; then
                 touch "$sha.wait"
@@ -121,7 +122,7 @@ look() {
 snapshot() {
     local list id line
     list=$(heads) && id=$(sed -n "s/^$1 //p" <<< "$list") && [[ -n $id ]] && line=$(judge "$1" "$id") &&
-        echo "$(git -C git rev-parse main) $id ${line#* }"
+        [[ -n $line ]] && echo "$(git -C git rev-parse "$main") $id ${line#* }"
 }
 
 run() {
@@ -129,7 +130,14 @@ run() {
     local sha=$1 before tests after commit versions code; job=
     [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "expected a full commit" >&2; return 2; }
     # The test of a killed run can still use the clone, and then the computer is not free.
-    if ! hold || ! "$free" true 9>&-; then echo "the computer is busy" >&2; return 75; fi
+    # A missing program is no red test, so it is named here. The free program can set another PATH for the job.
+    hold || { echo "the computer is busy with another run" >&2; return 75; }
+    "$free" bash -c 'code=0; for p; do command -v "$p" > /dev/null || { echo "not in the PATH: $p" >&2; code=69; }; done
+        exit "$code"' bash cargo rustc rustdoc node npm 9>&- || {
+        code=$?
+        echo "nothing started, MAC_LOCAL_FREE ended with $code (69 is a missing program, 75 a busy computer)" >&2
+        return "$code"
+    }
     before=$(snapshot "$sha" 9>&-) || { echo "GitHub shows no dropped build for this head" >&2; return 1; }
     [[ $before == *' ready' ]] || { echo "refused: ${before##* }" >&2; return 1; }
     trap 'set +e; if [[ -n $job ]]; then kill -- "-$job"; wait "$job"; fi 2> /dev/null; rm -rf work' EXIT
@@ -156,6 +164,8 @@ run() {
         echo "no status, the run ended with $code (75 is a busy computer), log $PWD/$sha.log" >&2
         return "$code"
     }
+    # Ends what a green test left running, also when it ignores the usual signal.
+    kill -KILL -- "-$job" 2> /dev/null || true
     job=
     # A part of the job runs with the Git of the system.
     versions=$({ git version; PATH=/usr/bin:/bin git version; } 9>&- | cut -d ' ' -f 3 | sort -u | paste -sd / -)

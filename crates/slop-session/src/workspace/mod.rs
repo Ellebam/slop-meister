@@ -108,6 +108,24 @@ fn is_agy_updater(pid: u32) -> bool {
     })
 }
 
+// The OpenCode window starts its own server in the same folder and takes it along when it ends. Only the window counts.
+// A server without such a window or a failed read counts as a worker.
+fn is_opencode_server(pid: u32, windows: &[Value]) -> bool {
+    let row = output(Process::new("ps").args(["-ww", "-p", &pid.to_string(), "-o", "ppid=,args="]));
+    row.is_ok_and(|line| {
+        let mut words = line.split_whitespace();
+        let parent = words.next().and_then(|id| id.parse::<u32>().ok());
+        words
+            .next()
+            .is_some_and(|program| program.rsplit('/').next() == Some("opencode"))
+            && words.next() == Some("serve")
+            && words.next() == Some("--stdio")
+            && windows
+                .iter()
+                .any(|w| w["command"] == "opencode" && w["pid"] == json!(parent))
+    })
+}
+
 pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
     let mut pid = 0;
     let mut name = "";
@@ -131,6 +149,14 @@ pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, Str
             found.push(json!({"pid":pid,"command":name,"cwd":cwd,"signature":sig,"inside":true}));
         }
     }
+    let windows = found.clone();
+    found.retain(|row| {
+        row["command"] != "opencode"
+            || !row["pid"]
+                .as_u64()
+                .and_then(|pid| pid.try_into().ok())
+                .is_some_and(|pid| is_opencode_server(pid, &windows))
+    });
     Ok(found)
 }
 
@@ -201,8 +227,10 @@ mod roles;
 mod shipping;
 pub(crate) use shipping::{allow_shipping, allowed, plot_shipping};
 #[cfg(test)]
+mod both_names;
+#[cfg(test)]
 pub(crate) mod tests;
-pub(crate) use reload::{reload, upgrade};
+pub(crate) use reload::{reload, same_acceptance, upgrade};
 mod remove;
 pub(crate) use remove::{clear, forget, remains, remove, take_back, undo, unused};
 

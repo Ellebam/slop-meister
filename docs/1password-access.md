@@ -1,8 +1,10 @@
 # Secret requests in two tiers
 
-The Rust candidate accepts `slop op` and the installed `op` alias. For workers and installed bots, enable `onepassword = true` under `[features]` in the private `~/.config/slop/config.toml`. Metadata and tier two also need `home_assistant = true`. The client reads these switches at run time and uses the existing private tier and approval files. A disabled feature returns 78 before contact.
+An agent can use a password or key from 1Password without seeing its value. Tier one covers everyday secrets that an agent uses on its own. Tier two covers sensitive secrets, and you approve each request, normally on your phone.
 
-The launcher puts a private `op` link to the workspace's pinned Rust release first on the client's `PATH`. It stays on that release across updates. The wrapper skips the installed helper at `~/.local/bin/op`, its aliases and other Slopmeister releases when finding the 1Password CLI. OpenCode starts through the pinned binary directly.
+The Rust candidate accepts `ikarus op` and the installed `op` alias. For workers and installed bots, enable `onepassword = true` under `[features]` in the private `~/.config/ikarus/config.toml`. Metadata and tier two also need `home_assistant = true`. The client reads these switches at run time and uses the existing private tier and approval files. A disabled feature returns 78 before contact.
+
+The launcher puts a private `op` link to the workspace's pinned Rust release first on the client's `PATH`. It stays on that release across updates. The wrapper skips the installed helper at `~/.local/bin/op`, its aliases and other Ikarus releases when finding the 1Password CLI. OpenCode starts through the pinned binary directly.
 
 Marked sessions (`SLOPMEISTER_SECRET_BROKER=1`) select the tier for `op run`. An installed Orca bot in its registered home also uses this route for masked tier-one `op run`. The client checks the chat signal, registered ID and name, host, supported agent, release, roster hash and private install record. Switching tools or models in Orca and editing the job text leave these checks intact. A missing or changed record in a bot home stops the command before provider contact. Ordinary unmarked terminals elsewhere pass commands through.
 
@@ -102,7 +104,7 @@ Only the operator orders this `needs_intent` route, in any session, for any vaul
 
 ## Home Assistant route
 
-`~/.config/slopmeister/op/home-assistant.json` holds `ask_url`, `answer_url` and `token`. The [host guide](../host/README.md#home-assistant-approval-route) owns the Linux Home Assistant deployment, the route and its credential. Secret resolution runs locally on either supported workstation. No Linux broker is required. The answer route refuses HTTP 404 immediately and reports a server error after three consecutive failed polls.
+`~/.config/slopmeister/op/home-assistant.json` holds `ask_url`, `answer_url` and `token`. The [host guide](../host/README.md#home-assistant-approval-route) owns the Linux Home Assistant deployment, the route and its credential. Secret resolution runs locally on either supported workstation. The answer route refuses HTTP 404 immediately and reports a server error after three consecutive failed polls.
 
 - The question is one `POST` to `ask_url` with the JSON fields `id`, `title`, `message` and `seconds`. The `id` is 32 random hex characters. `seconds` is 1800, the time in which a press counts. A redirect is refused. Success requires a JSON object with `accepted` set to the boolean `true`, not merely HTTP 200. The JSON has at most 3500 bytes, because Apple refuses a push above 4096. The command refuses a longer request before it asks, and the host refuses one while it reads.
 - The answer is one `GET` to `answer_url` with the token as bearer credential. It returns JSON with a map `decisions` from request ID to `approved` or `denied`, at the top level or under `attributes` as a Home Assistant state carries it.
@@ -136,6 +138,6 @@ This is a guardrail for cooperative agents, not a security boundary.
 - Tool rules match command text, so route words inside scripts, `sh -c` or Task targets are invisible. Agents can also set the route environment variable. Then only Home Assistant approval or desktop app authorization remains.
 - The tier-two account can write to its vaults. Nothing here offers item writes, and the rules keep `op item create`, `edit` and `delete` behind the operator's word.
 - Real `op` masks textual output, except transformed, encoded or split values. Commands can still write or send values, so the operator judges the command before approving.
-- All installed standing bots, including a manifest Dispatcher, can use masked tier-one lookups and [installed reads](service-actions.md) in Claude, agy, Codex and OpenCode. Leave code edits, writes, tier two, browser and Citrix logins to workers. Workers follow the [tier-two approval route](#tier-two). Masking protects output only. Choose a trusted child command. The chat signal and local files cannot isolate another process running as the same user.
+- All installed standing bots, including a manifest Dispatcher, can use masked tier-one lookups and [installed reads](service-actions.md) in every supported tool. Leave code edits, writes, tier two, browser and Citrix logins to workers. Workers follow the [tier-two approval route](#tier-two). Masking protects output only. Choose a trusted child command. The chat signal and local files cannot isolate another process running as the same user.
 - A standalone dispatcher outside installed bot homes has no secret mark or launcher identity. Its `op` uses the real desktop client. Route secret requests to the worker that owns the task.
 - The question in Home Assistant shows what this program read. Root, Docker administration and a compromised Home Assistant administrator can forge an approval, which is the hosts' existing accepted risk.

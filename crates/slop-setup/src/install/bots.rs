@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::bots::{self, Bot, Manifest};
+use crate::render::workspace;
 use serde_json::Value;
 
 pub(crate) struct Roster<'a> {
@@ -44,8 +45,9 @@ impl<'a> Roster<'a> {
         let mut managed = BTreeMap::new();
         let mut pending = vec![];
         if let Some(manifest) = manifest {
+            let settings = Paths::new(home)?.config_shown();
             let alias = bots::local(home)
-                .map_err(|_| io::Error::other("set the local alias in ~/.config/slop/host"))?;
+                .map_err(|_| io::Error::other(format!("set the local alias in {settings}/host")))?;
             let mut records: BTreeMap<String, Vec<_>> = BTreeMap::new();
             for path in homes.drain(..) {
                 let record: Value = serde_json::from_slice(&read(&path.join("bot.json"), false)?)?;
@@ -219,18 +221,27 @@ impl<'a> Roster<'a> {
         let mut selected = BTreeMap::new();
         for field in &bot.skills {
             let id = field.get_ref();
-            let dir = overlay.join(id);
-            parents(&dir, false)?;
-            let target = if dir.try_exists()? {
-                read(&dir.join("SKILL.md"), false)?;
-                dir
-            } else {
-                inventory
-                    .get(id)
-                    .ok_or_else(|| io::Error::other("missing rendered skill, run slop render"))?
-                    .clone()
-            };
-            selected.insert(id.clone(), target);
+            // Both names of a renamed skill lead to one link. A private version and an older
+            // release that a rollback restores can still have the older folder.
+            let folder = workspace::folder(id);
+            let names: Vec<_> = [Some(folder), workspace::old_name(folder)]
+                .into_iter()
+                .flatten()
+                .collect();
+            let mut private = None;
+            for name in &names {
+                let dir = overlay.join(name);
+                parents(&dir, false)?;
+                if dir.try_exists()? {
+                    read(&dir.join("SKILL.md"), false)?;
+                    private = Some(dir);
+                }
+            }
+            let rendered = || names.iter().find_map(|name| inventory.get(*name).cloned());
+            let target = private
+                .or_else(rendered)
+                .ok_or_else(|| io::Error::other("missing rendered skill, run ikarus render"))?;
+            selected.insert(folder.to_owned(), target);
         }
         Ok(selected)
     }

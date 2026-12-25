@@ -85,27 +85,37 @@ fn unsafe_mode(relative: &Path) -> io::Error {
 }
 
 impl Install {
-    pub(super) fn plan_op(&mut self, explicit: bool) -> io::Result<bool> {
+    pub(super) fn plan_link(&mut self, name: &str, explicit: bool) -> io::Result<bool> {
         const PYTHON_OP: &str = "c247277129f9e2883946603728b1f3e40bd42ad505c7bce66432567b69659e26";
         let root = Paths::new(&self.home)?.data();
         if crate::update::release(&root, "current")?.is_none() {
             if explicit {
-                return Err(io::Error::other("install a slop release before linking op"));
+                return Err(io::Error::other(format!(
+                    "install a release of Ikarus before linking {name}"
+                )));
             }
             return Ok(false);
         }
-        let path = self.home.join(OP);
+        if name == IKARUS && !crate::update::answers(&root, "current", "ikarus")? {
+            self.plan_unlink(&root)?;
+            return Ok(true);
+        }
+        let path = self.home.join(name);
         let before = Snapshot::inspect(&path)?;
         // A shell wrapper would rediscover itself on PATH. The Rust alias skips its own inode.
         let target = PathBuf::from("../share/slop/current/slop");
         let adopt = match &before.value {
             Entry::Missing => false,
             Entry::File(hash, mode)
-                if mode & 0o7022 == 0 && slop_core::api::hex::encode(hash) == PYTHON_OP =>
+                if name == OP
+                    && mode & 0o7022 == 0
+                    && slop_core::api::hex::encode(hash) == PYTHON_OP =>
             {
                 true
             }
-            Entry::Link(link) if *link == target => return Ok(true),
+            Entry::Link(link) if *link == target || *link == root.join("current/slop") => {
+                return Ok(true);
+            }
             _ => {
                 self.report("preserve foreign", &path);
                 return Ok(true);
@@ -120,6 +130,26 @@ impl Install {
             adopt,
         });
         Ok(true)
+    }
+
+    /// The rules of a release from before the second name know only `slop`, so that name must not start such a release.
+    fn plan_unlink(&mut self, root: &Path) -> io::Result<()> {
+        let path = self.home.join(IKARUS);
+        let before = Snapshot::inspect(&path)?;
+        let ours = |link: &Path| {
+            link == Path::new("../share/slop/current/slop") || link == root.join("current/slop")
+        };
+        if matches!(&before.value, Entry::Link(link) if ours(link)) {
+            self.report("unlink", &path);
+            self.actions.push(Change {
+                path,
+                before,
+                after: Entry::Missing,
+                bytes: vec![],
+                adopt: false,
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn plan_file(

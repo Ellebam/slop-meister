@@ -19,7 +19,13 @@ pub(crate) fn distribution(root: &Path) -> std::path::PathBuf {
         )
         .unwrap();
     }
-    fs::write(dist.join("manifest.tsv"), "skill\tsow\tshared\n").unwrap();
+    fs::create_dir_all(dist.join("codex/skills/plan")).unwrap();
+    fs::write(dist.join("codex/skills/plan/SKILL.md"), "Older name.").unwrap();
+    fs::write(
+        dist.join("manifest.tsv"),
+        "alias\tplan\tshared\nskill\tsow\tshared\n",
+    )
+    .unwrap();
     fs::write(
         dist.join("claude/settings.json"),
         render(Client::Claude, slop_policy::rules::SOURCE).unwrap(),
@@ -53,6 +59,8 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
         read(".agents/skills/sow/SKILL.md"),
         fs::read_to_string(dist.join("codex/skills/sow/SKILL.md")).unwrap()
     );
+    assert_eq!(read(".agents/skills/plan/SKILL.md"), "Older name.");
+    assert!(!ws.join(".claude/skills/plan").exists());
     assert!(read(".codex/hooks.json").contains("pinned slop"));
     let config: toml::Table = read(".codex/config.toml").parse().unwrap();
     let sandbox = &config["sandbox_workspace_write"];
@@ -62,6 +70,10 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
             ws.join(".slopmeister-tmp"),
             home.join(".slop-gate-slopmeister-unit")
         ])
+    );
+    assert_eq!(
+        config["features"]["omit_skill_descriptions"].as_bool(),
+        Some(false)
     );
     assert_eq!(sandbox["exclude_slash_tmp"].as_bool(), Some(true));
     assert_eq!(sandbox["exclude_tmpdir_env_var"].as_bool(), Some(true));
@@ -181,13 +193,13 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
             .split_once("This session is a weekly update session for housekeeping.")
             .unwrap();
         for expected in [
-            "slop cellar status",
-            "slop cellar commit",
-            "slop install drift",
-            "slop workspace remove",
-            "slop slot down",
-            "slop install clean",
-            "slop doctor",
+            "ikarus cellar status",
+            "ikarus cellar commit",
+            "ikarus install drift",
+            "ikarus workspace remove",
+            "ikarus slot down",
+            "ikarus install clean",
+            "ikarus doctor",
         ] {
             assert!(section.contains(expected), "{doc} missing {expected}");
         }
@@ -226,7 +238,11 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
         .filter_map(Value::as_str)
         .find(|s| s.starts_with("Declared weekly housekeeping session:"))
         .unwrap();
-    assert!(exception.contains("slop workspace remove") && exception.contains("slop slot down"));
+    assert!(
+        exception.contains("ikarus workspace remove")
+            && exception.contains("ikarus slot down")
+            && exception.contains("slop is the same program")
+    );
     assert!(!exception.contains("task workspace:remove") && !exception.contains("task slot:down"));
 
     let deny_deny = render("deny", "deny", false);
@@ -402,6 +418,77 @@ fn only_the_update_check_of_agy_is_no_occupant() {
 }
 
 #[test]
+fn only_the_window_of_opencode_counts_not_its_own_server() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    // As a window it starts itself once more with the arguments after the first and prints the number of that child.
+    let source = ws.join("opencode.rs");
+    fs::write(
+        &source,
+        r#"use std::process::{Command, Stdio};
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let _child = (args[0] == "window").then(|| {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let child = cmd.args(&args[1..]).stdin(Stdio::piped()).spawn().unwrap();
+        println!("{}", child.id());
+        child
+    });
+    std::io::stdin().read_line(&mut String::new()).unwrap();
+}"#,
+    )
+    .unwrap();
+    let program = ws.join("opencode");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc)
+        .arg("-o")
+        .args([&program, &source])
+        .status();
+    assert!(built.unwrap().success());
+    // The child ends with its window, because its open stdin closes.
+    let window = |args: &[&str]| {
+        let mut cmd = Command::new(&program);
+        cmd.arg("window").args(args);
+        let mut child = Reap(
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut line = String::new();
+        BufReader::new(child.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        (u64::from(child.0.id()), line.trim().parse().unwrap(), child)
+    };
+    let count = |ids: &[u64]| -> Vec<u64> {
+        let rows: String = ids
+            .iter()
+            .map(|id| format!("p{id}\ncopencode\nn{}\n", ws.display()))
+            .collect();
+        let found = super::collect_occupants(&ws, &rows).unwrap();
+        found.iter().map(|v| v["pid"].as_u64().unwrap()).collect()
+    };
+
+    let (own, server, _one) = window(&["serve", "--stdio", "--port", "0"]);
+    assert_eq!(count(&[own, server]), [own]);
+    assert_eq!(count(&[server, own]), [own]);
+    // Without its window in the folder the server counts, and so does every other start.
+    assert_eq!(count(&[server]), [server]);
+    for args in [
+        &["serve", "--port", "0"][..],
+        &["run", "serve", "--stdio"],
+        &["--session", "one"],
+    ] {
+        let (own, other, _two) = window(args);
+        assert_eq!(count(&[own, other]), [own, other], "{args:?}");
+    }
+}
+
+#[test]
 fn failing_ps_guest() {
     use std::process::Command;
 
@@ -430,4 +517,49 @@ fn failing_ps_guest() {
     let live_rows = format!("p{live_pid}\ncclaude\nn{}\n", ws.display());
     let err = super::collect_occupants(&ws, &live_rows).unwrap_err();
     assert!(err.contains("ps failed (1)"), "{err}");
+}
+
+#[test]
+fn delivered_rules_carry_the_merge_permission_under_both_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let ws = home.join("work");
+    let dist = distribution(&ws);
+    let state = json!({"plot":"slopmeister","worktree":ws,"task":"slopmeister-unit","directory":false,"commit":"allow","shipping":"allow","grants":[],"service_actions":[]});
+    let rules = |tables: &[(&str, &str)]| {
+        let mut plot: toml::Table = include_str!("../../../../assets/plots/slopmeister/plot.toml")
+            .parse()
+            .unwrap();
+        for (name, value) in tables {
+            let table = toml::Table::from_iter([("acceptance".into(), (*value).into())]);
+            plot.insert((*name).into(), table.into());
+        }
+        build(&dist, &ws.join("slop"), &ws, &state, &plot, &home)
+    };
+    let line = |value: &str| {
+        format!("\nAutopilot (old name Hypergrowth) acceptance for this plot is {value}.\n")
+    };
+    for (tables, value) in [
+        (vec![], "proof"),
+        (vec![("autopilot", "operator")], "operator"),
+        (vec![("hypergrowth", "operator")], "operator"),
+        (vec![("autopilot", "by-risk")], "by-risk"),
+        (vec![("hypergrowth", "live")], "live"),
+    ] {
+        let files = rules(&tables).unwrap();
+        for file in ["AGENTS.md", "CLAUDE.md"] {
+            let text = std::str::from_utf8(&files[file].0).unwrap();
+            assert!(text.contains(&line(value)), "{tables:?} {file}");
+            assert_eq!(text.matches("acceptance for this plot is").count(), 1);
+        }
+    }
+    // The delivery refuses by itself, so a caller without the check cannot loosen a plot.
+    for tables in [
+        vec![("autopilot", "live"), ("hypergrowth", "operator")],
+        vec![("autopilot", "operator"), ("hypergrowth", "live")],
+        vec![("autopilot", "anything")],
+        vec![("hypergrowth", "anything")],
+    ] {
+        assert!(rules(&tables).is_err(), "{tables:?}");
+    }
 }

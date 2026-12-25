@@ -6,7 +6,7 @@ fn adoption_only_writes_reviewed_config() {
     let t = Setup::new();
     let home = &t.home;
     let old = home.join(".config/slopmeister");
-    let cfg = home.join(".config/slop");
+    let cfg = home.join(".config/ikarus");
     let vault = home.join(".slopmeister/vault");
     let sessions = home.join(".slopmeister/sessions");
     let history = home.join(".vault-git/obsidian.git");
@@ -102,7 +102,7 @@ fn adoption_only_writes_reviewed_config() {
         } else {
             t.ok(&headless)
         };
-        assert!(result.contains("slop install --diff"));
+        assert!(result.contains("ikarus install --diff"));
         let saved = snapshot(&cfg);
         assert!(saved.values().all(|(m, _)| m & 0o077 == 0));
         assert_eq!(text(cfg.join("host")).trim(), "sample");
@@ -183,7 +183,7 @@ fn configured_remote_board_never_posts_locally() {
     let local = r#"{"mode":"local"}"#;
     let remote = r#"{"mode":"remote"}"#;
     let hosts = r#"{"board":{"hosts":{"relay":{}}}}"#;
-    let adopt = "slop onboard --adopt-existing";
+    let adopt = "ikarus onboard --adopt-existing";
     let override_args = ["--board", "local"];
     put(legacy.join("board.json"), local);
     cli("list", &[], "");

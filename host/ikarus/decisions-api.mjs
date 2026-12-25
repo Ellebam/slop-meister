@@ -1,4 +1,4 @@
-// The data routes of the decision board, called by the page itself. Slopmeister's docs/board-data.md owns the contract.
+// The data routes of the decision board, called by the page itself. docs/board-data.md owns the contract.
 // Every request is a simple one: a plain GET, or a form POST without a custom header. So the browser sends no preflight.
 // The board knows the operator by the tailnet connection, so no credentials go along. A refused address reads as a network error.
 

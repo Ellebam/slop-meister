@@ -101,7 +101,7 @@ pub(crate) fn register(ws: &Path, result: &mut Value) -> Result<(), String> {
     }
     result["proof_run"] = binding["run"].clone();
     result["next"] = json!(
-        "In the proof terminal run slop spine receipt tester --candidate <digest> --verdict pass|fail --evidence-file <file>"
+        "In the proof terminal run ikarus spine receipt tester --candidate <digest> --verdict pass|fail --evidence-file <file>"
     );
     child["proof_route"] = binding;
     state::save(&dir.join("state.json"), &child).map_err(|_| "cannot bind proof owner".into())

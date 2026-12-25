@@ -377,7 +377,7 @@ fn check(ws: &Path, finish: bool, restart: bool) -> Result<(Value, BTreeSet<Stri
     let names = found.as_object().unwrap().keys();
     if let Some(name) = names.chain(saved.keys()).find(changed) {
         let hint = if s["files"][name].is_null() {
-            "slop workspace check removes it if it is committed and unchanged"
+            "ikarus workspace check removes it if it is committed and unchanged"
         } else {
             "It was delivered. If a merge replaced it, launch a new workspace"
         };
@@ -409,7 +409,7 @@ fn check(ws: &Path, finish: bool, restart: bool) -> Result<(Value, BTreeSet<Stri
         }
         if !restart && read(&dir.join("spine.lock.toml"))? != text.as_bytes() {
             return Err(
-                "a restart with --repin stopped halfway. Finish it with slop launch and --redispatch"
+                "a restart with --repin stopped halfway. Finish it with ikarus launch and --redispatch"
                     .into(),
             );
         }
