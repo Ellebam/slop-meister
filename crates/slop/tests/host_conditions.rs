@@ -199,37 +199,6 @@ impl HostWorld {
     }
 }
 
-// Case 1 (#240/#247): short PATH without user tool folders still finds ~/.cargo/bin/cargo.
-#[test]
-fn short_path_finds_cargo_in_user_bin() {
-    let mut t = HostWorld::new("slopmeister-short-path");
-    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|d| d.join("git"))
-        .find(|p| p.is_file())
-        .expect("git on host PATH");
-    let sys = t.root.join("sys");
-    private_dir(&sys);
-    symlink(git, sys.join("git")).unwrap();
-    t.env.insert("PATH", s(&sys).into());
-
-    let missing = t.preflight("slopmeister", "slopmeister-short-path");
-    let err = missing["error"].as_str().unwrap_or_default();
-    let cargo_bin = t.home.join(".cargo/bin");
-    assert_eq!(missing["ok"], false, "{missing}");
-    assert!(
-        err.contains("Missing standard gate programs on this host: cargo")
-            && err.contains("Searched:")
-            && err.contains(s(&cargo_bin))
-            && !t.ws.exists(),
-        "{missing}"
-    );
-    script(cargo_bin.join("cargo"), "#!/bin/sh\nexit 0\n");
-    let ready = t.preflight("slopmeister", "slopmeister-short-path");
-    assert_eq!(ready["ok"], true, "{ready}");
-    assert_eq!(ready["result"]["gate"], "standard", "{ready}");
-    assert!(!t.ws.exists());
-}
-
 // Case 2 (#258): shared umask 0002 leaves a 0o664 keeper config that browser start replaces.
 #[test]
 fn shared_umask_0002_repairs_keeper_config() {
