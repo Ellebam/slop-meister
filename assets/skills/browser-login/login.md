@@ -2,7 +2,7 @@
 
 The [skill](SKILL.md) owns the procedure and its limits. This file owns the credential steps.
 
-Start at the service's address in the login file. If the page is already signed in, skip to the proof. Otherwise read the file's flow and inspect each page you can reach. The model supplies references and selectors. The session's op resolves values directly to this consumer, which fills the page without native typing. Do not describe this as the model receiving or typing a password. A native permission refusal is still binding.
+Start at the service's address in the login entry that the [login index](SKILL.md#bound-the-task) leads to. Below, the login file is the note with that entry. If the page is already signed in, skip to the proof. Otherwise read the file's flow and inspect each page you can reach. The model supplies references and selectors. The session's op resolves values directly to this consumer, which fills the page without native typing. Do not describe this as the model receiving or typing a password. A native permission refusal is still binding.
 
 Create an owner-only env file outside Git with the references of the whole login, using `BROWSER_LOGIN_USERNAME`, `BROWSER_LOGIN_PASSWORD` or `BROWSER_LOGIN_OTP`. A [mailed code](#mailed-codes) has no line there. Never put resolved values in a command, file, message or model tool argument. One `fill` takes up to four `--step` values in page order, so one approval covers the whole login. Each step names that page's exact URL, up to two fields and the control to press.
 
@@ -43,7 +43,7 @@ op tier-two --reason "Enter the sign-in code for the requested browser task" -- 
 
 The entry checks that a Microsoft tab of this session's own state shows the code field and names that account, then enters the code and submits it. It reads no code from the emulator. It prints only its result, never the code. `AUTHENTICATOR_CODE_ENTERED` means the code was submitted, so verify the next page. `AUTHENTICATOR_CODE_NOT_ENTERED` means no code was submitted, because the reference gave no valid code or the page was not ready. `AUTHENTICATOR_WRONG_ACCOUNT` means the page does not name that account. Report these two. After `AUTHENTICATOR_NO_CODE_PAGE`, read the task tab once and run the entry only when it shows the code page. After `AUTHENTICATOR_CODE_UNCONFIRMED`, read the task tab and do not submit again.
 
-When 1Password holds no code for the account, follow the emulator order of the vault's MFA approval note and start the sign-in again. The operator's phone is the last resort.
+When the account's login entry names no 1Password code, follow the emulator order of the vault's MFA approval note and start the sign-in again. The operator's phone is the last resort.
 
 A login form can sit in an embedded frame from another origin, which `snapshot` shows. For such a page, add `"frame": "<frame-address>"` to its step. `url` stays the tab's address. `frame` is the exact address of the frame that holds the fields and the control, and the selectors name elements inside it. Read it with `eval '() => [...document.querySelectorAll("iframe")].map(frame => frame.src)'`. The consumer uses only the one direct child frame of the tab at that origin and path, and `FRAME_UNAVAILABLE` means none or several matched.
 
@@ -55,7 +55,7 @@ Every `run` command is refused while a password or code field holds a value, or 
 
 ## Mailed codes
 
-Use a mailed code only when the account has no 1Password code, Authenticator code, push or number request. It must be fresh, for a sign-in that this task has just started, and is used once. Never use one for a password reset, account recovery, a change of security settings, lasting trust for a device, a bank or a payment. Ask only the mail reader that the vault's MFA approval note names. Without one, report the sign-in as operator only.
+Use a mailed code only when the account's login entry names no 1Password code, Authenticator code, push or number request. It must be fresh, for a sign-in that this task has just started, and is used once. Never use one for a password reset, account recovery, a change of security settings, lasting trust for a device, a bank or a payment. Ask only the mail reader that the vault's MFA approval note names. Without one, report the sign-in as operator only.
 
 Give the code page its own step, with `BROWSER_LOGIN_MAIL_CODE` as its only field, once per `fill`. It can come before the password page. Split boxes work as above.
 
