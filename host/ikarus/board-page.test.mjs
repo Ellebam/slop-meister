@@ -104,7 +104,7 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
     await page.locator('#board-body button.row').filter({hasText: 'w09'}).evaluate(row => row.click()); await page.locator('#card').waitFor();
     // a point of the scene that no object holds, and that no sheet covers
     const empty = await page.evaluate(() => { const E = window.__ikarus; for (let y = 130; y < 700; y += 20) for (let x = 10; x < 380; x += 20) if (!E.pick(x, y) && document.elementFromPoint(x, y)?.tagName === 'CANVAS') return {x, y}; });
-    assert.ok(empty, 'the scene has an empty point'); await page.mouse.click(empty.x, empty.y); await page.waitForTimeout(300);
+    assert.ok(empty, 'the scene has an empty point'); await page.mouse.click(empty.x, empty.y); await page.locator('#card').waitFor({state: 'hidden'});
     assert.equal(await page.locator('#card').isHidden(), true, 'the card is closed'); assert.equal(await page.locator('#board').isVisible(), true, 'the Agents panel is back'); assert.equal(await scroll(), 150);
     await page.locator('#board-close').click();
     // A card opened from the scene does not bring the Agents panel back.
