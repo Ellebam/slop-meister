@@ -333,8 +333,9 @@ pub fn build(
     if s["weekly_housekeeping"] == true {
         rules.push(json!(HOUSEKEEPING_EXCEPTION));
     }
-    let access =
-        json!({"permissions":perms,"hooks":hooks,"sandbox":{"enabled":false},"autoMode":mode});
+    // Claude ignores this switch in the project file. Workers never used the account's skills.
+    let access = json!({"permissions":perms,"hooks":hooks,"sandbox":{"enabled":false},
+        "autoMode":mode,"syncClaudeAiSkills":false});
     settings["hooks"] = json!({"SessionStart":[{"matcher":"resume","hooks":[{"type":"command","command":format!("{command} account stop"),"timeout":60}]}]});
     add(
         &mut files,

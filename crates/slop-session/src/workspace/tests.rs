@@ -231,6 +231,7 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
     }
     let access: Value =
         serde_json::from_slice(&allow_deny[".claude/access-settings.json"].0).unwrap();
+    assert_eq!(access["syncClaudeAiSkills"], false);
     let exception = access["autoMode"]["allow"]
         .as_array()
         .unwrap()
