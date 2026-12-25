@@ -23,7 +23,12 @@ pub(super) fn stalled(due: &[Value]) -> String {
         let worker = plain(path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
         if v["review"] == "wait-over" {
             out.push_str(&format!(
-                " {worker}: still waits after its time, its line is `waitingOn` in that file."
+                " {worker}: still waits after its time, its line is `waitingOn` in that file.{}",
+                if v["last"] == true {
+                    " This is the last reminder."
+                } else {
+                    ""
+                }
             ));
             continue;
         }
@@ -36,8 +41,10 @@ pub(super) fn stalled(due: &[Value]) -> String {
         }
         let wake = if v["review"] == "nudge" {
             "first"
+        } else if v["last"] == true {
+            "third and last"
         } else {
-            "second and last"
+            "second"
         };
         let command = match v["runningCommand"]["name"].as_str() {
             // A process that outlived its agent stays in the item.

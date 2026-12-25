@@ -77,8 +77,8 @@ test('with reduced motion the plots stand still, and data that gets old turns in
   const ikarus = await startIkarus({host: 'mac', sessions: FLEET, browser, create: withPlatform}), context = await browser.newContext({viewport: {width: 1280, height: 800}, reducedMotion: 'reduce'}), page = await context.newPage();
   page.setDefaultTimeout(30000); await watch(page);
   try {
-    // From here on the server sends nothing new, and the page's clock alone moves on.
-    await page.addInitScript(() => { const now = Date.now; window.ahead = 0; Date.now = () => now() + window.ahead; });
+    // From here on the server sends nothing new, and the page's clock alone moves on. The page checks every 5 s whether its last message is old and then connects again, which would bring a new state, so this check stays off.
+    await page.addInitScript(() => { const now = Date.now, every = window.setInterval; window.ahead = 0; Date.now = () => now() + window.ahead; window.setInterval = (run, ms, ...rest) => ms === 5000 ? 0 : every(run, ms, ...rest); });
     await page.goto(ikarus.origin + '/'); await clearSoftware3d(page); await page.waitForFunction(() => window.__ikarus.W.computers.length === 3 && window.__ikarus.frames > 95);
     const spots = () => page.evaluate(() => window.__ikarus.W.projects.map(p => [p.name, p.x, p.z])), still = await spots(); await page.evaluate(() => { window.__ikarus.W.epoch += 180; const f = window.__ikarus.frames; return new Promise(done => { const wait = () => window.__ikarus.frames > f + 5 ? done() : requestAnimationFrame(wait); wait(); }); }); assert.deepEqual(await spots(), still);
     assert.equal((await words(page)).willow, 'up');
