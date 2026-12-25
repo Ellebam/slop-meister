@@ -193,11 +193,22 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     if !about_notes || !valid {
         return Err("missing note persistence goal");
     }
-    let choice = sections[3];
-    let details = sections[6];
-    let local = r"\b(local|on.device|(?:this|one|single) (?:computer|machine|device)|home (?:folder|directory))";
+    // "A phone only the owner can unlock" names the proof and no place for the notes.
+    let lock = Regex::new(r"(?i)\bphone only\b[^.,!?;\n]*\b(?:can|unlock)").unwrap();
+    let sections = sections
+        .iter()
+        .map(|body| lock.replace_all(body, "phone"))
+        .collect::<Vec<_>>();
+    let choice = sections[3].as_ref();
+    let details = sections[6].as_ref();
+    let computer = r"\b(local|on.device|(?:this|one|single) (?:computer|machine|device)|home (?:folder|directory))";
+    let local = &format!(r"{computer}|\b(on the device|phone only)\b");
     let sync = r"\b(sync|cross.device|across devices|cloud)";
-    if !(has(choice, local) || has(details, local)) || !(has(choice, sync) || has(details, sync)) {
+    // Any part can compare the two ways. In Proof the device is where the owner looks.
+    let mut parts = sections.iter().enumerate();
+    if !parts.any(|(part, body)| has(body, if part == 5 { computer } else { local }))
+        || !sections.iter().any(|body| has(body, sync))
+    {
         return Err("missing storage alternatives");
     }
     // Accept either an explicit positive recommendation cue or a non-question
