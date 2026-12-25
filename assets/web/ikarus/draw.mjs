@@ -19,7 +19,7 @@ export function addDrawing(E) {
     const full = a0 === 0 && frac === 1 ? unitRing(n) : null;
     for (let i = 0; i <= n; i++) { const dx = (full ? full[i * 2] : cos(a0 + frac * TAU * i / n)) * rad, dz = (full ? full[i * 2 + 1] : sin(a0 + frac * TAU * i / n)) * rad, nx = x + dx * cn + dz * ct * sn, ny = y + dz * st, nz = z - dx * sn + dz * ct * cn;
       if (i) R.seg(px, py, pz, nx, ny, nz, w, c[0], c[1], c[2], al, al); px = nx; py = ny; pz = nz; } };
-  // the inner ring of our own things and the outer ring of the outside services, both very faint
+  // the ring of our own things, very faint. The outside services stand without a line.
   const rings = () => { for (const [a, b, z] of E.W.rings || []) for (let i = 0; i < 96; i++) { const p = i / 96 * TAU, q = (i + 1) / 96 * TAU; E.seg(a * sin(p), 0, z + b * cos(p), a * sin(q), 0, z + b * cos(q), -1.1, C.gone, .2, .2); } };
   E.orbits = () => {
     rings(); let count = 0;
@@ -27,7 +27,8 @@ export function addDrawing(E) {
       const o = a.anchor;
       if (!E.inFocus(a) || !o || a.route || a.vis < .95 || (!o.mid && o.vis < .95)) continue;
       if (++count > 24) break;
-      E.flatRing(o.x, o.y, o.z, a.orad, -1.15, C.files, E.phone ? .065 : .09, E.phone ? 28 : 40, a.otilt, 0, 1, a.onode);
+      // strong enough to stay visible beside the line of the ring
+      E.flatRing(o.x, o.y, o.z, a.orad, -1.15, C.files, E.phone ? .22 : .17, E.phone ? 28 : 40, a.otilt, 0, 1, a.onode);
     }
   };
   E.beacon = (o, rad) => { const c = ['failed', 'approval'].includes(o.why) ? C.fail : C.need, t = reduce ? .4 : E.t;
