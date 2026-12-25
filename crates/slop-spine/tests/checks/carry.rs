@@ -186,6 +186,19 @@ fn a_gate_does_not_count_after_changes_by_hand() {
     line.w.absent();
     fs::remove_file(line.w.repo.join("untracked")).unwrap();
 
+    // A push sends the real commit, so a local replacement proves nothing.
+    write(&line.w.repo, "hidden", "by hand\n");
+    line.commit("Add hidden");
+    let real = line.w.git(&["rev-parse", "HEAD"]);
+    line.w.git(&["reset", "-q", "--hard", &line.tested]);
+    line.merge("origin/main");
+    let clean = line.w.git(&["rev-parse", "HEAD"]);
+    line.w.git(&["replace", &real, &clean]);
+    line.w.git(&["reset", "-q", "--hard", &real]);
+    line.refused(after);
+    line.w.git(&["replace", "-d", &real]);
+    line.merge("origin/main");
+
     // The same merge with its own gate passes.
     line.test();
     assert_eq!(line.w.slop(DELIVER)["pushed"], true);
@@ -239,7 +252,12 @@ fn a_gate_does_not_count_when_both_sides_changed_a_file() {
         .unwrap();
     assert!(!merge.status.success(), "{merge:?}");
     line.commit("Merge");
-    line.refused("Git cannot make it without a conflict");
+    let stopped = "Git cannot make it without a conflict";
+    line.refused(stopped);
+    // With this setting Git leaves the file behind without a word.
+    line.w.git(&["config", "merge.renames", "false"]);
+    line.merge("origin/main");
+    line.refused(stopped);
 }
 
 #[test]
@@ -348,4 +366,19 @@ fn a_merge_keeps_the_depth_and_the_other_proof() {
     state::save(&path, &gate).unwrap();
     line.w.fails(DELIVER, "gate requires mutation depth");
     line.w.absent();
+}
+
+#[test]
+fn a_merge_does_not_keep_the_benchmark() {
+    let line = Line::new(
+        "benchmark={command=['true'],timeout_s=10}\n[profile.default]\nperformance='high'",
+    );
+    line.w.slop(&["spine", "bench"]);
+    line.grow("one");
+    line.merge("origin/main");
+    line.w.slop(&["candidate", "freeze"]);
+    line.w.fails(DELIVER, "foreign bench record");
+    line.w.absent();
+    line.w.slop(&["spine", "bench"]);
+    line.accepted();
 }

@@ -20,25 +20,29 @@ pub(crate) fn gate(s: &Session, id: &str, base: &str) -> Result<String> {
     Ok(format!("passed before the merge of {base}"))
 }
 
+/// Reads the objects that a push sends, never their local replacements.
+fn git(s: &Session, args: &[&str]) -> Result<String> {
+    s.git(&[&["--no-replace-objects"], args].concat())
+}
+
 fn paths(s: &Session, from: &str, to: &str) -> Result<Vec<String>> {
     // Without rename detection a renamed file counts under both names.
     let args = "diff-tree -r -z --no-renames --ignore-submodules=none --name-only";
     let args: Vec<_> = args.split(' ').chain([from, to]).collect();
-    let list = s.git(&args)?;
+    let list = git(s, &args)?;
     Ok(list.split_terminator('\0').map(Into::into).collect())
 }
 
 fn merges(s: &Session, r: &Record, base: &str) -> Result<()> {
     let live = ship::remote(s, &format!("refs/heads/{base}"))?.ok_or("missing default branch")?;
     let name = format!("refs/remotes/origin/{base}^{{commit}}");
-    let fetched = s
-        .git(&["rev-parse", "--verify", "-q", &name])
+    let fetched = git(s, &["rev-parse", "--verify", "-q", &name])
         .map_err(|_| format!("origin/{base} is not fetched"))?;
     let mut newest = Some(fetched);
-    let mut at = s.git(&["rev-parse", "HEAD"])?;
+    let mut at = git(s, &["rev-parse", "HEAD"])?;
     loop {
-        let tree = s.git(&["rev-parse", &format!("{at}^{{tree}}")])?;
-        let line = s.git(&["rev-list", "--parents", "-1", &at])?;
+        let tree = git(s, &["rev-parse", &format!("{at}^{{tree}}")])?;
+        let line = git(s, &["rev-list", "--parents", "-1", &at])?;
         let parents: Vec<_> = line.split(' ').skip(1).collect();
         // The record names its version by a digest, so a commit proves by itself that it is the tested one.
         // A version that was frozen before its commit names the parent.
@@ -66,11 +70,14 @@ fn merges(s: &Session, r: &Record, base: &str) -> Result<()> {
 }
 
 fn clean(s: &Session, base: &str, live: &str, ours: &str, theirs: &str, tree: &str) -> Result<()> {
-    let fork = s.git(&["merge-base", "--all", ours, theirs])?;
+    let fork = git(s, &["merge-base", "--all", ours, theirs])?;
     if !candidate::oid(&fork) {
         return Err("its two sides have more than one common start".into());
     }
-    let line = s.git(&["rev-list", "--first-parent", live, &format!("^{fork}")])?;
+    let line = git(
+        s,
+        &["rev-list", "--first-parent", live, &format!("^{fork}")],
+    )?;
     if !line.lines().any(|id| id == theirs) {
         return Err(format!("it brings in a commit that is not on {base}"));
     }
@@ -80,11 +87,11 @@ fn clean(s: &Session, base: &str, live: &str, ours: &str, theirs: &str, tree: &s
         let path = sanitize(path);
         return Err(format!("{base} and the branch both changed {path}"));
     }
-    // Git may move a new file into a renamed folder without a word. That is a conflict here.
-    let folders = "merge.directoryRenames=conflict";
-    let made = s
-        .git(&["-c", folders, "merge-tree", "--write-tree", ours, theirs])
-        .map_err(|_| "Git cannot make it without a conflict")?;
+    // Settings can let Git move a new file into a renamed folder, or leave it behind, without a word.
+    // That is a conflict here.
+    let set = "-c merge.renames=true -c merge.directoryRenames=conflict merge-tree --write-tree";
+    let args: Vec<_> = set.split(' ').chain([ours, theirs]).collect();
+    let made = git(s, &args).map_err(|_| "Git cannot make it without a conflict")?;
     if made != tree {
         return Err("it holds a change that Git does not make by itself".into());
     }
