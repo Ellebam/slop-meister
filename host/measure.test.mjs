@@ -84,9 +84,11 @@ test('measure pairs events on each host and never prints private source fields',
   // A review with a result counts from the cost record, in the interval and for this task only.
   const review = { kind: 'review', task: 'shop-private', mode: 'diff', verdict: 'failed', start: Date.parse(stamp(90)) / 1000 }
   const cost = '.local/state/slop/cost.jsonl'
-  write(cost, [review, review, review, { ...review, verdict: null }, { ...review, mode: 'plan' },
+  write(cost, 'broken\nnull\n' + [review, review, review, { ...review, verdict: null }, { ...review, mode: 'plan' },
     { ...review, task: 'shop-other' }, { ...review, start: review.start - 86400 }].map(r => JSON.stringify(r)).join('\n') + '\n')
-  assert.equal(JSON.parse(run().stdout).local.shop.diff_per_pr, 3)
+  const counted = JSON.parse(run().stdout).local
+  assert.equal(counted.shop.diff_per_pr, 3)
+  assert.equal(counted.unread, 2)
   rmSync(join(home, cost))
   // The old and the new name count the same, for the argument and for the address of the checkout.
   for (const url of ['git@github.com:org/repo.git', 'https://github.com/org/old', 'ssh://git@github.com/Org/Old.git']) {

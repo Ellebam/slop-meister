@@ -148,9 +148,11 @@ async function collect(start, end, plots) {
     const file = join(home, '.local/state/slop/cost.jsonl')
     if (fs.realpathSync(file) !== file) throw Error()
     for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
-      const r = JSON.parse(line)
-      if (r.kind === 'review' && r.mode === 'diff' && r.verdict && r.start * 1000 >= start && r.start * 1000 < end)
-        recorded.set(r.task, (recorded.get(r.task) ?? 0) + 1)
+      try {
+        const r = JSON.parse(line)
+        if (r.kind === 'review' && r.mode === 'diff' && r.verdict && r.start * 1000 >= start && r.start * 1000 < end)
+          recorded.set(r.task, (recorded.get(r.task) ?? 0) + 1)
+      } catch { unread++ }
     }
   } catch (e) { if (e.code !== 'ENOENT') unread++ }
 
