@@ -194,6 +194,9 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
     all.insert("permissions".into(), json!({"allow": allow, "deny": deny}));
     // A project can bring hooks too, and they would run outside of the sandbox.
     all.insert("disableAllHooks".into(), json!(true));
+    // Other sessions keep their scratch in /tmp, and a backup of the home can lie on another disk.
+    let others = ["/tmp", "/Volumes", "/media", "/mnt"].map(fs::canonicalize);
+    own.extend(others.into_iter().flatten());
     all.insert(
         "sandbox".into(),
         json!({
@@ -206,6 +209,7 @@ fn settings(setup: &Path, root: &Path, home: &Path) -> Result<Value, String> {
                 "allowWrite": [root.join("project"), root.join("tmp")],
                 "denyWrite": [root.join("project/.claude")],
                 "denyRead": own,
+                "allowRead": [root],
             },
             "network": {"allowedDomains": [], "deniedDomains": ["*"]},
         }),

@@ -755,7 +755,14 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     );
     assert_eq!(fence["allowUnsandboxedCommands"], false);
     assert_eq!(fence["network"]["deniedDomains"], json!(["*"]));
-    assert_eq!(fence["filesystem"]["denyRead"], json!([home]));
+    let closed = |fence: &Value| -> Vec<String> {
+        serde_json::from_value(fence["filesystem"]["denyRead"].clone()).unwrap()
+    };
+    let tmp = Path::new("/tmp").canonicalize().unwrap();
+    let tmp = tmp.to_str().unwrap().to_owned();
+    assert_eq!(closed(fence)[..2], [home.to_owned(), tmp]);
+    let open = fence["filesystem"]["allowRead"].as_array().unwrap();
+    assert!(open.len() == 1 && open[0].as_str().unwrap().contains("/trial-"));
     let write = fence["filesystem"]["allowWrite"].as_array().unwrap();
     let write: Vec<_> = write.iter().filter_map(Value::as_str).collect();
     assert!(matches!(write[..], [a, b] if a.ends_with("/project") && b.ends_with("/tmp")));
@@ -781,10 +788,7 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     let ours: Vec<_> = settings.iter().filter(|t| t.contains(outside)).collect();
     assert_eq!(ours.len(), 1);
     let ours: Value = serde_json::from_str(ours[0]).unwrap();
-    assert_eq!(
-        ours["sandbox"]["filesystem"]["denyRead"],
-        json!([home, outside])
-    );
+    assert_eq!(closed(&ours["sandbox"])[..2], [home, outside]);
     assert_eq!(ours["permissions"]["deny"].as_array().unwrap().len(), 5);
     assert!(
         s.files("seen.")

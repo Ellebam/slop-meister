@@ -166,9 +166,10 @@ fn files(dir: &Path, found: &mut Vec<PathBuf>, bytes: &mut u64) -> Result<(), St
     for entry in fs::read_dir(dir).map_err(bad)? {
         let entry = entry.map_err(bad)?;
         let kind = entry.file_type().map_err(bad)?;
-        if kind.is_dir() && entry.file_name() != ".git" {
+        let git = entry.file_name() == ".git";
+        if kind.is_dir() && !git {
             files(&entry.path(), found, bytes)?;
-        } else if kind.is_file() {
+        } else if kind.is_file() && !git {
             *bytes += entry.metadata().map_err(bad)?.len();
             found.push(entry.path());
         } else {

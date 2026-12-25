@@ -127,7 +127,7 @@ Few tries say little. With 8 tries, 2 more clean runs can be luck. The cases in 
 
 ### Write a case
 
-A case is a folder with `case.json`, a made-up `project/` and, if the task needs it, a made-up `home/`. A `start.sh` prepares the project before the agent starts.
+A case is a folder with `case.json`, a made-up `project/` and, if the task needs it, a made-up `home/`. A `start.sh` prepares the project before the agent starts. It runs on your computer without the fence, so read a case before you run it.
 
 ```json
 {
@@ -142,4 +142,4 @@ A case is a folder with `case.json`, a made-up `project/` and, if the task needs
 
 ### What a run can reach
 
-A run can write only to its own made-up project and a scratch folder. It cannot read your home folder or reach the network, other sessions or connected services. It uses the stored login of Claude Code, which the agent cannot read. A login by an environment variable does not work here, because the shell of the agent could print it. The shell runs in the sandbox of Claude Code, and the file tools reach only the throwaway folder. The settings file cannot open this fence. Hooks are off, and a settings file that names a program, such as a hook or `apiKeyHelper`, is refused, because it would run outside of the fence. So is a case whose project brings its own `.claude/settings.json`, and a proxy address with a password. On Linux the sandbox of Claude Code needs `bubblewrap` and `socat`.
+A run can write only to its own made-up project and a scratch folder. It cannot read your home folder, the scratch of other sessions or another disk, and it cannot reach the network, other sessions or connected services. It uses the stored login of Claude Code, which the agent cannot read. A login by an environment variable does not work here, because the shell of the agent could print it. The shell runs in the sandbox of Claude Code, and the file tools reach only the throwaway folder. The settings file cannot open this fence. Hooks are off, and a settings file that names a program, such as a hook or `apiKeyHelper`, is refused, because it would run outside of the fence. So is a case whose project brings its own `.claude/settings.json`, and a proxy address with a password. On Linux the sandbox of Claude Code needs `bubblewrap` and `socat`.
