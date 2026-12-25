@@ -200,6 +200,8 @@ fn installed_timer_wakes_without_the_board_and_harvests() {
 }
 #[path = "watch/ci.rs"]
 mod ci;
+#[path = "watch/merged.rs"]
+mod merged;
 
 #[test]
 fn timer_accepts_only_the_verified_new_home_chat() {
@@ -369,7 +371,7 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     );
     let calls = fs::read_to_string(home.join("calls")).unwrap();
     assert!(
-        calls.contains("demo: second and last wake, runs `sleep` for 25 minutes."),
+        calls.contains("demo: second wake, runs `sleep` for 25 minutes."),
         "{calls}"
     );
     timer.stop();

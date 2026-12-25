@@ -207,6 +207,27 @@ fn get(target: &Target, path: &str, deadline: Instant) -> Result<Value, String> 
     serde_json::from_slice(&out.stdout).map_err(|_| "invalid ci json".into())
 }
 
+/// Whether GitHub shows this pull request as merged.
+pub(super) fn merged(project: &str, number: u64, deadline: Instant) -> Result<bool, String> {
+    if !valid_host_project(Provider::Github, "github.com", project) {
+        return Err("invalid project".into());
+    }
+    let target = Target {
+        provider: Provider::Github,
+        host: "github.com".into(),
+        project: project.into(),
+        branch: String::new(),
+        head: String::new(),
+        shipping: false,
+    };
+    let reply = get(
+        &target,
+        &format!("repos/{project}/pulls/{number}"),
+        deadline,
+    )?;
+    Ok(reply["number"] == number && reply["merged"] == true)
+}
+
 pub(super) fn github_matches(target: &Target, run: &Value) -> bool {
     run["id"].as_u64().is_some_and(|n| n > 0)
         && run["head_branch"].as_str() == Some(target.branch.as_str())

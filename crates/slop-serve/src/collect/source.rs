@@ -1,4 +1,4 @@
-use super::{Result, text, tool};
+use super::{Result, native, text, tool};
 use crate::receive::{
     handle,
     snapshot::{STAGES, iso, now, rank},
@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use slop_core::api::process;
 use std::{
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
+    path::Path,
     process::Command,
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -114,6 +115,54 @@ pub(super) struct Inventory {
     history: Option<(i64, Value)>,
     timing: Option<JoinHandle<Value>>,
     next: i64,
+    asking: Option<JoinHandle<Vec<Value>>>,
+    reviews: Vec<Value>,
+    review: i64,
+}
+
+/// The program that reads the session records and the decision board for the collector.
+fn program() -> Option<OsString> {
+    env::var_os("IKARUS_SLOPMEISTER").filter(|p| Path::new(p).is_absolute())
+}
+
+/// How long the board rests between two readings of the questions for one more review.
+const REVIEWS: i64 = 15000;
+
+/// The agents that asked for one more review on the decision board and have no answer yet.
+/// When the board does not answer, `before` still counts. Nothing else of a question leaves this function.
+fn reviews(
+    program: &OsStr,
+    home: &Path,
+    trees: &[Value],
+    runs: &[Value],
+    before: &[Value],
+) -> Vec<Value> {
+    let (agents, _) = agents(trees);
+    let open = |run: &str| -> Result<bool> {
+        let out = process::run(
+            Command::new(program)
+                .args(["board", "list", "--json", "--run", run])
+                .env_remove("CREDENTIALS_DIRECTORY"),
+            Duration::from_secs(10),
+            1024 * 1024,
+        )?;
+        let reply: Value = serde_json::from_slice(&out.stdout)?;
+        let list = reply["result"]["questions"].as_array();
+        Ok(list.ok_or("board")?.iter().any(|question| {
+            question["state"] == "open" && question["actions"][0]["kind"] == "review"
+        }))
+    };
+    agents
+        .into_iter()
+        .filter(|agent| native::reviewed(home, Path::new(text(&agent["worktreePath"]))))
+        .map(|mut agent| agent["handle"].take())
+        .filter(|agent| {
+            let mut own = runs
+                .iter()
+                .filter(|run| run["coordinator_handle"] == *agent && handle(text(&run["id"])));
+            own.any(|run| open(text(&run["id"])).unwrap_or_else(|_| before.contains(agent)))
+        })
+        .collect()
 }
 
 /// The steps of each spine session of the last week. `null` is a failed reading.
@@ -143,8 +192,7 @@ fn timing(program: &OsStr, at: i64) -> Value {
 impl Inventory {
     /// The timing reading takes seconds, so a continuous collector goes on without it.
     fn history(&mut self, at: i64, wait: bool) -> Option<Value> {
-        let program =
-            env::var_os("IKARUS_SLOPMEISTER").filter(|p| std::path::Path::new(p).is_absolute())?;
+        let program = program()?;
         if self.timing.is_none() && at >= self.next {
             self.next = at + 60000;
             self.timing = Some(std::thread::spawn(move || timing(&program, at)));
@@ -157,8 +205,35 @@ impl Inventory {
         Some(kept(&self.history, at, KEEP))
     }
 
-    pub(super) fn read(&mut self, wait: bool) -> Value {
-        self.read_with(wait, |args| orca(args, Duration::from_secs(10)).ok())
+    /// The board can stand on another computer, so a continuous collector goes on without it.
+    fn asked(&mut self, home: &Path, inventory: &Value, at: i64, wait: bool) {
+        let Some(program) = program() else { return };
+        let (Some(trees), Some(runs)) = (
+            inventory["worktrees"].as_array(),
+            inventory["runs"].as_array(),
+        ) else {
+            return;
+        };
+        if self.asking.is_none() && at >= self.review {
+            self.review = at + REVIEWS;
+            let (home, trees, runs) = (home.to_owned(), trees.clone(), runs.clone());
+            let before = self.reviews.clone();
+            self.asking = Some(std::thread::spawn(move || {
+                reviews(&program, &home, &trees, &runs, &before)
+            }));
+        }
+        if let Some(job) = self.asking.take_if(|job| wait || job.is_finished())
+            && let Ok(open) = job.join()
+        {
+            self.reviews = open
+        }
+    }
+
+    pub(super) fn read(&mut self, home: &Path, wait: bool) -> Value {
+        let mut inventory = self.read_with(wait, |args| orca(args, Duration::from_secs(10)).ok());
+        self.asked(home, &inventory, now(), wait);
+        inventory["reviews"] = self.reviews.clone().into();
+        inventory
     }
 
     fn read_with(&mut self, wait: bool, ask: fn(&[&str]) -> Option<Value>) -> Value {
@@ -369,5 +444,71 @@ mod tests {
         assert_eq!(source.read_with(true, |_| None)["worktrees"], Value::Null);
         // A good answer brings it back.
         assert!(source.read_with(true, good)["worktrees"].is_array());
+    }
+
+    #[test]
+    fn only_an_open_review_question_on_the_board_marks_its_agent() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        // The stand-in for the board answers with the file of the Run that it is asked for.
+        let board = home.join("board");
+        let script = r#"#!/bin/sh
+[ "$1 $2 $3 $4" = "board list --json --run" ] && exec cat "${0%/*}/$5"
+"#;
+        slop_testkit::api::write_program(&board, script, 0o700);
+        let answer = |run: &str, state: &str, kind: &str| {
+            let question =
+                json!({"number":7,"state":state,"title":"omit-me","actions":[{"kind":kind}]});
+            let reply = json!({"v":1,"ok":true,"exit_code":0,"result":{"questions":[question]}});
+            fs::write(home.join(run), reply.to_string()).unwrap()
+        };
+        let mut trees = Vec::new();
+        let mut runs = Vec::new();
+        for (name, gates) in [
+            ("asked", "end_review end_review"),
+            ("answered", "end_review end_review"),
+            ("other", "plan_review plan_review"),
+            ("first", "plan_review support_review end_review"),
+            ("shipped", "end_review end_review deliver"),
+            ("silent", "end_review deliver proof end_review"),
+        ] {
+            let workspace = home.join(name);
+            let state = workspace.join(".slopmeister-config");
+            fs::create_dir_all(&state).unwrap();
+            let file = state.join("stages.json");
+            let rows: Vec<_> = gates.split(' ').map(|name| json!({"name":name})).collect();
+            fs::write(&file, json!(rows).to_string()).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+            trees.push(json!({"path":workspace,"agents":[{"address":name,"state":"done","hasLivePty":true}]}));
+            runs.push(json!({"id":format!("run_{name}"),"coordinator_handle":name}));
+            answer(&format!("run_{name}"), "open", "review");
+        }
+        answer("run_answered", "answered", "review");
+        answer("run_other", "open", "merge");
+        let read = |before: &[Value]| reviews(board.as_os_str(), &home, &trees, &runs, before);
+        assert_eq!(read(&[]), ["asked", "silent"]);
+        // Without an answer of the board the last one counts.
+        fs::remove_file(home.join("run_silent")).unwrap();
+        assert_eq!(read(&["silent".into()]), ["asked", "silent"]);
+        assert_eq!(read(&["answered".into()]), ["asked"]);
+        // A Run without a real number has no answer, so it cannot keep the last one either.
+        runs.push(json!({"id":"--all","coordinator_handle":"answered"}));
+        let last = ["answered".into()];
+        let kept = reviews(board.as_os_str(), &home, &trees, &runs, &last);
+        assert_eq!(kept, ["asked"]);
+        // A folder outside the home folder counts neither when its Git file points into it.
+        let inside = home.join("asked");
+        fs::rename(
+            inside.join(".slopmeister-config"),
+            inside.join("slopmeister-config"),
+        )
+        .unwrap();
+        fs::write(inside.join(".git"), format!("gitdir: {}", inside.display())).unwrap();
+        fs::copy(inside.join(".git"), home.join("answered/.git")).unwrap();
+        answer("run_answered", "open", "review");
+        let read = |home: &Path| reviews(board.as_os_str(), home, &trees, &runs, &[]);
+        assert_eq!(read(&home), ["asked", "answered"]);
+        assert_eq!(read(&inside), ["asked"]);
     }
 }

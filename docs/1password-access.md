@@ -92,7 +92,7 @@ Only `op item list` runs. Output is JSON with matching items' ID, title, categor
 
 Missing, empty or non-string required fields skip an item. One stderr warning names the skipped count and missing fields, never values. It covers the whole listing, including search misses, and means results may be incomplete. Every present non-empty vault ID/name is checked before skipping. No match to the requested vault fails the command without items. No usable vault identity skips the row.
 
-Use the metadata command for agent searches. Plain `op item list` uses the ordinary CLI route without Home Assistant approval.
+Use the metadata command for agent searches, but never for a login. Its reference comes from the [login index](../assets/skills/browser-login/SKILL.md#bound-the-task) in the notes. Plain `op item list` uses the ordinary CLI route without Home Assistant approval.
 
 ## Desktop route
 
