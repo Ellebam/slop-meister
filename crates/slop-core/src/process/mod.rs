@@ -39,7 +39,8 @@ fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>, limit: usize) -> io::Result<
     }
 }
 
-fn poll_fds(fds: &mut [PollFd<'_>], start: Instant, timeout: Duration) -> io::Result<bool> {
+/// `Ok(false)` means the time is over. `Ok(true)` can come with nothing ready, so never block after it.
+pub fn poll_fds(fds: &mut [PollFd<'_>], start: Instant, timeout: Duration) -> io::Result<bool> {
     loop {
         let Some(rem) = timeout.checked_sub(start.elapsed()) else {
             return Ok(false);

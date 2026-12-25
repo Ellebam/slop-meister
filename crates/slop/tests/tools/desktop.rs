@@ -80,6 +80,14 @@ fn reply(mut command: Command, args: &[&str], reason: &str) -> serde_json::Value
     if !reason.is_empty() {
         assert_eq!(reply["reason"], reason, "{args:?}");
     }
+    if ["DESKTOP_DOCKER_FAILED", "DESKTOP_VIEW_NOT_OPENED"].contains(&reason) {
+        let shown = text + &String::from_utf8(out.stderr).unwrap();
+        assert!(
+            shown.contains(" helper: ended with exit status: 1"),
+            "{shown}"
+        );
+        assert!(!shown.contains("canary"), "{shown}");
+    }
     reply
 }
 
@@ -135,6 +143,7 @@ fn desktop_requires_an_explicit_image_and_verified_control() {
         "DESKTOP_URL_ADDRESS_BAR_ONLY",
     );
     run(&["clip", "test"], "");
+    run(&["clip", "canary"], "DESKTOP_DOCKER_FAILED");
     run(&["handover"], "");
     run(&["shot"], CONTROL);
     run(&["takeover"], "");
@@ -205,7 +214,7 @@ fn ready_alone_opens_the_view_and_never_shows_its_password() {
     assert!(!root.join("running").exists());
 
     program("ps", &format!("{agent}\necho '  42 {chrome}'"));
-    program("osascript", "exit 1");
+    program("osascript", "echo canary; exit 1");
     ready(&["ready"], "DESKTOP_VIEW_NOT_OPENED");
     assert!(!root.join("running").exists());
 
