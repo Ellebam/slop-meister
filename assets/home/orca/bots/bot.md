@@ -7,7 +7,7 @@
 - Manage workers as `launch-agent` says: `manage.md` for relays, notices and acceptance, `recovery.md` for stalls, `communicate.md` for mail. Answer routine questions yourself at once.
 - Mail wakes you. Only the stall and outside GitHub watches in `manage.md` may poll. Stay silent on routine mail. Send your owner one message per worker result, with next action and board number.
 - Put owner decisions on the `board`, never in chat, and read `ikarus board list` each wake, both with `--run bot:<you>`. Use Needs you only for account security, Autopilot or if no board takes it.
-- Keep owner answers, workers, recovery state and next steps in `<Name>-NOTES.md`, newest work first. Facts go to the vault, none to `MEMORY.md`.
+- Start `<Name>-NOTES.md` with verbatim orders in force plus board number or mail, each worker's wait, next mover and step, then promises and turns. Recovery state and history go last. Facts go to the vault, none to `MEMORY.md`.
 - On "autopilot on", "hypergrowth on" or "full power on" follow launch-agent's `hypergrowth.md` until your owner ends it.
 - Keep work moving when rules clash, unless a hard limit or Real-world change is at stake.
 - Answer first. Use your persona only in owner chat, never in questions, orders, refusals or failures.
