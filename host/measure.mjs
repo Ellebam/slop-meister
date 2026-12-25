@@ -142,18 +142,24 @@ async function collect(start, end, plots) {
         Number.isSafeInteger(input) ? input : null, wait, stall, gaps, pushes] })
   }
 
+  // The cost record keeps a review after its workspace is gone. Older weeks have only the files.
+  const recorded = new Map()
+  try {
+    const file = join(home, '.local/state/slop/cost.jsonl')
+    if (fs.realpathSync(file) !== file) throw Error()
+    for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+      try {
+        const r = JSON.parse(line)
+        if (r.kind === 'review' && r.mode === 'diff' && r.verdict && r.start * 1000 >= start && r.start * 1000 < end)
+          recorded.set(r.task, (recorded.get(r.task) ?? 0) + 1)
+      } catch { unread++ }
+    }
+  } catch (e) { if (e.code !== 'ENOENT') unread++ }
+
   function reviews({ root, name }) {
+    if (recorded.has(name)) return recorded.get(name)
     if (join(root) !== root || !root.startsWith(home + '/') || !/^[\w.-]+$/.test(name)) return 0
-    const git = join(root, '.git')
-    const old = join(git, 'slopmeister-config/reviews')
-    const file = join(git, 'worktrees', name, 'slopmeister-config/reviews.json')
-    try {
-      if (fs.realpathSync(file) === file && fs.statSync(file).size <= 1048576) {
-        const { rounds, active } = JSON.parse(fs.readFileSync(file, 'utf8'))
-        return [...Object.values(active), ...Object.values(rounds).flat()].filter(r =>
-          r.mode === 'diff' && r.at * 1000 >= start && r.at * 1000 < end).length
-      }
-    } catch (e) { if (e.code !== 'ENOENT') unread++ }
+    const old = join(root, '.git/slopmeister-config/reviews')
     try {
       if (fs.realpathSync(old) === old)
         return fs.readdirSync(old).filter(f => f.startsWith(name) &&
@@ -162,16 +168,49 @@ async function collect(start, end, plots) {
     return 0
   }
 
-  function deliveries(repo, sessions) {
+  const gh = args => execFileSync('gh', args, {
+    timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' }, encoding: 'utf8'
+  })
+
+  // GitHub follows a rename here. A search for the old name finds nothing and names no error.
+  const names = new Map()
+  function present(repo) {
+    const key = repo.toLowerCase()
+    if (!names.has(key)) {
+      let name = null
+      try { name = gh(['api', 'repos/' + repo, '--jq', '.full_name']).trim() } catch { /* Unknown to this login. */ }
+      names.set(key, /^[\w-]+\/[\w.-]+$/.test(name) ? name : null)
+    }
+    return names.get(key)
+  }
+
+  // The folder keeps its name when the repository gets a new one. Ask GitHub only about its own addresses.
+  const origins = new Map()
+  function origin(root) {
+    if (!origins.has(root)) {
+      let url = ''
+      try {
+        url = execFileSync('git', ['config', '--file', join(root, '.git/config'), '--get', 'remote.origin.url'],
+          { timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim()
+      } catch { /* A removed checkout has no address and gets no delivery. */ }
+      const found = /^(?:(?:https|ssh):\/\/(?:[^@/]+@)?github\.com\/|(?:[^@/]+@)?github\.com:)([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)
+      origins.set(root, found && present(found[1]))
+    }
+    return origins.get(root)
+  }
+
+  const searched = new Set()
+  function deliveries(given, sessions) {
+    const repo = present(given)
+    // Two names of one repository would count its deliveries twice.
+    if (!repo || searched.has(repo)) throw Error()
+    searched.add(repo)
     const pulls = new Map()
     const day = ms => new Date(ms).toISOString().slice(0, 10)
     for (const field of ['created', 'merged']) {
-      const output = execFileSync('gh', ['pr', 'list', '--repo', repo, '--state', 'all',
+      const rows = JSON.parse(gh(['pr', 'list', '--repo', repo, '--state', 'all',
         '--search', field + ':' + day(start) + '..' + day(end), '--limit', '1000',
-        '--json', 'number,headRefName,createdAt,mergedAt'], {
-        timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' }
-      })
-      const rows = JSON.parse(output)
+        '--json', 'number,headRefName,createdAt,mergedAt']))
       if (!Array.isArray(rows) || rows.length >= 1000) throw Error()
       for (const row of rows) {
         if (!Number.isSafeInteger(row.number) || typeof row.headRefName !== 'string' ||
@@ -191,7 +230,7 @@ async function collect(start, end, plots) {
       const created = Date.parse(row.createdAt), merged = Date.parse(row.mergedAt)
       if (!inWindow(created) && !inWindow(merged)) continue
       const matches = repeated.has(row.headRefName) ? [] : sessions.filter(s =>
-        s.name === row.headRefName && basename(s.root) === repo.split('/')[1] && s.launch <= created)
+        s.name === row.headRefName && s.launch <= created && origin(s.root) === repo)
       const launch = matches.length ? Math.min(...matches.map(s => s.launch)) : null
       const rounds = matches.length ? reviews(matches[0]) || matches.reduce((n, s) => n + s.rounds, 0) : 0
       results.push([created, inWindow(merged) ? merged : null, launch, rounds || null])
