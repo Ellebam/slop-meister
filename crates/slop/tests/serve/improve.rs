@@ -10,12 +10,13 @@ const OLD: &str = "Write it in the form of the newest note.";
 const WORD: &str = "marzipan-4471";
 /// Solves the task when the start text names the right page, or always, as the file `mode` says.
 /// It writes down everything it was given. After the mode, the file can name the first run that gives
-/// no numbers, and the model that the client reports. `split` reports another one for the new text.
+/// no numbers, the model that the client reports, and a helper model that uses more tokens. `split`
+/// reports another model for the new text, and `long` reports a name of 300 characters.
 /// With `moves`, the real file changes while the trial runs.
 const CLIENT: &str = r#"#!/bin/sh
 { pwd; env; printf '%s\n' "$@"; cat; cat AGENTS.md; } >> "$HOME/given"
 echo run >> "$HOME/runs"
-read -r mode silent name < "$HOME/mode"
+read -r mode silent name helper < "$HOME/mode"
 n=0; while read -r _; do n=$((n+1)); done < "$HOME/runs"
 while [ "$1" != --model ]; do shift; done
 new= error=false
@@ -28,8 +29,10 @@ if [ "$mode" = moves ]; then echo 'Other text.' > "$HOME/AGENTS.md"; fi
 if [ "$mode" = errors ] && [ -n "$new" ]; then error=true; fi
 name=${name:-$2}
 if [ "$name" = split ] && [ -n "$new" ]; then name=other; fi
+if [ "$name" = long ]; then name=$(printf '%0300d' 1); fi
+if [ -n "$helper" ]; then helper='"helper":{"inputTokens":1,"outputTokens":0,"cacheReadInputTokens":9000,"cacheCreationInputTokens":0},'; fi
 if [ "$n" -ge "${silent:-9999}" ]; then printf '{"is_error":false}'; exit; fi
-printf '{"is_error":%s,"modelUsage":{"%s":{"inputTokens":1,"outputTokens":99,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}}}' "$error" "$name"
+printf '{"is_error":%s,"modelUsage":{%s"%s":{"inputTokens":1,"outputTokens":99,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}}}' "$error" "$helper" "$name"
 "#;
 
 struct World {
@@ -254,7 +257,13 @@ fn a_second_comparison_without_all_numbers_asks_nobody() {
 #[test]
 fn a_trial_counts_the_model_that_the_client_reports() {
     let w = World::new();
-    for (mode, unknown) in [("gain 1", 2), ("gain 9999 split", 0)] {
+    for (mode, unknown) in [
+        ("gain 1", 2),
+        ("gain 9999 split", 0),
+        ("gain 9999 split helper", 0),
+        ("gain 9999 long", 2),
+        ("gain 9999 a\\u0007name", 2),
+    ] {
         w.mode(mode);
         let runs = w.runs();
         let round = w.case().unwrap();
@@ -263,12 +272,12 @@ fn a_trial_counts_the_model_that_the_client_reports() {
         assert_eq!(round["cost"]["runs_without_numbers"], unknown);
         assert_eq!(w.runs() - runs, 2, "nothing is spent after the first pair");
     }
-    // The name in the settings may be a short one.
-    w.mode("gain 9999 full-name");
+    // The name in the settings may be a short one, and a helper may take part in every run.
+    w.mode("gain 9999 full-name helper");
     let round = w.case().unwrap();
     assert_eq!(
         (&round["result"], &round["model"]),
-        (&json!("clear gain"), &json!("full-name")),
+        (&json!("clear gain"), &json!("full-name, helper")),
         "{round}"
     );
 }

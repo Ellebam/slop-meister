@@ -40,7 +40,7 @@ pub(super) struct Run {
     pub fresh: Option<u64>,
     pub all: u64,
     pub seconds: u64,
-    /// The model with the most tokens, by the name that the client reports.
+    /// Every model that took part, by the names that the client reports.
     pub model: Option<String>,
 }
 
@@ -59,9 +59,9 @@ pub(super) struct Client {
     pub effort: String,
 }
 
-/// The main model of the client's last answer with the tokens of all models, new ones and all.
+/// The models of the client's last answer with their tokens, new ones and all.
 fn tokens(reply: &Value) -> Option<(String, u64, u64)> {
-    let mut main = (String::new(), 0);
+    let mut names = Vec::new();
     let (mut fresh, mut all) = (0, 0);
     for (name, usage) in reply["modelUsage"].as_object()? {
         let count = |key: &str| usage[key].as_u64();
@@ -70,11 +70,15 @@ fn tokens(reply: &Value) -> Option<(String, u64, u64)> {
         let sum = new + count("cacheReadInputTokens")?;
         fresh += new;
         all += sum;
-        if sum > main.1 {
-            main = (name.clone(), sum);
+        if sum > 0 {
+            names.push(name.as_str());
         }
     }
-    (all > 0).then_some((main.0, fresh, all))
+    names.sort_unstable();
+    let names = names.join(", ");
+    // The record keeps the names, so an answer with unusable ones counts as one without numbers.
+    let usable = (1..=200).contains(&names.len()) && !names.contains(char::is_control);
+    usable.then_some((names, fresh, all))
 }
 
 fn once(
@@ -177,7 +181,7 @@ pub(super) fn run(
         let pair = old.all + new.all;
         for run in [&mut old, &mut new] {
             trial.unknown += usize::from(run.fresh.is_none());
-            // The settings may hold a short name, so the first run says which model it is. Another one after a switch would make the two sides unequal, so its numbers do not count.
+            // The settings may hold a short name, so the first run says which models take part. Any other set, such as after a switch, would make the two sides unequal, so its numbers do not count.
             trial.model = trial.model.take().or_else(|| run.model.clone());
             if run.model != trial.model {
                 run.fresh = None;
