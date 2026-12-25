@@ -31,7 +31,7 @@ Launch, redispatch and the printed resume command pin the complete definition of
 
 ## Rust test candidate
 
-Run the [Rust candidate](../CONTRIBUTING.md#rust-candidate) in a disposable test home.
+Run the [Rust candidate](testing-rust.md#rust-candidate) in a disposable test home.
 
 ```bash
 ikarus launch "$repo" "$plot" "$name" --tool codex --preflight

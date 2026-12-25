@@ -6,6 +6,10 @@
 
 Ikarus runs many coding agents in parallel over your projects and computers, with bots that lead them and a memory that grows with use. You give it a task, such as a GitHub issue, and get a tested pull request. It is a command line program for macOS and Linux.
 
+You need Git and a signed-in coding agent such as Claude Code or Codex for a first look. Running tasks also needs the GitHub CLI and [Orca](https://github.com/stablyai/orca), the app with the terminals for your agents.
+
+To start, [build or download Ikarus](#install), run `ikarus render` in its folder, open your agent there and enter `onboard me`.
+
 [Install](#install) · [First task](#first-task) · [Docs](docs/README.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md)
 
 [![The Star Map in a browser with demo data. Five named projects stand around a center called Fleet heart, each with its agents and progress bars. Lights with short labels such as "ask GPT" fly between them.](assets/live-view.webp)](assets/live-view.webp)
@@ -14,7 +18,7 @@ This is the optional [Star Map](host/ikarus/README.md) with demo data. Agents ci
 
 ## What you can do
 
-- **Run many tasks at once.** Each task gets its own agent, branch and Git worktree across one or many projects. Worktrees can have their own [ports and Docker services](docs/slots.md) for parallel tests, and `--host` starts a task on [another of your computers](docs/remote-dispatch.md). On 24 December 2026, 35 agents ran on one computer, 23 working at that moment.
+- **Run many tasks at once.** Each task gets its own agent, branch and Git worktree across one or many projects. Worktrees can have their own [ports and Docker services](docs/slots.md) for parallel tests, and `--host` starts a task on [another of your computers](docs/remote-dispatch.md).
 - **Build a growing memory.** You set up a notes folder once. Each agent reads its [project notes](docs/context-layer.md) and updates them when a task closes, so the next agent knows more. An optional [weekly run](docs/weekly-sessions.md) lists recurring problems and proposes one improvement for you to accept.
 - **Manage through bots.** A [bot](docs/orca.md#bots) is an agent you chat with to lead agents across several projects. It starts them, watches for stuck ones and checks finished work.
 - **Run agents autonomously.** Agents go from plan to pull request and ask you when a real decision is open. Tasks and their test services run in parallel, routine tasks can use a lighter model and instructions stay within a [size limit](docs/budgets.md).
@@ -28,7 +32,7 @@ Ikarus works with [Claude Code](https://code.claude.com/docs/en/setup), [Codex](
 
 ## Install
 
-You need macOS or Linux, Git and a signed-in [supported agent](#supported-agents). Running tasks also needs the GitHub CLI and [Orca](https://github.com/stablyai/orca), the app with the terminals for your agents.
+Either way, clone the repository first.
 
 ```sh
 git clone https://github.com/Ellebam/ikarus.git
@@ -85,7 +89,7 @@ Set the two checking roles in `~/.config/ikarus/spine.toml`, run `chmod 600` on 
 
 ```toml
 [profile.default.support]        # checks the plan and the change
-tool = "agy"
+tool = "codex"
 
 [profile.default.end_reviewer]   # does the final review
 tool = "claude"

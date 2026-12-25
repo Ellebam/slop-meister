@@ -1,8 +1,8 @@
 # Test the Rust candidate
 
-Run the [workspace checks](../CONTRIBUTING.md#rust-candidate) first. Use `cargo test --locked -p slop --test setup` for doctor, drift, signed history and [four-client fixtures](../fixtures/minimal-workspace). Set `SLOP_SETUP_BINARY` to an absolute path to check a built release. On Linux use bubblewrap for sandbox checks. Run `ikarus check --mutate` with [private patterns](context-layer.md#private-identifier-patterns).
+Run the [workspace checks](#rust-candidate) first. Use `cargo test --locked -p slop --test setup` for doctor, drift, signed history and [four-client fixtures](../fixtures/minimal-workspace). Set `SLOP_SETUP_BINARY` to an absolute path to check a built release. On Linux use bubblewrap for sandbox checks. Run `ikarus check --mutate` with [private patterns](context-layer.md#private-identifier-patterns).
 
-Build with `CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p slop` to keep the input binary under the 128 MiB release limit on macOS and Linux. Check the unsigned refusal, wrong key, wrong commit, wrong purpose, damaged bytes, signed switch and rollback with `bash crates/slop-setup/tests/local.sh "$PWD/target/debug/slop"`. The script compiles a separate verifier with two throwaway public keys in a disposable copy. It tries each key for the other purpose and signs a release with the script of the tag build. Run `cargo test --locked -p slop-setup update::` for the local compilation failure and CI verification controls. Run `bash crates/slop-setup/tests/upgrade.sh 1.1.0` to take a made-up home from a published version to the commit of your checkout and back. It downloads the old file, builds the new one with a throwaway key and compares the files of the person after each step. Add a second version to try two published files. The [two-host drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) also checks signing and verification. Run `cargo test -p slop-setup tart_twenty_reloads -- --ignored` only in Tart.
+Build with `CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p slop` to keep the input binary under the 128 MiB release limit on macOS and Linux. Check the unsigned refusal, wrong key, wrong commit, wrong purpose, damaged bytes, signed switch and rollback with `bash crates/slop-setup/tests/local.sh "$PWD/target/debug/slop"`. The script compiles a separate verifier with two throwaway public keys in a disposable copy. It tries each key for the other purpose and signs a release with the script of the tag build. Run `cargo test --locked -p slop-setup update::` for the local compilation failure and CI verification controls. Run `bash crates/slop-setup/tests/upgrade.sh 1.1.0` to take a made-up home from a published version to the commit of your checkout and back. It downloads the old file, builds the new one with a throwaway key and compares the files of the person after each step. Add a second version to try two published files. The [two-host drill](#hotfix-drill-before-switching-workstations) also checks signing and verification. Run `cargo test -p slop-setup tart_twenty_reloads -- --ignored` only in Tart.
 
 Run `cargo test --locked -p slop --test adversarial --test session_launch`. [Refusal fixtures](../fixtures/security/refusals.json) check proof roles, guards, prompts and disabled services before external contact. Workspace tests cover approval, transport, write receipts and ownership. On disposable launches, expect occupied release and dirty removal to fail. Release open claims, reconcile closed issues with `ikarus claims close`, then remove the worktree. Verify the branch survives and the pin disappears.
 
@@ -68,3 +68,72 @@ Read both global files and inspect `dist/{claude,codex}/plots/slopmeister.md`. T
 For a focused mutation check, put `cargo-mutants` 27.1.0 on the developer PATH. Run `cargo run --locked -p xtask -- mutate --file crates/slop-tools/src/ci/mod.rs --re 'replace text .*xyzzy'`. Expect one caught mutation. Omit `--re` for the entire file. A failed baseline, empty selection, timeout, missed or unbuildable change fails the check.
 
 On macOS only, `cargo run --locked -p xtask -- vm-gh-login <machine>` requests GitHub web login inside a running macOS Tart guest created after the launched workspace. The same worker must start the guest and call the task. Host login stays blocked.
+
+## Rust candidate
+
+Install Rust through rustup. The [toolchain file](../rust-toolchain.toml) pins the compiler and tools. Use the committed lockfile. The binary in `crates/slop` wires commands from the library crates. Use each crate’s `api` module for cross-crate calls. The binary collects command, doctor and service declarations. Shared wire types live in `slop-core`. Unavailable commands exit 78 without running a service. Keep developer tasks in `xtask` and test helpers in `crates/slop-testkit`. Edit Rust instructions in `assets/skills`, `assets/home` and `assets/plots`. Use registered `slop` commands. Keep interpreters and scripts out of skills. The assets check checks the Git inventory, file types, executable bits and instruction commands. The CLI tests check command examples. The build embeds regular files under `assets/web` with SHA-256 digests and gzip copies.
+
+Run these checks at the checkout root.
+
+```sh
+cargo run --locked -p slop -- --version
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo run --locked -p xtask -- graph
+cargo run --locked -p xtask -- assets
+cargo test --locked --workspace
+```
+
+See [Developer tasks](#developer-tasks) for the developer-only `mutate` and `vm-gh-login` tasks.
+
+On an Apple silicon Mac, run the checks above and build the same revision locally.
+
+```sh
+cargo build --locked --release --target aarch64-apple-darwin -p slop
+target/aarch64-apple-darwin/release/slop --version
+```
+
+Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop <version> (<commit>)`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
+
+The [Rust workflow](../.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pushes to `main` and pull requests from this repository, retained for 7 days. Use the matching attested candidate in an isolated environment. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, commit and source (`main` or pull request number) from the reviewed build. For a pre-merge pull request candidate, manually confirm the test merge's parents and tree match the reviewed base, head and candidate before installing.
+
+```sh
+cargo build --locked -p xtask
+root=$(mktemp -d)
+target/debug/xtask install "$artifact_dir" "$root" "$sha256" "$commit_sha" main
+"$root/current/slop" --version
+```
+
+Replace `main` with `$pr_number` to verify a pull request candidate. Expect `slop <version> (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
+
+### Fix a blocked worker
+
+For rules or prompts loaded from files, edit the runtime input and check the next invocation first. For embedded defaults or Rust, use the [signed two-host trial](releases.md#try-a-fix-before-release). The isolated timing check uses a disposable key.
+
+### Hotfix drill before switching workstations
+
+Use two isolated accounts with a working previous release selected, Rust installed and both `~/.local/bin/ikarus` and `~/.local/bin/slop` first on PATH. Warm both checkouts. Linux also needs a signed-in GitHub CLI. Record the original `current` target under `~/.local/share/slop` on each host. Check that `ikarus launch --help` shows the old text. Use an authorized one-line fix to that help in `crates/slop/src/main.rs` so both hosts can prove the switch even though the version stays the same.
+
+1. Review the diff and record the full base and head commits. Start one timer immediately before pushing a `hotfix/` branch and open a pull request against `main` in this repository. Include queue time. Only Rust source files under one crate's `src/` qualify. Use a regular branch for other changes.
+2. Manually confirm the test merge has those parents in order and the same tree as the head before installing, since CI no longer blocks on a merge-tree diff step. Stop if either commit changes. Linux CI runs the changed crate's tests, builds the static binary and checks its version. The dependency check and these steps must pass before signing. The signed candidate is available when `attest` succeeds. This creates no tag or public release.
+3. On Apple silicon, check out the same test merge in a clean trusted tree. Run `bash .github/scripts/hotfix.sh "$base"` with the full base commit. Confirm that the Mac attestation and Linux attestation both passed.
+4. On each host set the following fields in `config.toml` in the [settings folder](home-install.md#the-settings-folder) using the reviewed run. Use the commit SHA and Actions run ID, and include `pr` only for a pull request build (omit `pr` for a `main` build). Replace the example values.
+
+   ```toml
+   [update]
+   revision = "0123456789abcdef0123456789abcdef01234567"
+   pr = 123
+   run = 456
+   ```
+
+   Take the SHA-256 from the digest step of that host’s `attest` job. Run `ikarus update --to "$sha256"` to download, verify and select it. Check that `readlink ~/.local/share/slop/current` prints `releases/<sha256>`.
+
+5. Stop the timer only after `ikarus launch --help` shows the fix on both hosts. Require less than 600 seconds. On each host time `ikarus update --rollback` through verification of the original link and help. Require less than 60 seconds each. Record the run, commits, both digests, observations and elapsed times in the readiness results. A missing result or missed limit blocks the switch.
+
+For an emergency candidate, skip waiting for the full PR checks and full Mac tests before installation. After signing, `followup` runs the full Rust checks against the same revision and tests the uploaded binary. Complete the Mac checks above and the independent and maintainer reviews before merging. Wait for all checks, including the ordinary PR checks. On any failure stop, roll back each switched host once and verify the original behavior. A second rollback would select the failed build again.
+
+A passing candidate does not publish a release. Read [release maintenance](releases.md#publishing).
+
+## Hand-port maintenance
+
+Port changes by hand into the owning modules, tests and documents. Preserve established interfaces and trust boundaries, select only the required files, and remove environment-specific values before admission. Do not add a synchronization generator or copy generated output. Regenerate `dist/` from the reviewed sources and rerun the affected checks.
