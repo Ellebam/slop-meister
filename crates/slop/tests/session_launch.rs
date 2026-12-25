@@ -133,6 +133,12 @@ impl World {
 if test -f "$PLOT_SESSION_STATE_DIR/live" -o -n "$TEST_AGENT_LEFT" && test -z "$TEST_CWD_ELSEWHERE" && ! grep -qs idle "$PLOT_SESSION_STATE_DIR/live"; then
     printf 'p%s\nc%s\nn%s\n' "$TEST_PID" "${TEST_TOOL:-codex}" "$TEST_WS"
 fi
+# A second worker is there for as many looks as this file has lines.
+if test -s "$HOME/second"; then
+    printf 'p1\nc%s\nn%s\n' "${TEST_TOOL:-codex}" "$TEST_WS"
+    tail -n +2 "$HOME/second" >"$HOME/second.new"
+    mv "$HOME/second.new" "$HOME/second"
+fi
 exit 0
 "#,
         );
