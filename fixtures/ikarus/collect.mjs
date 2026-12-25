@@ -141,3 +141,9 @@ assert.deepEqual(turns(), []);
 save(signal, waiting);
 chmodSync(signal, 0o644);
 assert.deepEqual(turns(), []);
+// Without a question the done session is gone. An open question for one more review keeps it, because the question stands on its card.
+const recorded = JSON.parse(readFileSync(file));
+save(file, {...recorded, reviews: ['term_6']});
+assert.deepEqual(sample().sessions.map(s => [s.id, s.state]), [['pine:term_6', 'done']]);
+save(file, {...recorded, reviews: ['term_7']});
+assert.deepEqual(turns(), []);

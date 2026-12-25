@@ -119,7 +119,7 @@ The code names no machine, account or bot. Each process reads its names from the
 | `IKARUS_BOARD_ORIGIN` | The remote decision board's HTTPS address, for Decisions |
 | `IKARUS_DISPATCHER` | The name of your dispatcher bot, if you have one |
 | `IKARUS_COLOURS`, `IKARUS_OVERSEES` | Optional JSON objects, from bot name to colour index and from bot name to the planets it looks after |
-| `IKARUS_SLOPMEISTER` | The absolute path to `slop`, for the progress bars and Done today |
+| `IKARUS_SLOPMEISTER` | The absolute path to `slop`, for the progress bars, Done today and the questions for one more review |
 
 The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
@@ -127,7 +127,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. OpenCode sessions give none yet. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
-**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Ikarus writes while the prompt waits.
+**State** comes from Orca, which reports each agent as working, waiting or done. The Rust collector sends it. The Node collector here does not, so with it no agent reads working. When a read of the agent list fails, the last list counts for up to 90 seconds. Whether an agent asks you something comes from the session file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Ikarus writes while the prompt waits. A done session leaves the scene unless it asks you something or waits for a permission. It also stays while its question for one more review is open on the decision board. The Rust collector asks the board every 15 seconds, and only for sessions whose gates show a second review of one stage since the last delivery. It keeps only which sessions have such a question.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
