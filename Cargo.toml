@@ -36,3 +36,7 @@ tempfile = "=3.27.0"
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+# Many commands hash their own program file. In a test build it has over 200 MB, which takes seconds without this.
+[profile.dev.package.sha2]
+opt-level = 3
