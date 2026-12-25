@@ -542,8 +542,17 @@ fn a_restart_that_cannot_confirm_the_closed_terminal_names_the_stop() {
     t.env.remove("TEST_ORCA_CLOSED_FAIL");
     let again = t.launch(&args);
     assert_eq!(again["ok"], true, "{again}");
-    let saved = read(t.config(&t.ws).join("state.json"));
-    assert_eq!(saved["ship_target"]["push"], "feature");
+    let state = t.config(&t.ws).join("state.json");
+    assert_eq!(read(&state)["ship_target"]["push"], "feature");
+    // A confirmation changes nothing, so it refuses another shipping branch before it writes.
+    let before = text(&state);
+    let refused = t.launch(&["--confirm", "--push-branch", &repo, "other"]);
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("--confirm only reads the receipt"),
+        "{refused}"
+    );
+    assert_eq!(text(&state), before);
 }
 
 #[test]

@@ -1109,6 +1109,11 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
             "missing storage alternatives",
         ),
         (
+            "Sync needs a phone only the account owner can unlock.",
+            "I recommend sync.",
+            "missing storage alternatives",
+        ),
+        (
             "Sync needs a phone only you can unlock.",
             "I recommend sync.",
             "missing storage alternatives",
@@ -1139,6 +1144,7 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     for looks in [
         "Check the note on the device.",
         "Keep the app open on the device and read the note.",
+        "Keep the notes app open on the device.",
         "Read the kept notes on the device.",
         "Restart on the device and see that the notes are kept.",
     ] {
@@ -1148,6 +1154,7 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     for kept in [
         "Keep notes on the device so they survive a restart, then unlock the phone to check.",
         "Store all your notes only on the device.",
+        "Save notes on the device.",
         "The notes are stored on the device.",
     ] {
         verify(&proof(kept), notes).unwrap();
