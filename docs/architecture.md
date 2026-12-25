@@ -2,7 +2,7 @@
 
 ## The package
 
-The workspace builds one command, `slop`. The [binary](../crates/slop/src/main.rs) collects module declarations, selects the command and passes it to the owning crate. See [Contributing](../CONTRIBUTING.md#rust-candidate) to build it.
+The workspace builds one command, `slop`. The [binary](../crates/slop/src/main.rs) collects module declarations, selects the command and passes it to the owning crate. See [Contributing](testing-rust.md#rust-candidate) to build it.
 
 | Responsibility | Crate |
 |---|---|
