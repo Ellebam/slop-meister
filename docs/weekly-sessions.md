@@ -14,7 +14,7 @@ The worker prepares and tests one eligible batch under the planet’s normal per
 
 ## Weekly recap
 
-The recap compares the last complete week with the week before. It measures your sessions and deliveries, lists each problem that two or more finished tasks named, and proposes one change for the next week with the number it should move. It writes its report into the vault and leaves your setup as it is. The report also names any source the recap left unread.
+The recap compares the last complete week with the week before. It measures your sessions and deliveries, lists each problem that two or more finished tasks named, says what became of the problems in the last report, and proposes one change for the next week with the number it should move. It writes its report into the vault and leaves your setup as it is. The report also names any source the recap left unread.
 
 To run a recap by hand, start it from your Ikarus checkout.
 
@@ -38,7 +38,7 @@ Read the JSON by planet under `local`, `peer` and `both`. Use sample counts endi
 - `first_s` is median seconds from log start to first action including tool calls. `launcher_s` starts at the saved launch command when it precedes the log by at most 90 seconds. Neither includes earlier preparation. `input` is median input tokens per session with usage, including cache reads and writes for Claude and cumulative input for Codex.
 - `wait_h` sums completed gaps from turn end to the next user event, including automated replies. `stall_h` sums gaps over 30 minutes between assistant actions. These can overlap and include tests or sleep. `stalls` counts the gaps.
 - `green_push_min` is median minutes from a successful local check or spine gate to a confirmed push in that session. `pushes` counts pairs with an observed command result and a delivery receipt. Wrapped commands and missing results can leave few matches.
-- `pr_min` is median minutes from the first matching launch or log start to a PR opened in the interval. Match unique branch to workspace and repository to checkout name. The earliest host gets the match. Ties and ambiguous matches stay unattributed. `diff_per_pr` averages observed diff rounds over matched PRs with evidence. Count saved active and archived results or observed diff runs when results are gone. Treat this as a lower bound.
+- `pr_min` is median minutes from the first matching launch or log start to a PR opened in the interval. Match unique branch to workspace and repository to the `origin` address of the checkout. The old and the new name of a renamed GitHub repository both work. A deleted checkout gets no match. The earliest host gets the match. Ties and ambiguous matches stay unattributed. `diff_per_pr` averages observed diff rounds over matched PRs with evidence. Count the results in the [cost record](host-meter.md#cost-record), or older saved results and observed diff runs when it has none. Treat this as a lower bound.
 - `merges_day` divides merged PRs by elapsed days. Host rows count attributed merges only. The combined count includes unmatched merges once, even for PRs opened before the interval. Compare like planets and intervals against about 70 minutes to PR and over 10 merges per day.
 
 ## One tested improvement a week
@@ -101,6 +101,8 @@ ikarus render
 task eval:setup -- ~/setup-old
 ikarus improve suite evals/cases --setup ~/setup-old
 ```
+
+If your sessions use your own global rules, copy your installed `~/.claude/CLAUDE.md` over the `CLAUDE.md` in the new folder. Otherwise the round tests the public rules and says little about your sessions.
 
 The folder holds plain files. Edit one, or edit `assets/`, render again and fill a second folder. Then run the same cases with `--setup` of that folder and compare.
 

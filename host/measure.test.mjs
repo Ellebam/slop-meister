@@ -42,7 +42,13 @@ test('measure pairs events on each host and never prints private source fields',
   write('repo/.git/slopmeister-config/reviews/shop-private-diff.round-1.json', '{}')
   write('repo/.git/slopmeister-config/reviews/shop-private-diff-agy.json', '{}')
   const pr = { headRefName: 'shop-private', number: 1, createdAt: stamp(4200), mergedAt: stamp(5000) }
-  write('gh', "#!/bin/sh\necho '" + JSON.stringify([pr]) + "'\n")
+  // The repository was org/old. A search for the old name finds nothing and names no error.
+  const forge = answer => write('gh', '#!/bin/sh\ncase "$*" in\n' +
+    '"api repos/org/old "*|"api repos/Org/Old "*|"api repos/org/repo "*) echo org/repo;;\n"api repos/"*) echo org/other;;\n' +
+    '*"--repo org/repo "*) ' + answer + ';;\n*) echo "[]";;\nesac\n')
+  const origin = url => write('repo/.git/config', '[remote "origin"]\n\turl = ' + url + '\n')
+  forge("echo '" + JSON.stringify([pr]) + "'")
+  origin('git@github.com:org/repo.git')
   mkdirSync(join(home, '.codex/sessions'), { recursive: true })
   mkdirSync(join(home, 'peer/.claude/projects'), { recursive: true })
   const records = [
@@ -75,6 +81,28 @@ test('measure pairs events on each host and never prints private source fields',
   assert.equal(report.peer.shop.merges, 0)
   assert.equal(report.both.shop.merges_day, 1)
   assert.equal(report.both.shop.first_s, 3)
+  // A review with a result counts from the cost record, in the interval and for this task only.
+  const review = { kind: 'review', task: 'shop-private', mode: 'diff', verdict: 'failed', start: Date.parse(stamp(90)) / 1000 }
+  const cost = '.local/state/slop/cost.jsonl'
+  write(cost, [review, review, review, { ...review, verdict: null }, { ...review, mode: 'plan' },
+    { ...review, task: 'shop-other' }, { ...review, start: review.start - 86400 }].map(r => JSON.stringify(r)).join('\n') + '\n')
+  assert.equal(JSON.parse(run().stdout).local.shop.diff_per_pr, 3)
+  rmSync(join(home, cost))
+  // The old and the new name count the same, for the argument and for the address of the checkout.
+  for (const url of ['git@github.com:org/repo.git', 'https://github.com/org/old', 'ssh://git@github.com/Org/Old.git']) {
+    origin(url)
+    for (const name of ['org/repo', 'org/old'])
+      assert.deepEqual(JSON.parse(run('2026-01-01 2026-01-02 peer shop=' + name).stdout), report, url + ' ' + name)
+  }
+  // Two names of one repository would count each delivery twice.
+  assert.equal(JSON.parse(run('2026-01-01 2026-01-02 peer shop=org/repo=org/old').stdout).both.shop.merges, null)
+  // The folder is still called repo, but its address names another repository or another forge.
+  for (const url of ['git@github.com:org/fork.git', 'git@gitlab.com:org/repo.git']) {
+    origin(url)
+    const other = JSON.parse(run().stdout)
+    assert.equal(other.local.shop.pr_n, 0, url)
+    assert.equal(other.both.shop.merges, 1, url)
+  }
   assert.notEqual(run('2026-01-01 2026-01-01 peer shop').status, 0)
   assert.notEqual(run('2026-01-01 2026-01-02 -oProxyCommand=x shop').status, 0)
   write('gh', '#!/bin/sh\necho private >&2\nexit 1\n')
