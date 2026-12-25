@@ -30,8 +30,13 @@ if (args[0] === 'session' && args[1] === 'import') {
   const late = process.env.TEST_LATE && !fs.existsSync(HOME+'/looked')
   if (late) fs.writeFileSync(HOME+'/looked','')
   const directory = process.env.TEST_FOREIGN ? HOME : ws
+  // The provider can refuse the key, and a later answer can be a good one.
+  const error = process.env.TEST_NO_KEY ? {error:{type:'provider.auth',status:401,message:'secret-output'}} : {}
+  const again = process.env.TEST_NO_KEY === 'repaired' ? [{type:'assistant',model:{providerID:'fixture',id:'model'}}] : []
+  // A second worker that the launcher sees only after it has read the session.
+  if (process.env.TEST_SECOND) fs.writeFileSync(HOME+'/second','\n'.repeat(+process.env.TEST_SECOND))
   console.log(JSON.stringify({info:{id:args[2],location:{directory}},messages:process.env.TEST_UNSENT || late || args[2] !== used() ? [] : [
-    {type:'user',text},{type:'assistant',model:{providerID:'fixture',id:'model'}}]}))
+    {type:'user',text},{type:'assistant',model:{providerID:'fixture',id:'model'},...error}, ...again]}))
 } else {
   assert.equal(process.env.SLOPMEISTER_PROMPT_ROUTE,'')
   assert.equal(process.env.SLOPMEISTER_SECRET_BROKER,'1')

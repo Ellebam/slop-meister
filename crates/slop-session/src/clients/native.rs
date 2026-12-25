@@ -12,13 +12,7 @@ fn delivered(prompt: &str, expected: &str) -> bool {
 }
 
 /// Only the session that this launch made for the window counts.
-fn opencode(
-    home: &Path,
-    ws: &Path,
-    id: &str,
-    text: &str,
-    deadline: Instant,
-) -> Option<Vec<(String, String)>> {
+fn opencode(home: &Path, ws: &Path, id: &str, text: &str, deadline: Instant) -> Option<Value> {
     let mut cmd = Command::new(binary("opencode", home)?);
     cmd.current_dir(ws)
         .args(["session", "export", id, STANDALONE]);
@@ -39,13 +33,40 @@ fn opencode(
     if !delivered(user["text"].as_str()?, text) {
         return None;
     }
-    let model = &messages.iter().find(|m| m["type"] == "assistant")?["model"];
-    let model = format!(
-        "{}/{}",
-        model["providerID"].as_str()?,
-        model["id"].as_str()?
-    );
-    Some(vec![(id.into(), model)])
+    let mut answers = messages.iter().filter(|m| m["type"] == "assistant");
+    let first = answers.clone().next()?;
+    Some(
+        answers
+            .find(|m| m["error"].is_null())
+            .unwrap_or(first)
+            .clone(),
+    )
+}
+
+/// The model of an answer. An answer that is only an error of the provider is no worker at work.
+/// The text of the error can hold a part of the key, so only its kind and number are shown.
+fn answered(answer: &Value) -> Result<Option<String>, String> {
+    let error = &answer["error"];
+    if !error.is_null() {
+        let kind = error["type"].as_str().filter(|kind| {
+            kind.len() <= 40
+                && kind
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        });
+        return Err(format!(
+            "the kickoff arrived, but the answer of the model ended with an error ({}, status {}). Check the key and the name of the model, see docs/opencode.md",
+            kind.unwrap_or("unknown"),
+            error["status"]
+                .as_u64()
+                .map_or("unknown".into(), |n| n.to_string()),
+        ));
+    }
+    let model = &answer["model"];
+    Ok(model["providerID"]
+        .as_str()
+        .zip(model["id"].as_str())
+        .map(|(provider, id)| format!("{provider}/{id}")))
 }
 
 fn first(path: &Path, kind: &str) -> Option<Value> {
@@ -136,7 +157,10 @@ pub(super) fn find(
         "agy" => agy(home, ws, after, text),
         "opencode" => {
             let id = start["session"].as_str().ok_or("missing session")?;
-            opencode(home, ws, id, text, deadline)
+            match opencode(home, ws, id, text, deadline) {
+                Some(answer) => answered(&answer)?.map(|model| vec![(id.to_owned(), model)]),
+                None => None,
+            }
         }
         _ => return Err("unknown native store".into()),
     };

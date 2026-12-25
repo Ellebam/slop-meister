@@ -713,12 +713,38 @@ fn clients_require_the_rendered_guards() {
                     .is_some_and(|e| e.contains("multiple client processes")),
                 "{refused}"
             );
+            // The same holds when it comes only after the launcher has read the session.
+            fs::remove_file(&second).unwrap();
+            t.env.insert("TEST_SECOND", "1000".into());
+            let changed = t.launch(&["--confirm"]);
+            assert!(
+                changed["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("client changed during confirmation")),
+                "{changed}"
+            );
+            // The kickoff arrived, but the provider refused the key. Its own words stay out.
+            fs::remove_file(&second).unwrap();
+            t.env.insert("TEST_SECOND", "0".into());
+            t.env.insert("TEST_NO_KEY", "1".into());
+            let refused = t.launch(&["--confirm"]);
+            assert!(
+                refused["error"].as_str().is_some_and(
+                    |e| e.contains("provider.auth, status 401") && !e.contains("secret-output")
+                ),
+                "{refused}"
+            );
+            // A good answer after it counts, and a short second process does not stop the check.
+            t.env.insert("TEST_NO_KEY", "repaired".into());
+            t.env.insert("TEST_SECOND", "3".into());
             // The check waits when a short command of OpenCode still ends,
             // and when the kickoff arrives only after its first look.
             put(&second, "\n".repeat(3));
             t.env.insert("TEST_LATE", "1".into());
             let late = t.launch(&["--confirm"]);
             t.env.remove("TEST_LATE");
+            t.env.remove("TEST_NO_KEY");
+            t.env.remove("TEST_SECOND");
             late
         } else {
             t.launch(&args)

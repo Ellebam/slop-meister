@@ -196,7 +196,7 @@ In version 1.2.0, agents need fewer approvals to start work, workers can move to
 - The Star Map now shows three rings. Your own things (you, the Vault, and your computers) are in the middle, then come the planets, and outside are services such as Claude and GitHub. It can also show the load of each computer, the jobs of your own CI runner, and events from GitHub after you [set them up](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/ikarus-live-data.md#settings-of-the-collector). Anything without fresh data says unknown.
 - TestFlight feedback now includes its screenshots, build, and tester.
 - The weekly recap can now test one fix a week for a problem that came back. It runs a small made-up task 8 times with the old instruction text and 8 times with the new one. If the new text is clearly better, you get one question on your decision board. Ikarus changes the file only after your yes from a confirmed phone or computer, and it checks the result again a week later. The [guide](https://github.com/Ellebam/ikarus/blob/v1.2.0/docs/weekly-sessions.md#one-tested-improvement-a-week) shows how it decides.
-- OpenCode workers stay experimental. They have not been proven yet in a real Orca tab or with a real model provider.
+- OpenCode workers stay experimental. One small task with a real model provider worked, but they have not been proven yet in a real Orca tab.
 
 ### New names
 

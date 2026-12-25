@@ -172,6 +172,10 @@ fn orca_session(ws: &Path) -> Result<String, String> {
     }
 }
 
+/// The server of a short OpenCode command can count as a worker in the moment it ends.
+/// So another process stops the check only when it is still there after this time.
+const SETTLE: Duration = Duration::from_secs(2);
+
 pub(super) fn wait(
     root: &Path,
     ws: &Path,
@@ -191,8 +195,7 @@ pub(super) fn wait(
     loop {
         let live = workspace::occupants(ws)?;
         if live.len() > 1 {
-            // The server of a short OpenCode command can count as a worker in the moment it ends.
-            if several.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2) {
+            if several.get_or_insert_with(Instant::now).elapsed() >= SETTLE {
                 return Err("multiple client processes".into());
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -234,8 +237,12 @@ pub(super) fn wait(
             if let Some(mut proof) = proof
                 && let Ok(session) = orca_session(ws)
             {
-                if workspace::occupants(ws)? != live {
-                    return Err("client changed during confirmation".into());
+                let changed = Instant::now();
+                while workspace::occupants(ws)? != live {
+                    if changed.elapsed() >= SETTLE {
+                        return Err("client changed during confirmation".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
                 }
                 proof["tool"] = json!(tool);
                 proof["pid"] = row["pid"].clone();
