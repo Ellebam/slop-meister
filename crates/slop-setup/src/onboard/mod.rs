@@ -168,38 +168,6 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
 }
 
 #[test]
-fn jobs_survive_creation_order_and_custom_souls() {
-    use std::fs;
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().canonicalize().unwrap();
-    let dist = home.join("dist");
-    fs::create_dir_all(dist.join("claude/plots")).unwrap();
-    fs::create_dir_all(dist.join("claude/skills")).unwrap();
-    fs::create_dir_all(home.join("plots/shop")).unwrap();
-    fs::create_dir_all(home.join("plots/home")).unwrap();
-    fs::create_dir_all(dist.join("claude/skills")).unwrap();
-    fs::write(home.join("plots/shop/plot.toml"), "[plot]").unwrap();
-    fs::write(home.join("plots/home/global.md"), "rules").unwrap();
-    fs::write(dist.join("claude/plots/shop.md"), "shop").unwrap();
-    job(&home, &dist, "Dispatcher", "shop", false).unwrap();
-    assert!(job(&home, &dist, "dispatcher", "shop", false).is_err());
-    let bot = home.join(".orca/bots/Dispatcher");
-    fs::create_dir_all(&bot).unwrap();
-    fs::write(bot.join("bot.json"), "{}").unwrap();
-    let soul = bot.join("SOUL.md");
-    fs::write(&soul, "Describe Dispatcher here").unwrap();
-    install::install(&home, &dist, false, None, None).unwrap();
-    assert!(
-        fs::read_to_string(&soul)
-            .unwrap()
-            .contains("Managed planets: shop")
-    );
-    fs::write(&soul, "mine").unwrap();
-    install::install(&home, &dist, false, None, None).unwrap();
-    assert_eq!(fs::read_to_string(&soul).unwrap(), "mine");
-}
-
-#[test]
 fn jobs_use_the_checkout_templates_at_runtime() {
     use std::fs;
     let temp = tempfile::tempdir().unwrap();

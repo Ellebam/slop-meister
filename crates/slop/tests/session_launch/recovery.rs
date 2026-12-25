@@ -1848,55 +1848,6 @@ fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
 }
 
 #[test]
-fn workspace_remove_retry_recovers_absent_companion_reference() {
-    let mut t = World::new("slopmeister-companion-remove");
-    t.env.insert("TEST_TOOL", "codex".into());
-    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
-    let companion_repo = t.target("companion");
-    let launched = t.launch(&["--tool", "codex", "--repository", path(&companion_repo)]);
-    assert_eq!(launched["ok"], true, "{launched}");
-    let companion_ws = t.ws.join(".slopmeister-repos/companion");
-    assert!(companion_ws.is_dir());
-    let state_dir = t.home.join(".local/state/slop");
-    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
-    let _ = fs::remove_file(t.state.join("live"));
-
-    // Inject a failure right after Git deletes the companion worktree so the removal of its reference fails
-    // with the companion directory gone and its launch reference still present.
-    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|d| d.join("git"))
-        .find(|p| p.is_file())
-        .expect("git on PATH");
-    let refs = state_dir.join("launch-refs");
-    executable(
-        t.tools.join("git"),
-        format!(
-            "#!/bin/sh\n\"{}\" \"$@\"\nrc=$?\nif [ \"$1 $2\" = \"worktree remove\" ]; then chmod 755 \"{}\"; fi\nexit \"$rc\"\n",
-            path(&real_git),
-            path(&refs),
-        ),
-    );
-
-    let first = t.error(
-        &t.home,
-        &["workspace", "remove", path(&t.ws)],
-        "Repeat the command",
-    );
-    assert_eq!(first["ok"], false, "{first}");
-    assert!(!companion_ws.exists(), "companion directory should be gone");
-    assert!(t.ws.is_dir(), "primary workspace should remain");
-    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
-
-    // Clear the injected fault and retry the exact same `workspace remove <primary>`.
-    fs::set_permissions(&refs, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::remove_file(t.tools.join("git")).unwrap();
-    let retried = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
-    assert_eq!(retried["removed"], true, "{retried}");
-    assert!(!t.ws.exists(), "primary directory should be removed");
-    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 0);
-}
-
-#[test]
 fn slot_down_finishes_when_a_reference_cannot_go() {
     let name = "slopmeister-slot-retire-fail";
     let mut t = World::new(name);

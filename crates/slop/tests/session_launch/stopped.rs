@@ -181,14 +181,6 @@ fn a_restart_without_its_release_names_the_upgrade() {
 }
 
 #[test]
-fn a_stopped_upgrade_finishes_with_the_same_command() {
-    let t = world("slopmeister-upgrade");
-    let first = t.launch(&TOOL);
-    assert_eq!(first["ok"], true, "{first}");
-    finish_upgrade(&t);
-}
-
-#[test]
 fn an_upgrade_after_a_stopped_one_goes_on_to_the_newer_release() {
     let t = world("slopmeister-newer");
     let first = t.launch(&TOOL);

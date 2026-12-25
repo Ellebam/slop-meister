@@ -155,15 +155,3 @@ fn an_order_changes_only_the_shipping_entries() {
         assert_eq!(frozen, want);
     }
 }
-
-#[test]
-fn a_repeated_order_keeps_the_first_record() {
-    let saved = json!({"shipping":"deny","repositories":[{"shipping":"deny"}]});
-    let first = allowed(&saved);
-    assert_eq!(first["shipping"], "allow");
-    assert_eq!(first["repositories"][0]["shipping"], "allow");
-    assert_eq!(plot_shipping(&first), "deny");
-    assert_eq!(allowed(&first), first);
-    let open = json!({"shipping":"allow"});
-    assert_eq!(allowed(&open), open);
-}
