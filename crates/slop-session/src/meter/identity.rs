@@ -113,6 +113,11 @@ impl Identity {
     }
 
     pub(crate) fn bound_run(&self) -> Result<String, &'static str> {
+        Ok(self.bound()?.0)
+    }
+
+    /// The Run and the terminal of this worker, both confirmed by Orca.
+    pub(crate) fn bound(&self) -> Result<(String, String), &'static str> {
         use crate::{board, clients::orca, mail};
         let bad = "unconfirmed-run";
         let path = super::records()
@@ -154,7 +159,7 @@ impl Identity {
         {
             return Err(bad);
         }
-        Ok(id.to_owned())
+        Ok((id.to_owned(), handle))
     }
 }
 

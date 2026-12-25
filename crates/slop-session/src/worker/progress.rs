@@ -1,7 +1,7 @@
 use super::{
     MINUTE, ORPHAN, SIGNED_OUT,
     ci::{Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget},
-    command::{PR_CHECKS, REVIEW, RUN_WATCH},
+    command::{PR_CHECKS, REVIEW, RUN_WATCH, is_wait},
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,9 @@ const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
 const WAIT: u64 = 120 * MINUTE;
 const DAY: u64 = 24 * 60 * MINUTE;
+// One more reminder follows the last one after this time, then none.
+const LATE: u64 = 8 * 60 * MINUTE;
+const TOLD: usize = 20;
 
 // Workers also write a date or other words before the time.
 static LOOK_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
@@ -103,6 +106,29 @@ struct Wait {
     line: String,
     due: u64,
     sent: bool,
+    #[serde(default)]
+    sent_at: u64,
+    #[serde(default)]
+    last: bool,
+}
+
+/// The pull requests whose merge the worker knows from the watch, and the mail that has no answer yet.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+struct Merges {
+    told: Vec<String>,
+    open: Option<(String, String)>,
+}
+
+// A test or build that runs shows that the worker goes on. A bare wait and a forgotten server do not.
+fn busy(command: &Value) -> bool {
+    let name = command["name"].as_str().unwrap_or("");
+    command == "unknown"
+        || !is_wait(name)
+            && name != "sleep"
+            && command["ageSeconds"]
+                .as_u64()
+                .is_some_and(|s| s.saturating_mul(1000) < LATE)
 }
 
 // Existing watchers store 19 fields in declaration order. Keep `stall` at 19 elements for rollback
@@ -134,8 +160,13 @@ pub(super) struct Progress {
     cmd_cpu: Option<CmdCpu>,
     #[serde(skip)]
     lost: bool,
+    // Orca showed the worker at work or its notes named a wait, so it is not finished.
+    #[serde(skip)]
+    active: bool,
     #[serde(skip)]
     wait: Option<Wait>,
+    #[serde(skip)]
+    merges: Merges,
 }
 
 impl Progress {
@@ -149,13 +180,43 @@ impl Progress {
             p.cmd_cpu = Some(cpu);
         }
         p.lost = row["lost"] == true;
+        p.active = row["active"] == true;
         p.keep_wait(Some(row));
         Ok(p)
     }
     pub fn keep_wait(&mut self, row: Option<&Value>) {
+        let Some(row) = row else { return };
         if self.wait.is_none() {
-            self.wait = row.and_then(|r| serde_json::from_value(r["wait"].clone()).ok());
+            self.wait = serde_json::from_value(row["wait"].clone()).ok();
         }
+        if self.merges == Merges::default() {
+            self.merges = serde_json::from_value(row["merges"].clone()).unwrap_or_default();
+        }
+    }
+    pub fn told(&self, pull: &str) -> bool {
+        self.merges.told.iter().any(|p| p == pull)
+    }
+    /// The request number for the one mail about this pull request. Each try gets the same one.
+    pub fn number(&mut self, pull: &str) -> Option<String> {
+        if self.told(pull) {
+            return None;
+        }
+        match &self.merges.open {
+            Some((open, number)) if open == pull => Some(number.clone()),
+            _ => {
+                let number = crate::clients::uuid();
+                self.merges.open = Some((pull.into(), number.clone()));
+                Some(number)
+            }
+        }
+    }
+    pub fn mailed(&mut self, pull: &str) {
+        self.merges.open = None;
+        if !self.told(pull) {
+            self.merges.told.push(pull.into());
+        }
+        let extra = self.merges.told.len().saturating_sub(TOLD);
+        self.merges.told.drain(..extra);
     }
     pub fn wait(&mut self, w: &Member, r: &Value, t: u64) -> Option<Value> {
         // The stall clock already covers a lost agent.
@@ -171,13 +232,26 @@ impl Progress {
                 line: line.into(),
                 due: look_again(line, r["notesAt"].as_u64().unwrap_or(t)),
                 sent: false,
+                sent_at: 0,
+                last: false,
             });
         }
-        self.wait
-            .as_ref()
-            .filter(|wait| !wait.sent && wait.due <= t)?;
+        let wait = self.wait.as_mut()?;
         let mut item = w.item("wait-over");
         item["waitingOn"] = line.into();
+        if wait.sent {
+            // An older release saved no time.
+            if wait.sent_at == 0 {
+                wait.sent_at = t
+            }
+            let from = wait.sent_at.max(r["workAt"].as_u64().unwrap_or(0));
+            if wait.last || from.saturating_add(LATE) > t || busy(&r["runningCommand"]) {
+                return None;
+            }
+            item["last"] = true.into();
+        } else if wait.due > t {
+            return None;
+        }
         Some(item)
     }
     pub fn waits_on(&self, line: &Value) -> bool {
@@ -185,6 +259,10 @@ impl Progress {
     }
     pub fn has_stall_notice(&self) -> bool {
         self.notices > 0
+    }
+    /// Whether the next stall reminder is the last one.
+    pub fn last_stall(&self) -> bool {
+        self.notices >= 2
     }
     pub fn clear_stall(&mut self, t: u64) {
         self.notices = 0;
@@ -206,8 +284,14 @@ impl Progress {
         if self.lost {
             out["lost"] = true.into();
         }
+        if self.active {
+            out["active"] = true.into();
+        }
         if let Some(ref wait) = self.wait {
             out["wait"] = json!(wait);
+        }
+        if self.merges != Merges::default() {
+            out["merges"] = json!(self.merges);
         }
         out
     }
@@ -220,11 +304,17 @@ impl Progress {
             "ci-stalled" | SIGNED_OUT => {}
             "wait-over" => {
                 if let Some(wait) = self.wait.as_mut() {
-                    wait.sent = true
+                    wait.last = wait.sent;
+                    wait.sent = true;
+                    wait.sent_at = t;
                 }
             }
             _ => {
-                self.notices = if review == "nudge" { 1 } else { 2 };
+                self.notices = match review {
+                    "nudge" => 1,
+                    _ if self.notices >= 2 => 3,
+                    _ => 2,
+                };
                 self.last_notice = t
             }
         }
@@ -472,6 +562,12 @@ impl Progress {
             .max(r["notesAt"].as_u64().unwrap_or(0));
         let waiting = r["waiting"] == true;
         let done = state == "done" && r["waiting"] == false && r["responseAt"].is_u64();
+        // A lost agent keeps its last value.
+        if waiting || state == "working" {
+            self.active = true
+        } else if done {
+            self.active = false
+        }
         let eligible =
             state == ORPHAN || (!waiting && (state == "working" || done) && r["wait"].is_null());
         if eligible && self.eligible == Some(false) {
@@ -525,7 +621,7 @@ impl Progress {
             self.cmd_pause = 0;
             self.cmd_cpu = None;
         }
-        if self.notices >= 2 {
+        if self.notices > 2 || self.notices == 2 && !self.active {
             return None;
         }
         let cmd_active = match (age, command["cpuMs"].as_u64()) {
@@ -594,7 +690,9 @@ impl Progress {
             self.latest
         };
         let ended = lost && r["waiting"] == false && r["ended"] == true;
-        let (deadline, action) = if self.notices == 1 || (!done && pending_nudge) {
+        let (deadline, action) = if self.notices == 2 {
+            (self.last_notice.saturating_add(LATE), "still-stalled")
+        } else if self.notices == 1 || (!done && pending_nudge) {
             (
                 self.last_notice
                     .max(if done { 0 } else { nudge })

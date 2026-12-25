@@ -1,5 +1,5 @@
 use super::{
-    LIMIT, ORPHAN, SIGNED_OUT, ci, now, observe,
+    LIMIT, ORPHAN, SIGNED_OUT, ci, merged, now, observe,
     progress::{Member, Progress},
     reminder, valid,
 };
@@ -376,6 +376,9 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         }
         if let Some(action) = p.stall(w, row, t) {
             let mut item = w.item(action);
+            if p.last_stall() {
+                item["last"] = true.into();
+            }
             if row["state"] == ORPHAN {
                 item["state"] = ORPHAN.into();
             }
@@ -486,6 +489,48 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         save(&file, &data)?;
         Ok::<bool, String>(true)
     };
+    // Tell a worker once that the pull request in its waiting line is merged.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    for (i, w) in items.iter().enumerate() {
+        let row = samples[i].0;
+        if row["activityRead"] != true || row["live"] != true || row["state"] == ORPHAN {
+            continue;
+        }
+        let Some(pull) = merged::named(row).filter(|p| !progress[i].told(&p.name())) else {
+            continue;
+        };
+        if !ci::merged(&pull.project, pull.number, deadline).unwrap_or(false) {
+            continue;
+        }
+        let Ok(to) = super::status::mailbox(&w.host, &w.workspace, &w.session, run) else {
+            continue;
+        };
+        let name = pull.name();
+        let number = {
+            let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
+            if load(&dir.join("roster.json"))?.as_ref() != Some(config)
+                || owner(run)? != config["owner"]
+            {
+                return Ok(false);
+            }
+            // Save the number before the send, so that a repeat after a crash is the same mail.
+            let number = std::cell::RefCell::new(None);
+            update(w, &|p| {
+                *number.borrow_mut() = p.number(&name);
+                number.borrow().is_some()
+            })?;
+            number.into_inner()
+        };
+        if let Some(number) = number
+            && merged::send(&to, &pull, &number)
+        {
+            let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
+            update(w, &|p| {
+                p.mailed(&name);
+                true
+            })?;
+        }
+    }
     let deadline = Instant::now() + Duration::from_secs(30);
     for (slot, target, action) in ci_actions {
         let Some(path) = action.preflight(target, deadline) else {
