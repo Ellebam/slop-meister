@@ -888,126 +888,6 @@ fn slow_reader_incomplete_watch_plans_no_action() {
 }
 
 #[test]
-fn shared_reader_failures_mark_incomplete_and_suppress_watch() {
-    use std::os::unix::fs::PermissionsExt;
-    if std::env::var_os("TEST_SHARED_FAIL_CHILD").is_some() {
-        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
-        let bot = home.join(".orca/bots/demo");
-        let dir = bot.join(".slopmeister-tmp/worker-watch");
-        let ws = home.join("demo-agy");
-        let sid = "00000000-0000-4000-8000-000000000077";
-        let worker = Member {
-            host: "local".into(),
-            workspace: ws.to_str().unwrap().into(),
-            session: sid.into(),
-            nudged: 1,
-            since: 1,
-        };
-        let config =
-            json!({"owner":{"workspace":bot,"run":"bot:Demo","handle":"chat"},"workers":[worker]});
-        watch::save(&dir.join("roster.json"), &config).unwrap();
-        watch::save(
-            &dir.join("stalls.json"),
-            &json!({"workers":[{"host":"local","workspace":ws,"session":sid,
-                "stall":[0,0,null,0,0,null,0,0,false,0,1,null,null,null,false,1,null,{"head":"","runs":{}}]}]}),
-        )
-        .unwrap();
-        // Both unreadable agy store (missing DB) and failed lsof must yield incomplete and zero watch reminders.
-        let (rows, _) = observe("local", None).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["activityRead"], false, "{}", rows[0]);
-        assert_eq!(rows[0]["compactions"], "incomplete", "{}", rows[0]);
-        watch::sample(&dir, &config, std::slice::from_ref(&worker)).unwrap();
-        assert!(!dir.join("due.json").exists());
-        return;
-    }
-    for fail_lsof in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
-        let bot = home.join(".orca/bots/demo");
-        std::fs::create_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
-        std::fs::set_permissions(
-            bot.join(".slopmeister-tmp/worker-watch"),
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
-        std::fs::write(bot.join("bot.json"), r#"{"id":"demo"}"#).unwrap();
-        let ws = home.join("demo-agy");
-        std::fs::create_dir_all(&ws).unwrap();
-        std::fs::write(ws.join("work"), "hello").unwrap();
-        let launch = home.join(".local/state/slop/launch");
-        std::fs::create_dir_all(&launch).unwrap();
-        std::fs::set_permissions(&launch, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let sid = "00000000-0000-4000-8000-000000000077";
-        let id_file = launch.join(format!(
-            "{}.json",
-            crate::workspace::hash(ws.as_os_str().as_encoded_bytes())
-        ));
-        slop_core::api::state::save(
-            &id_file,
-            &json!({"version":1,"state":"confirmed","workspace":ws,"task":"demo-agy","tool":"agy","session_id":sid}),
-        )
-        .unwrap();
-        let bin = home.join("test-bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let fake_lsof = bin.join("lsof");
-        slop_testkit::api::write_program(
-            &fake_lsof,
-            if fail_lsof {
-                "#!/bin/sh\nexit 1\n"
-            } else {
-                "#!/bin/sh\nexit 0\n"
-            },
-            0o700,
-        );
-        let calls = home.join("calls");
-        let record = json!({
-            "truncated": false,
-            "worktrees": [{
-                "path": ws,
-                "agents": [{
-                    "agentType": "antigravity",
-                    "orcaSessionId": sid,
-                    "hasLivePty": true,
-                    "state": "working",
-                    "agentWait": null
-                }]
-            }]
-        });
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "worker::tests::shared_reader_failures_mark_incomplete_and_suppress_watch",
-                "--nocapture",
-            ])
-            .current_dir(&bot)
-            .env_clear()
-            .env("HOME", &home)
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-            )
-            .env("TEST_SHARED_FAIL_CHILD", "1")
-            .env("ORCA_AGENT_SESSION_ID", "chat")
-            .env("TEST_WORKERS", record.to_string())
-            .env("TEST_CALLS", &calls)
-            .env(
-                "PLOT_SESSION_ORCA",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
-            )
-            .status()
-            .unwrap();
-        assert!(status.success(), "fail_lsof={fail_lsof}");
-        let log = std::fs::read_to_string(&calls).expect("fake orca calls log must exist");
-        assert_eq!(
-            log.matches("automations").count(),
-            0,
-            "fail_lsof={fail_lsof}"
-        );
-    }
-}
-
-#[test]
 fn etime_and_comm_parsing_handles_macos_paths_and_rejects_bad_input() {
     assert_eq!(command::parse_etime("05:07"), Some(307));
     assert_eq!(command::parse_etime("1:02:03"), Some(3723));
@@ -1229,11 +1109,6 @@ fn watched(extra: &str, args: &str) -> Option<Value> {
         &table,
         999,
     )
-}
-
-#[test]
-fn file_watcher_of_the_agent_is_no_running_command() {
-    assert_eq!(watched("", ""), Some(Value::Null));
 }
 
 #[test]

@@ -89,11 +89,6 @@ fn codex_and_orca_long_header_and_mirrored_totals() {
         let path = root.join("rollout-example.jsonl");
         fs::write(&path, format!("{header}{CODEX}{CODEX}")).unwrap();
         let batch = read(&path, &[], usize::MAX).unwrap();
-        assert_eq!(
-            super::codex_workspace(&path, header.len()).unwrap(),
-            std::path::Path::new("/work/demo")
-        );
-        assert!(super::codex_workspace(&path, header.len() - 1).is_err());
         let u = batch.usage;
         assert_eq!(
             (u.input, u.output, u.cache_read),
@@ -163,24 +158,6 @@ fn no_links_parent_traversal_or_fifo() {
     ] {
         assert!(read(&root.join(bad), &[], 1000).is_err());
     }
-}
-
-#[test]
-fn tail_limit_and_one_over() {
-    let line = format!("{}{}", " ".repeat(512 * 1024 - CODEX.len()), CODEX);
-    let (_dir, path) = file(&line);
-    assert_eq!(
-        super::codex_tail(&path, usize::MAX).unwrap().input,
-        Some(26)
-    );
-    assert!(super::codex_tail(&path, line.len() - 1).is_err());
-    fs::write(&path, format!(" {line}")).unwrap();
-    assert!(super::codex_tail(&path, usize::MAX).is_err());
-    fs::write(&path, format!("{line}{CODEX}{{")).unwrap();
-    assert_eq!(
-        super::codex_tail(&path, usize::MAX).unwrap().output,
-        Some(9)
-    );
 }
 
 #[test]

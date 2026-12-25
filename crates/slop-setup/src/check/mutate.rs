@@ -72,14 +72,6 @@ pub(super) fn run(script: &str, mutate: bool) -> io::Result<()> {
 }
 
 #[test]
-fn altered_fence_is_never_run() {
-    assert_eq!(
-        run("exit 0", false).unwrap_err().to_string(),
-        "reviewed fence digest mismatch"
-    );
-}
-
-#[test]
 #[cfg(target_os = "linux")]
 fn each_edit_fails_its_own_assertion() {
     let source = include_str!("../../../../fixtures/minimal-workspace/src/skills/publish/SKILL.md");

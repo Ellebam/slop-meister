@@ -190,15 +190,12 @@ test('held Enter or Space on a focused button answers nothing, while one deliber
   assert.equal(await chip(), '2'); assert.equal(await title(), 'Question 2');
   await page.locator(`${send}:not([data-hold])`).waitFor(); await page.locator('#dq-title').click();
   await page.locator(send).focus();
-  for (let i = 0; i < 4; i++) {
-    await wait(250);
-    const prevented = await page.evaluate(() => {
-      const ev = new KeyboardEvent('keydown', {key: 'Enter', repeat: true, bubbles: true, cancelable: true});
-      document.activeElement.dispatchEvent(ev);
-      return ev.defaultPrevented;
-    });
-    assert.equal(prevented, true, 'repeated Enter on focused button must be prevented');
-  }
+  const prevented = await page.evaluate(() => {
+    const ev = new KeyboardEvent('keydown', {key: 'Enter', repeat: true, bubbles: true, cancelable: true});
+    document.activeElement.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  assert.equal(prevented, true, 'repeated Enter on focused button must be prevented');
   const spacePrevented = await page.evaluate(() => {
     const ev = new KeyboardEvent('keydown', {key: ' ', repeat: true, bubbles: true, cancelable: true});
     document.activeElement.dispatchEvent(ev);

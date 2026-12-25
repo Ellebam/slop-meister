@@ -16,7 +16,7 @@ pub use measure::{Attachment, Details, Event, Kind, measure, measure_rows};
 mod records;
 mod sqlite;
 pub mod timing;
-pub use sqlite::{agy_tree, codex_thread, opencode_session};
+pub use sqlite::opencode_session;
 #[cfg(test)]
 mod tests;
 
@@ -24,7 +24,6 @@ const RECORD: usize = 1024 * 1024;
 /// `measure` answers unknown when it skips a row, so it accepts larger rows than other readers.
 const LARGE: usize = 16 * RECORD;
 const PASS: usize = 8 * RECORD;
-const TAIL: usize = RECORD / 2;
 
 fn regular(path: &Path) -> io::Result<File> {
     let flags =
@@ -228,58 +227,4 @@ fn scan(
     }
     truncated |= state.offset != len;
     Ok((state, truncated))
-}
-
-/// A quick Codex snapshot can use the newest complete cumulative event alone.
-/// Never treat a partial first or last line as a record.
-pub fn codex_tail(store: &Path, budget: usize) -> Result<Usage, Unavailable> {
-    let mut file = regular(store).map_err(|_| Unavailable)?;
-    let len = file.metadata().map_err(|_| Unavailable)?.len();
-    let size = len.min(budget.min(TAIL) as u64);
-    let start = len - size;
-    file.seek(SeekFrom::Start(start)).map_err(|_| Unavailable)?;
-    let mut bytes = Vec::with_capacity(size as usize);
-    file.take(size)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Unavailable)?;
-    let mut lines = bytes.split_inclusive(|&b| b == b'\n');
-    if start != 0 {
-        lines.next();
-    }
-    for line in lines.rev() {
-        if line.ends_with(b"\n")
-            && let Ok(row) = serde_json::from_slice(line)
-            && let Some(counts) = records::codex(&row)?
-        {
-            return Ok(records::usage(counts));
-        }
-    }
-    Err(Unavailable)
-}
-
-/// Read the first Codex session header only. A child rollout may contain a
-/// second copy of the parent's header. Its workspace must not win.
-pub fn codex_workspace(store: &Path, budget: usize) -> Result<std::path::PathBuf, Unavailable> {
-    #[derive(Deserialize)]
-    struct Header {
-        r#type: String,
-        payload: Payload,
-    }
-    #[derive(Deserialize)]
-    struct Payload {
-        cwd: std::path::PathBuf,
-    }
-    let file = regular(store).map_err(|_| Unavailable)?;
-    let mut line = Vec::new();
-    BufReader::new(file.take(budget.min(RECORD + 1) as u64))
-        .read_until(b'\n', &mut line)
-        .map_err(|_| Unavailable)?;
-    if !line.ends_with(b"\n") {
-        return Err(Unavailable);
-    }
-    let header: Header = serde_json::from_slice(&line).map_err(|_| Unavailable)?;
-    if header.r#type != "session_meta" || !header.payload.cwd.is_absolute() {
-        return Err(Unavailable);
-    }
-    Ok(header.payload.cwd)
 }

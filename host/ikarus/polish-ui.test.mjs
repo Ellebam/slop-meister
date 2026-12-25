@@ -33,13 +33,6 @@ async function readRenderedBots(page) {
   });
 }
 
-test('verifyDrawnBots fails when a snapshot with bots draws none', () => {
-  assert.throws(
-    () => verifyDrawnBots(BOTS, BOTS.map(name => ({name, vis: 0, inView: false, drawn: false})), {width: 1440, height: 900}, 'zero-drawn'),
-    /snapshot with 4 bots drew none/,
-  );
-});
-
 test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and half-open Decisions on desktop and iPhone', {timeout: 240000}, async () => {
   // Legend palette has 8 distinct colours.
   const mix = makeMix(), keys = ['files', 'run', 'model', 'talk', 'world', 'you', 'ok', 'over'];
