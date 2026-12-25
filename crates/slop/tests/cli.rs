@@ -382,3 +382,37 @@ esac"#,
     assert!(mac || report.contains("linger: ok"));
     assert!(!report.contains("vault-delete-guard") && !report.contains("vault-repository"));
 }
+
+#[test]
+fn the_first_help_and_a_wrong_command_name_the_commands_of_a_group() {
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_slop"));
+        cmd.env_clear().args(args).output().unwrap()
+    };
+    let help = String::from_utf8(run(&["--help"]).stdout).unwrap();
+    let line = |group: &str| {
+        let mut lines = help.lines().map(str::trim_start);
+        lines.find(|l| l.starts_with(&format!("{group} "))).unwrap()
+    };
+    assert!(
+        line("slot").ends_with("Commands: up, down, status"),
+        "{help}"
+    );
+    assert!(line("mail").contains("orca orchestration check"), "{help}");
+    assert!(
+        line("launch").ends_with("Start or recover a session"),
+        "{help}"
+    );
+
+    let wrong = run(&["slot", "list"]);
+    let error = String::from_utf8(wrong.stderr).unwrap();
+    assert_eq!(wrong.status.code(), Some(2));
+    assert!(error.contains("unrecognized subcommand 'list'"), "{error}");
+    assert!(error.contains("Commands: up, down, status"), "{error}");
+    let nested = run(&["--json", "workspace", "repository", "list"]);
+    let error = String::from_utf8(nested.stderr).unwrap();
+    assert!(error.contains("Commands: add, status"), "{error}");
+    let option = run(&["slot", "status", "--foo"]);
+    let error = String::from_utf8(option.stderr).unwrap();
+    assert!(!error.contains("Commands:"), "{error}");
+}
