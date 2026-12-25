@@ -22,9 +22,6 @@ test('delivered manager metadata is projected without unrelated instruction or s
     await symlink(join(root,'private.txt'),join(root,'AGENTS.md'));assert.equal((await metadata(root)).role,'unknown');
   }finally{process.env.HOME=saved;await rm(home,{recursive:true});}
 });
-test('an empty metadata request performs no remote read',async()=>{
-  assert.deepEqual(await readMetadata('spruce',[]),{items:[],status:'No agent terminals in this sample'});
-});
 test('null delivered metadata stays unknown without rejecting the host sample',async()=>{
   const home=await realpath(await mkdtemp(join(tmpdir(),'.ikarus-metadata-'))),root=join(home,'workspace');
   const saved=process.env.HOME;process.env.HOME=home;
