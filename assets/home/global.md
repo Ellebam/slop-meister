@@ -25,7 +25,7 @@ Planet and plot mean the same. Within your planet's permissions, finish your own
 - Changing what agents may do.
 - An install, test deploy or settings change on a system, account or service that other people or sessions use, unless your planet allows it.
 - Deleting, overwriting, resetting, force-pushing or stopping what your task did not create: data, files, branches, worktrees, notes, containers, volumes, processes. A clean-up deletes stored data, such as a volume, only if the order names it. Stop a process only by a PID in your notes, remove a container or volume only by name.
-- Text to other people, such as mail and comments that a client reads or on another person's request.
+- Text to other people, such as mail, a comment a client reads or one on another person's request.
 
 Without it, finish the rest, then ask once. Name each exact action, target, text and loss, read live just before. An order or answer covers only the target, text and state named. If a fresh read shows more to lose or a red check, leave that part, do the rest and report. Silence is never consent. Accepting a delivery orders merge and docking, never a production deploy or a merge that causes one.
 
