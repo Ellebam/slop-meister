@@ -30,8 +30,8 @@ console.log(JSON.stringify({info:{id:process.argv[1],location:{directory}},messa
   {type:"user",text},{type:"assistant",model:{providerID:"p",id:"m"}}]}))' "$3" ;;
 esac
 "#;
-/// A program whose OpenCode start does not take the options of today.
-const OLDER: &str = r#"case "$*" in "opencode start --help") echo "  --restore"; exit;; esac"#;
+/// A program whose OpenCode start does not take the options of today, as soon as the file is there.
+const OLDER: &str = r#"[ -e "$HOME/older" ] && [ "$*" = "opencode start --help" ] && { echo "  --restore"; exit; }"#;
 
 /// Makes a program with this line in it the installed one.
 fn installed(home: &Path, line: &str) {

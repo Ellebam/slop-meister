@@ -41,7 +41,7 @@ pub(crate) fn load_agy(db: &Path) -> Result<Vec<reader::Binding>, &'static str> 
 }
 
 /// OpenCode numbers its sessions as `ses_` with letters and digits, the other clients use a UUID.
-fn session(tool: &str, id: &str) -> bool {
+pub(crate) fn session(tool: &str, id: &str) -> bool {
     slop_core::api::validate::is_uuid_lower(id)
         || tool == "opencode"
             && id.len() <= 128

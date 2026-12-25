@@ -201,7 +201,9 @@ pub(crate) fn start(
     }
     if let Some(model) = model {
         let ws = tail.first().ok_or("missing workspace")?;
-        let id = session.ok_or("missing session")?;
+        let id = session
+            .filter(|id| crate::meter::identity::session("opencode", id))
+            .ok_or("missing or invalid OpenCode session")?;
         import(&cmd, ws, model, id)?;
         cmd.args([SESSION, id]);
     }

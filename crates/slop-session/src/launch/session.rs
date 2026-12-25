@@ -241,8 +241,8 @@ fn steps(
     {
         return Err("OpenCode needs a model. Name it with --model <provider/model>, on a saved workspace together with --redispatch --repin, see docs/opencode.md".into());
     }
-    if launching && restored.tool() == "opencode" && reuse && !o.has("upgrade") {
-        clients::startable(&pin.binary, o.has("take-over"))?;
+    if launching && restored.tool() == "opencode" && reuse {
+        clients::startable(&pin.binary, o.has("upgrade"), o.has("take-over"))?;
     }
     let record = record
         || (restored.has("repin")

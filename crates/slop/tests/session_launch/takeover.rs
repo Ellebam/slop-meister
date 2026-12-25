@@ -534,6 +534,7 @@ fn an_older_opencode_workspace_is_restarted_before_the_take_over() {
     installed(&p.worker, OLDER);
     let older = p.old("bot:sample", &["--redispatch", "--upgrade"]);
     assert_eq!(older["ok"], true, "{older}");
+    put(p.worker.join("older"), "");
     installed(&p.worker, "# newer");
 
     p.away(GONE);

@@ -130,7 +130,7 @@ For rules or prompts loaded from files, edit the runtime input and check the nex
 
 ### Hotfix drill before switching workstations
 
-Use two isolated accounts with a working previous release selected, Rust installed and `~/.local/bin/slop` first on PATH. Warm both checkouts. Linux also needs a signed-in GitHub CLI. Record the original `current` target under `~/.local/share/slop` on each host. Check that `ikarus launch --help` shows the old text. Use an authorized one-line fix to that help in `crates/slop/src/main.rs` so both hosts can prove the switch even though the version stays the same.
+Use two isolated accounts with a working previous release selected, Rust installed and `~/.local/bin/slop` first on PATH. Warm both checkouts. Linux also needs a signed-in GitHub CLI. Record the original `current` target under `~/.local/share/slop` on each host. Check that `slop launch --help` shows the old text. Use an authorized one-line fix to that help in `crates/slop/src/main.rs` so both hosts can prove the switch even though the version stays the same.
 
 1. Review the diff and record the full base and head commits. Start one timer immediately before pushing a `hotfix/` branch and open a pull request against `main` in this repository. Include queue time. Only Rust source files under one crate's `src/` qualify. Use a regular branch for other changes.
 2. Manually confirm the test merge has those parents in order and the same tree as the head before installing, since CI no longer blocks on a merge-tree diff step. Stop if either commit changes. Linux CI runs the changed crate's tests, builds the static binary and checks its version. The dependency check and these steps must pass before signing. The signed candidate is available when `attest` succeeds. This creates no tag or public release.
@@ -144,9 +144,9 @@ Use two isolated accounts with a working previous release selected, Rust install
    run = 456
    ```
 
-   Take the SHA-256 from the digest step of that host’s `attest` job. Run `ikarus update --to "$sha256"` to download, verify and select it. Check that `readlink ~/.local/share/slop/current` prints `releases/<sha256>`.
+   Take the SHA-256 from the digest step of that host’s `attest` job. Run `slop update --to "$sha256"` to download, verify and select it. Check that `readlink ~/.local/share/slop/current` prints `releases/<sha256>`.
 
-5. Stop the timer only after `ikarus launch --help` shows the fix on both hosts. Require less than 600 seconds. On each host time `ikarus update --rollback` through verification of the original link and help. Require less than 60 seconds each. Record the run, commits, both digests, observations and elapsed times in the readiness results. A missing result or missed limit blocks the switch.
+5. Stop the timer only after `slop launch --help` shows the fix on both hosts. Require less than 600 seconds. On each host time `slop update --rollback` through verification of the original link and help. Require less than 60 seconds each. Record the run, commits, both digests, observations and elapsed times in the readiness results. A missing result or missed limit blocks the switch.
 
 For an emergency candidate, skip waiting for the full PR checks and full Mac tests before installation. After signing, `followup` runs the full Rust checks against the same revision and tests the uploaded binary. Complete the Mac checks above and the independent and maintainer reviews before merging. Wait for all checks, including the ordinary PR checks. On any failure stop, roll back each switched host once and verify the original behavior. A second rollback would select the failed build again.
 

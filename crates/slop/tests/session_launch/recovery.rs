@@ -1181,21 +1181,26 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
     assert_eq!(refused["error"], "unconfirmed task identity", "{refused}");
     put(&saved, good.to_string());
 
-    // 5. A workspace program that cannot run the start command is named before the worker stops.
+    // 5. A program that cannot run the start command is named before the worker stops.
     installed(&t.home, OLDER);
     let older = t.launch(&["--redispatch", "--upgrade"]);
     assert_eq!(older["ok"], true, "{older}");
-    installed(&t.home, "# newer");
+    put(t.home.join("older"), "");
     let state = text(t.config(ws).join("state.json"));
-    let refused = t.launch(&["--redispatch"]);
-    assert!(
-        refused["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("--redispatch --upgrade")),
-        "{refused}"
-    );
-    assert!(t.state.join("live").exists());
-    assert_eq!(text(t.config(ws).join("state.json")), state);
+    // First the installed program is the old one, then only the one of the workspace.
+    for (args, way) in [
+        (&["--redispatch", "--upgrade"][..], "`ikarus update`"),
+        (&["--redispatch"], "--redispatch --upgrade"),
+    ] {
+        let refused = t.launch(args);
+        assert!(
+            refused["error"].as_str().is_some_and(|e| e.contains(way)),
+            "{way}: {refused}"
+        );
+        assert!(t.state.join("live").exists());
+        assert_eq!(text(t.config(ws).join("state.json")), state);
+        installed(&t.home, "# newer");
+    }
     let upgraded = t.launch(&["--redispatch", "--upgrade"]);
     assert_eq!(upgraded["ok"], true, "{upgraded}");
 }

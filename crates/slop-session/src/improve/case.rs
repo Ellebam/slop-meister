@@ -200,7 +200,9 @@ impl Case {
         }
         let target = case.target.to_string_lossy();
         for (name, value) in [("target", &*target), ("old", &case.old), ("new", &case.new)] {
-            if let Some(c) = value.chars().find(|c| hidden(*c)) {
+            // The question shows the target in one line.
+            let hides = |c: &char| hidden(*c) || name == "target" && matches!(c, '\n' | '\t');
+            if let Some(c) = value.chars().find(hides) {
                 return Err(format!(
                     "case.json: {name} holds {}, which the question cannot show",
                     c.escape_unicode()

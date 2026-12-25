@@ -331,7 +331,8 @@ fn round(dir: Option<&str>, m: &ArgMatches) -> Result<Value, String> {
         round["next"] = "case".into();
         return Ok(round);
     }
-    let (before, after) = case.change()?;
+    // The file can have changed since the check before the runs.
+    let (before, after) = case.change().map_err(|e| format!("after the runs: {e}"))?;
     round["bytes"] = json!({"old": before.len(), "new": after.len()});
     store.keep(&case, dir)?;
     record.current = Some(Current {

@@ -354,12 +354,15 @@ fn knows(program: &Path, args: &[&str], option: &str) -> bool {
     })
 }
 
-/// A workspace keeps the program that started it, and an older one cannot run the start command of today.
-pub(crate) fn startable(program: &Path, take_over: bool) -> Result<(), String> {
+/// The program that starts the worker can be older than this one, the workspace's own or the installed one.
+/// An older one cannot run the start command of today.
+pub(crate) fn startable(program: &Path, upgrade: bool, take_over: bool) -> Result<(), String> {
     if knows(program, &["opencode", "start"], provider::SESSION) {
         return Ok(());
     }
-    Err(if take_over {
+    Err(if upgrade {
+        "the installed Ikarus is too old to start OpenCode. Update it with `ikarus update`, then repeat the command"
+    } else if take_over {
         "the program of this workspace is too old to start OpenCode. First restart the worker with --redispatch --upgrade and without --managed-by, then repeat the take-over"
     } else {
         "the program of this workspace is too old to start OpenCode. Repeat the command with --redispatch --upgrade"

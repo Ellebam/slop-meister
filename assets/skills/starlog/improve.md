@@ -56,7 +56,7 @@ Build the project so that the old text leads into the problem the way the commen
 
 ## 4. Run it once
 
-Run `ikarus improve run <folder> --run <own Orca Run>` and give it up to 25 minutes. It runs the task 8 times with each text. When the message names a mistake in the case, nothing was spent, so repair it and run again. Any other error can come after the paid runs. Report it and stop, because `ikarus improve settle` posts a saved question next week.
+Run `ikarus improve run <folder> --run <own Orca Run>` and give it up to 25 minutes. It runs the task 8 times with each text. When the message names a mistake in the case, nothing was spent, so repair it and run again. An error that says `after the runs:`, or any other error, can come after the paid runs. Report it and stop, because `ikarus improve settle` posts a saved question next week.
 
 - `clear gain` means that one question is on the board. Report both sides, the cost, the number and the link. Do not wait for the answer.
 - `dropped` means that nobody was asked. Report the `reason` and both sides. Never change the case to try again in the same week.

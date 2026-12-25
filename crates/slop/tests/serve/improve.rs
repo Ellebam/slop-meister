@@ -11,6 +11,7 @@ const WORD: &str = "marzipan-4471";
 /// Solves the task when the start text names the right page, or always, as the file `mode` says.
 /// It writes down everything it was given. After the mode, the file can name the first run that gives
 /// no numbers, and the model that the client reports. `split` reports another one for the new text.
+/// With `moves`, the real file changes while the trial runs.
 const CLIENT: &str = r#"#!/bin/sh
 { pwd; env; printf '%s\n' "$@"; cat; cat AGENTS.md; } >> "$HOME/given"
 echo run >> "$HOME/runs"
@@ -23,6 +24,7 @@ if [ "$mode" = always ] || { [ -n "$new" ] && [ "$mode" != never ]; }; then
   printf 'kind: fix\narea: basket\ntext: None counts as 0.\n' > changes/42.txt
   echo None >> src/basket.py
 fi
+if [ "$mode" = moves ]; then echo 'Other text.' > "$HOME/AGENTS.md"; fi
 if [ "$mode" = errors ] && [ -n "$new" ]; then error=true; fi
 name=${name:-$2}
 if [ "$name" = split ] && [ -n "$new" ]; then name=other; fi
@@ -464,6 +466,11 @@ fn a_bad_case_costs_no_run() {
         refuse("cannot show", &|c| c["old"] = json!(text));
         refuse("cannot show", &|c| c["target"] = json!(text));
     }
+    for hidden in ["a\tb.md", "a\nb.md"] {
+        let target = w.home.join(hidden);
+        std::fs::copy(&w.target, &target).unwrap();
+        refuse("cannot show", &|c| c["target"] = json!(target));
+    }
     refuse("board refuses", &|c| c["problem"] = json!("Notes \0 fail."));
     refuse("characters", &|c| c["task"] = json!("Do it. ".repeat(700)));
     let link = w.home.join("LINK.md");
@@ -480,6 +487,22 @@ fn a_bad_case_costs_no_run() {
     std::os::unix::fs::symlink(w.home.join("elsewhere"), &project).unwrap();
     refuse("is a link", &|_| ());
     assert_eq!((w.runs(), w.questions()), (0, 0));
+}
+
+#[test]
+fn an_error_after_the_runs_says_so() {
+    let w = World::new();
+    w.mode("moves");
+    let late = w.case().unwrap_err();
+    assert!(late.contains("after the runs: target: "), "{late}");
+    assert_eq!((w.runs(), w.questions()), (16, 0));
+    // The same mistake before the runs reads another way and costs nothing.
+    let early = w.case().unwrap_err();
+    assert!(
+        early.contains("target: ") && !early.contains("after the runs"),
+        "{early}"
+    );
+    assert_eq!(w.runs(), 16);
 }
 
 #[test]
