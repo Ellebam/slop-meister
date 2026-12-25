@@ -418,6 +418,77 @@ fn only_the_update_check_of_agy_is_no_occupant() {
 }
 
 #[test]
+fn only_the_window_of_opencode_counts_not_its_own_server() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    // As a window it starts itself once more with the arguments after the first and prints the number of that child.
+    let source = ws.join("opencode.rs");
+    fs::write(
+        &source,
+        r#"use std::process::{Command, Stdio};
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let _child = (args[0] == "window").then(|| {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let child = cmd.args(&args[1..]).stdin(Stdio::piped()).spawn().unwrap();
+        println!("{}", child.id());
+        child
+    });
+    std::io::stdin().read_line(&mut String::new()).unwrap();
+}"#,
+    )
+    .unwrap();
+    let program = ws.join("opencode");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc)
+        .arg("-o")
+        .args([&program, &source])
+        .status();
+    assert!(built.unwrap().success());
+    // The child ends with its window, because its open stdin closes.
+    let window = |args: &[&str]| {
+        let mut cmd = Command::new(&program);
+        cmd.arg("window").args(args);
+        let mut child = Reap(
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut line = String::new();
+        BufReader::new(child.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        (u64::from(child.0.id()), line.trim().parse().unwrap(), child)
+    };
+    let count = |ids: &[u64]| -> Vec<u64> {
+        let rows: String = ids
+            .iter()
+            .map(|id| format!("p{id}\ncopencode\nn{}\n", ws.display()))
+            .collect();
+        let found = super::collect_occupants(&ws, &rows).unwrap();
+        found.iter().map(|v| v["pid"].as_u64().unwrap()).collect()
+    };
+
+    let (own, server, _one) = window(&["serve", "--stdio", "--port", "0"]);
+    assert_eq!(count(&[own, server]), [own]);
+    assert_eq!(count(&[server, own]), [own]);
+    // Without its window in the folder the server counts, and so does every other start.
+    assert_eq!(count(&[server]), [server]);
+    for args in [
+        &["serve", "--port", "0"][..],
+        &["run", "serve", "--stdio"],
+        &["--session", "one"],
+    ] {
+        let (own, other, _two) = window(args);
+        assert_eq!(count(&[own, other]), [own, other], "{args:?}");
+    }
+}
+
+#[test]
 fn failing_ps_guest() {
     use std::process::Command;
 

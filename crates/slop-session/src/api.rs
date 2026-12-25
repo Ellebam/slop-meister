@@ -108,11 +108,13 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
         ["dispatch"] => crate::dispatch::run(&args, matches, render)
             .map(|v| (0, v))
             .map_err(|e| (1, e)),
-        ["opencode", "start"] => {
-            crate::clients::provider::start(&args, matches.get_flag("restore"))
-                .map(|v| (0, v))
-                .map_err(|e| (1, e))
-        }
+        ["opencode", "start"] => crate::clients::provider::start(
+            &args,
+            matches.get_one::<String>("model"),
+            matches.get_flag("restore"),
+        )
+        .map(|v| (0, v))
+        .map_err(|e| (1, e)),
         ["launch"] | ["slot", "up"] => {
             crate::launch::run(&args, matches, path[0] == "slot", render)
         }

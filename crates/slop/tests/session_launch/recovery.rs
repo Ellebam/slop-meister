@@ -819,7 +819,22 @@ fn repin_refuses_without_flag_and_invalid_profile() {
     );
     let oc_cfg = t.home.join(".config/opencode/opencode.json");
     put(&oc_cfg, r#"{"apiKey":"{env:MISSING_OPENCODE_KEY}"}"#);
-    let missing_oc_ref = t.launch(&["--redispatch", "--repin", "--tool", "opencode"]);
+    let no_oc_model = t.launch(&["--redispatch", "--repin", "--tool", "opencode"]);
+    assert!(
+        no_oc_model["ok"] == false
+            && no_oc_model["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("OpenCode needs a model") && e.contains("--model")),
+        "{no_oc_model}"
+    );
+    let missing_oc_ref = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "fixture/model",
+    ]);
     assert!(
         missing_oc_ref["ok"] == false
             && missing_oc_ref["error"]
@@ -1134,12 +1149,16 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
     executable(
         &oc_bin,
         r#"#!/bin/sh
+if [ "$1" = "--help" ]; then
+    echo "  --standalone"
+    exit 0
+fi
 if [ "$1" = "session" ] && [ "$2" = "list" ]; then
     printf '[{"id":"00000000-0000-4000-8000-000000000002","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
     exit 0
 fi
-if [ "$1" = "export" ] && [ "$2" = "00000000-0000-4000-8000-000000000002" ]; then
-    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","directory":"%s"},"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"Mode: freeform\\n\\nCheck it."}]},{"info":{"role":"assistant","providerID":"p","modelID":"m"}}]}\n' "$TEST_WS"
+if [ "$1 $2 $3" = "session export 00000000-0000-4000-8000-000000000002" ]; then
+    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","location":{"directory":"%s"}},"messages":[{"type":"user","text":"Mode: freeform\\n\\nCheck it."},{"type":"assistant","model":{"providerID":"p","id":"m"}}]}\n' "$TEST_WS"
     exit 0
 fi
 exit 0

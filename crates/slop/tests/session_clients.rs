@@ -84,7 +84,7 @@ exec "$@"
         )
         .env("UNRELATED", "op://example/item/unrelated")
         .args(["opencode", "start", "--"])
-        .arg(client)
+        .arg(&client)
         .args(["--prompt", "a b"]);
     let marker = home.join("wrapper");
     assert!(!cmd.output().unwrap().status.success() && !marker.exists());
@@ -108,6 +108,57 @@ exec "$@"
             .success()
             && !marker.exists()
     );
+
+    // A named model travels in a session of its own. Without that session no window may open.
+    write_file(
+        &client,
+        r#"#!/bin/sh
+set -eu
+test "$PROVIDER" = fixture
+if [ "$1 $2" = "session import" ]; then
+    test "$4" = --standalone
+    cp "$3" "$HOME/session.json"
+    exit "${IMPORT_EXIT-0}"
+fi
+printf '%s\n' "$@" >"$HOME/window"
+"#,
+        0o700,
+    );
+    let ws = home.join("work");
+    fs::create_dir(&ws).unwrap();
+    let mut start = cli(&home);
+    for (name, value) in cmd.get_envs() {
+        start.env(name, value.unwrap());
+    }
+    start
+        .env_remove("PROVIDER")
+        .args(["opencode", "start", "--model", "one/two/three", "--"])
+        .arg(&client)
+        .arg(&ws)
+        .args(["--standalone", "--prompt", "a b"]);
+    let window = home.join("window");
+    let refused = start.env("IMPORT_EXIT", "1").output().unwrap();
+    assert!(!refused.status.success() && !window.exists() && marker.is_file());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("did not take the named model"),
+        "{refused:?}"
+    );
+    let out = start.env_remove("IMPORT_EXIT").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let session: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("session.json")).unwrap()).unwrap();
+    let info = &session["info"];
+    assert_eq!(
+        info["model"],
+        serde_json::json!({"id":"two/three","providerID":"one"})
+    );
+    assert_eq!(info["location"]["directory"], ws.to_str().unwrap());
+    let expected = format!(
+        "--session\n{}\n{}\n--standalone\n--prompt\na b\n",
+        info["id"].as_str().unwrap(),
+        ws.display()
+    );
+    assert_eq!(fs::read_to_string(&window).unwrap(), expected);
 }
 
 #[test]
