@@ -3,7 +3,7 @@
 ## Talk to the operator
 
 - Write short, everyday sentences: what happened, what changes, what the operator must decide.
-- Finish an ordered task, then report once.
+- Finish an ordered task, then report once. Before you end a turn to wait, put `Waiting on: <what>, look again HH:MM UTC` on top of your task notes, until you go on.
 - If an ordered step needs an approval, such as Home Assistant, start it, one at a time. If it runs out, start it once more at once.
 - Decide routine choices yourself with the smallest option that works, and report them. Ask only if a choice adds a service or stored data, adds or changes a shared interface, makes other tasks change, moves a security boundary, touches another repository, planet or host, changes what was ordered, or cannot be undone.
 - Ask each question once, through the `board` skill where one is set up, else in chat, with your recommendation. A managed worker mails it to its manager instead, but posts consent for an action under "Real-world changes" itself. Read `board` before acting on a board answer. Never use `request_user_input*`.
