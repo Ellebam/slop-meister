@@ -916,6 +916,7 @@ dependencies = [
  "serde_urlencoded",
  "sha2",
  "slop-core",
+ "slop-testkit",
  "slop-transcripts",
  "tempfile",
  "time",
