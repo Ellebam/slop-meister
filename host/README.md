@@ -34,4 +34,4 @@ Use the [board guide](../docs/board.md) for a local board. For a remote board, r
 
 Follow the [local viewer and collector guide](ikarus/README.md#try-the-rust-viewer-locally). Configure each sender with its own restricted SSH key. Give the viewer read-only access to snapshots. Check the latest snapshot on each machine and test [Decisions](ikarus/README.md#decisions) through the private origin.
 
-For recovery, restore the previous verified release and its matching configuration. Preserve stores, pages, keys and registrations. Test the service privately before restoring traffic.
+For recovery, restore the previous verified release and its matching configuration. In 1.1.0 and older, the command is `slop`. Preserve stores, pages, keys and registrations. Test the service privately before restoring traffic.
