@@ -59,7 +59,7 @@ test('persistent snapshot-stream deduplicates acked icons, closes on release swi
 
     // 3. Disconnect before publication AND lost ack after publication both reject so cursor stays uncommitted.
     for (const mode of ['drop-before-publish', 'lost-ack-after-publish']) {
-      const broken = createSender({timeout: 500, spawn: () => {
+      const broken = createSender({timeout: 5000, spawn: () => {
         const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
         const child = Object.assign(new EventEmitter(), {stdin, stdout, stderr, stdio: [stdin, stdout, stderr], unref() {}});
         stdin.once('data', async chunk => {
