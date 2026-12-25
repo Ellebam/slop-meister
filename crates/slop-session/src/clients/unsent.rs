@@ -35,6 +35,11 @@ impl<'a> Unsent<'a> {
         })
     }
 
+    /// Nobody knows which process is in the workspace, so the five seconds start again.
+    pub(super) fn unclear(&mut self) {
+        self.seen = None;
+    }
+
     /// Each look comes right after the launcher has read the session of this launch.
     pub(super) fn look(&mut self, worker: &Value, empty: bool) {
         if self.pressed {

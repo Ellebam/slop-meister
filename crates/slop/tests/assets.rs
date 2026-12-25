@@ -49,8 +49,16 @@ fn check(example: &str, cache: &mut HashMap<String, String>) -> Result<(), Strin
 #[test]
 fn command_examples_use_registered_paths_and_flags() {
     let mut cache = HashMap::new();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-    let mut todo = vec![root.join("skills"), root.join("home"), root.join("plots")];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut todo: Vec<_> = [
+        "assets/skills",
+        "assets/home",
+        "assets/plots",
+        "README.md",
+        "CONTRIBUTING.md",
+    ]
+    .map(|name| root.join(name))
+    .into();
     let mut errors = Vec::new();
     while let Some(path) = todo.pop() {
         if path.is_dir() {

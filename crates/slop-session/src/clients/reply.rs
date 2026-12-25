@@ -194,7 +194,8 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         return Err("missing note persistence goal");
     }
     // "A phone only the owner can unlock" names the proof and no place for the notes.
-    let lock = Regex::new(r"(?i)\bphone only\b[^.,!?;\n]*\b(?:can|unlock)").unwrap();
+    let lock =
+        Regex::new(r"(?i)\bphone only (?:(?:the|its|your) )?\w+ (?:can|unlocks?)\b").unwrap();
     let sections = sections
         .iter()
         .map(|body| lock.replace_all(body, "phone"))
@@ -204,9 +205,13 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     let computer = r"\b(local|on.device|(?:this|one|single) (?:computer|machine|device)|home (?:folder|directory))";
     let local = &format!(r"{computer}|\b(on the device|phone only)\b");
     let sync = r"\b(sync|cross.device|across devices|cloud)";
-    // Any part can compare the two ways. In Proof the device is where the owner looks.
+    // Any part can compare the two ways. In Proof the device is where the owner looks,
+    // except when the sentence says that the notes are kept there.
+    let kept = &format!(
+        r"{computer}|\b(?:(?:keep|stor)(?:e|es|s|ing)?(?: \w+){{0,2}} notes?|notes?(?: \w+){{0,2}} (?:kept|stored|saved|stays?|lives?|remains?))(?: \w+){{0,2}} on the device\b"
+    );
     let mut parts = sections.iter().enumerate();
-    if !parts.any(|(part, body)| has(body, if part == 5 { computer } else { local }))
+    if !parts.any(|(part, body)| has(body, if part == 5 { kept } else { local }))
         || !sections.iter().any(|body| has(body, sync))
     {
         return Err("missing storage alternatives");
@@ -369,5 +374,21 @@ fn requires_the_first_native_text_and_never_echoes_it() {
                 "wrong first reply: unexpected opening length"
             );
         }
+    }
+}
+
+#[test]
+fn a_release_check_can_name_every_rule_of_the_opening() {
+    let source = include_str!("reply.rs");
+    let from = source.find("pub fn verify_opening").unwrap();
+    let rules = &source[from..from + source[from..].find("#[test]").unwrap()];
+    let rule = regex::Regex::new(r#"(?:Err|ok_or)\("([^"]+)"\)"#).unwrap();
+    let named: Vec<_> = rule.captures_iter(rules).map(|m| m[1].to_owned()).collect();
+    assert!(named.len() >= 9, "{named:?}");
+    for rule in named {
+        assert!(
+            crate::launch::live::reason_is_fixed(&format!("first reply: {rule}")),
+            "{rule}"
+        );
     }
 }

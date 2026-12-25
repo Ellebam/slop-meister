@@ -1091,6 +1091,8 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "Phone only for now.",
         "Store notes on the device.",
         "I recommend phone only, because sync needs a server.",
+        "I recommend phone only because sync can wait.",
+        "Keep notes phone only so you can start today.",
     ] {
         verify(&part(sync_in_new, here), notes).unwrap();
     }
@@ -1103,6 +1105,11 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         ),
         (
             "Sync needs a phone only the owner can unlock.",
+            "I recommend sync.",
+            "missing storage alternatives",
+        ),
+        (
+            "Sync needs a phone only you can unlock.",
             "I recommend sync.",
             "missing storage alternatives",
         ),
@@ -1125,10 +1132,26 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     ] {
         assert_eq!(verify_opening(&part(new, call)), Err(rule), "{new} {call}");
     }
-    // In Proof the device is where the owner looks, not where notes are kept.
-    let looks = part(sync_in_new, "I recommend sync.")
-        .replace("**Proof** ", "**Proof** Check the note on the device. ");
-    assert_eq!(verify_opening(&looks), Err("missing storage alternatives"));
+    // In Proof the device is where the owner looks, unless it says that notes are kept there.
+    let proof = |text: &str| {
+        part(sync_in_new, "I recommend sync.").replace("**Proof** ", &format!("**Proof** {text} "))
+    };
+    for looks in [
+        "Check the note on the device.",
+        "Keep the app open on the device and read the note.",
+        "Read the kept notes on the device.",
+        "Restart on the device and see that the notes are kept.",
+    ] {
+        let found = verify_opening(&proof(looks));
+        assert_eq!(found, Err("missing storage alternatives"), "{looks}");
+    }
+    for kept in [
+        "Keep notes on the device so they survive a restart, then unlock the phone to check.",
+        "Store all your notes only on the device.",
+        "The notes are stored on the device.",
+    ] {
+        verify(&proof(kept), notes).unwrap();
+    }
     verify(
         &goal("Notes are there the next time you run the app."),
         notes,
