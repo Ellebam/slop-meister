@@ -169,7 +169,7 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       assert.deepEqual(layer, {blend: 'screen', events: 'none', same: true, tag: 'CANVAS'});
       const capture = async (minAdvance = 0) => {
         const start = await page.evaluate(() => ({seq: window.__frameSeq, now: window.__ikarus.now}));
-        await page.waitForFunction(({seq, now, minAdvance}) => window.__frameSeq >= seq + 2 && window.__last?.glows.length === 3 && (!minAdvance || window.__lastNow - now >= minAdvance), {...start, minAdvance});
+        await page.waitForFunction(({seq, now, minAdvance, still}) => { if (still) window.__ikarus.markDirty(); return window.__frameSeq >= seq + 2 && window.__last?.glows.length === 3 && (!minAdvance || window.__lastNow - now >= minAdvance); }, {...start, minAdvance, still: reduced});
         return page.evaluate(() => ({...window.__last, shown: window.__ikarus.W.agents.filter(a => a.bot && a.vis > .5 && window.__ikarus.cam.project(a.x, a.y, a.z)).length}));
       };
       // Under reduced motion the clouds stop after frame 90, so a bot that starts or stops work later must still change its glow.
@@ -177,10 +177,11 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       let frozenCloud = null;
       if (reduced) {
         const beforeSwap = await page.evaluate(() => { window.__ikarus.frames = 90; return window.__frameSeq; });
-        await page.waitForFunction(seq => window.__frameSeq > seq, beforeSwap);
+        await page.waitForFunction(seq => { window.__ikarus.markDirty(); return window.__frameSeq > seq; }, beforeSwap); // a still page draws only when something changes
         frozenCloud = await page.evaluate(() => { const A = window.__ikarus.W.agents, bobbin = A.find(a => a.name === 'Bobbin'), plain = A.find(a => a.name === 'Plain'), emery = A.find(a => a.name === 'Emery');
           const snap = {emery: emery.cloud.w[2], plain: plain.cloud.w[2]}; emery.live = ''; plain.live = 'working';
-          for (const axis of ['x', 'y', 'z']) Object.defineProperty(plain, axis, {get: () => bobbin[axis], set() {}, configurable: true});
+          // Emery stands apart, so its picture never pushes the one of Bobbin aside.
+          for (const axis of ['x', 'y', 'z']) { Object.defineProperty(plain, axis, {get: () => bobbin[axis], set() {}, configurable: true}); Object.defineProperty(emery, axis, {get: () => bobbin[axis] + (axis === 'z' ? 12 : 0), set() {}, configurable: true}); }
           return snap; });
         await page.waitForFunction(() => { const A = window.__ikarus.W.agents; return A.find(a => a.name === 'Plain').state === 'work' && A.find(a => a.name === 'Emery').state === 'idle'; });
       }

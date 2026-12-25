@@ -195,7 +195,9 @@ test('plot and hub labels bound offsets and fall back cleanly with leader lines'
   const selfBox = E.placed.find(r => r[4] === 'SELF'), gemBox = E.placed.find(r => r[4] === 'Gemini');
   assert.ok(selfBox && gemBox, 'blocked plot and hub must still place via fallback');
   assert.ok(Math.abs(selfBox[1] + selfBox[3] - plot.y) <= 32, `plot fallback stayed close: ${selfBox}`);
-  assert.ok(gemBox[1] - hub.y <= 25, `hub offset bounded at high zoom: ${gemBox[1] - hub.y}`);
+  // A service is a block that rises one and a half times its radius, so its name starts right below the block, and at most 93 px away at any zoom.
+  assert.ok(gemBox[1] - hub.y >= hub.r * 12 * 1.5 && gemBox[1] - hub.y <= hub.r * 12 * 1.5 + 4, `hub name not right below its block: ${gemBox[1] - hub.y}`);
+  hub.r = 9; hub.y = 500; labels.draw(); const near = E.placed.find(r => r[4] === 'Gemini'); assert.ok(near && near[1] - hub.y <= 93, `hub offset bounded at high zoom: ${near && near[1] - hub.y}`); hub.r = 2.4; hub.y = 420;
   assert.ok(leaders.length > 0, 'fallback plot label must draw a short leader line');
   blocker.x = 80; plot.x += .5;
   labels.draw();
@@ -214,11 +216,35 @@ test('plot and hub labels bound offsets and fall back cleanly with leader lines'
 
 test('a live bot with a drawn picture skips its particle cloud, and a bot that ends keeps it for the end animation', () => {
   let clouds = 0;
-  const E = {ta: 1, t: 2, dens: 1, ui: {labels: true}, C: {ok: [0, 1, 0], over: [1, 0, 0], gone: [.5, .5, .5], sender: [.5, .7, 1]}, W: {}, R: {}, cam: {up: [0, 1, 0], right: [1, 0, 0]},
+  const E = {ta: 1, t: 2, dens: 1, ui: {labels: true}, C: {ok: [0, 1, 0], over: [1, 0, 0], gone: [.5, .5, .5], computer: [.5, .7, 1]}, W: {}, R: {}, cam: {up: [0, 1, 0], right: [1, 0, 0]},
     sp() {}, seg() {}, bbArc() {}, flatRing() {}, px: () => .1, agentLook: () => ({c: [1, 1, 1], gain: 1, mode: 0})};
   const theme = makeMix(); theme.init({phone: true, R: {}});
   const draw = state => theme.draw.agent(E, {type: 'agent', bot: true, r: 1.6, vis: 1, x: 0, y: 0, z: 0, seed: .1, over: 0, progress: null, recent: [], tool: 'codex', why: '', phase: '', phaseT: 0, end: '',
     machine: {tone: 'sender'}, drawn: {x: 10, y: 10, r: 11}, cloud: {draw: () => { clouds++; }}, state});
   draw('idle'); assert.equal(clouds, 0);
   draw('gone'); assert.equal(clouds, 1);
+});
+
+test('in a crowd two agents that need you at almost the same place and two that work all show their name, and the labels stay apart', () => {
+  Object.assign(globalThis, {innerWidth: 390, innerHeight: 844, getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}});
+  const g2 = new Proxy({measureText: txt => ({width: 6 * txt.length})}, {get: (t, k) => k in t ? t[k] : () => {}, set: () => true});
+  // A carpet of idle agents leaves no free place around the two.
+  const crowd = Array.from({length: 150}, (_, i) => boss('i' + i, 60 + i % 10 * 30, 200 + Math.floor(i / 10) * 24, {r: 3, state: 'idle'}));
+  const needs = [boss('w00', 210, 330, {r: 1.6, state: 'wait', why: 'approval'}), boss('w01', 200, 333, {r: 1.6, state: 'wait', why: 'question'}), boss('w05', 90, 450, {r: 1.6, state: 'work'}), boss('w06', 300, 450, {r: 1.6, state: 'work', drawn: {x: 300, y: 450, r: 11}})], agents = [...needs, ...crowd];
+  const E = {W: {mode: 'project', agents, projects: [], objs: agents, fx: [], flights: [], sel: null, maxHero: 2, t: 0}, cam: {up: [0, 1, 0], project: (x, y) => ({x, y, w: 1, s: 12})}, THEME: makeMix(), phone: true};
+  addLabels(E, g2, {cs: {m: {t: 80, b: 100, l: 12, r: 12}}, ui: {labels: true}, icons: () => {}}).draw();
+  const tags = ['w00 · approval', 'w01 · question', 'w05', 'w06'].map(text => E.placed.find(r => r[4] === text)); assert.ok(tags.every(Boolean), 'an agent that needs you or works has no name');
+  tags.forEach((a, i) => { for (const b of tags.slice(i + 1)) assert.ok(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1], `${a[4]} and ${b[4]} cover each other`); });
+});
+
+test('a name that finds a place only in the crowd never takes the place of another name', () => {
+  Object.assign(globalThis, {innerWidth: 390, innerHeight: 844, getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}});
+  const g2 = new Proxy({measureText: txt => ({width: 6 * txt.length})}, {get: (t, k) => k in t ? t[k] : () => {}, set: () => true});
+  // Small idle agents stand on every place beside w01. The nearest place in the crowd is the one below w02.
+  const idle = [[185, 347], [270, 299], [130, 299], [200, 252], [200, 236], [200, 218], [200, 360], [200, 377]].map(([x, y], i) => boss('i' + i, x, y, {r: 1, state: 'idle'}));
+  const agents = [boss('w01', 200, 300, {r: 1.6, state: 'work'}), boss('w02', 215, 285, {r: 1.6, state: 'work'}), ...idle];
+  const E = {W: {mode: 'project', agents, projects: [], objs: agents, fx: [], flights: [], sel: null, maxHero: 2, t: 0}, cam: {up: [0, 1, 0], project: (x, y) => ({x, y, w: 1, s: 12})}, THEME: makeMix(), phone: true};
+  addLabels(E, g2, {cs: {m: {t: 80, b: 100, l: 12, r: 12}}, ui: {labels: true}, icons: () => {}}).draw();
+  const [first, second] = ['w01', 'w02'].map(text => E.placed.find(r => r[4] === text)); assert.ok(first && second, 'a working agent has no name');
+  assert.deepEqual([second[0], Math.round(second[1])], [196, 324], 'w02 lost its own place');
 });

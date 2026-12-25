@@ -14,7 +14,7 @@ const fleet = (bots = ['Arlo', 'Emery', 'BIRCH', 'KELP'], per = [3, 2, 0, 2]) =>
   ...['x', 'y', 'z'].map(n => session(n, {plot: 'personal'}))];
 
 function boss(sessions, portrait) {
-  const W = liveWorld({seed: 3}, () => START); W.link = true; W.portrait = portrait; W.apply({sessions, events: [], aliases: {}, contexts: [], hosts: [...new Set(sessions.map(s => s.host))].map(id => ({id, status: 'live'}))}); W.layout('boss');
+  const W = liveWorld({seed: 3}, () => START); W.link = true; W.shape = {wide: portrait ? 0 : 1, small: 0}; W.apply({sessions, events: [], aliases: {}, contexts: [], hosts: [...new Set(sessions.map(s => s.host))].map(id => ({id, status: 'live'}))}); W.layout('boss');
   // a higher tier stands higher on a landscape screen and farther away on a portrait one
   const tier = o => portrait ? -o.tz / 2 : o.ty, by = name => W.agents.find(a => a.name === name);
   return {W, tier, by};
@@ -122,14 +122,12 @@ test('a wrapped multi-level crew and a deep reporting chain keep every report st
   }
 });
 
-test('W.phone governs phone spacing separately from W.portrait orientation', () => {
-  const mk = (portrait, phone) => {
-    const W = liveWorld({seed: 3}, () => START); W.link = true; W.portrait = portrait; W.phone = phone;
-    W.apply({sessions: fleet(), events: [], aliases: {}, contexts: [], hosts: [{id: 'spruce', status: 'live'}]}); W.layout('boss'); return W;
-  };
-  const span = W => { const xs = W.agents.filter(a => a.bot && a.name !== 'Bobbin').map(a => a.tx); return Math.max(...xs) - Math.min(...xs); };
-  const landDesk = mk(false, false), landPhone = mk(false, true), tallDesk = mk(true, false), portPhone = mk(true, true);
-  assert.ok(span(landPhone) < span(landDesk), `landscape phone (${span(landPhone)}) must use tighter spacing than desktop (${span(landDesk)})`);
-  assert.ok(span(tallDesk) > span(portPhone), `tall desktop (${span(tallDesk)}) must keep desktop spacing over portrait phone (${span(portPhone)})`);
-  assert.equal(tallDesk.hubs.you.ty, portPhone.hubs.you.ty, 'both portrait layouts share portrait orientation axes');
+test('a phone on its side has upright rows as wide as on a computer, and a tall window lies on the floor with narrow rows', () => {
+  const mk = (wide, small) => { const W = liveWorld({seed: 3}, () => START); W.link = true; W.shape = {wide, small};
+    W.apply({sessions: fleet(), events: [], aliases: {}, contexts: [], hosts: [{id: 'spruce', status: 'live'}]}); W.layout('boss'); return W; };
+  const bots = W => W.agents.filter(a => a.bot && a.name !== 'Bobbin'), span = W => { const xs = bots(W).map(a => a.tx); return Math.max(...xs) - Math.min(...xs); };
+  const desk = mk(1, 0), side = mk(2, 1), tall = mk(0, 0), phone = mk(0, 1), tablet = mk(.5, 0);
+  assert.equal(span(side), span(desk)); assert.equal(span(tall), span(phone)); assert.ok(span(phone) < span(desk));
+  assert.ok(span(tablet) > span(tall) && span(tablet) < span(desk), 'a window between the two must stand between them');
+  assert.ok(desk.hubs.you.ty > 10 && tall.hubs.you.ty === 0 && tall.hubs.you.tz < -20, 'the tall view does not lie on the floor');
 });

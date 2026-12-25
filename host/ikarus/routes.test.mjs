@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorld} from './sim.mjs';
-import {planRoutes, stepRoute, stepSwap} from './routes.mjs';
+import {planRoutes, stepRoute} from './routes.mjs';
 
 test('planRoutes builds straight clear paths, queues conflicts before minimal bends, keeps still nodes still, and stays fast at 202 sessions', () => {
   const core = {id: '#core', type: 'core', r: 4.6, tvis: 1, tx: 0, ty: 0, tz: 0};
@@ -51,7 +51,7 @@ test('planRoutes builds straight clear paths, queues conflicts before minimal be
 
 function makeFleetWorld(phone, extra) {
   const W = createWorld({seed: 7});
-  W.portrait = phone; W.phone = phone;
+  W.shape = {wide: phone ? 0 : 1, small: phone ? 1 : 0};
   W.addMachine({id: 'mac', label: 'Mac', role: 'sender'}); const mac = W.machines.at(-1);
   W.addMachine({id: 'spruce', label: 'Spruce', role: 'viewer'}); const spruce = W.machines.at(-1);
   const botsP = W.addProject({id: 'p:bots', name: 'bots', total: 0});
@@ -79,8 +79,8 @@ function makeFleetWorld(phone, extra) {
   return W;
 }
 
-test('Plot switches keep shared agents visible, keep glides 700-1000 ms and <= 1.15x straight distance, and agents never collide between Machine and Boss', () => {
-  const switches = [['project', 'boss'], ['boss', 'project'], ['project', 'machine'], ['machine', 'project'], ['machine', 'boss'], ['boss', 'machine']];
+test('Plot switches keep shared agents visible, keep glides 700-1000 ms and <= 1.15x straight distance, and agents never collide on the way to Boss and back', () => {
+  const switches = [['project', 'boss'], ['boss', 'project']];
   for (const [phone, extra] of [[true, 5], [true, 0], [false, 0]]) {
     const W = makeFleetWorld(phone, extra);
     for (const [from, to] of switches) {
@@ -96,35 +96,31 @@ test('Plot switches keep shared agents visible, keep glides 700-1000 ms and <= 1
       W.place(1, true);
       for (const o of W.objs) if (o.vis <= .02) { o.x = o.tx; o.y = o.ty; o.z = o.tz; }
 
-      const plot = from === 'project' || to === 'project';
-      const routes = planRoutes(before, W.objs, true, plot);
+      const routes = planRoutes(before, W.objs, true);
       for (const o of W.objs) {
         const r = routes.get(o) || null;
-        if (r?.swap) { o.swap = r; o.route = null; } else { o.route = r; o.swap = null; }
-        if (plot) assert.ok(!o.swap, `${from}->${to}: ${o.name} must travel visibly`);
-        if (!plot && o.type !== 'agent' && r) assert.equal(r.swap, true, `${from}->${to}: landmark ${o.name} must fade in place, not slide across screen`);
-        if (r && !r.swap) assert.ok(r.dur >= .7 && r.dur <= 1.0, `${from}->${to}: ${o.name} glide duration ${r.dur}s outside 700-1000 ms`);
+        o.route = r;
+        if (r) assert.ok(r.dur >= .7 && r.dur <= 1.0, `${from}->${to}: ${o.name} glide duration ${r.dur}s outside 700-1000 ms`);
       }
       const gliders = W.agents.filter(a => a.route);
       assert.ok(gliders.length > 0, `${phone ? 'phone' : 'desktop'} ${from}->${to}: expected local agents to glide smoothly`);
       const startPos = new Map(W.agents.map(a => [a, [a.x, a.y, a.z]]));
-      const endPos = new Map(W.agents.map(a => { const r = a.route || a.swap; return [a, r ? r.p1 : [a.x, a.y, a.z]]; }));
+      const endPos = new Map(W.agents.map(a => { const r = a.route; return [a, r ? r.p1 : [a.x, a.y, a.z]]; }));
       const prevPos = new Map(W.agents.map(a => [a, [a.x, a.y, a.z]]));
       const pathLen = new Map(W.agents.map(a => [a, 0]));
 
-      // Simulate at 50 Hz until all glides and swaps finish.
+      // Simulate at 50 Hz until all glides finish.
       for (let step = 0; step < 220; step++) {
         for (const o of W.objs) {
-          if (o.swap) stepSwap(o, .02);
-          else if (o.route) stepRoute(o, .02, W.core);
+          if (o.route) stepRoute(o, .02, W.core);
         }
         for (const a of gliders) {
           const p = prevPos.get(a);
           pathLen.set(a, pathLen.get(a) + Math.hypot(a.x - p[0], a.y - p[1], a.z - p[2]));
           prevPos.set(a, [a.x, a.y, a.z]);
         }
-        // In Plot and in a crowded fleet the planner can let two agents touch. How much depends on their ids, so only the other switches are checked.
-        const active = plot || extra ? [] : W.agents.filter(a => !a.swap);
+        // In a crowded fleet the planner can let two agents touch. How much depends on their ids, so only the smaller fleet is checked.
+        const active = extra ? [] : W.agents;
         for (let i = 0; i < active.length; i++) for (let j = i + 1; j < active.length; j++) {
           const a = active[i], b = active[j], iconSum = a.r + b.r;
           const sA = startPos.get(a), sB = startPos.get(b), eA = endPos.get(a), eB = endPos.get(b);
@@ -137,7 +133,6 @@ test('Plot switches keep shared agents visible, keep glides 700-1000 ms and <= 1
       }
       for (const a of W.agents) {
         assert.equal(a.route, null, `${from}->${to}: ${a.name} route did not finish`);
-        assert.equal(a.swap, null, `${from}->${to}: ${a.name} swap did not finish`);
       }
       for (const a of gliders) {
         const s = startPos.get(a), e = endPos.get(a), straight = Math.hypot(e[0] - s[0], e[1] - s[1], e[2] - s[2]);
@@ -150,7 +145,7 @@ test('Plot switches keep shared agents visible, keep glides 700-1000 ms and <= 1
   }
 });
 
-test('crossing agents queue in straight lines before bending, far view-switch jumps fade in place, and still agents never move', () => {
+test('crossing agents queue in straight lines before bending, a far jump of a view switch travels in sight, and still agents never move', () => {
   const stillA = {id: 'still-1', type: 'agent', r: 1.6, tvis: 1, x: 0, y: 0, z: 8, tx: 0, ty: 0, tz: 8};
   const stillB = {id: 'still-2', type: 'agent', r: 1.6, tvis: 1, x: 18, y: 0, z: 0, tx: 18, ty: 0, tz: 0};
   const cross1 = {id: 'c1', type: 'agent', r: 1.6, tvis: 1, x: -12, y: 0, z: 0, tx: 12, ty: 0, tz: 0};
@@ -162,8 +157,8 @@ test('crossing agents queue in straight lines before bending, far view-switch ju
 
   assert.equal(routes.has(stillA), false, 'still agent A must not get a route');
   assert.equal(routes.has(stillB), false, 'still agent B must not get a route');
-  assert.equal(routes.get(farJump)?.swap, true, 'far cross-screen agent fades in place on mode switch');
-  assert.ok(routes.has(cross1) && !routes.get(cross1).swap && routes.has(cross2) && !routes.get(cross2).swap, 'local moving agents glide smoothly');
+  assert.ok(routes.get(farJump).dur <= 1 && routes.get(farJump).alpha === undefined, 'the far agent must fly and not fade');
+  assert.ok(routes.has(cross1) && routes.has(cross2), 'local moving agents glide smoothly');
   assert.deepEqual(routes.get(cross1).a, [0, 0, 0], 'unobstructed crosser keeps a pure straight line');
 
   // Two pure orthogonal crossers with no still obstacle resolve purely by queueing (both 1.00x straight lines, one waits).
@@ -175,11 +170,11 @@ test('crossing agents queue in straight lines before bending, far view-switch ju
   assert.ok(qRoutes.get(q1).delay > 0 || qRoutes.get(q2).delay > 0, 'one crosser waits for the other to pass');
 
   // Step all agents and verify still agents move 0.000 and gliding/still agents never collide.
-  for (const o of objs) { const r = routes.get(o) || null; if (r?.swap) o.swap = r; else o.route = r; }
+  for (const o of objs) { o.route = routes.get(o) || null; }
   const prev = new Map([[cross1, [-12, 0, 0]], [cross2, [0, 0, -12]]]);
   const lens = new Map([[cross1, 0], [cross2, 0]]);
   for (let step = 0; step < 180; step++) {
-    for (const o of objs) { if (o.swap) stepSwap(o, .02); else if (o.route) stepRoute(o, .02); }
+    for (const o of objs) { if (o.route) stepRoute(o, .02); }
     assert.deepEqual([stillA.x, stillA.y, stillA.z], [0, 0, 8], 'still agent A stayed still');
     assert.deepEqual([stillB.x, stillB.y, stillB.z], [18, 0, 0], 'still agent B stayed still');
     for (const o of [cross1, cross2]) { const p = prev.get(o); lens.set(o, lens.get(o) + Math.hypot(o.x - p[0], o.y - p[1], o.z - p[2])); prev.set(o, [o.x, o.y, o.z]); }

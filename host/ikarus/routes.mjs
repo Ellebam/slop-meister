@@ -38,10 +38,7 @@ function bakeObstacle(e, idx, ox, oy, oz, ok) {
   const base = idx * TICKS;
   for (let s = 0; s < TICKS; s++) {
     const t = s * DT;
-    if (e.swapAt !== undefined) {
-      const p = t < e.swapAt ? e.p0 : e.p1;
-      ox[base + s] = p[0]; oy[base + s] = p[1]; oz[base + s] = p[2]; ok[base + s] = t < e.swapAt ? 0 : 1;
-    } else if (!e.mv || t >= e.dl + e.du) { ox[base + s] = e.p1[0]; oy[base + s] = e.p1[1]; oz[base + s] = e.p1[2]; ok[base + s] = 1; }
+    if (!e.mv || t >= e.dl + e.du) { ox[base + s] = e.p1[0]; oy[base + s] = e.p1[1]; oz[base + s] = e.p1[2]; ok[base + s] = 1; }
     else if (t <= e.dl) { ox[base + s] = e.p0[0]; oy[base + s] = e.p0[1]; oz[base + s] = e.p0[2]; ok[base + s] = 0; }
     else {
       const k = smoother((t - e.dl) / e.du), b = 4 * k * (1 - k);
@@ -53,11 +50,11 @@ function bakeObstacle(e, idx, ox, oy, oz, ok) {
   }
 }
 
-export function planRoutes(before, objects, modeChanged = false, plot = false) {
-  const still = [], moving = [], swaps = [], routes = new Map();
+export function planRoutes(before, objects, modeChanged = false) {
+  const still = [], moving = [], routes = new Map();
   for (const o of objects) {
-    if (plot && (o.type === 'project' || o.type === 'machine') && before.has(o) !== (o.tvis > .02)) {
-      // The old ring recedes as the new one arrives from above its final plane.
+    if (modeChanged && o.type === 'project' && before.has(o) !== (o.tvis > .02)) {
+      // A plot that only one view shows recedes or arrives from above its final plane.
       const enter = o.tvis > .02, x = o.x, y = o.y, z = o.z;
       const beyond = [x * 1.2, y + (enter ? 9 : -9), z * 1.2];
       routes.set(o, {t: 0, delay: enter ? .16 : 0, dur: .84, alpha: o.vis, a: [0, 0, 0],
@@ -67,18 +64,12 @@ export function planRoutes(before, objects, modeChanged = false, plot = false) {
     if (o.tvis <= .02) continue;
     const p = before.get(o), p1 = goalOf(o), p0 = p && !o.fresh ? [p.x, p.y, p.z] : p1;
     const m = p && !o.fresh ? dist3(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2]) : 0, mv = m > MOVE_MIN;
-    // Only Machine ↔ Boss keeps its fade for landmarks and distant agents.
-    if (mv && modeChanged && !plot && (o.type !== 'agent' || m > LOCAL_MAX)) {
-      swaps.push({o, p0, p1, m});
-      if (o.type === 'core') { const c = {o, p0, p1, r: o.r, m, mv: false, dl: 0, du: 0, a: [0, 0, 0], endTick: 0, swapAt: .36, bx0: 0, bx1: 0, by0: 0, by1: 0, bz0: 0, bz1: 0}; setBox(c, 0, 0, 0); still.push(c); }
-      continue;
-    }
     const e = {o, p0, p1, r: o.r, m, mv, dl: 0, du: mv ? clamp(.74 + m * .008, .76, .96) : 0, a: [0, 0, 0], endTick: 0, bx0: 0, bx1: 0, by0: 0, by1: 0, bz0: 0, bz1: 0};
     setBox(e, 0, 0, 0);
     if (mv) moving.push(e); else still.push(e);
   }
   // Short trips have less room to bend. Reserve their paths before the long flights.
-  const ordered = plot ? moving.sort((a, b) => a.m - b.m) : orderMoving(moving), fast = ordered.length > 80, total = still.length + ordered.length;
+  const ordered = modeChanged ? moving.sort((a, b) => a.m - b.m) : orderMoving(moving), fast = ordered.length > 80, total = still.length + ordered.length;
   const ox = new Float32Array(total * TICKS), oy = new Float32Array(total * TICKS), oz = new Float32Array(total * TICKS), ok = new Float32Array(total * TICKS);
   const obstacles = [];
   for (const e of still) { bakeObstacle(e, obstacles.length, ox, oy, oz, ok); obstacles.push(e); }
@@ -145,7 +136,7 @@ export function planRoutes(before, objects, modeChanged = false, plot = false) {
   }
 
   const dlTicks = [], bendTicks = [], dirsCache = new Map();
-  const lastDelay = plot ? 8 : fast ? 30 : 54;
+  const lastDelay = modeChanged ? 8 : fast ? 30 : 54;
   for (let s = 0; s <= lastDelay; s += fast ? 5 : 1) dlTicks.push(s);
   for (let s = 0; s <= lastDelay; s += fast ? 6 : 2) bendTicks.push(s);
   const getDirs = e => { let d = dirsCache.get(e); if (!d) { d = fast ? perpDirs(e.p0, e.p1).slice(0, 2) : perpDirs(e.p0, e.p1); dirsCache.set(e, d); } return d; };
@@ -170,7 +161,7 @@ export function planRoutes(before, objects, modeChanged = false, plot = false) {
     for (let idx = 0; idx < curOrder.length; idx++) {
       const e = curOrder[idx], minTick = modeChanged && !fast ? min(4, idx >> 1) : 0;
       // Let a blocked object depart ahead of its group before relaxing clearance.
-      let pick = solveOne(e, 0, minTick) || (plot && minTick && solveOne(e, 0, 0));
+      let pick = solveOne(e, 0, minTick) || (minTick && solveOne(e, 0, 0));
       if (!pick && !fast) pick = solveOne(e, 1, minTick) || solveOne(e, 2, minTick);
       if (!pick) {
         let res = testShape(e, 0, 0, 0, bendTicks, false, 2), a = [0, 0, 0];
@@ -201,11 +192,6 @@ export function planRoutes(before, objects, modeChanged = false, plot = false) {
     if (coreE && e !== coreE) floor = min(floor, dist3(e.p0[0], e.p0[1], e.p0[2], coreE.p0[0], coreE.p0[1], coreE.p0[2]), dist3(e.p1[0], e.p1[1], e.p1[2], coreE.p1[0], coreE.p1[1], coreE.p1[2]));
     routes.set(e.o, {t: 0, delay: dl, dur: e.du, p0: e.p0, p1: e.p1, a, floor});
   }
-  swaps.sort((a, b) => (a.o.type === 'core' ? 0 : a.o.type !== 'agent' ? 1 : 2) - (b.o.type === 'core' ? 0 : b.o.type !== 'agent' ? 1 : 2) || a.m - b.m);
-  for (let i = 0; i < swaps.length; i++) {
-    const s = swaps[i], delay = s.o.type === 'core' ? 0 : s.o.type === 'agent' ? min(.18, .04 + i * .02) : min(.08, i * .01);
-    routes.set(s.o, {swap: true, t: 0, delay, half: .36, dur: .84, p0: s.p0, p1: s.p1, flipped: false});
-  }
   return routes;
 }
 
@@ -221,19 +207,5 @@ export function stepRoute(o, vdt, core) {
     if (d < minD) { const f = d > 1e-4 ? minD / d : 0; if (f) { o.x = core.x + vx * f; o.y = core.y + vy * f; o.z = core.z + vz * f; } else o.x = core.x + minD; }
   }
   if (u >= 1) { o.route = null; return false; }
-  return true;
-}
-
-export function stepSwap(o, vdt) {
-  const s = o.swap;
-  s.t += vdt;
-  if (s.t <= s.delay) { [o.x, o.y, o.z] = s.p0; return true; }
-  const el = s.t - s.delay;
-  if (el < s.half) { [o.x, o.y, o.z] = s.p0; o.vis = max(0, 1 - smoother(el / s.half)); return true; }
-  if (!s.flipped) { s.flipped = true; [o.x, o.y, o.z] = s.p1; o.vis = 0; }
-  const inU = clamp((el - s.half) / (s.dur - s.half), 0, 1);
-  [o.x, o.y, o.z] = s.p1;
-  o.vis = o.tvis * smoother(inU);
-  if (inU >= 1) { o.vis = o.tvis; o.swap = null; return false; }
   return true;
 }

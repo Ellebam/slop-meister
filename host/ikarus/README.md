@@ -48,9 +48,12 @@ To follow one agent, open its card and choose **Focus**. Press its name at the b
 
 **Group** chooses how the scene is arranged:
 
-- **Planet** puts each agent on its own orbit around its planet. The orbit comes from the session id, so an agent keeps its place after a reload. A bot that manages workers sits with them on their planet. A bot without workers, and the dispatcher, stay in the bot corner.
-- **Machine** groups the agents by the machine they run on.
-- **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you.
+- **Planet** arranges the Star Map in three rings with the heart of the fleet in the middle. The inner ring holds your own things, which are you, the Vault and your computers. The next ring holds the planets, which turn together slowly once in 12 minutes. The outer ring holds the outside services Claude, GPT, Gemini, GitHub and Web. Only the planets turn. Each agent circles its planet on its own orbit. The session id picks that orbit, so the agent keeps its place after a reload. The clock sets the angle, so a reload or a second device shows the same picture. A bot that manages workers sits with them on their planet. A bot without workers and the dispatcher stay in the bot corner.
+- **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you. Below the tree, the floor repeats the order of the rings, from your own things through the planets to the outside services. Nothing turns there.
+
+Tap a computer to open its card. The card shows whether the computer is up, its CPU and memory use, the agents that run there and, on the computer that runs your own CI, the jobs by result. Under the name of that computer, each CI job has a small sign for queued, running, passed or failed. Each sign has its own form so you can read it without colour. A GitHub event, such as a push or a finished CI run, flies as a light from GitHub to the agent it belongs to. Without a matching agent, it appears as a short note at GitHub.
+
+Anything without fresh data appears as a dashed outline with the word unknown. It never looks healthy and never reads zero. A computer counts as fresh for 60 seconds. A service and the CI list count as fresh for 120 seconds. [Computers, CI and GitHub](../../docs/ikarus-live-data.md) describes the data format. With reduced motion, the planets stand still.
 
 **Agents** lists every agent as text, with its state, its progress bar and its time in the current step, the agents that need you first. The bar of a ticket is the share of the steps finished on the way to acceptance. The bar of a freeform session is the ticked share of its checklist. It ends with **Done today**, the tasks finished since your local midnight. On a phone the panels open as bottom sheets you can drag up. The counters at the top show the agents that need you, the share of known work done, the agents working now and the open Decisions.
 

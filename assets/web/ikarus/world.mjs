@@ -1,6 +1,7 @@
 // Ikarus page, part 5: the live world. Every object is a session, a project or a host of the live state.
 // Every flight is one event of the feed. Nothing else flies.
 import {createWorld} from './sim.mjs';
+import {addPlatform} from './platform.mjs';
 import {STAGES, DONE, ACT, STEP, FILE, TALK, TOOL, STATUS, NEED, tokenUseOf, total, addWorldText} from './world-text.mjs';
 
 export {STAGES};
@@ -15,6 +16,7 @@ export function liveWorld(opts, clock = Date.now) {
   const W = createWorld(opts), agents = new Map(), projects = new Map(), seen = new Map(), life = new Map(), stats = {events: 0, flights: 0, returns: 0, history: 0, unplaced: 0};
   let aliases = {}, queue = [], nextAt = 0, hostsLive = 0, stateDirty = true, lastDriveMs = -1e9, lastLink = false; W.epoch = clock() / 1000;
   const agentOf = id => agents.get(text(Object.hasOwn(aliases, id) ? aliases[id] : id, 200));
+  addPlatform(W, clock, id => agentOf(id));
   const keep = s => { seen.set(s.id, s); if (seen.size > SEEN_LIMIT) seen.delete(seen.keys().next().value); return s; };
 
   function facts(a, s) {
@@ -67,7 +69,7 @@ export function liveWorld(opts, clock = Date.now) {
   }
   const updateHosts = hosts => {
     const hostById = new Map(hosts.map(h => [h?.id, h]));
-    for (const machine of W.machines) {
+    for (const machine of W.hosts) {
       const host = hostById.get(machine.id); if (!host) continue;
       machine.feed = {status: ['live', 'partial'].includes(host.status) ? host.status : 'unavailable',
         sources: Object.fromEntries(['terminals', 'runs', 'inbox'].map(key => [key, host.sources?.[key] === true]))};
@@ -75,7 +77,7 @@ export function liveWorld(opts, clock = Date.now) {
       machine.finished = host.finished?.status === 'read' && Array.isArray(host.finished.tasks) ? {status: 'read', tasks: host.finished.tasks}
         : {status: host.finished?.status === 'off' ? 'off' : 'unavailable', tasks: []};
     }
-    hostsLive = W.machines.filter(m => m.feed?.status === 'live' || m.feed?.status === 'partial').length;
+    hostsLive = W.hosts.filter(m => m.feed?.status === 'live' || m.feed?.status === 'partial').length;
     if (hostsLive) W.hasState = true;
   };
   // An orphaned terminal and a session that left the snapshot fade and leave the counts.
@@ -83,7 +85,7 @@ export function liveWorld(opts, clock = Date.now) {
   function sessions(state, now) {
     const contexts = Array.isArray(state.contexts) ? state.contexts : [], names = new Map(contexts.map(c => [c?.id, text(c?.name)])), live = new Set();
     const listed = new Map(); for (const c of contexts) if (c?.kind === 'project' && Array.isArray(c.agents)) for (const id of c.agents) listed.set(id, [...listed.get(id) || [], text(c.name)]);
-    const machById = new Map(W.machines.map(m => [m.id, m]));
+    const machById = new Map(W.hosts.map(m => [m.id, m]));
     for (const s of state.sessions) { const id = text(s?.id, 200), machine = machById.get(s?.host); if (!id || !machine) continue;
       const plot = text(s.plot, 64), name = plot && plot !== 'unknown' ? plot : 'planet unknown'; let p = projects.get(name), a = agents.get(id); const start = !a && life.get('session start:' + id);
       if (!p) projects.set(name, p = W.addProject({id: '#p:' + name, name}));
@@ -155,7 +157,7 @@ export function liveWorld(opts, clock = Date.now) {
     if (!state || !Array.isArray(state.sessions) || !Array.isArray(state.events)) return;
     W.canShow = state.canShow === true;
     const now = clock(); aliases = state.aliases && typeof state.aliases === 'object' ? state.aliases : {};
-    const hosts = Array.isArray(state.hosts) ? state.hosts : []; W.setMachines(hosts); updateHosts(hosts);
+    const hosts = Array.isArray(state.hosts) ? state.hosts : []; W.setPlatform(state); W.setMachines(hosts, W.computers); updateHosts(hosts);
     ingest(state.events, now); sessions(state, now); W.hasState ||= agents.size > 0; stateDirty = true;
   };
   W.applyPatch = patch => {

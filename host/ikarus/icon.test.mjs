@@ -242,7 +242,7 @@ test('the images of eight bots never cover each other and stay readable, on a ph
           const sizes = seen.map(item => item.c[2]); assert.ok(Math.max(...sizes) - Math.min(...sizes) < .01, `${layout} ${where}: the images differ in size, ${sizes.map(n => n.toFixed(1))}`);
           assert.ok(Math.min(...sizes) >= 11 - 1e-6, `${layout} ${where}: an image is smaller than 22 px`); } };
       await page.waitForTimeout(2000); await check('Plot');
-      for (const grouping of ['Boss', 'Machine', 'Planet']) { await page.getByRole('button', {name: grouping}).click(); await page.waitForTimeout(2000); await check(grouping); }
+      for (const grouping of ['Boss', 'Planet']) { await page.getByRole('button', {name: grouping}).click(); await page.waitForTimeout(2000); await check(grouping); }
       // A turned view squeezes the scene, so images that were apart come close.
       const turn = async () => { await page.mouse.move(viewport.width / 2, viewport.height / 2); await page.mouse.down(); await page.mouse.move(viewport.width / 2, viewport.height / 2 - 150, {steps: 10}); await page.mouse.up(); await page.waitForTimeout(1500); };
       await turn(); await check('Plot after a turn');

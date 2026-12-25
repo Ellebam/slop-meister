@@ -10,7 +10,7 @@ import {PALETTE} from './frames.mjs';
 
 export const PORT = 8790;
 const root = new URL('./', import.meta.url);
-export const assets = new Map([['/', ['index.html', 'text/html']], ...['app.mjs','camera.mjs','cloud.mjs','routes.mjs','ui.mjs','ui-state.mjs','card.mjs','sheets.mjs','board.mjs','labels.mjs','pick.mjs','draw.mjs','icons.mjs','frames.mjs','gl.mjs','theme.mjs','sim.mjs','world.mjs','world-text.mjs','demo.mjs','decisions.mjs','decisions-api.mjs','decisions-form.mjs','decisions-keys.mjs','decisions-md.mjs','decisions-view.mjs'].map(f => [`/${f}`, [f,'text/javascript']]), ...['style.css','decisions.css'].map(f => [`/${f}`, [f,'text/css']])]);
+export const assets = new Map([['/', ['index.html', 'text/html']], ...['app.mjs','camera.mjs','cloud.mjs','routes.mjs','ui.mjs','ui-state.mjs','card.mjs','sheets.mjs','board.mjs','labels.mjs','pick.mjs','platform.mjs','rings.mjs','draw.mjs','icons.mjs','frames.mjs','gl.mjs','theme.mjs','sim.mjs','world.mjs','world-text.mjs','demo.mjs','decisions.mjs','decisions-api.mjs','decisions-form.mjs','decisions-keys.mjs','decisions-md.mjs','decisions-view.mjs'].map(f => [`/${f}`, [f,'text/javascript']]), ...['style.css','decisions.css'].map(f => [`/${f}`, [f,'text/css']])]);
 function site(origin, hosted) {
   const url = new URL(origin);
   if (url.origin !== origin || url.username || url.password) throw Error('Invalid origin');
