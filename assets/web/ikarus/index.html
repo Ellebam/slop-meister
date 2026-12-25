@@ -10,7 +10,8 @@
 </head>
 <body>
 <canvas id="gl" aria-hidden="true"></canvas>
-<canvas id="ov" tabindex="0" role="img" aria-label="Live scene of the agent fleet. Drag to turn. Right-drag, Shift-drag or two fingers move. Pinch or scroll to zoom. Tap an object for details, tap beside it to return to the full view. Arrow keys turn, Shift and arrow keys move, plus and minus zoom, Home shows all. The Agents panel lists every agent as text."></canvas>
+<output id="say" aria-live="polite"></output>
+<canvas id="ov" tabindex="0" role="img" aria-label="Live scene of the agent fleet. Drag an empty place to turn. Right-drag, Shift-drag or two fingers move. Pinch or scroll to zoom. Tap an object for details, tap beside it to return to the full view. Arrow keys turn, Shift and arrow keys move, plus and minus zoom, Home shows all. In the Planet view, pull or throw things, or use M to pick one, arrow keys to pull it, and Enter, Space or Escape to let go. The Agents panel lists every agent as text."></canvas>
 <header id="top">
   <div id="brand"><div class="brand-row"><h1>IKARUS</h1><span id="world">Loading</span><button id="b-replay" class="tog">Replay</button><button type="button" id="b-demo" class="mode-btn" aria-pressed="false" title="Show an invented fleet in place of the live one. Press again for the live fleet.">Demo</button></div><small id="tag">connecting</small></div>
   <nav id="glance" aria-label="Fleet at a glance">

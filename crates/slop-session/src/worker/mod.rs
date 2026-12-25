@@ -208,10 +208,17 @@ fn load_agy_retry(db: &Path) -> Result<Vec<slop_transcripts::reader::Binding>, &
 }
 
 pub(crate) fn local(paths: &[&str]) -> Result<Value, String> {
+    local_in(paths, &mut crate::workspace::occupants_rows)
+}
+
+fn local_in(
+    paths: &[&str],
+    load_occupants: &mut impl FnMut() -> Result<String, String>,
+) -> Result<Value, String> {
     local_with(
         paths,
         &mut load_agy_retry,
-        &mut crate::workspace::occupants_rows,
+        load_occupants,
         &mut command::load_table,
     )
 }
@@ -228,6 +235,7 @@ fn local_with(
     let mut out = json!({});
     let mut store = crate::meter::identity::AgyStore::default();
     let mut occupants = None;
+    let mut signatures = crate::workspace::Signatures::default();
     let mut procs = None;
     for ws in paths {
         out[*ws] = match activity::read(Path::new(ws), now()) {
@@ -254,6 +262,7 @@ fn local_with(
                 &id,
                 &mut store,
                 &mut occupants,
+                &mut signatures,
                 load_agy,
                 load_occupants,
             ) {
@@ -276,7 +285,9 @@ fn local_with(
                 .get_or_insert_with(&mut *load_occupants)
                 .as_deref()
                 .ok()
-                .and_then(|rows| crate::workspace::occupants_in(Path::new(ws), rows).ok());
+                .and_then(|rows| {
+                    crate::workspace::occupants_in(Path::new(ws), rows, &mut signatures).ok()
+                });
             // An unread process list proves no end.
             let gone = |found: &Vec<Value>| {
                 found
@@ -301,6 +312,14 @@ fn local_with(
 }
 
 fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>, Value), String> {
+    observe_in(host, selected, &mut crate::workspace::occupants_rows)
+}
+
+fn observe_in(
+    host: &str,
+    selected: Option<&BTreeSet<&str>>,
+    load_occupants: &mut impl FnMut() -> Result<String, String>,
+) -> Result<(Vec<Value>, Value), String> {
     let target = if is_local_host(host) { "local" } else { host };
     let inventory = inventory(target)?;
     let t = now();
@@ -339,7 +358,7 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
     let proof = if paths.is_empty() {
         Value::Null
     } else if target == "local" {
-        local(&paths)?
+        local_in(&paths, load_occupants)?
     } else {
         crate::remote::request(
             target,
@@ -517,6 +536,7 @@ fn measure_id(
     id: &crate::meter::identity::Identity,
     store: &mut crate::meter::identity::AgyStore,
     occupants: &mut Option<Result<String, String>>,
+    signatures: &mut crate::workspace::Signatures,
     load_agy: &mut impl FnMut(&Path) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str>,
     load_occupants: &mut impl FnMut() -> Result<String, String>,
 ) -> Result<(Value, bool), String> {
@@ -526,7 +546,7 @@ fn measure_id(
             .get_or_insert_with(load_occupants)
             .as_deref()
             .map_err(String::clone)?;
-        crate::workspace::occupants_in(ws, rows)?
+        crate::workspace::occupants_in(ws, rows, signatures)?
             .iter()
             .filter(|p| p["command"] == "agy" && p["cwd"] == path)
             .count()
@@ -564,6 +584,7 @@ pub(crate) fn measure(host: &str, path: &str) -> Result<Value, String> {
         &id,
         &mut crate::meter::identity::AgyStore::default(),
         &mut None,
+        &mut crate::workspace::Signatures::default(),
         &mut crate::meter::identity::load_agy,
         &mut crate::workspace::occupants_rows,
     )

@@ -911,7 +911,11 @@ pub(crate) fn start(
         .transpose()
         .map_err(|e| wrap(e, &bound, RetryPhase::Confirm))?;
     let worker = replacement.as_ref().unwrap_or(&settings.roles["worker"]);
-    let proof = super::confirm::wait(&root, ws, &start, text, &worker.model, o.wait()?)
+    // Only the launch that has just opened the tab may press Enter there.
+    let unsent = (o.tool() == "opencode" && !o.has("confirm"))
+        .then(|| super::unsent::Unsent::new(ws, &start, text))
+        .flatten();
+    let proof = super::confirm::wait(&root, ws, &start, text, &worker.model, o.wait()?, unsent)
         .map_err(|e| wrap(e, &bound, RetryPhase::Confirm))?;
     let confirmed_note = start["terminal"]
         .as_str()

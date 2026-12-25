@@ -55,7 +55,7 @@ export function createWorld(opts) {
   // A plot with more than about eight agents, four on a phone, widens its orbits by the root of the count, up to GROW times. CALM is the fastest orbit in units a second before the theme's orbit factor.
   const GROW = 1.6, CALM = .3; // the base orbit is as tight as nine agents allow without bunching up
   // The plots a bot oversees stand side by side in the ring, and the bot circles the point between their cores whenever both are shown. A bot also manages workers it did not launch, so its crew alone cannot tell this.
-  const between = (p, q) => { const o = {mid: true, turn: p.turn, name: `${p.name} and ${q.name}`}, at = () => (p.turn.a + q.turn.a) / 2 + W.clock, x = () => p.turn.rx * cos(at()), z = () => p.turn.rz * sin(at());
+  const between = (p, q) => { const o = {mid: true, pair: [p, q], turn: p.turn, name: `${p.name} and ${q.name}`}, at = () => (p.turn.a + q.turn.a) / 2 + W.clock, x = () => p.turn.rx * cos(at()), z = () => p.turn.rz * sin(at());
     for (const [k, get] of [['x', x], ['tx', x], ['y', () => 0], ['ty', () => 0], ['z', z], ['tz', z]]) Object.defineProperty(o, k, {get}); return o; };
   const orbitOf = id => { let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); const r = mulberry(h >>> 0);
     return {frac: r(), tilt: (r() * 2 - 1) * 1.2, node: r() * TAU, ang: r() * TAU, pace: .8 + r() * .4}; };
@@ -66,6 +66,8 @@ export function createWorld(opts) {
     return best; };
 
   // ---- layouts
+  // What can be taken: every single thing in the Planet view except the heart, which is the fixed centre. A planet takes its crew along, the ring everything on it.
+  W.movable = o => W.mode === 'project' && o.type !== 'core' && o.tvis > .5 && o.vis > .3 && !o.route;
   // The one place that says where an object stands: x to the right, z towards the reader, y up. An own offset of an object belongs here.
   const stand = (o, x, y, z) => { o.tx = x; o.ty = y; o.tz = z; };
   // Ours, in the order round the heart. The computer that runs our CI stands beside the Vault, where its signs have room below it.
@@ -98,7 +100,7 @@ export function createWorld(opts) {
     const {small} = W.shape, d = distances(W.shape.wide), inner = [d.ia, d.ib, d.ic], rad = PI / 180;
     // Inner ring: You on the far side, the Vault opposite, the computers between them. Neither this ring nor the outer one turns.
     const list = ours(), half = Math.ceil(list.length / 2), near = [W.hubs.you, ...list.slice(0, half), W.hubs.vault, ...list.slice(half)];
-    stand(W.core, 0, 0, d.ic); near.forEach((o, i) => { const a = i / near.length * TAU; stand(o, d.ia * sin(a), 0, d.ic - d.ib * cos(a)); });
+    stand(W.core, 0, 0, d.ic); near.forEach((o, i) => { o.ringed = 0; const a = i / near.length * TAU; stand(o, d.ia * sin(a), 0, d.ic - d.ib * cos(a)); });
     for (const h of OUTER) { const a = d[h.key] * rad, c = cos(a); stand(h, d.oa * sin(a), 0, -(d.ob - (c < 0 ? d.up : 0)) * c); }
     W.rings = [inner];
     for (const a of W.agents) a.seat = seatOf(a);

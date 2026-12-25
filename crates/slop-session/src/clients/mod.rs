@@ -251,6 +251,7 @@ mod native;
 pub(crate) mod policy;
 pub use inbox::bootstrap;
 mod trust;
+mod unsent;
 pub(crate) use command::{enter, script};
 pub(crate) use confirm::uuid;
 pub(crate) use trust::apply as trust;
@@ -298,9 +299,7 @@ pub(crate) fn validate(
             "opencode worker cannot use service actions yet (issue #286, docs/opencode.md)".into(),
         );
     }
-    if tool == "opencode" {
-        provider::required(home)?;
-    } else if s["unattended"] != true {
+    if tool == "agy" && s["unattended"] != true {
         return Err("agy worker cannot honor ask-first".into());
     }
     for path in repo.into_iter().chain(ws.exists().then_some(ws)) {

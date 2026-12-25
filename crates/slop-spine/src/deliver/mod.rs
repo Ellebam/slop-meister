@@ -11,7 +11,13 @@ pub const COMMANDS: &[Command] = &[Command {
         ("body-file", 1),
     ],
 }];
-use crate::{Result, arg, candidate, lock::Session, read_text, receipt::Record, review, ship};
+use crate::{
+    Result, arg, candidate,
+    lock::Session,
+    read_text,
+    receipt::{Record, carry},
+    review, ship,
+};
 use regex::Regex;
 use serde_json::{Value, json};
 use slop_core::api::names::{NAMES, second};
@@ -23,7 +29,7 @@ static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) mod github;
 use review::members::Group;
 
-fn records(s: &Session, id: &str) -> Result<Value> {
+fn records(s: &Session, id: &str, base: &str) -> Result<Value> {
     let mut tests = json!({});
     for (kind, required) in [
         ("gate", true),
@@ -45,11 +51,15 @@ fn records(s: &Session, id: &str) -> Result<Value> {
             tests[kind] = json!("not run");
             continue;
         }
-        Record::require(s,kind,id).map_err(|e| match kind {
+        let found = match kind {
+            "gate" => carry::gate(s, id, base),
+            _ => Record::require(s, kind, id).map(|()| "passed".into()),
+        };
+        let found = found.map_err(|e| match kind {
             "tester"|"recheck" => format!("{e}, check ikarus spine explain for registered Runs and use ikarus spine receipt {kind} --run RUN"),
             _ => format!("{e}, run ikarus spine {kind}"),
         })?;
-        tests[kind] = json!("passed");
+        tests[kind] = json!(found);
     }
     Ok(tests)
 }
@@ -102,12 +112,11 @@ fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String, Vec<Val
             }
             Ok((target, c.id))
         };
-        let (target, id) = inspect().map_err(|e| format!("{}: {e}", s.label()))?;
+        let ((push, base), id) = inspect().map_err(|e| format!("{}: {e}", s.label()))?;
+        let results = records(s, &id, &base).map_err(|e| format!("{}: {e}", s.label()))?;
         if index == group.current {
-            selected = Some(target);
+            selected = Some((push, base));
         }
-
-        let results = records(s, &id).map_err(|e| format!("{}: {e}", s.label()))?;
         tests.push(json!({"workspace":s.label(),"tests":results}));
         if dry || !group.primary.companions.is_empty() {
             ship::workspace(s).map_err(|e| format!("{}: {e}", s.label()))?;

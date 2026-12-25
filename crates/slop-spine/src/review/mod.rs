@@ -255,6 +255,27 @@ fn subject(s: &Session, mode: &str, prompt: &str) -> Result<String> {
         s.review_id(&snapshot(s, mode)?.id)
     }
 }
+/// The entries of `git status` that came, left or changed, at most 20 of them.
+fn changed_files(before: &[String], after: &[String]) -> String {
+    let lines = |texts: &[String]| -> BTreeSet<String> {
+        texts
+            .iter()
+            .flat_map(|t| t.lines())
+            .map(Into::into)
+            .collect()
+    };
+    let (before, after) = (lines(before), lines(after));
+    let names: BTreeSet<_> = before
+        .symmetric_difference(&after)
+        .map(|line| line.get(3..).unwrap_or(line))
+        .collect();
+    let more = match names.len().saturating_sub(20) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let shown: Vec<_> = names.into_iter().take(20).collect();
+    format!("files ({}{more})", shown.join(", "))
+}
 fn stage_name(mode: &str, failed: bool) -> &'static str {
     match (mode, failed) {
         ("plan", false) => "plan_review",
@@ -656,7 +677,23 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: Ask) -> Result<se
         Some(orig) => s.git(&["rev-parse", "HEAD"]).map_err(&verify_err)? != *orig,
         None => false,
     };
-    if before != status().map_err(&verify_err)?
+    let after = status().map_err(&verify_err)?;
+    // Nothing reads a plan review but the worker, so it stays useful after a change.
+    let plan_changed = mode == "plan" && subject(s, mode, &base_prompt).as_ref() != Ok(&id);
+    let changed = if mode == "plan" {
+        let files = (before != after).then(|| match s.launch.directory {
+            true => "files in the workspace".into(),
+            false => changed_files(&before, &after),
+        });
+        [
+            plan_changed.then(|| "the plan".into()),
+            head_changed.then(|| "the commit".into()),
+            files,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    } else if before != after
         || s.bindings(mode).map_err(&verify_err)? != members
         || subject(s, mode, &base_prompt).map_err(&verify_err)? != id
         || head_changed
@@ -665,9 +702,13 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: Ask) -> Result<se
             "subject_changed",
             "review subject changed".into(),
         ));
-    }
+    } else {
+        Vec::<String>::new()
+    };
     let observed = outcome.observation;
-    let no_verdict = required.contains("free_test") && !observed.evidence.ran("free_test");
+    // A review of an older plan does not count toward the limit.
+    let no_verdict =
+        plan_changed || required.contains("free_test") && !observed.evidence.ran("free_test");
     let stage = Stage {
         name: stage_name(mode, false).into(),
         waiting_on: "worker".into(),
@@ -688,6 +729,17 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: Ask) -> Result<se
     result["tests"] = json!(tests);
     if let Some(stop) = first_stop(s, mode, &id) {
         result["first_stop"] = stop;
+    }
+    if !changed.is_empty() {
+        result["changed"] = json!(format!(
+            "Changed while the review ran: {}. Check each finding against the present state.{}",
+            changed.join(", "),
+            if plan_changed {
+                " This review does not count toward the limit."
+            } else {
+                ""
+            }
+        ));
     }
     result["subject"] = json!(id);
     result["members"] = json!(members);

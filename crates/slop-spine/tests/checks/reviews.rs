@@ -1294,6 +1294,7 @@ fn counting() -> (World, impl Fn() -> String) {
     for (tool, reply) in [("codex", codex), ("claude", claude)] {
         let note = r#"cat > "$HOME/input"
 cp .git/repair.diff "$HOME/repair" 2>/dev/null || :
+test ! -e "$HOME/meanwhile" || sh "$HOME/meanwhile"
 test ! -e "$HOME/stop" || exit 1"#;
         let text = format!("printf '{tool} ' >> \"$HOME/calls\"\n{note}\n{reply}");
         script(&w.home.join("bin").join(tool), &text);
@@ -1388,6 +1389,37 @@ fn each_stage_gets_two_reviews_and_the_second_sees_the_repair() {
         assert!(next.contains("needs its own workspace"), "{next}");
     }
     assert_eq!(calls(), used);
+}
+
+#[test]
+fn a_plan_review_names_what_changed_while_it_ran() {
+    let (w, _) = counting();
+    let notes = w.repo.join("demo-NOTES.md");
+    let plan = fs::read_to_string(&notes).unwrap();
+    let during = |text: &str| {
+        let text = format!("cd '{}'\n{text}\n", w.repo.display());
+        fs::write(w.home.join("meanwhile"), text).unwrap();
+        let reply = w.slop(PLAN);
+        assert_eq!(reply["reviewer_passed"], true, "{reply}");
+        reply["changed"].as_str().unwrap_or_default().to_owned()
+    };
+    // A changed or unreadable plan gives the findings, but such a review does not count.
+    for text in [
+        "printf '\\n## Plan\\nOther\\n' > demo-NOTES.md",
+        "rm demo-NOTES.md",
+    ] {
+        let line = during(text);
+        assert!(line.contains("ran: the plan"), "{line}");
+        assert!(line.contains("does not count"), "{line}");
+        fs::write(&notes, &plan).unwrap();
+    }
+    assert_eq!(during("true"), "");
+    let line = during("echo two > change; echo new > added; git commit -qm Work change");
+    assert!(line.contains("ran: the commit, files (added)"), "{line}");
+    assert!(!line.contains("does not count"), "{line}");
+    assert!(next(&w, PLAN).contains("run the affected tests"));
+    let cost = fs::read_to_string(w.home.join(".local/state/slop/cost.jsonl")).unwrap();
+    assert!(!cost.contains("subject_changed"), "{cost}");
 }
 
 #[test]

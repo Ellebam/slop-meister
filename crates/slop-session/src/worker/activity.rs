@@ -8,6 +8,7 @@ use std::os::unix::{
     fs::{MetadataExt, OpenOptionsExt},
 };
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read},
     path::{Component, Path, PathBuf},
@@ -163,6 +164,14 @@ impl Activity {
         {
             self.work = self.work.max(t)
         }
+        // Many files share a folder, so each folder is resolved once.
+        let mut folders = BTreeMap::new();
+        let gone = |e: &io::Error| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            )
+        };
         for (data, tracked) in [(&index, true), (&others, false)] {
             for entry in data.split(|b| *b == 0).filter(|e| !e.is_empty()) {
                 self.count()?;
@@ -186,20 +195,21 @@ impl Activity {
                 }
                 let path = ws.join(relative);
                 let parent = path.parent().ok_or(io::ErrorKind::InvalidData)?;
-                let meta = match parent.canonicalize() {
-                    Ok(dir) if dir == parent => match path.symlink_metadata() {
-                        Ok(m) => Some(m),
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                        Err(e) => return Err(e),
-                    },
-                    Err(e)
-                        if !matches!(
-                            e.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                        ) =>
-                    {
-                        return Err(e);
+                let real = match folders.get(parent) {
+                    Some(real) => *real,
+                    None => {
+                        let real = match parent.canonicalize() {
+                            Ok(dir) => dir == parent,
+                            Err(e) if gone(&e) => false,
+                            Err(e) => return Err(e),
+                        };
+                        folders.insert(parent.to_owned(), real);
+                        real
                     }
+                };
+                let meta = match real.then(|| path.symlink_metadata()) {
+                    Some(Ok(m)) => Some(m),
+                    Some(Err(e)) if !gone(&e) => return Err(e),
                     _ => None,
                 };
                 self.file(&path, meta.as_ref(), now);

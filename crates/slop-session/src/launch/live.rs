@@ -159,6 +159,19 @@ fn host(digest: &Digest, nonce: &str, render: Renderer) -> Result<Value, String>
     Ok(receipt(digest, nonce))
 }
 
+/// The line in which the other host names the tool and the stage. Anything else stays unnamed.
+fn failure(output: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(output).ok()?;
+    let line = v["error"].as_str()?;
+    let (tool, stage) = line.split_once(" live start failed during ")?;
+    (TOOLS.contains(&tool)
+        && stage.len() <= 80
+        && stage
+            .bytes()
+            .all(|c| c.is_ascii_alphabetic() || b" :".contains(&c)))
+    .then(|| line.into())
+}
+
 fn complete(output: &[u8], digest: &Digest, nonce: &str) -> bool {
     serde_json::from_slice::<Value>(output)
         .is_ok_and(|v| v == json!({"v":1,"ok":true,"exit_code":0,"result":receipt(digest,nonce)}))
@@ -185,6 +198,9 @@ pub(crate) fn run(args: &[&str], paid: bool, render: Renderer) -> Result<Value, 
             ssh.arg(format!("test \"$(sha256sum .local/bin/slop)\" = '{sha}  .local/bin/slop' && exec .local/bin/slop --json worker live-starts --paid {sha} {nonce}"));
             let out = process::run(&mut ssh, Duration::from_secs(720), 8192)
                 .map_err(|_| "remote start failed")?;
+            if let Some(line) = failure(&out.stdout) {
+                return Err(format!("Linux: {line}"));
+            }
             if out.code != 0
                 || !complete(&out.stdout, &linux, nonce)
                 || Pin::select(None)?.release != mac
@@ -213,4 +229,26 @@ fn rejects_partial_stale_or_failed_host() {
     response["result"]["tools"] = json!(TOOLS);
     response["exit_code"] = json!(1);
     assert!(!valid(&response));
+}
+
+#[test]
+fn names_only_the_fixed_reason_of_the_other_host() {
+    let read = |error: &str| {
+        failure(
+            json!({"v":1,"ok":false,"error":error})
+                .to_string()
+                .as_bytes(),
+        )
+    };
+    let line = "codex live start failed during first reply: missing storage alternatives";
+    assert_eq!(read(line).as_deref(), Some(line));
+    for other in [
+        "missing client",
+        "other live start failed during launch",
+        "codex live start failed during first reply: \"Keep notes.\"",
+        &format!("codex live start failed during {}", "word ".repeat(20)),
+    ] {
+        assert_eq!(read(other), None, "{other}");
+    }
+    assert_eq!(failure(b"codex live start failed during launch"), None);
 }

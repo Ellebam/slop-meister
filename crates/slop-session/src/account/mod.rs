@@ -160,6 +160,12 @@ pub(crate) fn delivered(ws: &Path, session: &str) -> Result<(), String> {
 }
 
 pub(crate) fn sessions() -> Result<Value, String> {
+    sessions_in(&mut workspace::occupants_rows)
+}
+
+pub(crate) fn sessions_in(
+    load_occupants: &mut impl FnMut() -> Result<String, String>,
+) -> Result<Value, String> {
     let dir = workspace::home()?.state().join("launch");
     if dir
         .symlink_metadata()
@@ -201,7 +207,10 @@ pub(crate) fn sessions() -> Result<Value, String> {
     }
     let mut sessions = vec![];
     if !identities.is_empty() {
-        for p in workspace::occupants(Path::new("/"))? {
+        let mut signatures = workspace::Signatures::default();
+        let found = workspace::occupants_in(Path::new("/"), &load_occupants()?, &mut signatures)?;
+        let arguments = process::Arguments::read();
+        for p in found {
             let Some(tool @ ("claude" | "codex")) = p["command"].as_str() else {
                 continue;
             };
@@ -211,8 +220,7 @@ pub(crate) fn sessions() -> Result<Value, String> {
             let Some(pid) = p["pid"].as_u64().and_then(|v| u32::try_from(v).ok()) else {
                 continue;
             };
-            let Some(args) = process::arguments(pid, p["signature"].as_str().unwrap_or_default())
-            else {
+            let Some(args) = arguments.of(pid, p["signature"].as_str().unwrap_or_default()) else {
                 continue;
             };
             let mut item = identities.get(cwd);

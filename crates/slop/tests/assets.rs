@@ -259,6 +259,22 @@ const KEEP: &[(&str, &str, &str)] = &[
         FIRST,
     ),
     ("docs/home-install.md", "`slop doctor`", FIRST),
+    ("docs/upgrading-to-2.0.0.md", "`slop --version`", FIRST),
+    (
+        "docs/upgrading-to-2.0.0.md",
+        "`slop update --signed`",
+        FIRST,
+    ),
+    (
+        "docs/upgrading-to-2.0.0.md",
+        "`slop install .local/bin/ikarus`",
+        FIRST,
+    ),
+    (
+        "docs/upgrading-to-2.0.0.md",
+        "slop update --rollback",
+        FIRST,
+    ),
 ];
 const HOOK: &str = "installed hook command, compared or hashed as it is";
 const PATH: &str = "a path to the installed file, which keeps its name";

@@ -517,6 +517,10 @@ fn steps(
         &ws,
         o.has("repin"),
     )?;
+    // The end of a worker needs no provider, so it also works where the key is not set.
+    if o.tool() == "opencode" && !o.has("abandon") {
+        clients::provider::required(&home)?;
+    }
     // Reload and abandon start nothing.
     if o.tool() == "opencode" && !o.has("reload") && !o.has("abandon") {
         clients::standalone(&home)?;

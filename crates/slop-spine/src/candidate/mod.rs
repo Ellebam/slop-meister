@@ -25,6 +25,9 @@ pub struct Candidate {
     pub tree: String,
     pub id: String,
 }
+pub fn id(owner: &str, base: &str, tree: &str) -> String {
+    digest(format!("{owner}:{base}:{tree}"))
+}
 fn snapshot(s: &Session, base: &str) -> Result<String> {
     let index = tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?;
     let git = |args: &[&str]| {
@@ -53,7 +56,7 @@ pub fn freeze(s: &Session) -> Result<Candidate> {
     let base = s.git(&["rev-parse", "HEAD"])?;
     let owner = s.binding();
     let tree = snapshot(s, &base)?;
-    let id = digest(format!("{owner}:{base}:{tree}"));
+    let id = id(&owner, &base, &tree);
     let c = Candidate {
         owner,
         base,
@@ -77,7 +80,7 @@ pub fn current(s: &Session) -> Result<Candidate> {
     }
     let c: Candidate = s.load("candidate.json")?;
     if c.owner != s.binding()
-        || c.id != digest(format!("{}:{}:{}", c.owner, c.base, c.tree))
+        || c.id != id(&c.owner, &c.base, &c.tree)
         || !oid(&c.base)
         || !oid(&c.tree)
         || s.git(&["rev-parse", "HEAD"])? != c.base
@@ -97,7 +100,7 @@ pub fn verify(s: &Session, commit: &str) -> Result<Candidate> {
     let c: Candidate = s.load("candidate.json")?;
     if !oid(commit)
         || !oid(&c.base)
-        || c.id != digest(format!("{}:{}:{}", c.owner, c.base, c.tree))
+        || c.id != id(&c.owner, &c.base, &c.tree)
         || c.owner != s.binding()
         || s.git(&["rev-parse", "HEAD"])? != commit
         || s.git(&["rev-list", "--parents", "-1", commit])? != format!("{commit} {}", c.base)
