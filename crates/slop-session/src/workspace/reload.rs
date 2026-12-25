@@ -158,7 +158,7 @@ pub(crate) fn same_acceptance(
         let old = payload::delivered_acceptance(&text).unwrap_or("unknown");
         if old != new {
             return Err(format!(
-                "saved acceptance disagrees with launch. The worker has {old} in {}, the plot now says {new}. Nothing was changed. To work with {new}, start a new worker with {next}",
+                "saved acceptance disagrees with launch. The worker has {old} in {}, the planet now says {new}. Nothing was changed. To work with {new}, start a new worker with {next}",
                 repository::sanitize(&path.to_string_lossy())
             ));
         }

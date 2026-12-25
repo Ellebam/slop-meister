@@ -99,6 +99,6 @@ Questions never expire. After a session stops, the operator can still remove its
 
 Start the local board with `task board:start`.
 
-For Rust compatibility checks, run `cargo test --locked -p slop --test serve`. The test kit starts `slop serve board --config FILE` with a synthetic database and separate agent and web sockets. It also checks `--local` on a test port. The notifier runs as the agent and sends only the question number and status.
+For Rust compatibility checks, run `cargo test --locked -p slop --test serve`. The test kit starts `ikarus serve board --config FILE` with a synthetic database and separate agent and web sockets. It also checks `--local` on a test port. The notifier runs as the agent and sends only the question number and status.
 
 For a remote board, the [hosts file](agent-hosts.md#the-hosts-file) names the one machine. Follow [host setup](../host/README.md) for private service configuration and access. Keep the agent socket separate from the human route.

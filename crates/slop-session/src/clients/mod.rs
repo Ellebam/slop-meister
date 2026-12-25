@@ -2,7 +2,7 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["opencode", "start"],
-    flags: &[("model", 1), ("restore", 0)],
+    flags: &[("model", 1), ("session", 1), ("restore", 0)],
 }];
 
 use serde_json::Value;
@@ -300,7 +300,6 @@ pub(crate) fn validate(
     }
     if tool == "opencode" {
         provider::required(home)?;
-        standalone(home)?;
     } else if s["unattended"] != true {
         return Err("agy worker cannot honor ask-first".into());
     }
@@ -340,19 +339,43 @@ pub(crate) fn validate(
 /// With this option the window has its own server, which reads the rules of this launch.
 const STANDALONE: &str = "--standalone";
 
-fn standalone(home: &Path) -> Result<(), String> {
-    let mut cmd = std::process::Command::new(binary("opencode", home).ok_or("missing client")?);
+fn knows(program: &Path, args: &[&str], option: &str) -> bool {
+    let mut cmd = std::process::Command::new(program);
     let help = slop_core::api::process::run(
-        cmd.arg("--help"),
+        cmd.args(args).arg("--help"),
         std::time::Duration::from_secs(10),
         1024 * 1024,
     );
-    if help.is_ok_and(|out| {
+    help.is_ok_and(|out| {
         out.code == 0
             && String::from_utf8_lossy(&out.stdout)
                 .split_whitespace()
-                .any(|word| word == STANDALONE)
-    }) {
+                .any(|word| word == option)
+    })
+}
+
+/// The program that starts the worker can be older than this one, the workspace's own or the installed one.
+/// An older one cannot run the start command of today.
+pub(crate) fn startable(program: &Path, upgrade: bool, take_over: bool) -> Result<(), String> {
+    if knows(program, &["opencode", "start"], provider::SESSION) {
+        return Ok(());
+    }
+    Err(if upgrade {
+        "the installed Ikarus is too old to start OpenCode. Update it with `ikarus update`, then repeat the command"
+    } else if take_over {
+        "the program of this workspace is too old to start OpenCode. First restart the worker with --redispatch --upgrade and without --managed-by, then repeat the take-over"
+    } else {
+        "the program of this workspace is too old to start OpenCode. Repeat the command with --redispatch --upgrade"
+    }
+    .into())
+}
+
+pub(crate) fn standalone(home: &Path) -> Result<(), String> {
+    if knows(
+        &binary("opencode", home).ok_or("missing client")?,
+        &[],
+        STANDALONE,
+    ) {
         return Ok(());
     }
     Err("the installed OpenCode does not know --standalone, which Ikarus needs for its rules. Update OpenCode and launch again, see docs/opencode.md".into())

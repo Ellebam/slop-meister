@@ -11,66 +11,41 @@ fn delivered(prompt: &str, expected: &str) -> bool {
     prompt == expected || prompt.strip_suffix(NOTICE) == Some(expected)
 }
 
+/// Only the session that this launch made for the window counts.
 fn opencode(
     home: &Path,
     ws: &Path,
-    after: u64,
+    id: &str,
     text: &str,
     deadline: Instant,
 ) -> Option<Vec<(String, String)>> {
-    let bin = binary("opencode", home)?;
-    let read = |args: &[&str]| -> Option<Value> {
-        let mut cmd = Command::new(&bin);
-        cmd.current_dir(ws).args(args).arg(STANDALONE);
-        let timeout = deadline
-            .checked_duration_since(Instant::now())?
-            .min(std::time::Duration::from_secs(10));
-        let out = slop_core::api::process::run(&mut cmd, timeout, 16 * 1024 * 1024).ok()?;
-        if out.code != 0 {
-            return None;
-        }
-        serde_json::from_slice(&out.stdout).ok()
-    };
-    let sessions = read(&["session", "list", "--format", "json"])?;
-    let mut found = Vec::new();
-    let mut budget = 8u8;
-    for row in sessions.as_array()? {
-        if row["directory"] != json!(ws) || row["created"].as_u64()? < after {
-            continue;
-        }
-        budget = budget.checked_sub(1)?;
-        let id = row["id"].as_str()?;
-        if id.starts_with('-')
-            || id.is_empty()
-            || id.len() > 128
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        {
-            return None;
-        }
-        let data = read(&["session", "export", id])?;
-        if data["info"]["location"]["directory"] != json!(ws) || data["info"]["id"] != id {
-            return None;
-        }
-        let messages = data["messages"].as_array()?;
-        // The start creates the session empty, before the window sends the kickoff.
-        let Some(user) = messages.iter().find(|m| m["type"] == "user") else {
-            continue;
-        };
-        if delivered(user["text"].as_str()?, text) {
-            let model = &messages.iter().find(|m| m["type"] == "assistant")?["model"];
-            found.push((
-                id.to_string(),
-                format!(
-                    "{}/{}",
-                    model["providerID"].as_str()?,
-                    model["id"].as_str()?
-                ),
-            ));
-        }
+    let mut cmd = Command::new(binary("opencode", home)?);
+    cmd.current_dir(ws)
+        .args(["session", "export", id, STANDALONE]);
+    let timeout = deadline
+        .checked_duration_since(Instant::now())?
+        .min(std::time::Duration::from_secs(10));
+    let out = slop_core::api::process::run(&mut cmd, timeout, 16 * 1024 * 1024).ok()?;
+    if out.code != 0 {
+        return None;
     }
-    Some(found)
+    let data: Value = serde_json::from_slice(&out.stdout).ok()?;
+    if data["info"]["location"]["directory"] != json!(ws) || data["info"]["id"] != id {
+        return None;
+    }
+    let messages = data["messages"].as_array()?;
+    // The start creates the session empty, before the window sends the kickoff.
+    let user = messages.iter().find(|m| m["type"] == "user")?;
+    if !delivered(user["text"].as_str()?, text) {
+        return None;
+    }
+    let model = &messages.iter().find(|m| m["type"] == "assistant")?["model"];
+    let model = format!(
+        "{}/{}",
+        model["providerID"].as_str()?,
+        model["id"].as_str()?
+    );
+    Some(vec![(id.into(), model)])
 }
 
 fn first(path: &Path, kind: &str) -> Option<Value> {
@@ -159,7 +134,10 @@ pub(super) fn find(
     let tool = start["tool"].as_str().ok_or("missing native tool")?;
     let candidates = match tool {
         "agy" => agy(home, ws, after, text),
-        "opencode" => opencode(home, ws, after, text, deadline),
+        "opencode" => {
+            let id = start["session"].as_str().ok_or("missing session")?;
+            opencode(home, ws, id, text, deadline)
+        }
         _ => return Err("unknown native store".into()),
     };
     let Some(found) = candidates else {

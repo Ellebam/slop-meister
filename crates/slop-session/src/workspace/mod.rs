@@ -113,13 +113,16 @@ fn is_agy_updater(pid: u32) -> bool {
 fn is_opencode_server(pid: u32, windows: &[Value]) -> bool {
     let row = output(Process::new("ps").args(["-ww", "-p", &pid.to_string(), "-o", "ppid=,args="]));
     row.is_ok_and(|line| {
-        let mut words = line.split_whitespace();
-        let parent = words.next().and_then(|id| id.parse::<u32>().ok());
-        words
-            .next()
-            .is_some_and(|program| program.rsplit('/').next() == Some("opencode"))
-            && words.next() == Some("serve")
-            && words.next() == Some("--stdio")
+        let Some((parent, args)) = line.trim_start().split_once(' ') else {
+            return false;
+        };
+        let parent = parent.parse::<u32>().ok();
+        // The path of the program can hold a space. The first place that ends like the name is the program.
+        let args = args.trim_start();
+        let args = args
+            .strip_prefix("opencode ")
+            .or_else(|| Some(args.split_once("/opencode ")?.1));
+        args.is_some_and(|args| args.split_whitespace().take(2).eq(["serve", "--stdio"]))
             && windows
                 .iter()
                 .any(|w| w["command"] == "opencode" && w["pid"] == json!(parent))

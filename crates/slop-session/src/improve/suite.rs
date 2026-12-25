@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     ffi::OsString,
     fs,
     io::ErrorKind,
@@ -70,6 +70,8 @@ struct Case {
 struct Try {
     done: bool,
     error: bool,
+    /// The models that took part, as the client reports them.
+    model: String,
     seen: Option<String>,
     calls: usize,
     fresh: u64,
@@ -375,13 +377,15 @@ fn once(
             .map_err(|e| format!("cannot write the record: {e}"))?;
     }
     let record = read(trace);
-    let tokens = trial::tokens(&record.last, &client.model);
+    let tokens = trial::tokens(&record.last);
+    let known = tokens.is_some();
+    let (model, fresh, all) = tokens.unwrap_or_default();
     let error = output.as_ref().is_none_or(|o| o.code != 0) || record.last["is_error"] != false;
-    let (fresh, all) = tokens.unwrap_or_default();
     Ok(Try {
         done: !error && case::solved(&case.file.expect, &work),
         // Without numbers the cost is unknown, so such a run counts as broken too.
-        error: error || tokens.is_none(),
+        error: error || !known,
+        model,
         seen: case.seen(&record.results),
         calls: record.calls,
         fresh,
@@ -470,7 +474,8 @@ pub(super) fn run(
         "cases": cases.iter().zip(&tries).map(|(c, t)| row(c, t)).collect::<Vec<_>>(),
         "score": {"clean": clean, "runs": flat.len(), "percent": clean * 100 / flat.len().max(1)},
         "complete": flat.len() == total,
-        "model": client.model,
+        // More than one entry means that the runs do not compare.
+        "models": flat.iter().filter(|t| !t.model.is_empty()).map(|t| &t.model).collect::<BTreeSet<_>>(),
         "effort": client.effort,
         "cost": {
             "tokens": tokens,

@@ -49,7 +49,7 @@ In a measured example, a made-up shop's instructions pointed to an outdated note
 
 ### How trials run
 
-`ikarus improve` copies a small made-up project. The same task runs 8 times with the old text and 8 with the new, using the same model and effort. Runs read and edit files in their copy, without a shell, network tools, or your rules, notes and connected services. They use your Claude Code login and the model set for workers.
+`ikarus improve` copies a small made-up project. The same task runs 8 times with the old text and 8 with the new, using the same model and effort. Runs read and edit files in their copy, without a shell, network tools, or your rules, notes and connected services. They use your Claude Code login and the model set for workers. Only the restricted mode of Claude Code keeps them inside the copy, no separate sandbox does.
 
 Each case picks one number before the trial, solved tasks or new tokens without cached reading. Solved tasks count as a gain only in these results.
 
@@ -64,7 +64,7 @@ Each case picks one number before the trial, solved tasks or new tokens without 
 
 New tokens must fall by 20 % or more, with under 5 % chance that luck explains it. For each change, text every agent loads at start may not grow. A note or skill page may grow up to 8 KB.
 
-Unclear gains, more failed runs, fewer solved tasks or a limit drop the change without asking. A finished trial uses up its evidence, so the same problem returns only with a new quote. A trial stopped early, because the case did not show the problem or a limit was reached, leaves its evidence usable.
+Unclear gains, more failed runs, fewer solved tasks or a limit drop the change without asking. A finished trial uses up its evidence, so the same problem returns only with a new quote. A trial stopped early, because the case did not show the problem, a limit was reached or a run gave no token numbers, leaves its evidence usable for a later week.
 
 ### How you answer
 
@@ -74,13 +74,21 @@ A yes from your confirmed phone or computer without a note replaces that exact t
 
 ### Limits and switching off
 
-One trial stops at 1,500,000 tokens or 20 minutes. To change limits or switch everything off, create `~/.config/ikarus/improve.json`, writable only by you. If `~/.config/ikarus` does not exist, put it in `~/.config/slop`. All fields are optional.
+One trial stops at about 1,500,000 tokens or 20 minutes. Each limit must be at least 1. To change limits or switch everything off, create `~/.config/ikarus/improve.json`, writable only by you. If `~/.config/ikarus` does not exist, put it in `~/.config/slop`. All fields are optional. A broken file or a link to a missing file stops everything with an error.
 
 ```json
 {"enabled": false, "max_tokens": 1500000, "max_minutes": 20}
 ```
 
 `ikarus improve status` shows the switch, limits, settings file in use, open question and past rounds. `ikarus improve settle` takes up your answer at once without waiting for the next weekly session. The record in `~/.local/state/slop/improve/` is readable only by you, with no transcript.
+
+### Known limits
+
+- The token limit is checked before each pair of runs, so the last pair can pass it. A run that ends without token numbers, such as one stopped after five minutes, stops the trial. Its unknown cost is not in the total, and the result counts it as `runs_without_numbers`.
+- The program itself counts no weeks. The weekly session keeps to one trial, but a trial that you start by hand runs at once.
+- If the computer stops during a trial, the trial is not recorded and can run again. If it stops right after a change went in, the report can miss it. Check the file and `ikarus improve status`.
+- If you save the file in the same moment as Ikarus writes the change, your save can be lost. The changed file keeps its mode but not its access lists or extended attributes.
+- The second comparison uses the worker model of that day. If you changed the model in between, a gain can look lost although the text is still good.
 
 ## Repeat real failures by hand
 
@@ -113,6 +121,7 @@ The folder holds plain files. Edit one, or edit `assets/`, render again and fill
 - `failed_as_before` counts runs that showed the old failure, and `seen` shows where.
 - `clean` counts runs that finished without the failure. The score is their share.
 - `complete` is false when a limit stopped the round. The limits of the weekly trial count for each case.
+- `models` lists what the client reported. Compare two rounds only when they show the same entry.
 
 Few tries say little. With 8 tries, 2 more clean runs can be luck. The cases in `evals/kept` tell you if a change helps beyond the cases you worked on. Do not read them or their records while you look for a change. With 8 tries for each case, both folders take about 10 million tokens, 2 million of them new.
 

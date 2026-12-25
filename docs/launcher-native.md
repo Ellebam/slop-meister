@@ -34,21 +34,21 @@ Launch, redispatch and the printed resume command pin the complete definition of
 Run the [Rust candidate](../CONTRIBUTING.md#rust-candidate) in a disposable test home.
 
 ```bash
-slop launch "$repo" "$plot" "$name" --tool codex --preflight
-slop launch "$repo" "$plot" "$name" --tool codex < "$kickoff"
-slop --json workspace check --verify-only "$repo/.worktrees/$name"
+ikarus launch "$repo" "$plot" "$name" --tool codex --preflight
+ikarus launch "$repo" "$plot" "$name" --tool codex < "$kickoff"
+ikarus --json workspace check --verify-only "$repo/.worktrees/$name"
 ```
 
-Expect the selected worker and release, then a confirmed session and `verified: true`. For a managed issue, launch from the test bot with `--managed-by "bot:$bot" --issue-id "$issue"`. Use `slop slot up` for resource planets.
+Expect the selected worker and release, then a confirmed session and `verified: true`. For a managed issue, launch from the test bot with `--managed-by "bot:$bot" --issue-id "$issue"`. Use `ikarus slot up` for resource planets.
 
 From the new worktree, check the [Git identity and signing settings](launcher.md#git-in-a-prepared-worktree) for this checkout.
 
 ```bash
-(cd "$repo/.worktrees/$name" && git rev-parse --absolute-git-dir && slop doctor)
+(cd "$repo/.worktrees/$name" && git rev-parse --absolute-git-dir && ikarus doctor)
 ```
 
 Look for `git:identity` and `git:signing`. Repeat in each companion worktree. A missing signing key can affect one checkout while the others still pass.
 
 Add `--redispatch` to resume a prepared legacy workspace. Later restarts keep the pinned model and effort. When a start fails after the workspace exists, read the reported state and run its printed retry command. The command names the issue again, also when no association was saved yet. On a bare `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
 
-For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments.
+For a Rust launch, use `ikarus claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `ikarus claims release` with the same arguments.

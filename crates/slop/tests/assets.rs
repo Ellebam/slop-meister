@@ -230,12 +230,42 @@ const KEEP: &[(&str, &str, &str)] = &[
         "slop {public}",
         "the signing label",
     ),
+    // Guides.
+    ("CONTRIBUTING.md", "/release/slop --version", PATH),
+    ("CONTRIBUTING.md", "Run `slop --version` there", PATH),
+    ("CONTRIBUTING.md", "/current/slop\" --version", PATH),
+    ("docs/home-install.md", "~/.local/bin/slop --version", PATH),
+    ("docs/testing-sessions.md", "~/.local/bin/slop worker", PATH),
+    (
+        "docs/vault-history-scheduled.md",
+        "`slop cellar sweep",
+        PATH,
+    ),
+    ("docs/agy.md", "`slop hook ", HOOK),
+    ("docs/launcher-recovery.md", "slop hook", HOOK),
+    ("docs/board-actions.md", "`slop deliver --push-only", BOARD),
+    ("docs/board-actions.md", "`slop review run --mode", BOARD),
+    ("docs/board-data.md", "slop deliver --push-only", BOARD),
+    ("docs/permissions.md", "`slop deliver`", RULE),
+    ("docs/home-install.md", "`slop install`", FIRST),
+    (
+        "docs/home-install.md",
+        "`slop install .local/bin/ikarus`",
+        FIRST,
+    ),
+    (
+        "docs/home-install.md",
+        "`slop install --rollback .local/bin/ikarus`",
+        FIRST,
+    ),
+    ("docs/home-install.md", "`slop doctor`", FIRST),
 ];
 const HOOK: &str = "installed hook command, compared or hashed as it is";
 const PATH: &str = "a path to the installed file, which keeps its name";
 const RUNNING: &str = "sent to a running bot or worker";
 const BOARD: &str = "stored with a board question, compared at pickup and run by a running worker";
 const RULE: &str = "a rule for the old word, which still works";
+const FIRST: &str = "the second name can be missing there or lead to another program";
 
 #[test]
 fn texts_show_the_new_command() {
@@ -265,18 +295,25 @@ fn texts_show_the_new_command() {
         assert!(old.is_match(text), "{text}");
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut todo = vec![root.join("assets")];
+    let mut todo: Vec<_> = ["assets", "docs", "host", "README.md", "CONTRIBUTING.md"]
+        .map(|name| root.join(name))
+        .into();
     for part in fs::read_dir(root.join("crates")).unwrap() {
         todo.push(part.unwrap().path().join("src"));
     }
     let (mut used, mut errors) = (vec![false; KEEP.len()], Vec::new());
     while let Some(path) = todo.pop() {
         if path.is_dir() {
-            todo.extend(fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+            if !path.ends_with("node_modules") {
+                todo.extend(fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+            }
             continue;
         }
-        // Tests hold old commands as input.
-        if path.ends_with("tests.rs") {
+        // Tests hold old commands as input, and the notes of a release name the command of their time.
+        if path.ends_with("tests.rs")
+            || path.to_str().unwrap().ends_with(".test.mjs")
+            || path.ends_with("docs/releases.md")
+        {
             continue;
         }
         let Ok(text) = fs::read_to_string(&path) else {
@@ -285,6 +322,10 @@ fn texts_show_the_new_command() {
         let name = path.strip_prefix(&root).unwrap().to_str().unwrap();
         for (i, line) in text.lines().enumerate() {
             for found in old.find_iter(line) {
+                // `cargo test -p slop` names the crate.
+                if line[..found.start()].ends_with("-p ") {
+                    continue;
+                }
                 let kept = KEEP.iter().position(|(file, part, _)| {
                     *file == name
                         && line

@@ -187,11 +187,18 @@ pub(super) fn wait(
         regex::Regex::new(r"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$").unwrap()
     });
     let re = &*JSONL_UUID;
+    let mut several = None;
     loop {
         let live = workspace::occupants(ws)?;
         if live.len() > 1 {
-            return Err("multiple client processes".into());
+            // The server of a short OpenCode command can count as a worker in the moment it ends.
+            if several.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2) {
+                return Err("multiple client processes".into());
+            }
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
         }
+        several = None;
         if let [row] = live.as_slice()
             && row["command"] == tool
             && row["cwd"] == json!(ws)
