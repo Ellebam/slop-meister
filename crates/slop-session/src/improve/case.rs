@@ -148,6 +148,16 @@ fn changed(path: &Path, old: &str, new: &str) -> Result<(String, String), String
     Ok((before, after))
 }
 
+/// A character that a question shows as nothing, as a space or as another line break.
+fn hidden(c: char) -> bool {
+    // The escaped form is longer for every character that a page does not print. The last ones are blank letters.
+    !matches!(c, '\n' | '\t' | '"' | '\'' | '\\') && c.escape_debug().len() > 1
+        || matches!(
+            c,
+            '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+        )
+}
+
 fn files(dir: &Path, found: &mut Vec<PathBuf>, bytes: &mut u64) -> Result<(), String> {
     let bad = |e: std::io::Error| format!("cannot read the made-up project: {e}");
     if fs::symlink_metadata(dir).map_err(bad)?.is_symlink() {
@@ -187,6 +197,15 @@ impl Case {
         }
         if [&case.old, &case.new].iter().any(|t| t.trim_end() != **t) {
             return Err("case.json: old and new must end with a visible character, because the question cannot show another end".into());
+        }
+        let target = case.target.to_string_lossy();
+        for (name, value) in [("target", &*target), ("old", &case.old), ("new", &case.new)] {
+            if let Some(c) = value.chars().find(|c| hidden(*c)) {
+                return Err(format!(
+                    "case.json: {name} holds {}, which the question cannot show",
+                    c.escape_unicode()
+                ));
+            }
         }
         if case.old == case.new {
             return Err("case.json: old and new are the same".into());
@@ -269,5 +288,15 @@ impl Case {
                     && !e.lacks.iter().any(|s| found.contains(s))
             })
         })
+    }
+}
+
+#[test]
+fn only_characters_that_a_question_shows_pass() {
+    for c in "aÄß→…–\"'\\`\n\t 😀".chars() {
+        assert!(!hidden(c), "{c:?}");
+    }
+    for c in "\0\r\u{7f}\u{85}\u{a0}\u{ad}\u{308}\u{200b}\u{200d}\u{202e}\u{2028}\u{2066}\u{3000}\u{3164}\u{fe0f}\u{feff}\u{e0041}".chars() {
+        assert!(hidden(c), "{c:?}");
     }
 }

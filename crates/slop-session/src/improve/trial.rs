@@ -40,12 +40,17 @@ pub(super) struct Run {
     pub fresh: Option<u64>,
     pub all: u64,
     pub seconds: u64,
+    /// The model with the most tokens, by the name that the client reports.
+    pub model: Option<String>,
 }
 
 pub(super) struct Trial {
     pub old: Vec<Run>,
     pub new: Vec<Run>,
     pub tokens: u64,
+    /// Runs whose cost is unknown, such as one that ran out of time.
+    pub unknown: usize,
+    pub model: Option<String>,
     pub seconds: u64,
 }
 
@@ -54,14 +59,22 @@ pub(super) struct Client {
     pub effort: String,
 }
 
-/// The tokens of the client's last answer, new ones and all.
-fn tokens(reply: &Value, model: &str) -> Option<(u64, u64)> {
-    let models = reply["modelUsage"].as_object()?;
-    // Another model after a switch would make the two sides unequal.
-    models.get(model)?;
-    let sum = |key: &str| -> Option<u64> { models.values().map(|m| m[key].as_u64()).sum() };
-    let fresh = sum("inputTokens")? + sum("cacheCreationInputTokens")? + sum("outputTokens")?;
-    Some((fresh, fresh + sum("cacheReadInputTokens")?))
+/// The main model of the client's last answer with the tokens of all models, new ones and all.
+fn tokens(reply: &Value) -> Option<(String, u64, u64)> {
+    let mut main = (String::new(), 0);
+    let (mut fresh, mut all) = (0, 0);
+    for (name, usage) in reply["modelUsage"].as_object()? {
+        let count = |key: &str| usage[key].as_u64();
+        let new =
+            count("inputTokens")? + count("cacheCreationInputTokens")? + count("outputTokens")?;
+        let sum = new + count("cacheReadInputTokens")?;
+        fresh += new;
+        all += sum;
+        if sum > main.1 {
+            main = (name.clone(), sum);
+        }
+    }
+    (all > 0).then_some((main.0, fresh, all))
 }
 
 fn once(
@@ -117,14 +130,18 @@ fn once(
         .as_ref()
         .and_then(|o| serde_json::from_slice(&o.stdout).ok())
         .unwrap_or_default();
-    let tokens = tokens(&reply, &client.model);
+    let (model, fresh, all) = match tokens(&reply) {
+        Some((model, fresh, all)) => (Some(model), Some(fresh), all),
+        None => (None, None, 0),
+    };
     let error = output.is_none_or(|o| o.code != 0) || reply["is_error"] != false;
     Ok(Run {
         solved: !error && case.solved(&work),
         error,
-        fresh: tokens.map(|t| t.0),
-        all: tokens.map_or(0, |t| t.1),
+        fresh,
+        all,
         seconds: begun.elapsed().as_secs(),
+        model,
     })
 }
 
@@ -140,6 +157,8 @@ pub(super) fn run(
         old: vec![],
         new: vec![],
         tokens: 0,
+        unknown: 0,
+        model: None,
         seconds: 0,
     };
     let mut largest = 0;
@@ -154,8 +173,16 @@ pub(super) fn run(
             let new = once(case, dir, client, true, left);
             (old.join(), new)
         });
-        let (old, new) = (old.map_err(|_| "a run broke off")??, new?);
+        let (mut old, mut new) = (old.map_err(|_| "a run broke off")??, new?);
         let pair = old.all + new.all;
+        for run in [&mut old, &mut new] {
+            trial.unknown += usize::from(run.fresh.is_none());
+            // The settings may hold a short name, so the first run says which model it is. Another one after a switch would make the two sides unequal, so its numbers do not count.
+            trial.model = trial.model.take().or_else(|| run.model.clone());
+            if run.model != trial.model {
+                run.fresh = None;
+            }
+        }
         // A run without numbers has an unknown cost, so nothing more is spent after it.
         let blind = old.fresh.is_none() || new.fresh.is_none();
         largest = largest.max(pair);

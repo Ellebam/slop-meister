@@ -9,11 +9,13 @@ const CASE: &str = concat!(
 const OLD: &str = "Write it in the form of the newest note.";
 const WORD: &str = "marzipan-4471";
 /// Solves the task when the start text names the right page, or always, as the file `mode` says.
-/// It writes down everything it was given.
+/// It writes down everything it was given. After the mode, the file can name the first run that gives
+/// no numbers, and the model that the client reports. `split` reports another one for the new text.
 const CLIENT: &str = r#"#!/bin/sh
 { pwd; env; printf '%s\n' "$@"; cat; cat AGENTS.md; } >> "$HOME/given"
 echo run >> "$HOME/runs"
-read -r mode < "$HOME/mode"
+read -r mode silent name < "$HOME/mode"
+n=0; while read -r _; do n=$((n+1)); done < "$HOME/runs"
 while [ "$1" != --model ]; do shift; done
 new= error=false
 grep -q release-script.md AGENTS.md && new=1
@@ -22,7 +24,10 @@ if [ "$mode" = always ] || { [ -n "$new" ] && [ "$mode" != never ]; }; then
   echo None >> src/basket.py
 fi
 if [ "$mode" = errors ] && [ -n "$new" ]; then error=true; fi
-printf '{"is_error":%s,"modelUsage":{"%s":{"inputTokens":1,"outputTokens":99,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}}}' "$error" "$2"
+name=${name:-$2}
+if [ "$name" = split ] && [ -n "$new" ]; then name=other; fi
+if [ "$n" -ge "${silent:-9999}" ]; then printf '{"is_error":false}'; exit; fi
+printf '{"is_error":%s,"modelUsage":{"%s":{"inputTokens":1,"outputTokens":99,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}}}' "$error" "$name"
 "#;
 
 struct World {
@@ -107,6 +112,14 @@ impl World {
     }
     fn case(&self) -> Result<Value, String> {
         self.call(&["run", self.home.join("case").to_str().unwrap()])
+    }
+    fn settings(&self, text: &str) -> PathBuf {
+        let dir = self.home.join(".config/ikarus");
+        let file = dir.join("improve.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, text).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        file
     }
     fn runs(&self) -> usize {
         std::fs::read_to_string(self.home.join("runs")).map_or(0, |s| s.lines().count())
@@ -221,6 +234,72 @@ fn a_gain_that_holds_ends_the_check_without_a_question() {
 }
 
 #[test]
+fn a_second_comparison_without_all_numbers_asks_nobody() {
+    let w = World::new();
+    let round = w.case().unwrap();
+    w.press(&round["question"], "choice=1", MAC);
+    assert_eq!(w.call(&["settle"]).unwrap()["outcome"], "applied");
+    let after = w.text();
+    // Only the last pair gives no numbers, so all 16 runs are there.
+    w.mode("never 31");
+    let check = w.call(&["run"]).unwrap();
+    assert_eq!((&check["next"], w.runs()), (&json!("check"), 32), "{check}");
+    assert_eq!((w.questions(), w.text()), (0, after));
+    w.mode("gain");
+    assert_eq!(w.call(&["run"]).unwrap()["result"], "clear gain");
+}
+
+#[test]
+fn a_trial_counts_the_model_that_the_client_reports() {
+    let w = World::new();
+    for (mode, unknown) in [("gain 1", 2), ("gain 9999 split", 0)] {
+        w.mode(mode);
+        let runs = w.runs();
+        let round = w.case().unwrap();
+        let why = round["reason"].as_str().unwrap();
+        assert!(why.contains("no token numbers"), "{mode}: {round}");
+        assert_eq!(round["cost"]["runs_without_numbers"], unknown);
+        assert_eq!(w.runs() - runs, 2, "nothing is spent after the first pair");
+    }
+    // The name in the settings may be a short one.
+    w.mode("gain 9999 full-name");
+    let round = w.case().unwrap();
+    assert_eq!(
+        (&round["result"], &round["model"]),
+        (&json!("clear gain"), &json!("full-name")),
+        "{round}"
+    );
+}
+
+#[test]
+fn a_settings_file_that_is_a_broken_link_stops_everything() {
+    let w = World::new();
+    let file = w.settings(r#"{"enabled":false}"#);
+    let real = w.home.join("real.json");
+    std::fs::rename(&file, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &file).unwrap();
+    assert!(w.case().unwrap_err().contains("switched off"));
+    std::fs::remove_file(&real).unwrap();
+    let refused = |why: &str| {
+        assert!(w.case().unwrap_err().contains(why));
+        for args in [&["settle"], &["status"]] {
+            assert!(w.call(args).unwrap_err().contains(why));
+        }
+    };
+    refused("link to nothing");
+    let dir = w.home.join(".config/ikarus");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(w.home.join("nowhere"), &dir).unwrap();
+    refused("link to nothing");
+    std::fs::remove_file(&dir).unwrap();
+    for text in [r#"{"max_tokens":0}"#, r#"{"max_minutes":0}"#] {
+        w.settings(text);
+        refused("at least 1");
+    }
+    assert_eq!((w.runs(), w.questions()), (0, 0));
+}
+
+#[test]
 fn every_other_answer_leaves_the_file_as_it_is() {
     let w = World::new();
     let before = w.text();
@@ -300,16 +379,6 @@ fn every_other_answer_leaves_the_file_as_it_is() {
 fn a_change_without_a_clear_gain_asks_nobody() {
     let w = World::new();
     let before = w.text();
-    let limits = |text: &str| {
-        let dir = w.home.join(".config/ikarus");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("improve.json"), text).unwrap();
-        std::fs::set_permissions(
-            dir.join("improve.json"),
-            std::fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
-    };
     for (id, mode, case, why) in [
         (1, "gain", "useless.json", "no clear gain"),
         (2, "never", "case.json", "no clear gain"),
@@ -343,23 +412,23 @@ fn a_change_without_a_clear_gain_asks_nobody() {
     }
     assert_eq!(w.runs() - runs, 20);
     w.mode("gain");
-    limits(r#"{"max_tokens":5000}"#);
+    w.settings(r#"{"max_tokens":5000}"#);
     let runs = w.runs();
     let round = w.case().unwrap();
     assert!(round["reason"].as_str().unwrap().contains("limit"));
     assert_eq!(w.runs() - runs, 4, "two pairs of 2,000 tokens fit");
-    limits(r#"{"enabled":false}"#);
+    w.settings(r#"{"enabled":false}"#);
     for args in [&["run"][..], &["settle"]] {
         assert!(w.call(args).unwrap_err().contains("switched off"));
     }
     assert_eq!(w.call(&["status"]).unwrap()["enabled"], false);
     assert_eq!((w.questions(), w.text()), (0, before));
     // A settings file that others can write is no reason to start.
-    let file = w.home.join(".config/ikarus/improve.json");
+    let file = w.settings("{}");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
     assert!(w.call(&["settle"]).unwrap_err().contains("improve.json"));
     // An unfinished trial has not used its evidence up.
-    limits("{}");
+    w.settings("{}");
     assert_eq!(w.case().unwrap()["next"], "wait");
 }
 
@@ -387,6 +456,14 @@ fn a_bad_case_costs_no_run() {
     refuse("visible character", &|c| {
         c["old"] = json!(format!("{OLD}\n"))
     });
+    for hidden in [
+        '\r', '\u{200b}', '\u{202e}', '\u{a0}', '\u{3164}', '\u{fe0f}',
+    ] {
+        let text = format!("Form:{hidden} a page.");
+        refuse("cannot show", &|c| c["new"] = json!(text));
+        refuse("cannot show", &|c| c["old"] = json!(text));
+        refuse("cannot show", &|c| c["target"] = json!(text));
+    }
     refuse("board refuses", &|c| c["problem"] = json!("Notes \0 fail."));
     refuse("characters", &|c| c["task"] = json!("Do it. ".repeat(700)));
     let link = w.home.join("LINK.md");
