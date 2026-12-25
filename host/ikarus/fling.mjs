@@ -94,6 +94,10 @@ export function createFling({E, W, cam, planeAt, tv, margins, reduce}) {
   // The free space round a thing, to the next one in its orbit and to those that fly. It shrinks softly to nothing.
   const room = (n, away, bodies) => { let g = 1e9; const near = (x, r) => { g = min(g, hypot(x[0] - n.x, x[1] - n.y, x[2] - n.z) - n.r - r); }; for (const m of bodies) if (m !== n && !m.fling) near([m.x, m.y, m.z], m.r); for (const {o, x} of away) if (o !== n && o.type !== 'ring') near(x, o.r); return g > 0 ? g * g / (g + 3) : 0; };
 
+  // The planet of an agent, or the two that a bot stands between. The point between two is a new object after every layout, so only the planets count.
+  // A session can move to another planet while its agent flies. The agent then belongs to the new place at once, and a new flight sets off from where one sees it, as fast as it was.
+  const centre = a => a.anchor ? (a.anchor.pair || [a.anchor]).map(p => p.id).join() : '';
+
   // Called with every thing at its place in the orbit. Returns true while something flies.
   function step(dt) {
     if (held && held.type !== 'ring' && !W.objs.includes(held)) held = null; // it ended in the hand
@@ -111,9 +115,11 @@ export function createFling({E, W, cam, planeAt, tv, margins, reduce}) {
       const w = o.sway?.p || Z; if (p !== Z || G !== Z || w !== Z) A.set(o, [0, 1, 2].map(i => p[i] + G[i] + w[i])); }
     // A crew goes along with its planet, each agent a little later than the others. An agent that was thrown itself falls back to its planet, wherever that is.
     const lead = o => !o ? Z : o.pair ? (([p, q]) => p.map((v, i) => (v + q[i]) / 2))(o.pair.map(p => A.get(p) || Z)) : A.get(o) || Z;
-    for (const a of W.agents) { const g = lead(a.anchor), L = a.lag || (g[0] || g[1] || g[2] ? a.lag = {p: [0, 0, 0], v: [0, 0, 0]} : null); if (!L && !a.fling) continue; busy = true;
+    for (const a of W.agents) { const f = a.fling, of = centre(a), moved = f?.at && f.of !== of && a.tvis > .5; if (moved) { a.route = null; a.x = a.tx; a.y = a.ty; a.z = a.tz; }
+      const g = lead(a.anchor), L = a.lag || (g[0] || g[1] || g[2] ? a.lag = {p: [0, 0, 0], v: [0, 0, 0]} : null); if (!L && !a.fling) continue; busy = true;
       if (L) { if (reduce) L.p = [...g]; else follow(L, g, 5 + 4 * a.seed, 1.7, dt); if (!g[0] && !g[1] && !g[2] && hypot(...L.p) < QUIET && hypot(...L.v) < QUIET * 3) a.lag = null; }
-      const l = a.lag?.p || Z, p = own(a, a.x + l[0], a.y + l[1], a.z + l[2], l); A.set(a, [p[0] + l[0], p[1] + l[1], p[2] + l[2]]); }
+      const l = a.lag?.p || Z, b = [a.x + l[0], a.y + l[1], a.z + l[2]]; if (moved) { f.p = f.at.map((v, i) => v - b[i]); f.v = f.go; f.path = null; }
+      const p = own(a, ...b, l); if (a.fling) { const at = b.map((v, i) => v + p[i]); f.go = f.at && !moved ? at.map((v, i) => (v - f.at[i]) / dt) : f.v; f.at = at; f.of = of; } A.set(a, [p[0] + l[0], p[1] + l[1], p[2] + l[2]]); }
     for (const [o, p] of A) if (p !== Z) put(o, ...p);
     return busy;
   }

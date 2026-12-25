@@ -92,7 +92,8 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
     const t = ((q[0] - c.eye[0]) * n[0] + (q[1] - c.eye[1]) * n[1] + (q[2] - c.eye[2]) * n[2]) / dn; return t > 0 ? c.eye.map((v, i) => v + d[i] * t) : null; };
   function clearPanelSaved() { panelSaved = null; panelGoal = null; }
   const takeover = () => { if (E.follow) E.exitPlayback(); cs.rest = false; cs.userUntil = E.now + 10; cs.home = false; camGlide = null; };
-  const goHome = (travel = 0, calm = false) => { aim = null; cs.rest = false; cs.home = true; cs.userUntil = 0; cs.manual = false; cs.vy = cs.vp = 0; cs.whole = false; cam.pitch += TAU * Math.round((basePitch() - cam.pitch) / TAU); clearPanelSaved(); camGlide = E.reduce ? null : {t: 0, dur: travel || (calm ? CARD_GLIDE : CAM_GLIDE), arc: travel > 0, calm, from: snapCam()}; };
+  // `byHand` says that somebody asked for the whole view: then a hand that still pulls a thing or turns the view lets go, and its next moves count for nothing. A way home that starts on its own waits for the hand.
+  const goHome = (travel = 0, calm = false, byHand = false) => { if (byHand) { E.fling?.letGo(); ptrs.clear(); cs.drag = false; } aim = null; cs.rest = false; cs.home = true; cs.userUntil = 0; cs.manual = false; cs.vy = cs.vp = 0; cs.whole = false; cam.pitch += TAU * Math.round((basePitch() - cam.pitch) / TAU); clearPanelSaved(); camGlide = E.reduce ? null : {t: 0, dur: travel || (calm ? CARD_GLIDE : CAM_GLIDE), arc: travel > 0, calm, from: snapCam()}; };
   function pan(dx, dy) { cs.whole = false;
     const u = cam.dist * TV * 2 / innerHeight, r = cam.right, up = cam.up;
     cs.free = true; cs.manual = true; cs.flyDist = 0; clearPanelSaved(); camGlide = null;

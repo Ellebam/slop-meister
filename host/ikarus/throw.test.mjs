@@ -11,8 +11,8 @@ const SIZES = [[390, 844], [1440, 900]], length = v => Math.hypot(...v);
 function scene(width, height, {mode = 'project', reduce = false} = {}) {
   Object.assign(globalThis, {innerWidth: width, innerHeight: height}); const phone = width < 720, off = {hidden: true, dataset: {}}, board = {hidden: true, dataset: {}}, W = demoWorld({seed: 7}, () => 1e12);
   W.shape = shapeOf(width, height); for (const o of W.objs) o.r *= sizeOf(W.shape.small);
-  const cam = createCamera(), cs = {m: {l: 12, r: 12, t: phone ? 134 : 70, b: phone ? 153 : 91}, auto: true, userUntil: 0, vy: 0, vp: 0}, E = {W, THEME: {}, now: 1, drawnFrames: 1, bossK: 0, reduce};
-  const rig = createCameraRig({E, W, cam, cs, ptrs: new Map(), isPhoneScene: () => phone, dz: off, board, OK: 1}); cam.update(width, height); rig.relayout(mode);
+  const cam = createCamera(), cs = {m: {l: 12, r: 12, t: phone ? 134 : 70, b: phone ? 153 : 91}, auto: true, userUntil: 0, vy: 0, vp: 0}, E = {W, THEME: {}, now: 1, drawnFrames: 1, bossK: 0, reduce}, ptrs = new Map();
+  const rig = createCameraRig({E, W, cam, cs, ptrs, isPhoneScene: () => phone, dz: off, board, OK: 1}); cam.update(width, height); rig.relayout(mode);
   // The change of the arrangement is over: the page has moved everything to its new place.
   for (const o of W.objs) Object.assign(o, {x: o.tx, y: o.ty, z: o.tz, vis: 1, tvis: 1, route: null}); rig.fit(0, rig.basePitch()); Object.assign(cam, rig.G); [cam.ox, cam.oy] = rig.shiftOf(); cam.update(width, height);
   const fling = createFling({E, W, cam, planeAt: rig.planeAt, tv: rig.TV, margins: () => cs.m, reduce}), at = o => { const p = cam.project(o.x, o.y, o.z); return [p.x, p.y]; };
@@ -20,7 +20,7 @@ function scene(width, height, {mode = 'project', reduce = false} = {}) {
   // One picture: every thing is on its place, then the flight moves it.
   const picture = (n = 1) => { let busy = false; for (let i = 0; i < n; i++) { fling.off(); busy = fling.step(1 / 60); } return busy; };
   const turn = (yaw, pitch, n = 40) => { cs.auto = false; cs.manual = cs.whole = true; for (let i = 0; i < n; i++) { E.now += 1 / 60; rig.turn(yaw / n, pitch / n); rig.camStep(1 / 60); cam.update(width, height); } for (let i = 0; i < 90; i++) { E.now += 1 / 60; rig.camStep(1 / 60); cam.update(width, height); } };
-  return {W, cam, cs, E, rig, board, fling, at, picture, turn, width, height};
+  return {W, cam, cs, E, ptrs, rig, board, fling, at, picture, turn, width, height};
 }
 
 test('every single thing can be taken in the Planet view, but never the heart, and nothing in Boss', () => {
@@ -189,4 +189,25 @@ test('the hardest throw stays in the picture, and a zoom during the flight moves
     let n = 0; while (s.picture()) { const q = s.at(o); assert.ok(q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h, `${w}x${h}: ${o.id} is at ${q.map(Math.round)} after ${n} pictures`); n++; } } }
   // Zooming in by a little in each picture, until the orbit no longer fits: the place in the window goes on evenly.
   const s = scene(390, 844), o = s.W.projects[0], next = thrown(s, o, .6, 900), d = s.cam.dist; let last = null, v = null; for (let i = 0; i < 300; i++) { next(); s.cam.dist = d * (1 - i / 600); s.cam.update(390, 844); const q = s.at(o), now = last && q.map((x, k) => x - last[k]); if (v) assert.ok(length(now.map((x, k) => x - v[k])) < 9, `it jumps in picture ${i}`); v = now; last = q; }
+});
+
+test('an agent whose session moves to another planet in the air flies on from where one sees it', () => {
+  for (const [w, h] of SIZES) for (const after of [1, 40, 200]) for (const hold of [false, true]) {
+    const s = scene(w, h), {W, rig, at, fling, picture} = s, o = W.agents.find(a => W.movable(a) && !a.anchor.mid && !a.lead), from = o.anchor, to = W.projects.filter(p => p !== from).sort((a, b) => Math.hypot(b.x - from.x, b.z - from.z) - Math.hypot(a.x - from.x, a.z - from.z))[0], name = `${w}, ${o.id} after ${after} pictures${hold ? ' in the hand' : ''}`;
+    let next = thrown(s, o, .8, 300); for (let i = 0; i < after; i++) next(); if (hold) { fling.take(o, ...at(o)); picture(); }
+    // A new report of the session: the agent belongs to another planet, and the page arranges all things anew.
+    let last = at(o); const steps = []; o.project = to; rig.relayout('project'); assert.equal(o.anchor, to);
+    for (let i = 0; i < 700; i++) { next(); if (hold && i === 9) { assert.equal(fling.held(), o, `${name}: it falls out of the hand`); fling.letGo(500); } const q = at(o); steps.push(length(q.map((v, k) => v - last[k]))); last = q; }
+    assert.ok(steps[0] < 25, `${name}: it jumps by ${steps[0].toFixed(0)} px`); assert.ok(Math.max(...steps) < 25, `${name}: one picture moves it by ${Math.max(...steps).toFixed(0)} px`);
+    assert.ok(!fling.flying(), `${name}: it still flies`); assert.ok(length([o.x - o.tx, o.y - o.ty, o.z - o.tz]) < .1, `${name}: it is not at its new planet`);
+  }
+});
+
+test('Home brings the whole view back while the mouse still pulls a thing', () => {
+  for (const [w, h] of SIZES) { const {W, cam, cs, E, ptrs, rig, fling, at} = scene(w, h), o = W.projects[0], whole = cam.dist, step = n => { for (let i = 0; i < n; i++) { E.now += 1 / 60; rig.camStep(1 / 60); cam.update(w, h); } };
+    cs.manual = true; cam.dist = whole * .6; cam.update(w, h);
+    // The events of the page: the mouse goes down on a planet and pulls it, then Home, then the mouse moves on with its button down.
+    const a = at(o), move = n => { if (!ptrs.has(1)) return; rig.takeover(); fling.move(a[0] + n, a[1], n); }; ptrs.set(1, {x: a[0], y: a[1]}); rig.takeover(); fling.take(o, ...a); move(20); step(5);
+    rig.goHome(0, false, true); for (let n = 21; n < 60; n++) { move(n); step(1); } step(700);
+    assert.ok(Math.abs(cam.dist - whole) < 1, `${w}: the view stands at ${cam.dist.toFixed(1)} and not at ${whole.toFixed(1)}`); assert.equal(fling.held(), null, 'the thing hangs in a hand that is gone'); }
 });

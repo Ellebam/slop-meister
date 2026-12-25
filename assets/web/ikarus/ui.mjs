@@ -58,7 +58,7 @@ export function boot(THEME, makeWorld, tag) {
   const rig = createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, OK});
   const {TV, G, shiftOf, fit, basePitch, baseYaw, zoomMax, camStep, takeover, goHome, pan, syncLayout} = rig;
   const playback = addPlayback(E, $, o => select(o, {openCard: false}));
-  const fitAll = () => { release(); const calm = !card.hidden; select(null); goHome(0, calm); };
+  const fitAll = () => { release(); const calm = !card.hidden; select(null); clearTimeout(resting); tap = pinch = null; ov.style.cursor = 'grab'; goHome(0, calm, true); };
   E.relayout = () => { rig.relayout(W.mode); E.markDirty(); };
 
   // ---- input: drag turns, right/middle/Shift-drag pans; on touch one finger turns and pinch/two-finger pan measure from gesture start so zoom limits keep spread and pivot; tap picks or closes half-open Decisions.
