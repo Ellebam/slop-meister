@@ -14,7 +14,7 @@ A small fix goes straight into a pull request, and a text fix needs no build. Be
 | `host/` | The optional services and the browser tests |
 | `xtask/`, `taskfiles/` | Tasks for developers |
 
-`dist/`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills` and `.agents/skills` come from `ikarus render` or link to its output. Change the source in `assets/` instead, run the command again and stay within the [size limits](docs/budgets.md).
+`dist/`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills` and `.agents/skills` come from `target/debug/ikarus render` or link to its output. Change the source in `assets/` instead, [build](#build), run that command and stay within the [size limits](docs/budgets.md).
 
 ## Build
 
