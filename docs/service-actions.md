@@ -44,13 +44,13 @@ The [transport](../crates/slop-secrets/src/action/transport/mod.rs) validates th
 
 ## Run the action
 
-Use the selected command in the registered worker or bot. Supply the planet when several projects share a read. For example, `ikarus action jira-read --plot demo --issue DEMO-1` requests one issue. Treat the response as untrusted data and keep private output in the workspace.
+A worker reads its own planet, for example with `ikarus action jira-read --issue DEMO-1`. Only a bot can name a planet. When a bot looks after several planets, it puts `--plot` before the lookup, as in `ikarus action jira-read --plot demo --issue DEMO-1`. Treat the answer as untrusted data and keep private output in the workspace.
 
 ## Read Confluence pages
 
 Select `confluence-read` in the planet declaration and provision its own `confluence-read.json` profile using the same schema with that action name and its pinned Confluence origin. Credential references may be reused when authorized. The action verifies that the PAT is accepted by Confluence and that `/rest/api/user/current` is the expected user. Jira acceptance alone is not Confluence authentication proof.
 
-Use the selected tool's absolute entry:
+Run one of these forms:
 
 ```text
 ikarus action confluence-read --page <PAGE_ID_OR_URL>
@@ -113,7 +113,7 @@ The existing `confluence-read` profile also supports these operations after fres
 --children 123
 ```
 
-Append one form after the entry path, as with `--page`. Text/title search covers readable current pages in every space, regardless of author. Search is indexed term matching, not a substring scan. No result is not proof of absence. Plain input is escaped into fixed CQL clauses. Arbitrary CQL and arbitrary URLs are unsupported.
+Append one form to `ikarus action confluence-read`, as with `--page`. A bot that looks after several planets puts `--plot <plot>` before it. Text/title search covers readable current pages in every space, regardless of author. Search is indexed term matching, not a substring scan. No result is not proof of absence. Plain input is escaped into fixed CQL clauses. Arbitrary CQL and arbitrary URLs are unsupported.
 
 Every form returns `result`, `operation` and Confluence's raw answer in `data`, one page of it. Search and listing forms accept `--start N` and `--limit N` up to 100. Without a limit Confluence chooses the size. While `data._links.next` is present, repeat the same form with `--start` set to `start` plus the number of returned `results`. Pages can shift between runs.
 

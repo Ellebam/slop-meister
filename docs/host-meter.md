@@ -87,21 +87,23 @@ If a line cannot be written, the command keeps its result and says so on standar
 
 ## Uninstall and rollback
 
-To stop automatic per-host timer runs without removing manual or bot-owned `ikarus redispatch verify` recovery, disable and remove the user service on that machine.
+The commands below stop the restart timer `slop-meter` on this computer and remove its files. You or a bot can still recover a worker by hand. `ikarus redispatch verify` tells you whether a worker needs recovery. Launching with `--redispatch` restarts the worker.
 
 On Linux:
 
 ```sh
-systemctl --user disable --now slopmeister-host-meter.timer
-rm -f ~/.config/systemd/user/slopmeister-host-meter.timer ~/.config/systemd/user/slopmeister-host-meter.service
+systemctl --user disable --now slop-meter.timer
+rm -f ~/.config/systemd/user/slop-meter.timer ~/.config/systemd/user/slop-meter.service
 systemctl --user daemon-reload
 ```
 
 On macOS:
 
 ```sh
-launchctl bootout "gui/$(id -u)/local.host-meter"
-rm -f ~/Library/LaunchAgents/local.host-meter.plist
+launchctl bootout "gui/$(id -u)/slop-meter"
+rm -f ~/Library/LaunchAgents/slop-meter.plist
 ```
 
-Remove `~/.local/state/slopmeister/host-meter.lock` and `~/.local/state/slopmeister/host-meter-handled.json` only while no run is active. After rolling back the timer, name a local bot or dispatcher session as each worker's sole recovery owner in its kickoff so `ikarus redispatch verify` and `plot-session --redispatch` continue to run locally on that host.
+An older installation can have the same schedule under `slopmeister-host-meter` on Linux or `local.host-meter` on macOS. In that case, `ikarus node units` stops with `duplicate or conflicting schedule` or `duplicate loaded schedule`. Run the same steps with the old name to remove it.
+
+`ikarus node units` installs the `slop-meter` timer again as long as `core = true` stays set and `agent_hosts` lists this computer. You may remove `~/.local/state/slop/host-meter.lock` and `~/.local/state/slop/host-meter-handled.json` only while no run is active. After you remove the timer, each worker's kickoff must name a local bot or dispatcher session as its only recovery owner. That owner then checks and restarts workers on that computer.

@@ -5,12 +5,13 @@ umask 077
 # macOS Bash 3.2 can continue after a failed [[ ... ]] under set -e.
 export COPYFILE_DISABLE=1 LC_ALL=C GH_HOST=github.com
 case "${1-} $#" in
-    '--try 3' | '--publish 3') host=$3 ;;
+    '--try 3' | '--publish 3' | '--publish 4') host=$3 ;;
     '--build 3' | '--sign 2') host=none ;;
     *) host= ;;
 esac
 if [[ ! $host =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
     echo 'Usage: release.sh --try main|PR_NUMBER|WORKER_MAIN_SHA SSH_ALIAS
+       release.sh --publish TAG SSH_ALIAS RUN_ID, for files that GitHub signed
        release.sh --build TAG RUN_ID, then --sign TAG by the owner, then --publish TAG SSH_ALIAS' >&2
     exit 2
 fi
@@ -98,9 +99,11 @@ if [[ $1 == --try ]]; then
     fi
     bash .github/scripts/sign.sh trial "$revision" "$scratch"
 else
-    tag=$2
+    tag=$2 signed_run=${4-}
     stop() { echo "$1" >&2; exit 1; }
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop 'Expected a tag like v1.2.3.'
+    # An empty number must not select the files of our own Mac.
+    [[ $# != 4 || $signed_run =~ ^[1-9][0-9]*$ ]] || stop 'Expected the number of the tag run.'
     revision=$(git rev-parse -q --verify "refs/tags/$tag^{commit}") || stop "This checkout has no tag $tag."
     changes=$(git status --porcelain) && [[ -z $changes && $(git rev-parse HEAD) == "$revision" ]] ||
         stop "Use a clean checkout at $tag."
@@ -115,6 +118,8 @@ else
         [[ $(gh api "repos/$repo/commits/tags/$tag" --jq .sha) == "$revision" ]] || stop "$tag names another commit on GitHub."
         place=$(gh api "repos/$repo/compare/$revision...main" --jq .status) &&
             [[ $place == ahead || $place == identical ]] || stop "$tag is not on main."
+        # A run that GitHub signed is green as a whole, also after a repeated job.
+        [[ -z $signed_run ]] || return 0
         # A green test here would hide a fault that GitHub found. A dropped job is only cancelled.
         red=$(gh api "repos/$repo/commits/$revision/check-runs?check_name=mac&filter=all&per_page=100" --jq \
             'any(.check_runs[]; .conclusion == "failure" or .conclusion == "timed_out")' --paginate) &&
@@ -202,8 +207,8 @@ else
         echo "Built in ${SECONDS}s. Now the owner runs: cd $(printf %q "$PWD") && bash .github/scripts/release.sh --sign $tag"
         exit 0
     fi
-    check_record "$stage"
     if [[ $1 == --sign ]]; then
+        check_record "$stage"
         [[ ! -e $stage/$mac.sig || ! -e $stage/$linux.sig ]] || stop "$tag is already signed."
         # The key signs a private copy, so a later change in the shared folder never gets a signature.
         cp "$stage/record" "$stage/$mac" "$stage/$linux" "$scratch"
@@ -218,9 +223,21 @@ else
         echo "Signed. Close this terminal. A worker can publish $tag now."
         exit 0
     fi
-    [[ -f $stage/$mac.sig && -f $stage/$linux.sig ]] || stop "The owner has not signed $tag."
-    cp "$stage/record" "$stage/$mac" "$stage/$mac.sig" "$stage/$linux" "$stage/$linux.sig" "$scratch"
-    check_record "$scratch"
+    if [[ $signed_run ]]; then
+        [[ $(gh api "repos/$repo/actions/runs/$signed_run" --jq '[.event, .head_branch, .head_sha, .path, .conclusion] | join(" ")') == \
+            "push $tag $revision .github/workflows/slop.yml success" ]] || stop "Run $signed_run is no green build of $tag."
+        gh run download "$signed_run" --repo "$repo" --name signed-binaries --dir "$scratch/files" ||
+            stop "Run $signed_run has no signed files. GitHub keeps them for seven days."
+        for file in "$mac" "$mac.sig" "$linux" "$linux.sig"; do
+            [[ -f $scratch/files/$file && ! -L $scratch/files/$file ]] || stop "$file of run $signed_run is missing or is a link."
+            mv "$scratch/files/$file" "$scratch"
+        done
+    else
+        check_record "$stage"
+        [[ -f $stage/$mac.sig && -f $stage/$linux.sig ]] || stop "The owner has not signed $tag."
+        cp "$stage/record" "$stage/$mac" "$stage/$mac.sig" "$stage/$linux" "$stage/$linux.sig" "$scratch"
+        check_record "$scratch"
+    fi
     printf 'slop %s\n' "$(cat crates/slop-setup/src/update/release.pub)" > "$scratch/signers"
     for file in "$mac" "$linux"; do
         ssh-keygen -Y verify -q -f "$scratch/signers" -I slop -n "slop-release-${file#ikarus-}-$revision" \

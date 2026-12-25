@@ -287,7 +287,7 @@ esac
     ] {
         assert!(message.contains(item), "{managed}");
     }
-    fs::remove_file(overlay).unwrap();
+    fs::remove_file(&overlay).unwrap();
 
     // Unreachable Orca refuses before creating the remote workspace.
     write_file(
@@ -356,6 +356,33 @@ esac
     assert!(!msg.contains("--set"), "pinned flag leaked: {msg}");
     assert!(home.join(".slop/sessions/slopmeister-late").is_dir());
     assert!(home.join("orca-late-calls").exists(), "{uncertain}");
+
+    // A refused reload names a command for the sender, so it keeps the host.
+    let ws = home.join(".slop/sessions/slopmeister-late");
+    let rules =
+        || ["AGENTS.md", "CLAUDE.md"].map(|name| fs::read_to_string(ws.join(name)).unwrap());
+    let before = rules();
+    let plot = include_str!("../../../assets/plots/slopmeister/plot.toml");
+    let tight = format!("{plot}\n[autopilot]\nacceptance = \"operator\"\n");
+    write_file(&overlay, tight, 0o600);
+    let reload = [
+        "launch",
+        "slopmeister",
+        "slopmeister-late",
+        "--directory",
+        "--reload",
+    ];
+    let (code, refused) = run(&sender, &reload);
+    assert_eq!(code, 1, "{refused}");
+    let msg = refused["error"].as_str().unwrap();
+    for expected in [
+        "The worker has proof in",
+        "the plot now says operator",
+        "ikarus launch slopmeister slopmeister-<new-name> --directory --tool codex --host sample < <kickoff-file>",
+    ] {
+        assert!(msg.contains(expected), "missing {expected:?} in {msg}");
+    }
+    assert_eq!(rules(), before);
 }
 
 #[test]

@@ -32,7 +32,7 @@ A middle planet keeps exactly the markers its `open-points` names and has no ren
 
 ## Declaration
 
-Each composing planet has exactly one plot.toml. A `[target]` table makes it launchable. The shipped inventory has nine directories: `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `home`, `inject`, `slopmeister` and `vault`. The five directories `code`, `freeform`, `home`, `inject` and `vault` are non-launchable. `ikarus plots list` includes all planet directories. A non-launchable directory has `template` in its second column and `-` in the remaining columns. The table name is only technical, it names no second concept beside the planet.
+Each composing planet has exactly one plot.toml. A `[target]` table makes it launchable. The source checkout has eight planet directories. They are `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `inject`, `slopmeister`, and `vault`. You cannot launch `code`, `freeform`, `inject`, or `vault`. `ikarus plots list` shows all eight. A directory you cannot launch has `template` in the second column and `-` in the other columns. The table name is only technical, it names no second concept beside the planet.
 
 ```toml
 [plot]
@@ -60,10 +60,10 @@ none = true
 | `readiness` | Optional [worker checklist](slots.md#worker-readiness) for host tools, service logins, setup files and slot listeners. |
 | `mcp_servers` | Optional `[target.mcp_servers.<name>]` tables, each exactly `command` and `args`, which launched Claude sessions of this planet load beside strict MCP and Codex sessions read as optional servers from the delivered `.codex/config.toml`. Pin package versions. A planet with a write action cannot declare one. |
 | `unattended` | Old switch without effect. Only `true` is accepted. Choose between full permission, the default, and ask-first with [`permissions.mode`](permissions.md). |
-| `night_mode` | Retired. A plot that still sets it is refused with a message that names [Autopilot](../assets/skills/launch-agent/hypergrowth.md), which a bot holds and which is the only unattended grant. |
+| `night_mode` | Retired. A planet that still sets it is refused with a message that names [Autopilot](../assets/skills/launch-agent/hypergrowth.md), which a bot holds and which is the only unattended grant. |
 | `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../assets/skills/launch-agent/swarm-mode.md) for this planet's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |
-| `[autopilot] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when an Autopilot grant accepts this plot's work, see [Autopilot](../assets/skills/launch-agent/hypergrowth.md#acceptance). Session rules name the value. The older table name `[hypergrowth]` means the same, and a file with both tables is refused. |
+| `[autopilot] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when an Autopilot grant accepts this planet's work, see [Autopilot](../assets/skills/launch-agent/hypergrowth.md#acceptance). Session rules name the value. The older table name `[hypergrowth]` means the same, and a file with both tables is refused. |
 | `[plot] seed` | `true` records that outside configuration was reviewed into Ikarus. It changes nothing at runtime. |
 
 The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `ikarus plots show <name>` reads one planet, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field. Use `ikarus plots list` for the source directory inventory as TSV. Template rows cannot launch a session.

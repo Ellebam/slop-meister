@@ -66,7 +66,7 @@ task vault:init -- --from-bundle <bundle>
 
 Then install the [history entries](#enable-history-before-editing). Without a bundle, `task vault:init` creates a fresh baseline. The package initializer requires `_system/` in the vault and refuses a vault containing `.git`.
 
-It returns untouched while any `~/.vault-git/obsidian.git` directory exists. A corrupt remnant must therefore be handled explicitly before rebuilding. Preserve it for diagnosis before deciding to remove it.
+`task vault:init` stops with `repository already exists` when the vault's Git directory exists. That directory is `~/.local/share/slop/cellar.git` or the path in `paths.cellar_git`. If it is damaged, move it elsewhere and keep it for diagnosis. To restore from a bundle, also move any notes still in the vault folder to a safe place. `--from-bundle` needs an empty vault folder and otherwise stops with `restore needs an empty folder`. Without `--from-bundle`, the command keeps the notes and starts a new history. The old history does not come back.
 
 ## Test the Rust cellar
 
