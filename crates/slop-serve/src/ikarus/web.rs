@@ -143,7 +143,7 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
     match path {
         "/api/config" => data(200, &cfg.client),
         "/api/version" => data(200, &cfg.version),
-        "/api/state" => data(200, &v.live.state),
+        "/api/state" => data(200, &v.live.current()),
         "/api/icon" => {
             let Some((png, rev)) = v.live.icon(param("id").unwrap_or("")) else {
                 return fail(404);
@@ -179,7 +179,7 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
                 if v.pages.len() >= 10 {
                     let _ = v.pages.remove(0).try_send(frame("full", &json!({})));
                 }
-                let _ = tx.try_send(frame("state", &v.live.state));
+                let _ = tx.try_send(frame("state", &v.live.current()));
                 v.pages.push(tx);
             }
             Response::builder()

@@ -1,0 +1,30 @@
+{
+  "sampledAt": "2026-01-05T12:00:00.000Z",
+  "platform": {
+    "computers": [
+      {"id": "pine", "label": "Pine", "state": "up", "sampledAt": "2026-01-05T11:59:50.000Z", "cpu": 41.5, "memory": 16},
+      {"id": "oak", "label": "Oak", "state": "up", "sampledAt": "2026-01-05T11:59:50.000Z", "cpu": 0, "memory": 21.3},
+      {"id": "elm", "label": "Elm", "state": "unknown", "sampledAt": "2026-01-05T11:58:59.000Z", "cpu": null, "memory": null},
+      {"id": "birch", "label": "Birch", "state": "unknown", "sampledAt": null, "cpu": null, "memory": null},
+      {"id": "willow", "label": "Willow", "state": "up", "sampledAt": "2026-01-05T11:59:50.000Z", "cpu": 72.4, "memory": 12}
+    ],
+    "services": [
+      {"id": "github", "state": "up", "sampledAt": "2026-01-05T11:59:40.000Z"}
+    ],
+    "ci": {
+      "computer": "willow",
+      "state": "up",
+      "sampledAt": "2026-01-05T11:59:40.000Z",
+      "jobs": [
+        {"id": "101", "state": "passed"},
+        {"id": "102", "state": "failed"},
+        {"id": "103", "state": "running"},
+        {"id": "104", "state": "queued"}
+      ]
+    },
+    "events": [
+      {"id": "run:9001:1:started", "kind": "run started", "at": "2026-01-05T11:59:40.000Z", "session": "pine:term_1"},
+      {"id": "push:7001", "kind": "push", "at": "2026-01-05T11:59:40.000Z", "session": null}
+    ]
+  }
+}
