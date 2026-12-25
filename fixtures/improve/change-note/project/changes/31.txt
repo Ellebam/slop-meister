@@ -1,0 +1,2 @@
+Issue 31
+Long lamp names no longer break the list

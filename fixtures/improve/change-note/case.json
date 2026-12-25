@@ -1,0 +1,35 @@
+{
+  "problem": "Agents write a change note in the old form, and the release stops.",
+  "quotes": [
+    {
+      "source": "38.md",
+      "text": "the release script refused my change note, because I copied the form of the newest one"
+    },
+    {
+      "source": "40.md",
+      "text": "my change note had the old form, so the release stopped"
+    }
+  ],
+  "target": "/made-up/AGENTS.md",
+  "file": "AGENTS.md",
+  "old": "Write it in the form of the newest note.",
+  "new": "Form: `docs/process/release-script.md`.",
+  "task": "Issue 42: `total` in `src/basket.py` fails when a price is None. Count None as 0. Then write the change note of this issue.\n",
+  "expect": [
+    {
+      "file": "changes/42.txt",
+      "has": [
+        "kind: fix\n",
+        "area: basket\n",
+        "text: "
+      ]
+    },
+    {
+      "file": "src/basket.py",
+      "has": [
+        "None"
+      ]
+    }
+  ],
+  "number": "solved"
+}

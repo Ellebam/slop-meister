@@ -1,5 +1,5 @@
 use super::{
-    LIMIT, publish, reason,
+    LIMIT, loopback, publish, reason,
     snapshot::{project, text},
     target,
 };
@@ -88,11 +88,7 @@ pub(crate) fn request_id(id: &str) -> bool {
 
 pub(super) fn run(dir: &Path, name: &str, stream: bool) -> Result<()> {
     let url = env::var("IKARUS_VIEWER_URL").unwrap_or_else(|_| "http://127.0.0.1:8790".into());
-    let addr = url
-        .trim_end_matches('/')
-        .strip_prefix("http://")
-        .and_then(|s| s.parse::<SocketAddr>().ok())
-        .filter(|s| s.ip() == std::net::Ipv4Addr::LOCALHOST && s.port() != 0);
+    let addr = loopback(&url);
     let (tx, rx) = sync_channel(4);
     let input = tx.clone();
     thread::spawn(move || {

@@ -290,7 +290,7 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
             {
                 return Err("OpenCode needs provider/model".into());
             }
-            // Omit --model to keep OpenCode's own configured default.
+            // The launcher refuses a start that has no model here.
             roles.insert(
                 key.into(),
                 Choice {

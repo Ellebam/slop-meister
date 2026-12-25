@@ -1,0 +1,2 @@
+Issue 23
+The basket shows the number of lamps

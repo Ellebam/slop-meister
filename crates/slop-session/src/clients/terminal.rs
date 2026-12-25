@@ -370,6 +370,9 @@ pub(crate) fn new_worker(o: &Options, repo: Option<&Path>, saved: &Value) -> Str
         parts.push("--directory".into());
     }
     parts.push(format!("--tool {}", safe_arg(o.tool())));
+    if o.tool() == "opencode" {
+        parts.push("--model <provider/model>".into());
+    }
     for (key, option) in [
         ("weekly_update", "--weekly-update"),
         ("weekly_housekeeping", "--weekly-housekeeping"),
@@ -1026,6 +1029,26 @@ mod tests {
             .unwrap_err();
             assert_eq!(got, non_retryable);
             assert_eq!(calls, 1, "must not retry {non_retryable:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_opencode_worker_names_its_model() {
+        for (tool, model) in [("opencode", " --model <provider/model>"), ("codex", "")] {
+            let opts = Options {
+                repo: None,
+                plot: "shop".into(),
+                name: "shop-old".into(),
+                slot: false,
+                flags: [("tool".into(), vec![tool.into()])].into(),
+                native: vec![],
+            };
+            assert_eq!(
+                new_worker(&opts, Some(Path::new("/tmp/repo")), &serde_json::json!({})),
+                format!(
+                    "ikarus launch /tmp/repo shop shop-<new-name> --tool {tool}{model} < <kickoff-file>"
+                )
+            );
         }
     }
 

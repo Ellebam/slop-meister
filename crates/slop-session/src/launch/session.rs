@@ -232,6 +232,15 @@ fn steps(
     let light_allowed = target.get("light_tier").and_then(|v| v.as_str()) == Some("on");
     let (settings, record, repin) =
         settings(&mut restored, &ws, prior.as_ref(), light_allowed, overrides)?;
+    if launching
+        && restored.tool() == "opencode"
+        && settings
+            .roles
+            .get("worker")
+            .is_none_or(|w| w.model.is_empty())
+    {
+        return Err("OpenCode needs a model. Name it with --model <provider/model>, on a saved workspace together with --redispatch --repin, see docs/opencode.md".into());
+    }
     let record = record
         || (restored.has("repin")
             && restored.tool() != "opencode"

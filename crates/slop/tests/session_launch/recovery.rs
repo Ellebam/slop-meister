@@ -819,7 +819,22 @@ fn repin_refuses_without_flag_and_invalid_profile() {
     );
     let oc_cfg = t.home.join(".config/opencode/opencode.json");
     put(&oc_cfg, r#"{"apiKey":"{env:MISSING_OPENCODE_KEY}"}"#);
-    let missing_oc_ref = t.launch(&["--redispatch", "--repin", "--tool", "opencode"]);
+    let no_oc_model = t.launch(&["--redispatch", "--repin", "--tool", "opencode"]);
+    assert!(
+        no_oc_model["ok"] == false
+            && no_oc_model["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("OpenCode needs a model") && e.contains("--model")),
+        "{no_oc_model}"
+    );
+    let missing_oc_ref = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "fixture/model",
+    ]);
     assert!(
         missing_oc_ref["ok"] == false
             && missing_oc_ref["error"]
@@ -1134,12 +1149,16 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
     executable(
         &oc_bin,
         r#"#!/bin/sh
+if [ "$1" = "--help" ]; then
+    echo "  --standalone"
+    exit 0
+fi
 if [ "$1" = "session" ] && [ "$2" = "list" ]; then
     printf '[{"id":"00000000-0000-4000-8000-000000000002","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
     exit 0
 fi
-if [ "$1" = "export" ] && [ "$2" = "00000000-0000-4000-8000-000000000002" ]; then
-    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","directory":"%s"},"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"Mode: freeform\\n\\nCheck it."}]},{"info":{"role":"assistant","providerID":"p","modelID":"m"}}]}\n' "$TEST_WS"
+if [ "$1 $2 $3" = "session export 00000000-0000-4000-8000-000000000002" ]; then
+    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","location":{"directory":"%s"}},"messages":[{"type":"user","text":"Mode: freeform\\n\\nCheck it."},{"type":"assistant","model":{"providerID":"p","id":"m"}}]}\n' "$TEST_WS"
     exit 0
 fi
 exit 0
@@ -2333,6 +2352,13 @@ fn a_reload_refuses_a_changed_acceptance() {
     let line = |value: &str| {
         format!("\nAutopilot (old name Hypergrowth) acceptance for this plot is {value}.\n")
     };
+    // The line of versions 1.0.0 and 1.1.0, and the one of the builds between them and the new name.
+    let long = |value: &str| {
+        format!(
+            "\nHypergrowth acceptance for this plot is {value}, as the Hypergrowth rule of the plot-session skill defines it.\n"
+        )
+    };
+    let short = |value: &str| format!("\nHypergrowth acceptance for this plot is {value}.\n");
     // Another text in the delivered agreement, with the hash that the launch would have saved.
     let rewrite = |t: &World, tree: &Path, from: &str, to: &str| {
         let agreement = tree.join("AGENTS.md");
@@ -2401,9 +2427,12 @@ fn a_reload_refuses_a_changed_acceptance() {
         plot(&t, old);
         assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
         for tree in &trees {
-            // One member has another value, or its program was too old to name one.
+            // One member has another value, a line that no program wrote, or no line at all.
+            let foreign = format!("{old}, as another rule defines it");
             for (value, shown) in [
                 (line("proof"), "proof"),
+                (long("proof"), "proof"),
+                (short(&foreign), &foreign),
                 ("\nNo value.\n".into(), "unknown"),
             ] {
                 rewrite(&t, tree, &line(old), &value);
@@ -2411,14 +2440,22 @@ fn a_reload_refuses_a_changed_acceptance() {
                 assert!(error.contains(path(tree)), "{error}");
                 rewrite(&t, tree, &value, &line(old));
             }
+            // Only this member still has the line of an older version, with the same value.
+            rewrite(&t, tree, &line(old), &long(old));
+            assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
+            assert!(text(tree.join("AGENTS.md")).contains(&line(old)));
         }
         assert_eq!(t.launch(&["--reload"])["result"]["reloaded"], 2);
 
-        // The program before the new name wrote the line with the old one only. The table with the
-        // new name and the same value changes nothing.
-        let older = format!("\nHypergrowth acceptance for this plot is {old}.\n");
+        // All members have an older line. The table with the new name and the same value changes
+        // nothing.
         let renamed = format!("{PLOT}\n[autopilot]\nacceptance = \"{old}\"\n");
-        for (rules, value) in [(PLOT, old), (&renamed, "")] {
+        for (older, rules, value) in [
+            (long(old), PLOT, old),
+            (long(old), &*renamed, ""),
+            (short(old), PLOT, old),
+            (short(old), &*renamed, ""),
+        ] {
             for tree in &trees {
                 rewrite(&t, tree, &line(old), &older);
             }

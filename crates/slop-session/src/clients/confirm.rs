@@ -238,7 +238,14 @@ pub(super) fn wait(
             }
         }
         if Instant::now() >= deadline {
-            return Err("delivery unconfirmed, check the terminal then use --confirm".into());
+            let hint = if tool == "opencode" {
+                ". When the kickoff still stands in the input field of OpenCode, press Enter there once. When nothing stands there, check the name of the model"
+            } else {
+                ""
+            };
+            return Err(format!(
+                "delivery unconfirmed, check the terminal then use --confirm{hint}"
+            ));
         }
         std::thread::sleep(Duration::from_millis(250));
     }

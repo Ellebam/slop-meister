@@ -579,6 +579,38 @@ fn clients_require_the_rendered_guards() {
                     r#""glab auth", "glab config", "fixture blocked""#,
                 ),
             );
+            // The help text counts only when it names --standalone and the call ended without an error.
+            for client in ["old", "broken"] {
+                t.env.insert("TEST_OLD_CLIENT", client.into());
+                let refused = t.launch(&args);
+                assert!(
+                    refused["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("does not know --standalone")
+                        && !t.ws.exists(),
+                    "{client}: {refused}"
+                );
+            }
+            t.env.remove("TEST_OLD_CLIENT");
+            // Every start names a model. A model of the profile counts as named.
+            let refused = t.launch(&args[..2]);
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("OpenCode needs a model")
+                    && !t.ws.exists(),
+                "{refused}"
+            );
+            let profile = home.join(".config/slop/spine.toml");
+            put(
+                &profile,
+                "[profile.default.worker]\nmodel='fixture/model'\n",
+            );
+            let named = t.launch(&[&args[..2], &["--preflight"]].concat());
+            assert_eq!(named["ok"], true, "{named}");
+            fs::remove_file(profile).unwrap();
         } else {
             let preflight = [&args[..], &["--preflight"]].concat();
             let refused = t.launch(&preflight);
@@ -639,7 +671,37 @@ fn clients_require_the_rendered_guards() {
                 symlink(target, root).unwrap();
             }
         }
-        let reply = t.launch(&args);
+        let reply = if tool == "opencode" {
+            // The window can keep the kickoff in its input field.
+            t.env.insert("TEST_UNSENT", "1".into());
+            let unsent = t.launch(&args);
+            assert!(
+                unsent["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("press Enter there once"),
+                "{unsent}"
+            );
+            t.env.remove("TEST_UNSENT");
+            // A session of another folder is no proof.
+            t.env.insert("TEST_FOREIGN", "1".into());
+            let foreign = t.launch(&["--confirm"]);
+            assert!(
+                foreign["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("check the name of the model"),
+                "{foreign}"
+            );
+            t.env.remove("TEST_FOREIGN");
+            // The check waits when the kickoff arrives only after its first look.
+            t.env.insert("TEST_LATE", "1".into());
+            let late = t.launch(&["--confirm"]);
+            t.env.remove("TEST_LATE");
+            late
+        } else {
+            t.launch(&args)
+        };
         assert!(
             reply["result"]["session"]
                 .as_str()

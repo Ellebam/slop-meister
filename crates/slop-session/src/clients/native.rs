@@ -1,4 +1,4 @@
-use super::{NOTICE, binary, evidence, terminal};
+use super::{NOTICE, STANDALONE, binary, evidence, terminal};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read},
@@ -21,7 +21,7 @@ fn opencode(
     let bin = binary("opencode", home)?;
     let read = |args: &[&str]| -> Option<Value> {
         let mut cmd = Command::new(&bin);
-        cmd.current_dir(ws).args(args);
+        cmd.current_dir(ws).args(args).arg(STANDALONE);
         let timeout = deadline
             .checked_duration_since(Instant::now())?
             .min(std::time::Duration::from_secs(10));
@@ -49,26 +49,23 @@ fn opencode(
         {
             return None;
         }
-        let data = read(&["export", id])?;
-        if data["info"]["directory"] != json!(ws) || data["info"]["id"] != id {
+        let data = read(&["session", "export", id])?;
+        if data["info"]["location"]["directory"] != json!(ws) || data["info"]["id"] != id {
             return None;
         }
         let messages = data["messages"].as_array()?;
-        let user = messages.iter().find(|m| m["info"]["role"] == "user")?;
-        let prompt = user["parts"]
-            .as_array()?
-            .iter()
-            .filter(|p| p["type"] == "text" && p["synthetic"] != true)
-            .map(|p| p["text"].as_str())
-            .collect::<Option<String>>()?;
-        if delivered(&prompt, text) {
-            let response = &messages.iter().find(|m| m["info"]["role"] == "assistant")?["info"];
+        // The start creates the session empty, before the window sends the kickoff.
+        let Some(user) = messages.iter().find(|m| m["type"] == "user") else {
+            continue;
+        };
+        if delivered(user["text"].as_str()?, text) {
+            let model = &messages.iter().find(|m| m["type"] == "assistant")?["model"];
             found.push((
                 id.to_string(),
                 format!(
                     "{}/{}",
-                    response["providerID"].as_str()?,
-                    response["modelID"].as_str()?
+                    model["providerID"].as_str()?,
+                    model["id"].as_str()?
                 ),
             ));
         }
