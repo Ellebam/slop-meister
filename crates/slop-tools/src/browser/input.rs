@@ -222,7 +222,9 @@ impl Browser {
         if raw.len() > 262144 {
             return Err(STEP);
         }
-        let bytes = exchange(&mut cmd, &raw, limit).map_err(|_| BLOCKED)?;
+        let bytes = exchange(&mut cmd, &raw, limit)
+            .inspect_err(|e| eprintln!("Page helper: {e}"))
+            .map_err(|_| BLOCKED)?;
         serde_json::from_slice(&bytes).map_err(|_| BLOCKED)
     }
 
@@ -273,16 +275,20 @@ fn answers(socket: &Path) -> bool {
 }
 
 pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io::Result<Vec<u8>> {
+    use rustix::event::{PollFd, PollFlags};
     use rustix::process::{Pid, Signal, kill_process_group};
-    use std::{os::fd::OwnedFd, os::unix::process::CommandExt, time::Instant};
+    use slop_core::process::poll_fds;
+    use std::{io::Error, os::fd::OwnedFd, os::unix::process::CommandExt, time::Instant};
     let (mut client, server) = UnixStream::pair()?;
     let (mut reader, writer) = UnixStream::pair()?;
-    let deadline = Instant::now() + timeout;
-    let remaining = || {
-        deadline
-            .checked_duration_since(Instant::now())
-            .filter(|t| !t.is_zero())
-            .ok_or(std::io::Error::from(ErrorKind::TimedOut))
+    // macOS refuses a time limit on a socket whose other side has closed, so only the wait has one.
+    client.set_nonblocking(true)?;
+    reader.set_nonblocking(true)?;
+    let start = Instant::now();
+    let late = || Error::new(ErrorKind::TimedOut, "no complete answer in time");
+    let ready = |fd: PollFd<'_>| match poll_fds(&mut [fd], start, timeout)? {
+        true => Ok(()),
+        false => Err(late()),
     };
     let mut child = cmd
         .process_group(0)
@@ -294,29 +300,42 @@ pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io:
     let result = (|| -> std::io::Result<Vec<u8>> {
         let mut pending = raw;
         while !pending.is_empty() {
-            client.set_write_timeout(Some(remaining()?))?;
-            let n = client.write(pending)?;
-            if n == 0 {
-                return Err(ErrorKind::WriteZero.into());
+            ready(PollFd::new(&client, PollFlags::OUT))?;
+            match client.write(pending) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(n) => pending = &pending[n..],
+                // Not one byte was taken, so none goes out twice.
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
             }
-            pending = &pending[n..];
         }
-        client.shutdown(std::net::Shutdown::Write)?;
+        // macOS reports a helper that has already closed. It has had the whole input.
+        if let Err(e) = client.shutdown(std::net::Shutdown::Write)
+            && e.kind() != ErrorKind::NotConnected
+        {
+            return Err(e);
+        }
         let mut bytes = vec![];
         let mut buf = [0; 8192];
         loop {
-            reader.set_read_timeout(Some(remaining()?))?;
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
+            ready(PollFd::new(&reader, PollFlags::IN))?;
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) if bytes.len() + n > 262144 => {
+                    return Err(Error::new(
+                        ErrorKind::FileTooLarge,
+                        "the answer is too large",
+                    ));
+                }
+                Ok(n) => bytes.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
             }
-            if bytes.len() + n > 262144 {
-                return Err(ErrorKind::FileTooLarge.into());
-            }
-            bytes.extend_from_slice(&buf[..n]);
         }
         while child.try_wait()?.is_none() {
-            std::thread::sleep(remaining()?.min(Duration::from_millis(5)));
+            let left = timeout.checked_sub(start.elapsed());
+            let left = left.filter(|t| !t.is_zero()).ok_or_else(late)?;
+            std::thread::sleep(left.min(Duration::from_millis(5)));
         }
         Ok(bytes)
     })();
@@ -325,7 +344,8 @@ pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io:
     }
     let status = child.wait()?;
     if result.is_ok() && !status.success() {
-        return Err(ErrorKind::InvalidData.into());
+        let cause = format!("ended with {status}");
+        return Err(Error::new(ErrorKind::InvalidData, cause));
     }
     result
 }
