@@ -1,5 +1,6 @@
 // Ikarus page, part 4: boot, camera, input, labels and the HUD. All page text goes in through textContent.
 import {TAU, sin, cos, abs, min, max, exp, PI, hypot, clamp, lerp, easeIO, mulberry, hex, createRenderer, createCamera} from './gl.mjs';
+import {shownName} from './sim.mjs';
 import {createCameraRig} from './camera.mjs';
 import {Cloud} from './cloud.mjs';
 import {addDrawing, addPlayback} from './draw.mjs';
@@ -65,7 +66,7 @@ export function boot(THEME, makeWorld, tag) {
   const fling = E.fling = createFling({E, W, cam, planeAt: rig.planeAt, tv: TV, margins: () => cs.m, reduce}); let keyed = null;
   const say = txt => { $('say').textContent = txt; };
   // What the keyboard holds falls back: on Enter, Space or Escape, on the way home and when the picture loses the focus.
-  const release = () => { const o = keyed; keyed = null; if (!o || fling.held() !== o) return; say(o.name + ' falls back.'); fling.letGo(); E.markDirty(); };
+  const release = () => { const o = keyed; keyed = null; if (!o || fling.held() !== o) return; say(shownName(o) + ' falls back.'); fling.letGo(); E.markDirty(); };
   // A thing in flight wins over one that rests below it: the eye follows the flight. Only the heart wins over what passes behind it.
   const thingAt = e => { const l = W.objs.filter(o => W.movable(o) || o === W.core && W.mode === 'project'), at = m => pickAt(m, cam.project, e.clientX, e.clientY, E.phone || e.pointerType === 'touch'); const o = at(l), f = o === W.core ? o : at(l.filter(o => o.fling)) || o; if (!f?.fling || W.mode !== 'project') return f; const c = cam.project(W.core.x, W.core.y, W.core.z), q = cam.project(f.x, f.y, f.z); return c && q && q.w >= c.w && hypot(c.x - e.clientX, c.y - e.clientY) < W.core.r * c.s * 1.2 ? W.core : f; };
   // The line of a drawn ring under the point. The mouse takes it at once, a finger has to rest on it, because on a phone a pull that turns the view often starts on one.
@@ -99,7 +100,7 @@ export function boot(THEME, makeWorld, tag) {
   for (const type of ['selectstart', 'dragstart']) document.addEventListener(type, e => { const n = e.target.nodeType === 1 ? e.target : e.target.parentElement; if (!n?.closest('input,textarea,#card-body,#board-body,#dz')) e.preventDefault(); });
   // Keyboard, on purpose small: M takes the next thing or ring, an arrow pulls it, Enter, Space or Escape lets go.
   ov.addEventListener('keydown', e => { const k = e.key; if (e.ctrlKey || e.metaKey || e.altKey || W.mode !== 'project') return; if (fling.held() !== keyed) keyed = null; let used = true;
-    if (k === 'm' || k === 'M') { const rank = o => ['machine', 'project', 'hub', 'ring', 'agent'].indexOf(o.type), l = [...W.objs.filter(W.movable), ...fling.rings].sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : 1)); if (!l.length) return; fling.letGo(); keyed = l[(l.indexOf(keyed || tookLast) + 1) % l.length]; tookLast = keyed; fling.take(keyed); say(keyed.name + ' taken. An arrow key pulls it, Enter lets go.'); }
+    if (k === 'm' || k === 'M') { const rank = o => ['machine', 'project', 'hub', 'ring', 'agent'].indexOf(o.type), l = [...W.objs.filter(W.movable), ...fling.rings].sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : 1)); if (!l.length) return; fling.letGo(); keyed = l[(l.indexOf(keyed || tookLast) + 1) % l.length]; tookLast = keyed; fling.take(keyed); say(shownName(keyed) + ' taken. An arrow key pulls it, Enter lets go.'); }
     else if (keyed && k.startsWith('Arrow')) { fling.nudge(k === 'ArrowLeft' ? -60 : k === 'ArrowRight' ? 60 : 0, k === 'ArrowUp' ? 60 : k === 'ArrowDown' ? -60 : 0); }
     else if (keyed && (k === 'Enter' || k === ' ' || k === 'Escape')) release(); else used = false;
     if (used) { if (!cs.home || keyed) takeover(); E.markDirty(); e.preventDefault(); e.stopImmediatePropagation(); } }); let tookLast = null; // letting go does not cancel a way home that waited for the hand

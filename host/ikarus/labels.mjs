@@ -1,6 +1,6 @@
 // Ikarus page, part 6: the labels on a 2D canvas above the scene. A label keeps clear of other labels and object discs in all views.
 import {TAU, min, max, hypot, clamp, easeIO} from './gl.mjs';
-import {NEED_WORDS, attention, stateKey} from './sim.mjs';
+import {NEED_WORDS, attention, stateKey, shownName} from './sim.mjs';
 
 // How many agent names a frame may carry. Agents that wait for the operator come first, then those that work, then the rest.
 const NAMES = 18, NAMES_PHONE = 9, NAMES_BOSS = 28, NAMES_BOSS_PHONE = 18;
@@ -9,6 +9,8 @@ const NEED_RINGS = 4, RING = 28;
 const SIGNS = 8, SIGN_COLOR = {queued: 'gone', running: 'run', passed: 'ok', failed: 'fail'};
 export const nameQueue = (agents, budget) => agents.slice().sort((a, b) => attention(a) - attention(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).slice(0, budget);
 const short = name => name.length > 20 ? name.slice(0, 19) + '…' : name;
+// A long display name is cut on the map as the name of an agent is, and the card has all of it. A planet without one keeps its key as it is.
+const planetTag = o => shownName(o) === o.name ? o.name : short(shownName(o));
 
 export function addLabels(E, g2, {cs, ui, icons}) {
   const {W, cam, THEME} = E;
@@ -206,9 +208,9 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && !x.top && budget > 0) { const p = P(x.o); if (p && chip(x.label, p.x, p.y, x.o.r * p.s + 10, THEME.colors[x.kc], false, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, x.o)) budget--; }
     places(['core']);
     for (const a of queue) { if (a.state === 'wait' || attention(a) < 3) continue; const p = P(a); if (a.r * p.s > (bossMode ? 4 : a.lead ? 10 : 14)) agentTag(a, p, .68, 500); }
-    function selected() { const o = W.sel, p = P(o); if (p) { if (o.type === 'agent') nameTag(o.name, p.x, p.y + (o.drawn ? o.drawn.r : o.r * p.s * 2) + 5, 13, 1, 700, undefined, o); else objTag(o, p, o.name, 13, 1, 700, cp); } }
+    function selected() { const o = W.sel, p = P(o); if (p) { if (o.type === 'agent') nameTag(o.name, p.x, p.y + (o.drawn ? o.drawn.r : o.r * p.s * 2) + 5, 13, 1, 700, undefined, o); else objTag(o, p, shownName(o), 13, 1, 700, cp); } }
     function places(kinds) { for (const kind of kinds) for (const o of W.objs) { if (o === W.sel || o.type !== kind || (E.follow && !E.inFocus(o))) continue; const p = P(o); if (!p) continue;
-      const plot = kind === 'project', hit = objTag(o, p, plot ? o.name.toUpperCase() : o.name, E.phone && !plot ? 11 : 12, .9, plot ? 700 : 600, cp);
+      const plot = kind === 'project', hit = objTag(o, p, plot ? planetTag(o).toUpperCase() : o.name, E.phone && !plot ? 11 : 12, .9, plot ? 700 : 600, cp);
       if (plot && hit) repoLine(W.projRepos?.(o) || [], hit.x, hit.y + 18, o); } }
   }
   return {draw, scale: d => { dprO = d; }};

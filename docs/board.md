@@ -21,6 +21,8 @@ The board runs in one of two modes, with the same code and the same SQLite store
 
 Without the file or its `mode`, the mode is `remote` when the hosts file names a machine in its group `board`, and `local` otherwise. `port` moves the local board. `actions` turns on [action buttons](board-actions.md) for the local board, and it stays off by default. The local board's Host and Origin checks stop other web pages, not local programs. Any process of this user, an agent session included, can send a forged Origin and press its own button, and pickup then reports that press as `local`. Turn `actions` on only where no agent session runs as this user. `ikarus_origins` lists more addresses that may answer, see [board data routes](board-data.md).
 
+The local board's own answer page shows the planet of each question. Set the `IKARUS_PLANETS` environment variable on the board process to give planets display names there. It uses the same form as in [Star Map settings](../host/ikarus/README.md#settings). It is not a key in `board.json`.
+
 `task board:start`, `task board:status` and `task board:stop` start, show and stop the local board. It keeps its store and its agent socket in `${XDG_STATE_HOME:-~/.local/state}/slopmeister/board/`, which only the user can open. Every local account can reach `127.0.0.1`, so use local mode on a machine with one user.
 
 ## Fallback order

@@ -208,10 +208,11 @@ fn route(config: &Value, parts: hyper::http::request::Parts, body: Bytes) -> Res
     }
     let mut db = store::open(config)?;
     let (code, data) = if !post && path == "/api/questions" {
-        (
-            200,
-            json!({"device":source.unwrap_or("none"),"questions":store::opened(&db)?}),
-        )
+        let mut page = json!({"device":source.unwrap_or("none"),"questions":store::opened(&db)?});
+        if !config["planets"].is_null() {
+            page["planets"] = config["planets"].clone();
+        }
+        (200, page)
     } else if !post && actions::valid(path, "/api/image/[1-9][0-9]{0,8}/[1-9]") {
         let (id, pos) = path[11..].split_once('/').ok_or("image")?;
         let (id, pos) = (id.parse::<i64>()?, pos.parse::<i64>()?);

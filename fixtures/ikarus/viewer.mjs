@@ -20,7 +20,7 @@ export async function viewer(directory, live, config, port = 0) {
     env: {IKARUS_HOST: live.viewer, IKARUS_SENDERS: live.names.slice(0, -1).join(','),
       IKARUS_STATE_DIR: directory, IKARUS_LABELS: JSON.stringify(live.labels),
       IKARUS_COLOURS: JSON.stringify(config.colours ?? {}), IKARUS_OVERSEES: JSON.stringify(config.oversees ?? {}),
-      IKARUS_BOARD_ORIGIN: config.board ?? ''},
+      IKARUS_BOARD_ORIGIN: config.board ?? '', ...config.planets && {IKARUS_PLANETS: JSON.stringify(config.planets)}},
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(child, 'exit');

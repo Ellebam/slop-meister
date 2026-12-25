@@ -148,10 +148,10 @@ async function documentQuestion(form, node, q, output, sendButton) {
     if (unmount) form.addEventListener("closed", unmount, {once:true});
   } catch { error(); }
 }
-function card(q) {
+function card(q, planets) {
   const form = el("form");
   form.append(el("h2", q.number + ". " + q.title));
-  form.append(el("div", [q.run, q.plot].filter(Boolean).join(" · "), "meta"));
+  form.append(el("div", [q.run, Object.hasOwn(planets, q.plot) ? planets[q.plot] : q.plot].filter(Boolean).join(" · "), "meta"));
   const dil = q.context.startsWith("#!opendil/v1\n") && !q.actions;
   if (q.context && !dil) form.append(el("p", q.context, "context"));
   if (q.recommendation) form.append(el("p", "Recommendation: " + q.recommendation));
@@ -194,7 +194,7 @@ async function load() {
     const reply = await fetch("/api/questions", {cache: "no-store"});
     const data = await reply.json();
     if (data.error) throw new Error(data.error);
-    list.replaceChildren(...data.questions.map(card));
+    list.replaceChildren(...data.questions.map(q => card(q, data.planets || {})));
     if (!data.questions.length) list.append(el("p", "No open questions."));
   } catch (error) {
     status.textContent = "The board did not answer: " + error.message;

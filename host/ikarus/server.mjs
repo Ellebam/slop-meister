@@ -37,12 +37,28 @@ export function botTables(env = process.env) {
   if (!record(oversees) || !Object.entries(oversees).every(([name, projects]) => BOT.test(name) && Array.isArray(projects) && projects.length >= 2 && projects.length <= 20 && new Set(projects).size === projects.length && projects.every(item => typeof item === 'string' && PROJECT.test(item)))) throw Error('Invalid IKARUS_OVERSEES');
   return {colours, oversees};
 }
+// IKARUS_PLANETS gives a planet the name that a person reads, by its key. The key stays the name in every other place. Two planets that read the same are refused, in capitals too, because the map writes capitals.
+export function planetNames(env = process.env) {
+  const wrong = why => Error('Invalid IKARUS_PLANETS: ' + why);
+  let names; try { names = JSON.parse(env.IKARUS_PLANETS || '{}'); } catch { names = null; }
+  if (!record(names)) throw wrong('it is no JSON object from planet key to display name.');
+  const seen = new Map(), all = Object.entries(names).sort(([a], [b]) => a < b ? -1 : 1);
+  for (const [key, name] of all) {
+    if (!PROJECT.test(key)) throw wrong(`${JSON.stringify(key)} is no planet key.`);
+    if (typeof name !== 'string' || name !== name.trim() || !/^\P{C}{1,40}$/u.test(name)) throw wrong(`the display name of planet "${key}" must have 1 to 40 visible characters and no space at its ends.`);
+    const same = name.toUpperCase().toLowerCase(), first = seen.get(same);
+    if (first) throw wrong(`the planets "${first}" and "${key}" have the same display name "${name}".`);
+    if (same !== key && Object.hasOwn(names, same)) throw wrong(`the display name "${name}" of planet "${key}" is the key of another planet.`);
+    seen.set(same, key);
+  }
+  return names;
+}
 // The service name is a second variable, not a list in IKARUS_ORIGIN, so a prior release still starts after a rollback.
 export function configuration(env = process.env) {
   const port = configuredPort(env);
   const aliases = env.IKARUS_SERVICE_ORIGIN ? [site(env.IKARUS_SERVICE_ORIGIN, true)] : [], hosted = Boolean(env.IKARUS_ORIGIN);
   // IKARUS_BOARD_ORIGIN names the decision board. Without it the page has no Decisions, so a prior release still starts after a rollback.
-  return {...site(env.IKARUS_ORIGIN || `http://127.0.0.1:${port}`, hosted), port, aliases, board: env.IKARUS_BOARD_ORIGIN ? site(env.IKARUS_BOARD_ORIGIN, hosted).origin : '', ...botTables(env)};
+  return {...site(env.IKARUS_ORIGIN || `http://127.0.0.1:${port}`, hosted), port, aliases, board: env.IKARUS_BOARD_ORIGIN ? site(env.IKARUS_BOARD_ORIGIN, hosted).origin : '', ...botTables(env), planets: planetNames(env)};
 }
 // Funnel can be switched on after the deploy checked for it, so every request refuses its marker too.
 export function allowed(req, config = configuration({})) {
@@ -89,7 +105,7 @@ export function createServer(snapshot, config = configuration({}), icon = () => 
       res.end(JSON.stringify(await version)); return;
     }
     if (path === '/api/config') {
-      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({board: config.board || null, colours: config.colours ?? {}, oversees: config.oversees ?? {}})); return;
+      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({board: config.board || null, colours: config.colours ?? {}, oversees: config.oversees ?? {}, ...Object.keys(config.planets ?? {}).length && {planets: config.planets}})); return;
     }
     if (path === '/api/events') {
       if (streams.size >= 10) { res.writeHead(503, {'Retry-After': '5'}); res.end('Stream capacity'); return; }

@@ -119,6 +119,7 @@ The code names no machine, account or bot. Each process reads its names from the
 | `IKARUS_BOARD_ORIGIN` | The remote decision board's HTTPS address, for Decisions |
 | `IKARUS_DISPATCHER` | The name of your dispatcher bot, if you have one |
 | `IKARUS_COLOURS`, `IKARUS_OVERSEES` | Optional JSON objects, from bot name to colour index and from bot name to the planets it looks after |
+| `IKARUS_PLANETS` | Optional JSON object mapping planet keys to display names (1 to 40 characters), such as `{"garden":"The Garden"}`. Display names replace keys everywhere on the page. Unlisted planets show their key. The service stops at start if two names are the same or differ only in capitals, or if a name is another listed planet's key. |
 | `IKARUS_SLOPMEISTER` | The absolute path to `slop`, for the progress bars, Done today and the questions for one more review |
 
 The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
