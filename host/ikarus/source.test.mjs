@@ -132,6 +132,9 @@ test('unreadable and remote metadata remains unknown, without consulting transcr
   assert.equal((await metadata('/home/demo/remote-session')).role,'unknown');
   await assert.rejects(readMetadata('../untrusted',[]),/Invalid metadata request/);
 });
+test('only the three permitted Orca reads can reach the subprocess boundary',async()=>{
+  for(const [host,source] of [['mac','send'],['../untrusted','terminals']])await assert.rejects(query(host,source),/Unsupported read/,host);
+});
 test('DNS rebinding and cross-origin fetches are refused; top-level navigation works',()=>{
   const request={url:'/',headers:{host:`127.0.0.1:${PORT}`}};
   assert.ok(allowed(request));
