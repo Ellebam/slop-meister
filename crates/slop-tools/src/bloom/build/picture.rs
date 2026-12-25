@@ -7,6 +7,7 @@ use std::{
 };
 
 use base64::prelude::*;
+use regex::Regex;
 
 use crate::bloom::{
     cleanup,
@@ -84,6 +85,108 @@ const ELEMENTS: &[&str] = &[
     "desc",
 ];
 
+/// Where a part lies and what it points to. Every other attribute is left out.
+const PLACES: &[&str] = &[
+    "clipPathUnits",
+    "cx",
+    "cy",
+    "d",
+    "dx",
+    "dy",
+    "fr",
+    "fx",
+    "fy",
+    "gradientTransform",
+    "gradientUnits",
+    "height",
+    "href",
+    "id",
+    "lengthAdjust",
+    "markerHeight",
+    "markerUnits",
+    "markerWidth",
+    "maskContentUnits",
+    "maskUnits",
+    "offset",
+    "orient",
+    "pathLength",
+    "patternContentUnits",
+    "patternTransform",
+    "patternUnits",
+    "points",
+    "preserveAspectRatio",
+    "r",
+    "refX",
+    "refY",
+    "rotate",
+    "rx",
+    "ry",
+    "spreadMethod",
+    "style",
+    "textLength",
+    "transform",
+    "viewBox",
+    "width",
+    "x",
+    "x1",
+    "x2",
+    "y",
+    "y1",
+    "y2",
+];
+
+/// How a part is painted, as an attribute or inside `style`. Nothing here can leave the drawing.
+const PAINT: &[&str] = &[
+    "alignment-baseline",
+    "baseline-shift",
+    "clip-path",
+    "clip-rule",
+    "color",
+    "display",
+    "dominant-baseline",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "font",
+    "font-family",
+    "font-size",
+    "font-stretch",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "letter-spacing",
+    "marker",
+    "marker-end",
+    "marker-mid",
+    "marker-start",
+    "mask",
+    "opacity",
+    "paint-order",
+    "shape-rendering",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "text-anchor",
+    "text-decoration",
+    "text-rendering",
+    "vector-effect",
+    "visibility",
+    "word-spacing",
+];
+
+/// The allowed spelling of a name. A page reads names without looking at capital letters.
+fn known(name: &str, lists: &[&[&'static str]]) -> Option<&'static str> {
+    let mut all = lists.iter().copied().flatten();
+    all.find(|known| known.eq_ignore_ascii_case(name)).copied()
+}
+
 fn decode(text: &str) -> Result<String> {
     let mut out = String::new();
     let mut rest = text;
@@ -123,17 +226,30 @@ fn value(name: &str, text: &str, prefix: &str) -> Result<String> {
     if links || away.iter().any(|word| plain.contains(word)) {
         return Err("an outside link is not allowed".into());
     }
+    let named = |text: &str| {
+        let bare: String = text.chars().filter(|c| !matches!(c, '"' | '\'')).collect();
+        let link = Regex::new(r"(?i)url\(\s*#").unwrap();
+        link.replace_all(&bare, format!("url(#{prefix}"))
+            .into_owned()
+    };
+    let text = if name == "style" {
+        let paint = |rule: &&str| {
+            let name = rule.split_once(':').map(|(name, _)| name.trim());
+            name.is_some_and(|name| known(name, &[PAINT]).is_some())
+        };
+        let rules: Vec<&str> = text.split(';').filter(paint).collect();
+        rules.join(";")
+    } else {
+        text.to_owned()
+    };
     Ok(match name {
         "id" => format!("{prefix}{text}"),
         "href" => match text.trim().strip_prefix('#') {
             Some(target) => format!("#{prefix}{target}"),
             None => return Err("an outside link is not allowed".into()),
         },
-        _ if plain.contains("url(") => {
-            let bare: String = text.chars().filter(|c| !matches!(c, '"' | '\'')).collect();
-            bare.replace('#', &format!("#{prefix}"))
-        }
-        _ => text.to_owned(),
+        _ if plain.contains("url(") => named(&text),
+        _ => text,
     })
 }
 
@@ -188,14 +304,15 @@ fn svg(text: &str, alt: &str, count: usize) -> Result<String> {
             }
             for (key, text) in &list {
                 let key = key.strip_prefix("xlink:").unwrap_or(key);
-                let drop = key.contains(':')
-                    || key.starts_with("data-")
-                    || matches!(key, "xmlns" | "class" | "version")
-                    || (first && matches!(key, "width" | "height" | "viewBox" | "role"))
-                    || key.starts_with("aria-");
-                let safe = value(key, text, &prefix)?;
-                if !drop {
-                    write!(out, r#" {key}="{}""#, escape(&safe)).unwrap();
+                // The name of the format is an address, but nothing loads it and it is left out.
+                if key.contains(':') || key.eq_ignore_ascii_case("xmlns") {
+                    continue;
+                }
+                let name = known(key, &[PLACES, PAINT]);
+                let safe = value(name.unwrap_or(key), text, &prefix)?;
+                let Some(name) = name else { continue };
+                if !(first && matches!(name, "width" | "height" | "viewBox")) {
+                    write!(out, r#" {name}="{}""#, escape(&safe)).unwrap();
                 }
             }
             out += if closed { "/>" } else { ">" };
@@ -220,13 +337,23 @@ fn svg(text: &str, alt: &str, count: usize) -> Result<String> {
 
 /// The page sets the width, so the drawing must say which space its numbers mean.
 fn size(list: &[(&str, String)], out: &mut String) -> Result<()> {
-    let find = |name: &str| list.iter().find(|(key, _)| *key == name).map(|(_, v)| v);
-    let number = |name: &str| find(name)?.trim_end_matches("px").parse::<f64>().ok();
-    let view = match (find("viewBox"), number("width"), number("height")) {
-        (Some(view), _, _) => view.clone(),
+    let find = |name: &str| {
+        let mut all = list.iter();
+        all.find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.trim())
+    };
+    let number = |text: &str| text.parse::<f64>().ok().filter(|n| n.is_finite());
+    let side = |name: &str| number(find(name)?.trim_end_matches("px")).filter(|n| *n > 0.0);
+    let view = match (find("viewBox"), side("width"), side("height")) {
+        (Some(view), _, _) => view.to_owned(),
         (None, Some(w), Some(h)) => format!("0 0 {w} {h}"),
         _ => return Err("its <svg> needs a viewBox".into()),
     };
+    let parts = view.split([' ', ',', '\n', '\t']).filter(|p| !p.is_empty());
+    let parts: Option<Vec<f64>> = parts.map(number).collect();
+    if !parts.is_some_and(|p| p.len() == 4 && p[2] > 0.0 && p[3] > 0.0) {
+        return Err("its viewBox needs four numbers with a real width and height".into());
+    }
     write!(out, r#" viewBox="{}""#, escape(&view)).unwrap();
     Ok(())
 }
@@ -259,7 +386,7 @@ fn attributes(mut rest: &str) -> Result<(Attributes<'_>, bool, &str)> {
         if name.is_empty()
             || !name.chars().all(fine)
             || text.contains('<')
-            || list.iter().any(|(key, _)| *key == name)
+            || list.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
         {
             return Err(broken.into());
         }

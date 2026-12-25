@@ -219,7 +219,8 @@ pub fn figure(text: &str, german: bool) -> Option<(f64, String)> {
     } else {
         digits
     };
-    let value = plain.replace(',', ".").parse().ok()?;
+    let value = plain.replace(',', ".").parse().ok();
+    let value = value.filter(|value: &f64| value.is_finite())?;
     let rest = format!("{}{}", &text[..found.start()], &text[found.end()..]);
     Some((value, rest.trim().to_lowercase()))
 }
@@ -279,5 +280,6 @@ mod tests {
             assert_eq!(figure(text, german).unwrap().0, value, "{text}");
         }
         assert!(figure("none", false).is_none());
+        assert!(figure(&"9".repeat(400), false).is_none());
     }
 }

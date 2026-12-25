@@ -129,10 +129,14 @@ fn pictures_come_only_from_named_harmless_files_of_the_worktree() {
             r#"<path style="fill:u&#114;l(//example.com/a)" d="M0 0"/>"#,
         ),
         ("entity", "<text>&x;</text>"),
+        ("capitals", r#"<use HREF="//example.com/a.svg#a"/>"#),
+        ("twice", r#"<path id="a" ID="b" d="M0 0"/>"#),
     ] {
         let text = format!(r#"<svg viewBox="0 0 9 9">{inside}</svg>"#);
         fs::write(folder.join(format!("{name}.svg")), text).unwrap();
     }
+    let endless = r#"<svg width="NaN" height="inf"></svg>"#;
+    fs::write(folder.join("endless.svg"), endless).unwrap();
     for (file, why) in [
         ("../outside.svg", "outside the worktree"),
         ("link.svg", "outside the worktree"),
@@ -147,6 +151,9 @@ fn pictures_come_only_from_named_harmless_files_of_the_worktree() {
         ("css.svg", "an outside link is not allowed"),
         ("coded.svg", "an outside link is not allowed"),
         ("entity.svg", "unknown name"),
+        ("capitals.svg", "an outside link is not allowed"),
+        ("twice.svg", "a broken tag"),
+        ("endless.svg", "needs a viewBox"),
     ] {
         refused(
             &folder,
@@ -155,15 +162,23 @@ fn pictures_come_only_from_named_harmless_files_of_the_worktree() {
             why,
         );
     }
+    // Drawing programs name their format. Names that belong to the page and styles that would
+    // place a part outside the drawing are left out, also in capital letters.
+    let loose = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" style="position:fixed;color:#00f">
+<rect id="b" CLASS="answer" Data-number="1" tabindex="0" style="INSET:0;fill:url( #b );stroke:#ff0000"/></svg>"##;
+    fs::write(folder.join("loose.svg"), loose).unwrap();
     fs::write(folder.join("good.svg"), good).unwrap();
     let two = "picture: good.svg | One | below\n".repeat(2);
-    let out = build(&folder, &format!("{WORDS}{two}"));
+    let three = format!("{WORDS}{two}picture: loose.svg | Three | below\n");
+    let out = build(&folder, &three);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let page = fs::read_to_string(folder.join("page.html")).unwrap();
+    assert!(page.contains(r#"viewBox="0 0 9 9" style="color:#00f">"#));
+    assert!(page.contains(r##"<rect id="p3-b" style="fill:url(#p3-b );stroke:#ff0000"/>"##));
     // Two drawings with the same names inside do not mix, and their lines stay as they are.
     assert!(page.contains(r#"d="M 1 1 L 8 8""#));
     assert!(page.contains(r##"id="p1-a""##) && page.contains(r##"href="#p2-a""##));
