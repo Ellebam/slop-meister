@@ -132,7 +132,15 @@ printf '%s\n' "$@" >"$HOME/window"
     }
     start
         .env_remove("PROVIDER")
-        .args(["opencode", "start", "--model", "one/two/three", "--"])
+        .args([
+            "opencode",
+            "start",
+            "--model",
+            "one/two/three",
+            "--session",
+            "ses_one",
+            "--",
+        ])
         .arg(&client)
         .arg(&ws)
         .args(["--standalone", "--prompt", "a b"]);
@@ -153,9 +161,9 @@ printf '%s\n' "$@" >"$HOME/window"
         serde_json::json!({"id":"two/three","providerID":"one"})
     );
     assert_eq!(info["location"]["directory"], ws.to_str().unwrap());
+    assert_eq!(info["id"], "ses_one");
     let expected = format!(
-        "--session\n{}\n{}\n--standalone\n--prompt\na b\n",
-        info["id"].as_str().unwrap(),
+        "--session\nses_one\n{}\n--standalone\n--prompt\na b\n",
         ws.display()
     );
     assert_eq!(fs::read_to_string(&window).unwrap(), expected);

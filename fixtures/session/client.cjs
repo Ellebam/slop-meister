@@ -7,6 +7,9 @@ const ws = process.cwd()
 const {HOME, TEST_TOOL, PLOT_SESSION_STATE_DIR: base} = process.env
 const id = '00000000-0000-4000-8000-000000000002'
 const args = process.argv.slice(2)
+const imported = () => fs.readFileSync(HOME+'/imported','utf8')
+// The session that holds the kickoff, which can be another one than the launch made.
+const used = () => process.env.TEST_OTHER ? id : imported()
 if (args[0] === '--help') {
   console.log(process.env.TEST_OLD_CLIENT === 'old' ? '  --auto' : '  --standalone  Run with a private server')
   process.exit(process.env.TEST_OLD_CLIENT === 'broken' ? 1 : 0)
@@ -23,13 +26,13 @@ if (args[0] === 'session' && args[1] === 'import') {
   fs.writeFileSync(HOME+'/imported',info.id)
 } else if (args[0] === 'session' && args[1] === 'list') {
   assert.equal(args.at(-1),'--standalone')
-  console.log(JSON.stringify([{created:Date.now(),directory:ws,id}]))
+  console.log(JSON.stringify([{created:Date.now(),directory:ws,id:used()}]))
 } else if (args[0] === 'session') {
-  assert.deepEqual(args.slice(1),['export',id,'--standalone'])
+  assert.deepEqual([args[1],args[3]],['export','--standalone'])
   const late = process.env.TEST_LATE && !fs.existsSync(HOME+'/looked')
   if (late) fs.writeFileSync(HOME+'/looked','')
   const directory = process.env.TEST_FOREIGN ? HOME : ws
-  console.log(JSON.stringify({info:{id,location:{directory}},messages:process.env.TEST_UNSENT || late ? [] : [
+  console.log(JSON.stringify({info:{id:args[2],location:{directory}},messages:process.env.TEST_UNSENT || late || args[2] !== used() ? [] : [
     {type:'user',text},{type:'assistant',model:{providerID:'fixture',id:'model'}}]}))
 } else {
   assert.equal(process.env.SLOPMEISTER_PROMPT_ROUTE,'')
@@ -44,7 +47,7 @@ if (args[0] === 'session' && args[1] === 'import') {
   const gates = ['git push *','slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *',
     'ikarus deliver *','*/ikarus deliver *','ikarus --json deliver *','*/ikarus --json deliver *']
   if (TEST_TOOL === 'opencode') {
-    assert.deepEqual(args.slice(0,-1),['--session',fs.readFileSync(HOME+'/imported','utf8'),ws,'--standalone','--prompt'])
+    assert.deepEqual(args.slice(0,-1),['--session',imported(),ws,'--standalone','--prompt'])
     const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
     assert.equal(config.permission.bash['fixture blocked *'],'deny')
     for (const rule of gates.slice(ships ? 1 : 0)) assert.equal(config.permission.bash[rule] === 'deny',!ships)
