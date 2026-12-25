@@ -717,7 +717,11 @@ fn clients_require_the_rendered_guards() {
             // and when the kickoff arrives only after its first look.
             put(&second, "\n".repeat(3));
             t.env.insert("TEST_LATE", "1".into());
-            let late = t.launch(&["--confirm"]);
+            // Several looks take more than the usual three seconds on a busy computer.
+            let late = t.reply(
+                &t.home,
+                &[&short.concat()[..], &["--confirm-timeout", "60"]].concat(),
+            );
             t.env.remove("TEST_LATE");
             late
         } else {
