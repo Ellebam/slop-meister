@@ -29,9 +29,6 @@ export function makeHues(store = browserStore) {
   };
 }
 
-// A dispatcher has two rings. A bot with a crew has one, and workers that already left do not count.
-export const ringsOf = (bot, agents) => bot.dispatcher ? 2 : agents.some(a => a.boss === bot && a.state !== 'gone') ? 1 : 0;
-
 const tint = ({hue, sat}, s, l, a) => `hsla(${hue} ${Math.round(s * sat)}% ${l}% / ${a})`;
 // A frame is light on the additive layer: a pale core that turns to the bot's colour and fades to nothing, and thin pale rings for the role.
 export function drawFrame(g, {x, y, r, id, colour, t, work, rings, alpha}) {

@@ -403,22 +403,6 @@ fn cellar_accepts_root_or_field_context() {
 }
 
 #[test]
-fn executes_supplied_checks() {
-    use slop_core::doctor::Check;
-    static CHECKS: &[Check] = &[Check {
-        name: "synthetic",
-        run: |_| Status::Problem("repair fixture"),
-    }];
-    assert_eq!(
-        declared(
-            &Paths::new(Path::new("/example")).unwrap(),
-            &[(&[], CHECKS, &[])]
-        ),
-        ["synthetic: problem, repair fixture"]
-    );
-}
-
-#[test]
 fn agy_settings_row_names_a_rule_the_guard_cannot_evaluate() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();

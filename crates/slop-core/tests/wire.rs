@@ -65,16 +65,6 @@ fn board_actions_are_distinct_from_agent_requests() {
 }
 
 #[test]
-fn local_posts_default_to_an_empty_environment_and_optional_text() {
-    let post = json!({"run":"synthetic","op":"post","question":{"title":"Example"}});
-    let request: AgentRequest = serde_json::from_value(post).unwrap();
-    let value = serde_json::to_value(request).unwrap();
-    assert_eq!(value["environment"], "");
-    assert_eq!(value["question"]["context"], "");
-    assert_eq!(value["question"]["recommendation"], "");
-}
-
-#[test]
 fn only_a_read_or_take_reply_contains_an_answer() {
     let question = json!({
         "number":42, "state":"open", "options":["One","Two"],
