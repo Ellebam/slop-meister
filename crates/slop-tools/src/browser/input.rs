@@ -222,7 +222,9 @@ impl Browser {
         if raw.len() > 262144 {
             return Err(STEP);
         }
-        let bytes = exchange(&mut cmd, &raw, limit).map_err(|_| BLOCKED)?;
+        let bytes = exchange(&mut cmd, &raw, limit)
+            .inspect_err(|e| eprintln!("Page helper: {e}"))
+            .map_err(|_| BLOCKED)?;
         serde_json::from_slice(&bytes).map_err(|_| BLOCKED)
     }
 
@@ -273,16 +275,20 @@ fn answers(socket: &Path) -> bool {
 }
 
 pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io::Result<Vec<u8>> {
+    use rustix::event::{PollFd, PollFlags};
     use rustix::process::{Pid, Signal, kill_process_group};
-    use std::{os::fd::OwnedFd, os::unix::process::CommandExt, time::Instant};
+    use slop_core::process::poll_fds;
+    use std::{io::Error, os::fd::OwnedFd, os::unix::process::CommandExt, time::Instant};
     let (mut client, server) = UnixStream::pair()?;
     let (mut reader, writer) = UnixStream::pair()?;
-    let deadline = Instant::now() + timeout;
-    let remaining = || {
-        deadline
-            .checked_duration_since(Instant::now())
-            .filter(|t| !t.is_zero())
-            .ok_or(std::io::Error::from(ErrorKind::TimedOut))
+    // macOS refuses a time limit on a socket whose other side has closed, so only the wait has one.
+    client.set_nonblocking(true)?;
+    reader.set_nonblocking(true)?;
+    let start = Instant::now();
+    let late = || Error::new(ErrorKind::TimedOut, "no complete answer in time");
+    let ready = |fd: PollFd<'_>| match poll_fds(&mut [fd], start, timeout)? {
+        true => Ok(()),
+        false => Err(late()),
     };
     let mut child = cmd
         .process_group(0)
@@ -291,41 +297,71 @@ pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io:
         .stderr(Stdio::null())
         .spawn()?;
     cmd.stdin(Stdio::null()).stdout(Stdio::null());
+    let mut ended = false;
     let result = (|| -> std::io::Result<Vec<u8>> {
         let mut pending = raw;
         while !pending.is_empty() {
-            client.set_write_timeout(Some(remaining()?))?;
-            let n = client.write(pending)?;
-            if n == 0 {
-                return Err(ErrorKind::WriteZero.into());
+            ready(PollFd::new(&client, PollFlags::OUT))?;
+            match client.write(pending) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(n) => pending = &pending[n..],
+                // Not one byte was taken, so none goes out twice.
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e)
+                    if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset) =>
+                {
+                    // A helper that failed early ends right after this, and its exit says why.
+                    let until = timeout.min(start.elapsed() + Duration::from_secs(1));
+                    while !ended && start.elapsed() < until {
+                        std::thread::sleep(Duration::from_millis(5));
+                        ended = child.try_wait()?.is_some();
+                    }
+                    let cause = "closed before it took the whole input";
+                    return Err(Error::new(ErrorKind::BrokenPipe, cause));
+                }
+                Err(e) => return Err(e),
             }
-            pending = &pending[n..];
         }
-        client.shutdown(std::net::Shutdown::Write)?;
+        // macOS reports a helper that has already closed. It has had the whole input.
+        if let Err(e) = client.shutdown(std::net::Shutdown::Write)
+            && e.kind() != ErrorKind::NotConnected
+        {
+            return Err(e);
+        }
         let mut bytes = vec![];
         let mut buf = [0; 8192];
         loop {
-            reader.set_read_timeout(Some(remaining()?))?;
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
+            ready(PollFd::new(&reader, PollFlags::IN))?;
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) if bytes.len() + n > 262144 => {
+                    return Err(Error::new(
+                        ErrorKind::FileTooLarge,
+                        "the answer is too large",
+                    ));
+                }
+                Ok(n) => bytes.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
             }
-            if bytes.len() + n > 262144 {
-                return Err(ErrorKind::FileTooLarge.into());
+        }
+        loop {
+            // The time comes first, so a helper that ended too late is refused.
+            let left = timeout.checked_sub(start.elapsed());
+            let left = left.filter(|t| !t.is_zero()).ok_or_else(late)?;
+            if child.try_wait()?.is_some() {
+                return Ok(bytes);
             }
-            bytes.extend_from_slice(&buf[..n]);
+            std::thread::sleep(left.min(Duration::from_millis(5)));
         }
-        while child.try_wait()?.is_none() {
-            std::thread::sleep(remaining()?.min(Duration::from_millis(5)));
-        }
-        Ok(bytes)
     })();
-    if result.is_err() {
+    if result.is_err() && !ended {
         let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
     }
     let status = child.wait()?;
-    if result.is_ok() && !status.success() {
-        return Err(ErrorKind::InvalidData.into());
+    if (result.is_ok() || ended) && !status.success() {
+        let cause = format!("ended with {status}");
+        return Err(Error::new(ErrorKind::InvalidData, cause));
     }
     result
 }
@@ -377,5 +413,59 @@ mod tests {
         let mut cmd = Cmd::new("sh");
         cmd.args(["-c", "exec 1>&-; sleep 10"]);
         assert!(exchange(&mut cmd, b"", Duration::from_millis(100)).is_err());
+    }
+    fn helper(script: &str) -> Cmd {
+        let mut cmd = Cmd::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+    /// macOS refuses a new time limit on a socket whose other side has closed.
+    #[test]
+    fn an_answer_counts_when_the_helper_closes_at_once() {
+        let limit = Duration::from_secs(30);
+        // The helper has closed its answer before it takes the input, and no buffer holds that much.
+        let input = (0..1 << 20).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+        let folder = tempfile::tempdir().unwrap();
+        let taken = folder.path().join("taken");
+        for round in 0..20 {
+            let mut cmd = helper(r#"printf answer; exec >&-; cat > "$TAKEN""#);
+            let out = exchange(cmd.env("TAKEN", &taken), &input, limit);
+            assert_eq!(out.unwrap(), b"answer", "round {round}");
+            assert!(fs::read(&taken).unwrap() == input, "round {round}");
+        }
+        for round in 0..200 {
+            let out = exchange(&mut helper("printf answer"), b"", limit);
+            assert_eq!(out.unwrap(), b"answer", "round {round}");
+        }
+    }
+    #[test]
+    fn a_refused_answer_names_the_reason_and_starts_no_second_helper() {
+        let folder = tempfile::tempdir().unwrap();
+        let starts = folder.path().join("starts");
+        let late = "no complete answer in time";
+        let cut = "closed before it took the whole input";
+        let large = "printf canary; head -c 262144 /dev/zero";
+        for (script, size, seconds, reason) in [
+            ("sleep 30", 0, 2, late),
+            ("printf canary; sleep 30", 0, 2, late),
+            ("printf canary; exit 7", 0, 10, "ended with exit status: 7"),
+            (
+                "printf canary; exit 7",
+                1 << 20,
+                10,
+                "ended with exit status: 7",
+            ),
+            ("printf canary; exec <&-; sleep 30", 1 << 20, 10, cut),
+            (large, 0, 10, "the answer is too large"),
+        ] {
+            fs::write(&starts, "").unwrap();
+            let mut cmd = helper(&format!(r#"echo start >> "$STARTS"; {script}"#));
+            let began = std::time::Instant::now();
+            let limit = Duration::from_secs(seconds);
+            let error = exchange(cmd.env("STARTS", &starts), &vec![0; size], limit).unwrap_err();
+            assert_eq!(error.to_string(), reason, "{script}");
+            assert!(began.elapsed() < limit + Duration::from_secs(5), "{script}");
+            assert_eq!(fs::read_to_string(&starts).unwrap(), "start\n", "{script}");
+        }
     }
 }
