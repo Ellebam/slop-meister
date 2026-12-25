@@ -95,12 +95,12 @@ export function createWorld(opts) {
       else if (o.row) stand(o, o.tx, o.ty, o.tz + o.row * wave); });
   }
   function layoutRings() {
-    const {small} = W.shape, d = distances(W.shape.wide), inner = [d.ia, d.ib, d.ic], outer = [d.oa, d.ob, 0], rad = PI / 180;
+    const {small} = W.shape, d = distances(W.shape.wide), inner = [d.ia, d.ib, d.ic], rad = PI / 180;
     // Inner ring: You on the far side, the Vault opposite, the computers between them. Neither this ring nor the outer one turns.
     const list = ours(), half = Math.ceil(list.length / 2), near = [W.hubs.you, ...list.slice(0, half), W.hubs.vault, ...list.slice(half)];
     stand(W.core, 0, 0, d.ic); near.forEach((o, i) => { const a = i / near.length * TAU; stand(o, d.ia * sin(a), 0, d.ic - d.ib * cos(a)); });
     for (const h of OUTER) { const a = d[h.key] * rad, c = cos(a); stand(h, d.oa * sin(a), 0, -(d.ob - (c < 0 ? d.up : 0)) * c); }
-    W.rings = [inner, outer];
+    W.rings = [inner];
     for (const a of W.agents) a.seat = seatOf(a);
     // A plot that holds agents, none of them seated there (the emptied bot corner), is left out of the ring. Each plot keeps its own slot, so the others stay where they are.
     const shown = W.projects.filter(p => !W.agents.some(x => x.project === p) || W.agents.some(x => x.seat === p));
