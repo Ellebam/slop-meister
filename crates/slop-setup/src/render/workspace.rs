@@ -313,25 +313,26 @@ pub(crate) fn staged(root: &Path) -> io::Result<Tree> {
     files.extend(inputs(&paths, &overlay)?);
     let stage = tempfile::tempdir_in(&root)?;
     stage_inputs(stage.path(), &files)?;
-    let bots = manifest::load_at(&overlay, &root)?;
+    let bots = manifest::load_at(&overlay, &root, true)?;
     render(stage.path(), bots.as_ref())
 }
 
 pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
-    produce_with_manifest(paths, release).map(|(dist, _)| dist)
+    produce_at(paths, release, &paths.overlay_root()?, false).map(|(dist, _)| dist)
 }
 
 pub(crate) fn produce_with_manifest(
     paths: &Paths,
     release: &Digest,
 ) -> io::Result<(PathBuf, Option<Manifest>)> {
-    produce_at(paths, release, &paths.overlay_root()?)
+    produce_at(paths, release, &paths.overlay_root()?, true)
 }
 
 pub(super) fn produce_at(
     paths: &Paths,
     release: &Digest,
     overlay: &Path,
+    skills: bool,
 ) -> io::Result<(PathBuf, Option<Manifest>)> {
     let inputs = inputs(paths, overlay)?;
     let base = paths.data().join("dist");
@@ -350,7 +351,7 @@ pub(super) fn produce_at(
     // A manifest can refer to shipped templates as well as private jobs.
     let bots = if manifest::path(overlay)?.try_exists()? {
         public()?;
-        manifest::load_at(overlay, root)?
+        manifest::load_at(overlay, root, skills)?
     } else {
         None
     };

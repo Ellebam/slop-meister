@@ -23,7 +23,11 @@ pub const COMMANDS: &[Command] = &[
 
 pub(crate) mod bots;
 pub(crate) mod skills;
-use crate::{config, quality::read, render::workspace};
+use crate::{
+    config,
+    quality::read,
+    render::{stored, workspace},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use slop_core::{lock::Lock, paths::Paths};
@@ -557,7 +561,16 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
         return Err(io::Error::other("choose --all or a selection"));
     }
     let home = config::home()?;
-    let result = select(
+    // A restart reads the live overlay, also when it is a linked checkout that moved. So an install takes nothing
+    // away and only tells which workers lost their restart.
+    let notes = if preview || rollback.is_some() {
+        vec![]
+    } else {
+        let overlay = config::bots::overlay(&home)?;
+        stored::check(&Paths::new(&home)?, &overlay, &overlay)
+            .unwrap_or_else(|e| vec![format!("the stored versions were not checked, {e}")])
+    };
+    let mut result = select(
         &home,
         &Distribution::resolve(&home, &std::env::current_dir()?, rollback)?,
         preview,
@@ -572,6 +585,9 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
     )?;
     if drift && result != "no changes" {
         return Err(io::Error::other(result));
+    }
+    for note in notes {
+        result = format!("{result}\n{note}");
     }
     Ok(result)
 }

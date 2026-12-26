@@ -1,5 +1,5 @@
 use super::*;
-use slop_core::state;
+use slop_core::{state, validate::is_word};
 use std::collections::BTreeSet;
 
 fn invalid() -> io::Error {
@@ -55,9 +55,11 @@ fn units(home: &Path, pins: &mut BTreeSet<String>) -> io::Result<()> {
     Ok(())
 }
 
-/// The release that the session state of a workspace names, and the one before it while a file that
-/// a stopped upgrade did not move still names that one.
-fn releases(ws: &Path) -> Option<Vec<String>> {
+fn digest(id: &serde_json::Value) -> Option<Digest> {
+    Digest::try_from(id.as_str()?.to_owned()).ok()
+}
+
+fn saved(ws: &Path) -> Option<serde_json::Value> {
     let link = ws.join(".git").symlink_metadata();
     let dir = if link.is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
         ws.join(".slopmeister-config")
@@ -69,7 +71,22 @@ fn releases(ws: &Path) -> Option<Vec<String>> {
     if saved["worktree"].as_str() != ws.to_str() {
         return None;
     }
-    let digest = |id: &serde_json::Value| Digest::try_from(id.as_str()?.to_owned()).ok();
+    Some(saved)
+}
+
+/// The release that a restart of this workspace runs, and its planet.
+pub(crate) fn worker(ws: &Path) -> Option<(String, String)> {
+    let saved = saved(ws)?;
+    let planet = saved["plot"]
+        .as_str()
+        .filter(|p| is_word(p, 80) && !p.starts_with('-'))?;
+    Some((digest(&saved["release"])?.as_str().into(), planet.into()))
+}
+
+/// The release that the session state of a workspace names, and the one before it while a file that
+/// a stopped upgrade did not move still names that one.
+fn releases(ws: &Path) -> Option<Vec<String>> {
+    let saved = saved(ws)?;
     let mut used = vec![digest(&saved["release"])?.as_str().to_owned()];
     let previous = &saved["previous"];
     for name in previous["files"].as_object().into_iter().flatten() {

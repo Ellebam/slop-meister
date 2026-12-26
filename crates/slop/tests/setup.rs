@@ -180,6 +180,8 @@ mod names;
 mod overlay;
 #[path = "setup/quality.rs"]
 mod quality;
+#[path = "setup/stored.rs"]
+mod stored;
 
 fn minimal() -> Setup {
     let mut t = Setup::new();

@@ -45,7 +45,7 @@ pub(crate) fn run(shared: bool) -> io::Result<String> {
 #[cfg(test)]
 mod tests;
 
-mod references;
+pub(crate) mod references;
 
 /// Removes the releases that nothing uses. Any doubt keeps all of them.
 pub(crate) fn collect(home: &Path) -> io::Result<(usize, usize)> {

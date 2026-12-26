@@ -55,6 +55,14 @@ The command reads committed data only, checks and renders it privately, then swi
 
 Run `ikarus render --rollback` to swap back to the prior copy and revision. Repeating the same refresh keeps that backup. Each new switch saves the previous files in a private `overlay-backup-*` directory. The `overlay.previous` file identifies the latest backup and checksums. If either copy changed, save your edits separately and restore the expected files before retrying. After interruption, check both copies and their revision markers before any further changes. After rollback, preview and install again if you applied the newer files.
 
+### When a worker still uses an older version
+
+An ordinary restart of a worker runs the stored version that started it. That version reads today's overlay (the private settings). If it cannot read the overlay, the worker cannot restart this way. Before `ikarus render --overlay` and `ikarus render --rollback` write anything, they check each stored version that a worker on this host still uses. They ask if it can read the new overlay and still finds the planets of its workers. If a version can read the live overlay but not the new one, the command stops and changes nothing. It names the version, its workers and the file. For `bots.toml`, it also names the line. Fix the overlay, or restart those workers with `--redispatch --upgrade`, and run the command again.
+
+A version that already cannot read the live overlay stops nothing. The output names that version, the reason and its workers. When a version has more than three workers, the output gives their number and three names. The same applies when a stored version is gone, has changed or cannot answer. A worker whose folder is gone counts as finished, so the check skips it.
+
+`ikarus install` never stops for this reason. A restart reads the live overlay directly, also when it is a linked checkout, so an install takes no restart away. `ikarus install` only tells you which versions already cannot read the overlay, for example after a linked checkout moved. `ikarus install --diff` and `ikarus install --rollback` do not ask. In versions up to 1.2.0, a skill name in `bots.toml` that the version does not know stops a worker from restarting. Later versions restart the worker. An install still refuses such a name.
+
 ## macOS job logs
 
 Before enabling or updating generated jobs such as `slop-meter`, `slop-weekly` and `slop-glean`, check that `~/Library/Logs` is a real directory you own and can write to. Other users must not be able to change its contents. Prepare two regular files per job, for example `slop-weekly.out` for output and `slop-weekly.err` for errors. Only your account should be able to read or write them. Stop if a path uses a link or has unexpected ownership or permissions.
