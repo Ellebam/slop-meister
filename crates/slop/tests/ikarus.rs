@@ -79,6 +79,11 @@ fn platform_from_metrics_and_github() {
 }
 
 #[test]
+fn the_ci_computer_is_there_without_agents_and_metrics() {
+    run_node("fixtures/ikarus/runner.mjs");
+}
+
+#[test]
 fn viewer_and_receiver_reveal() {
     run_node("fixtures/ikarus/show.mjs");
 }

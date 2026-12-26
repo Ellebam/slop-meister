@@ -29,6 +29,8 @@ const HOURLY: usize = 1920;
 const ROUND: usize = 16;
 /// The most job lists in one round.
 const JOB_LISTS: usize = 10;
+/// After so many job lists in a row without an answer, GitHub is away and the round ends.
+const MISSES: usize = 2;
 /// Other agents use the same login, so the last calls before the reset are theirs.
 const RESERVE: i64 = 250;
 /// After a longer pause between two readings nobody saw the events happen, so they are not shown.
@@ -211,6 +213,8 @@ struct Run {
     etag: String,
     /// The jobs were complete at this time. A run that was there before the first reading has none yet.
     known: Option<i64>,
+    /// The last try to read the jobs, also one without an answer.
+    tried: Option<i64>,
     /// When the run was first seen as ended.
     ended: Option<i64>,
     listed: bool,
@@ -476,17 +480,22 @@ impl Github {
         }
     }
 
-    /// Reads the jobs of the open runs, the longest unread one first, and those of an ended run once more.
+    /// Reads the jobs of the open runs, the one with the oldest try first, and those of an ended run once more.
+    /// A run that never answers goes to the end like any other, so it cannot hold back the runs after it.
     fn jobs(&mut self, source: &mut dyn Source) {
         let mut open: Vec<_> = self
             .runs
             .iter()
             .filter(|(_, run)| !run.done)
-            .map(|(id, run)| (run.known, *id))
+            .map(|(id, run)| (run.tried, *id))
             .collect();
         open.sort_unstable();
         let limit = JOB_LISTS.min(ROUND - KINDS.len() * self.repositories.len());
+        let mut misses = 0;
         for (_, id) in open.into_iter().take(limit) {
+            if misses == MISSES {
+                return;
+            }
             let Some(run) = self.runs.get_mut(&id) else {
                 continue;
             };
@@ -495,17 +504,22 @@ impl Github {
                 self.repositories[run.repository].name
             );
             let reply = match self.budget.get(source, &path, &run.etag) {
-                Ok(reply) => reply,
+                Ok(reply) => Some(reply),
                 Err(Miss::Skipped) => continue,
-                Err(Miss::Failed) => return,
+                Err(Miss::Failed) => None,
             };
+            misses = if reply.is_some() { 0 } else { misses + 1 };
             let at = source.now();
-            match (reply.status, reply.body["jobs"].as_array()) {
+            run.tried = Some(at);
+            let (status, etag, body) = reply.map_or((0, String::new(), Value::Null), |r| {
+                (r.status, r.etag, r.body)
+            });
+            match (status, body["jobs"].as_array()) {
                 (304, _) => run.known = Some(at),
                 (200, Some(rows)) => {
                     let label = self.runner.as_ref().map(|r| r.label.as_str());
                     run.known = Some(at);
-                    run.etag = reply.etag;
+                    run.etag = etag;
                     run.complete = rows.iter().all(|j| j["status"] == "completed");
                     run.jobs = rows.iter().filter_map(|j| job(j, label?)).collect()
                 }
