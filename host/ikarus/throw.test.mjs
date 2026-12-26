@@ -5,6 +5,7 @@ import {createCamera} from './gl.mjs';
 import {createCameraRig} from './camera.mjs';
 import {createFling, throwSpeed, FLIGHT} from './fling.mjs';
 import {demoWorld} from './demo.mjs';
+import {OVERSEES} from './sim.mjs';
 import {shapeOf, sizeOf} from './rings.mjs';
 
 const SIZES = [[390, 844], [1440, 900]], length = v => Math.hypot(...v);
@@ -213,6 +214,21 @@ test('the last agent of a planet flies on without a jump when its session moves,
     o.project = to; W.remove(from); rig.relayout('project'); for (let i = 0; i < 12 / dt; i++) { next(dt); const q = at(o); most = Math.max(most, length(q.map((v, k) => v - last[k]))); last = q; }
     assert.ok(length([to.x - start[0], to.z - start[1]]) > 20, `${name}: the new planet keeps its place, so this proves nothing`);
     assert.ok(most / dt < 2700, `${name}: it moves at ${(most / dt).toFixed(0)} px a second`); assert.ok(!fling.flying() && length([o.x - o.tx, o.y - o.ty, o.z - o.tz]) < .1, `${name}: it is not at its new planet`);
+  }
+});
+
+test('a thrown agent that has moved flies on without a jump when a later layout changes its orbit', () => {
+  // Its orbit gets smaller because it leads others now, or it is a bot between two planets and a third one comes or goes.
+  for (const [w, h] of SIZES) for (const kind of ['lead', 'pair']) for (const wait of [30, 200, 395]) {
+    const s = scene(w, h), {W, rig, at, fling} = s, [p, q, r] = [...W.projects].sort((a, b) => a.name < b.name ? -1 : 1), o = W.agents.find(a => a.anchor === p && !a.lead && !a.bot), name = `${w}, ${kind}, ${wait} pictures after the move`, next = thrown(s, o, .8, 300);
+    try {
+      next(); if (kind === 'pair') { o.bot = true; OVERSEES[o.name] = [q.name, r.name]; } else o.project = q; rig.relayout('project'); for (let i = 0; i < wait; i++) next();
+      assert.ok(o.fling?.bound, `${name}: it does not fly any more, so this proves nothing`); let last = at(o); next(); let now = at(o), usual = length(now.map((v, k) => v - last[k])); last = now;
+      if (kind === 'pair') { for (const x of W.agents.filter(a => a.project === p && a !== o)) W.remove(x); W.remove(p); } else o.lead = true; const orbit = o.orad, middle = o.anchor.x; rig.relayout('project');
+      assert.ok(Math.abs(o.orad - orbit) > 1 || Math.abs(o.anchor.x - middle) > 1, `${name}: the orbit stays the same, so this proves nothing`);
+      next(); now = at(o); const step = length(now.map((v, k) => v - last[k])); assert.ok(step < usual + 8, `${name}: one picture moves it by ${step.toFixed(0)} px and the one before by ${usual.toFixed(0)}`);
+      for (let i = 0; i < 700; i++) next(); assert.ok(!fling.flying() && length([o.x - o.tx, o.y - o.ty, o.z - o.tz]) < .1, `${name}: it is not at its place`);
+    } finally { delete OVERSEES[o.name]; }
   }
 });
 
