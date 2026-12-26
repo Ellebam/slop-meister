@@ -147,6 +147,10 @@ fn pictures_come_only_from_named_harmless_files_of_the_worktree() {
     }
     let endless = r#"<svg width="NaN" height="inf"></svg>"#;
     fs::write(folder.join("endless.svg"), endless).unwrap();
+    fs::write(folder.join("two.svg"), format!("{good}\n{good}")).unwrap();
+    fs::write(folder.join("words.svg"), format!("word {good}")).unwrap();
+    let header = "<?xml version=\"1.0\"?>\n<!-- made by a program -->\n";
+    fs::write(folder.join("empty.svg"), header).unwrap();
     for (file, why) in [
         ("../outside.svg", "outside the worktree"),
         ("link.svg", "outside the worktree"),
@@ -164,6 +168,9 @@ fn pictures_come_only_from_named_harmless_files_of_the_worktree() {
         ("capitals.svg", "an outside link is not allowed"),
         ("twice.svg", "a broken tag"),
         ("endless.svg", "needs a viewBox"),
+        ("two.svg", "exactly one <svg>"),
+        ("words.svg", "exactly one <svg>"),
+        ("empty.svg", "it is cut off"),
     ] {
         refused(
             &folder,
@@ -178,9 +185,12 @@ fn pictures_come_only_from_named_harmless_files_of_the_worktree() {
 <rect id="b" CLASS="answer" Data-number="1" tabindex="0" style="INSET:0;fill:url( #b );stroke:#ff0000"/></svg>"##;
     fs::write(folder.join("loose.svg"), loose).unwrap();
     fs::write(folder.join("good.svg"), good).unwrap();
+    fs::write(folder.join("exported.svg"), format!("{header}{good}\n")).unwrap();
     let two = "picture: good.svg | One | below\n".repeat(2);
-    let three = format!("{WORDS}{two}picture: loose.svg | Three | below\n");
-    let out = build(&folder, &three);
+    let four = format!(
+        "{WORDS}{two}picture: loose.svg | Three | below\npicture: exported.svg | Four | below\n"
+    );
+    let out = build(&folder, &four);
     assert!(
         out.status.success(),
         "{}",
@@ -192,4 +202,5 @@ fn pictures_come_only_from_named_harmless_files_of_the_worktree() {
     // Two drawings with the same names inside do not mix, and their lines stay as they are.
     assert!(page.contains(r#"d="M 1 1 L 8 8""#));
     assert!(page.contains(r##"id="p1-a""##) && page.contains(r##"href="#p2-a""##));
+    assert!(page.contains(r##"href="#p4-a""##));
 }
