@@ -1,9 +1,18 @@
 use super::{
-    orca,
+    orca_raw,
     terminal::{records, write},
 };
 use crate::workspace;
-use std::{fs, os::unix::fs::MetadataExt, path::Path};
+use serde_json::Value;
+use std::{
+    fs,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const RETRY_WINDOW: Duration = Duration::from_secs(5);
+const RETRY_PAUSE: Duration = Duration::from_millis(250);
 
 fn valid(value: &str, prefix: &str) -> bool {
     value.strip_prefix(prefix).is_some_and(|id| {
@@ -45,6 +54,60 @@ pub fn bootstrap() -> Result<(), String> {
     if !valid(&handle, "term_") {
         return Err("invalid terminal".into());
     }
+    let mut deadline: Option<Instant> = None;
+    let mut retries = 0;
+    let binding = loop {
+        let mut retry = false;
+        let result = bind(&state, &handle, previous.as_deref(), task, |args| {
+            let timeout = match deadline {
+                Some(end) => end.saturating_duration_since(Instant::now()),
+                None => Duration::from_secs(30),
+            };
+            let call = format!("{} {}", args[0], args[1]);
+            if timeout.is_zero() {
+                return Err(format!("Orca {call}: timeout"));
+            }
+            orca_raw(args, timeout).map_err(|error| {
+                let code = error.code();
+                retry = args[1] != "run-create"
+                    && matches!(code, "stable_pane_required" | "terminal_handle_stale");
+                format!("Orca {call}: {code}")
+            })
+        });
+        if !retry || retries == 2 {
+            break result?;
+        }
+        let end = deadline.get_or_insert_with(|| Instant::now() + RETRY_WINDOW);
+        if Instant::now() + RETRY_PAUSE >= *end {
+            break result?;
+        }
+        retries += 1;
+        std::thread::sleep(RETRY_PAUSE);
+        // Never switch tasks or turn a lost saved Run into a fresh creation.
+        if workspace::verify(&ws)? != state || saved(&path)? != previous {
+            return Err("workspace or saved inbox changed".into());
+        }
+    };
+    let run = &binding["run"];
+    let id = run["id"].as_str().ok_or("missing inbox")?;
+    if !valid(id, "run_")
+        || run["coordinator_handle"] != handle
+        || run["objective"] != task
+        || run["legacy"] != 0
+        || previous.as_deref().is_some_and(|p| p != id)
+    {
+        return Err("foreign inbox binding".into());
+    }
+    write(&path, &format!("{id}\n"), 0o600)
+}
+
+fn bind(
+    state: &Value,
+    handle: &str,
+    previous: Option<&str>,
+    task: &str,
+    mut orca: impl FnMut(&[&str]) -> Result<Value, String>,
+) -> Result<Value, String> {
     let list = orca(&["terminal", "list", "--limit", "1000"])?;
     let mut matching = list["terminals"]
         .as_array()
@@ -59,39 +122,28 @@ pub fn bootstrap() -> Result<(), String> {
     {
         return Err("unconfirmed terminal".into());
     }
-    let current = orca(&["orchestration", "run-current", "--from", &handle, "--full"])?;
-    let binding = if !current.get("run").ok_or("missing binding")?.is_null() {
-        current
-    } else if let Some(id) = previous.as_deref() {
+    let current = orca(&["orchestration", "run-current", "--from", handle, "--full"])?;
+    if !current.get("run").ok_or("missing binding")?.is_null() {
+        Ok(current)
+    } else if let Some(id) = previous {
         orca(&[
             "orchestration",
             "run-use",
             "--id",
             id,
             "--from",
-            &handle,
+            handle,
             "--full",
-        ])?
+        ])
     } else {
         orca(&[
             "orchestration",
             "run-create",
             "--from",
-            &handle,
+            handle,
             "--objective",
             task,
             "--full",
-        ])?
-    };
-    let run = &binding["run"];
-    let id = run["id"].as_str().ok_or("missing inbox")?;
-    if !valid(id, "run_")
-        || run["coordinator_handle"] != handle
-        || run["objective"] != task
-        || run["legacy"] != 0
-        || previous.as_deref().is_some_and(|p| p != id)
-    {
-        return Err("foreign inbox binding".into());
+        ])
     }
-    write(&path, &format!("{id}\n"), 0o600)
 }

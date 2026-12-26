@@ -748,6 +748,31 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
 /// An answer on the board names the Run that asked. A restarted worker sits in a new terminal and must still get it.
 #[test]
 fn a_restarted_worker_keeps_its_run() {
+    restart_inbox("ready", 1, None);
+}
+
+#[test]
+fn a_restarted_worker_keeps_its_run_after_a_brief_refusal() {
+    restart_inbox("run-use", 2, None);
+}
+
+#[test]
+fn a_restarted_worker_can_retry_the_binding_check() {
+    restart_inbox("run-current", 1, None);
+}
+
+#[test]
+fn a_restarted_worker_stops_if_another_run_appears() {
+    restart_inbox("foreign", 1, Some("foreign inbox binding"));
+}
+
+#[test]
+fn a_restarted_worker_reports_a_lasting_refusal() {
+    restart_inbox("always", 3, Some("terminal_handle_stale"));
+    restart_inbox("missing", 1, Some("run_not_found"));
+}
+
+fn restart_inbox(refusal: &str, attempts: usize, failure: Option<&str>) {
     let w = World::new();
     let ws = w.home.join("demo");
     private_dir(&ws);
@@ -759,10 +784,29 @@ fn a_restarted_worker_keeps_its_run() {
 set -eu
 echo "$*" >> "$HOME/orca-calls"
 run() { printf '{"ok":true,"result":{"run":{"id":"%s","objective":"demo","coordinator_handle":"term_new","legacy":0}}}' "$1"; }
+refuse() {
+    printf '{"ok":false,"error":{"code":"%s"}}' "$1"
+    exit 1
+}
+if ! test -f "$HOME/refused"; then
+    case "$REFUSAL $2" in
+        "run-current run-current"|"run-use run-use"|"foreign run-use")
+            touch "$HOME/refused"
+            refuse stable_pane_required ;;
+    esac
+elif test "$REFUSAL $2" = "foreign run-current"; then
+    run run_other
+    exit 0
+fi
 case "$1 $2" in
     "terminal list") printf '{"ok":true,"result":{"truncated":false,"terminals":[{"handle":"term_new","worktreePath":"%s/demo"}]}}' "$HOME" ;;
     "orchestration run-current") echo '{"ok":true,"result":{"run":null}}' ;;
-    "orchestration run-use") run "$4" ;;
+    "orchestration run-use")
+        case "$REFUSAL" in
+            always) refuse terminal_handle_stale ;;
+            missing) refuse run_not_found ;;
+        esac
+        run "$4" ;;
     "orchestration run-create") run run_other ;;
 esac
 "#,
@@ -777,13 +821,24 @@ esac
         .current_dir(&ws)
         .env("PLOT_SESSION_ORCA", &orca)
         .env("ORCA_TERMINAL_HANDLE", "term_new")
+        .env("REFUSAL", refusal)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{out:?}");
+    if let Some(code) = failure {
+        assert!(!out.status.success(), "{out:?}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains(code), "{error}");
+        if refusal != "foreign" {
+            assert!(error.contains("run-use"), "{error}");
+        }
+    } else {
+        assert!(out.status.success(), "{out:?}");
+    }
     let records = w.home.join("installed/tmp/plot-session");
     let run = fs::read_to_string(records.join("demo.run")).unwrap();
     assert_eq!(run.trim(), "run_abcdef");
     let calls = fs::read_to_string(w.home.join("orca-calls")).unwrap();
     assert!(calls.contains("run-use --id run_abcdef --from term_new"));
+    assert_eq!(calls.matches("run-use").count(), attempts, "{calls}");
     assert!(!calls.contains("run-create"), "{calls}");
 }
