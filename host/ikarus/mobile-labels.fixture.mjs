@@ -29,16 +29,22 @@ export function liveFixtures(now) {
   };
 }
 
+// The clock runs here and not in the page, so a page that hangs cannot hold it.
+const within = (work, ms, late) => { let timer; return Promise.race([work, new Promise((done, fail) => { timer = setTimeout(() => late(done, fail), ms); })]).finally(() => clearTimeout(timer)); };
+
 // One picture moves the page by at most 0.1 s, however long it takes to draw, so a slow machine needs the same pictures and more time. This wait gives up only when both are used up: `timeout` and `pictures`. A page that draws almost nothing fails at `end`.
-export async function waitDrawn(page, done, arg = null, {timeout = 15000, pictures = 60, end = 150000} = {}) {
-  const frames = () => page.evaluate(() => window.__ikarus.frames), from = await frames(), began = performance.now();
-  for (let left = timeout; ; left = Math.max(1, Math.min(timeout, end - (performance.now() - began)))) {
-    try { return await page.waitForFunction(done, arg, {timeout: left}); } catch (error) {
-      if (error.name !== 'TimeoutError') throw error;
-      const drawn = await frames() - from, spent = performance.now() - began;
-      if (drawn >= pictures || spent >= end) throw new Error(`not done after ${drawn} pictures in ${(spent / 1000).toFixed(0)} s`, {cause: error});
+export function waitDrawn(page, done, arg = null, {timeout = 15000, pictures = 60, end = 150000} = {}) {
+  const frames = () => page.evaluate(() => window.__ikarus.frames), began = performance.now();
+  const wait = async () => {
+    for (const from = await frames(); ;) {
+      try { return await page.waitForFunction(done, arg, {timeout}); } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
+        const drawn = await frames() - from;
+        if (drawn >= pictures) throw new Error(`not done after ${drawn} pictures in ${((performance.now() - began) / 1000).toFixed(0)} s`, {cause: error});
+      }
     }
-  }
+  };
+  return within(wait(), end, (_, fail) => fail(new Error(`fewer than ${pictures} pictures and not done in ${end / 1000} s`)));
 }
 
 // The page draws its labels less often than it moves the camera, and a label can still change its place in the next picture.
@@ -54,7 +60,7 @@ export async function waitSettled(page, label, {minDist = 0, maxDist = 1e9} = {}
       return cam.dist > minDist && cam.dist < maxDist && last?.camera === camera && last.labels === labels;
     }, {minDist, maxDist});
   } catch (error) {
-    const last = await page.evaluate(() => window.lastPicture);
+    const last = await within(page.evaluate(() => window.lastPicture), 5000, done => done('the page does not answer'));
     throw new Error(`${label}: camera or labels did not settle, ${error.message}, last two pictures: ${JSON.stringify(last)}`, {cause: error});
   }
 }
