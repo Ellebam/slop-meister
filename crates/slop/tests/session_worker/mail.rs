@@ -2,13 +2,7 @@ use super::*;
 
 fn send(ws: Option<&Path>, params: &str, code: i32, count: usize) -> Value {
     let w = World::new();
-    let config = w.home.join(".slopmeister-config");
-    fs::create_dir(&config).unwrap();
-    slop_core::state::save(
-        &config.join("state.json"),
-        &json!({"manager_run":"paired:bot:Demo"}),
-    )
-    .unwrap();
+    save_manager(&w);
     let mut args = params.split_whitespace();
     let mut cmd = w.slop(&["mail", args.next().unwrap(), "--workspace"]);
     cmd.arg(ws.unwrap_or(&w.home))
@@ -264,6 +258,7 @@ fn rejected_or_misdirected_manager_mail_never_succeeds_or_resends() {
 
 fn settle(subject: &str, extra: &[&str], code: i32) -> (Value, Vec<String>, usize) {
     let w = World::new();
+    save_manager(&w);
     let mut cmd = w.slop(&["mail", "send", "--workspace"]);
     cmd.arg(&w.home)
         .arg(format!("--subject={subject}"))
@@ -406,4 +401,92 @@ fn a_long_wait_is_cut_and_the_reply_says_so() {
     let refused = result(&mut cmd, 1);
     assert!(refused["error"].as_str().unwrap().contains("--wait-ms"));
     assert!(!w.home.join("calls").exists());
+}
+
+fn save_manager(w: &World) {
+    let config = w.home.join(".slopmeister-config");
+    fs::create_dir(&config).unwrap();
+    slop_core::state::save(
+        &config.join("state.json"),
+        &json!({"manager_run":"paired:bot:Demo"}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn manager_route_only_changes_after_a_confirmed_local_miss() {
+    let to = ["--to", "bot:Demo"];
+    let (local, calls, _) = settle("test", &to, 0);
+    assert_eq!(calls.len(), 1);
+    assert!(!calls[0].contains("--on "));
+
+    for subject in ["missing-local", "missing-absent", "missing-runtime"] {
+        let (receipt, calls, mails) = settle(subject, &to, 0);
+        if subject == "missing-runtime" {
+            assert_eq!(calls.len(), 3);
+            assert!(calls[1].starts_with("orchestration request-show "));
+            assert!(calls[1].contains(number(&calls[0])));
+        }
+        let sends: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("orchestration send "))
+            .collect();
+        assert_eq!((sends.len(), mails), (2, 1), "{calls:?}");
+        assert!(!sends[0].contains("--on "));
+        assert!(sends[1].contains("--on paired --from term_test --to bot:Demo --type handoff "));
+        assert_eq!(receipt["to"], "paired:bot:Demo");
+        assert_eq!(receipt["send_request_id"], number(sends[1]));
+    }
+    assert_eq!(local["to"], "bot:Demo");
+}
+
+#[test]
+fn manager_route_keeps_other_refusals_and_unknown_outcomes_local() {
+    for (subject, to, sent) in [
+        ("missing-local", "bot:Other", json!(false)),
+        ("refused", "bot:Demo", json!(false)),
+        ("unknown-bot", "bot:Demo", json!(false)),
+        ("unknown-bot", "bot:Sample", json!(false)),
+        ("uncertain", "bot:Demo", json!("unknown")),
+        ("wrong-target", "bot:Demo", json!("unknown")),
+    ] {
+        let (receipt, calls, _) = settle(subject, &["--to", to], 1);
+        assert_eq!(receipt["sent"], sent, "{receipt}");
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| c.starts_with("orchestration send "))
+                .count(),
+            1,
+            "{calls:?}"
+        );
+        assert!(!calls[0].contains("--on "));
+        if to == "bot:Other" {
+            assert!(
+                receipt["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("<host>:bot:Other")
+            );
+        }
+        assert_eq!(receipt["to"], to);
+    }
+}
+
+#[test]
+fn manager_route_never_repeats_a_possibly_delivered_request() {
+    let to = ["--to", "bot:Demo"];
+    let retry = [&to[..], &["--retry-request", "req_old"]].concat();
+    for (subject, args) in [
+        ("missing-uncertain", &to[..]),
+        ("missing-runtime-unknown", &to[..]),
+        ("missing-retry", &retry[..]),
+    ] {
+        let (receipt, calls, mails) = settle(subject, args, 1);
+        assert_eq!(receipt["sent"], "unknown");
+        assert_eq!(receipt["send_request_id"], number(&calls[0]));
+        assert_eq!((calls.len(), mails), (2, 0), "{calls:?}");
+        assert!(calls[1].starts_with("orchestration request-show "));
+        assert_eq!(receipt["to"], "bot:Demo");
+    }
 }

@@ -264,6 +264,32 @@ fn refusal(error: &Value, args: &[&str]) -> String {
     text
 }
 
+// Some Orca versions report a local miss as a runtime error. Ignore any host suggestion.
+fn runtime_miss(error: &Value, target: Option<&str>) -> bool {
+    let Some(name) = target.and_then(|to| to.strip_prefix("bot:")) else {
+        return false;
+    };
+    error["code"] == "runtime_error"
+        && error["message"]
+            .as_str()
+            .and_then(|s| s.lines().next())
+            .and_then(|line| {
+                line.strip_prefix(&format!("There is no bot named {name} on this computer"))
+            })
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('.'))
+}
+
+struct Refusal {
+    reason: String,
+    missing_bot: bool,
+}
+
+impl Refusal {
+    fn receipt(self) -> Value {
+        json!({"sent":false,"message_id":null,"send_request_id":null,"error":self.reason})
+    }
+}
+
 /// Sends one mail and settles a lost reply. Every attempt carries the same request number,
 /// and Orca delivers a number once.
 pub(crate) fn send_once(
@@ -272,19 +298,29 @@ pub(crate) fn send_once(
     message: &str,
     limit: Duration,
 ) -> Value {
+    attempt(args, retry, message, limit).unwrap_or_else(Refusal::receipt)
+}
+
+fn attempt(
+    args: &[&str],
+    retry: Option<&str>,
+    message: &str,
+    limit: Duration,
+) -> std::result::Result<Value, Refusal> {
     let number = retry.map_or_else(crate::clients::uuid, str::to_owned);
     let mut args = args.to_vec();
     args.extend(["--retry-request", &number]);
     let show = ["orchestration", "request-show", "--request", &number];
     let target = args.windows(2).find(|a| a[0] == "--to").map(|a| a[1]);
-    let refused = |reason: &str| json!({"sent":false,"message_id":null,"send_request_id":null,"error":reason});
-    let settled = |result: &Value| match message_id(result, target) {
-        Some(msg) => json!({"sent":true,"message_id":msg,"send_request_id":number}),
-        None => {
-            json!({"sent":"unknown","message_id":null,"send_request_id":number,"error":format!(
+    let settled = |result: &Value| {
+        Ok(match message_id(result, target) {
+            Some(msg) => json!({"sent":true,"message_id":msg,"send_request_id":number}),
+            None => {
+                json!({"sent":"unknown","message_id":null,"send_request_id":number,"error":format!(
             "send outcome unknown; run `{} {} --json`",
             crate::clients::quote(&binary().to_string_lossy()), show.join(" "))})
-        }
+            }
+        })
     };
     let pause = Duration::from_secs(2);
     let start = Instant::now();
@@ -294,6 +330,7 @@ pub(crate) fn send_once(
     };
     let mut resend = true;
     let mut denied = None;
+    let mut do_not_repeat = false;
     let mut accepted = false;
     // The caller's number belongs to an earlier send that may have arrived.
     let mut maybe_sent = retry.is_some();
@@ -308,13 +345,24 @@ pub(crate) fn send_once(
             }
             let error = &reply["error"];
             let data = &error["data"];
-            if error["code"] == "request_mismatch" || !maybe_sent && data["requestSent"] == false {
-                return refused(&refusal(error, &args));
+            // Only a definitive refusal of the first attempt can change the destination.
+            let definite =
+                reply["ok"] == false && data["committed"] != true && data["recovery"].is_null();
+            let runtime = runtime_miss(error, target);
+            let missing = error["code"] == "bot_not_found" || runtime;
+            let refused = || Refusal {
+                reason: refusal(error, &args),
+                missing_bot: !maybe_sent && definite && missing,
+            };
+            // For a text match require an absent request even if requestSent is false.
+            if error["code"] == "request_mismatch"
+                || !runtime && !maybe_sent && data["requestSent"] == false
+            {
+                return Err(refused());
             }
-            // Orca adds `recovery` when it does not know the outcome itself.
-            denied =
-                (reply["ok"] == false && data["committed"] != true && data["recovery"].is_null())
-                    .then(|| refusal(error, &args));
+            // An uncertain write or a missing bot cannot be resolved by another send.
+            do_not_repeat = missing || data["committed"] == true || !data["recovery"].is_null();
+            denied = definite.then(refused);
             maybe_sent = true;
         }
         let (code, reply) = call(&[&show[..], &["--json", "--full"]].concat(), "");
@@ -329,16 +377,16 @@ pub(crate) fn send_once(
             return settled(&state["receipt"]);
         }
         let absent = state["state"] == "absent";
-        if absent && let Some(reason) = &denied {
+        if absent && let Some(reason) = denied.take() {
             return if accepted {
                 settled(&Value::Null)
             } else {
-                refused(reason)
+                Err(reason)
             };
         }
         // The caller's number may belong to another mail. Orca compares both on a repeat.
         resend = absent || completed;
-        if start.elapsed() + pause >= limit {
+        if resend && do_not_repeat || start.elapsed() + pause >= limit {
             return settled(&Value::Null);
         }
         std::thread::sleep(pause);
@@ -376,35 +424,56 @@ fn send(m: &ArgMatches) -> Result<Value> {
     let message = body(m)?;
     let ws =
         fs::canonicalize(arg(m, "workspace").unwrap_or(".")).map_err(|_| "invalid workspace")?;
-    let manager;
-    let target = match arg(m, "to") {
+    let manager = std::cell::LazyCell::new(|| inbox::manager(&ws));
+    let mut target = match arg(m, "to") {
         Some(to) => to,
-        None => {
-            manager = inbox::manager(&ws)?;
-            &manager
-        }
+        None => manager.as_deref().map_err(|e| *e)?,
     };
     let (host, to, bot) = route(target)?;
-    let mut args = vec!["orchestration", "send"];
-    if let Some(alias) = host {
-        args.extend(["--on", alias])
-    }
-    args.extend(["--from", &handle, "--to", to]);
-    if let Some(kind) = arg(m, "type").or(bot.then_some("status")) {
-        if !matches!(kind, "status" | "question" | "handoff" | "escalation") {
-            return Err("invalid --type");
+    let args = |host, report| {
+        let mut args = vec!["orchestration", "send"];
+        if let Some(alias) = host {
+            args.extend(["--on", alias])
         }
-        // Orca records status without waking the bot, even for an explicit block.
-        let report = bot
-            && kind == "status"
-            && (arg(m, "to").is_none() || inbox::manager(&ws).as_deref() == Ok(target));
-        args.extend(["--type", if report { "handoff" } else { kind }])
-    }
-    finish_args(m, subject, &mut args)?;
+        args.extend(["--from", &handle, "--to", to]);
+        if let Some(kind) = arg(m, "type").or(bot.then_some("status")) {
+            if !matches!(kind, "status" | "question" | "handoff" | "escalation") {
+                return Err("invalid --type");
+            }
+            // Status alone does not wake the manager.
+            args.extend([
+                "--type",
+                if report && kind == "status" {
+                    "handoff"
+                } else {
+                    kind
+                },
+            ])
+        }
+        finish_args(m, subject, &mut args)?;
+        Ok(args)
+    };
+    let initial = args(host, bot && manager.as_deref() == Ok(target))?;
     let run = (wait > 0)
         .then(|| inbox::current(&ws, &handle))
         .transpose()?;
-    let mut result = send_once(&args, arg(m, "retry-request"), &message, SETTLE);
+    let mut result = match attempt(&initial, arg(m, "retry-request"), &message, SETTLE) {
+        Ok(receipt) => receipt,
+        Err(failure)
+            if failure.missing_bot
+                && host.is_none()
+                && bot
+                && let Ok(saved) = manager.as_deref()
+                && let Ok((Some(remote), name, true)) = route(saved)
+                && name == to
+                && !crate::worker::is_local_host(remote) =>
+        {
+            target = saved;
+            send_once(&args(Some(remote), true)?, None, &message, SETTLE)
+        }
+        Err(failure) => failure.receipt(),
+    };
+    result["to"] = target.into();
     result["ok"] = json!(result["sent"] == true);
     result["check_request_id"] = Value::Null;
     result["received"] = json!([]);

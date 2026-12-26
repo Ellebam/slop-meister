@@ -2358,6 +2358,99 @@ fn a_lost_agent_gets_its_own_window_and_a_restart_ends_it() {
     assert_eq!(p.stall(&w, &gone, 75 * MINUTE), Some("nudge"));
 }
 
+fn dated_wait(line: &str, written: &str, due: &str) {
+    let ms = |s: &str| parse_rfc3339_ms(&json!(s)).unwrap();
+    let (written, due) = (ms(written), ms(due));
+    let w = member();
+    let mut p = Progress::default();
+    let r = json!({"activityRead":true,"state":"done","waiting":true,
+        "waitingOn":format!("build, look again {line}"),"notesAt":written});
+    if due > written {
+        assert_eq!(p.wait(&w, &r, due - 1), None, "{line}");
+    }
+    assert_eq!(
+        p.wait(&w, &r, due.max(written)).expect(line)["review"],
+        "wait-over"
+    );
+}
+
+#[test]
+fn dated_waits_cross_midnight_and_new_year() {
+    dated_wait(
+        "1 Jan 00:00 UTC",
+        "2026-12-30T23:59:00Z",
+        "2027-01-01T00:00:00Z",
+    );
+    dated_wait(
+        "2027-01-01T00:00Z",
+        "2026-12-31T23:59:00Z",
+        "2027-01-01T00:00:00Z",
+    );
+}
+
+#[test]
+fn dated_waits_respect_leap_days_and_past_dates() {
+    dated_wait(
+        "2028-02-29 16:00 UTC",
+        "2028-02-28T15:00:00Z",
+        "2028-02-29T16:00:00Z",
+    );
+    dated_wait(
+        "2026-12-25 16:00 UTC",
+        "2026-12-26T15:00:00Z",
+        "2026-12-25T16:00:00Z",
+    );
+}
+
+#[test]
+fn dated_waits_fall_back_to_the_clock_for_invalid_or_distant_dates() {
+    let written = "2026-12-26T15:00:00Z";
+    for line in [
+        "2026-02-29 16:00 UTC",
+        "2027-01-10 16:00 UTC",
+        "2062-12-27T16:00Z",
+        "1 Feb 16:00 UTC",
+    ] {
+        dated_wait(line, written, "2026-12-26T16:00:00Z");
+    }
+    dated_wait(
+        "29 Feb 16:00 UTC",
+        "2028-12-26T15:00:00Z",
+        "2028-12-26T16:00:00Z",
+    );
+    dated_wait("2027-01-09 15:00 UTC", written, "2027-01-09T15:00:00Z");
+}
+
+#[test]
+fn dated_waits_correct_an_unsent_clock_saved_by_an_older_version() {
+    let w = member();
+    let line = "build, look again 4 Jan 00:30 UTC";
+    let r = json!({"activityRead":true,"state":"done","waiting":true,
+        "waitingOn":line,"notesAt":MINUTE});
+    let mut saved = Progress::default().record(&w);
+    saved["wait"] = json!({"line":line,"due":30 * MINUTE,"sent":false});
+    let mut p = Progress::load_row(&saved).unwrap();
+    assert_eq!(p.wait(&w, &r, 30 * MINUTE), None);
+    assert!(p.wait(&w, &r, (3 * 24 * 60 + 30) * MINUTE).is_some());
+}
+
+#[test]
+fn dated_waits_do_not_delay_a_lost_agent() {
+    let w = member();
+    for clock in ["00:30 UTC", "4 Jan 00:30 UTC"] {
+        let mut p = Progress::default();
+        let mut r = json!({"activityRead":true,"state":"done","waiting":true,"wait":null,
+            "waitingOn":format!("build, look again {clock}"),"notesAt":MINUTE});
+        assert_eq!(p.wait(&w, &r, 31 * MINUTE).is_some(), clock == "00:30 UTC");
+        assert_eq!(p.stall(&w, &r, 31 * MINUTE), None);
+        r["state"] = ORPHAN.into();
+        assert_eq!(p.wait(&w, &r, 32 * MINUTE), None);
+        assert_eq!(p.stall(&w, &r, 32 * MINUTE), None);
+        assert_eq!(p.stall(&w, &r, 47 * MINUTE - 1), None);
+        assert_eq!(p.stall(&w, &r, 47 * MINUTE), Some("nudge"));
+    }
+}
+
 #[test]
 fn a_wait_gets_one_wake_after_its_time_and_one_more_after_eight_hours() {
     const HOUR: u64 = 60 * MINUTE;
