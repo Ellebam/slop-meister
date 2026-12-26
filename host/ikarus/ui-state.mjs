@@ -5,7 +5,7 @@ export const LEGACY_DZ_WIDTH_KEY = 'ikarus-decisions-width';
 const PANELS = new Set(['board', 'dz']);
 const BOARD_SORTS = new Set(['group', 'state', 'name']);
 const DZ_SORTS = new Set(['wait', 'agent']);
-const MODES = new Set(['project', 'boss']);
+const MODES = new Set(['project', 'machine', 'boss']);
 const MAX_ID = 256;
 
 const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};

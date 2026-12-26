@@ -200,6 +200,7 @@ export function stepRoute(o, vdt, core) {
   r.t += vdt;
   const u = r.t <= r.delay ? 0 : clamp((r.t - r.delay) / r.dur, 0, 1), k = smoother(u), b = 4 * k * (1 - k), p1 = r.p1 || goalOf(o);
   o.x = r.p0[0] + (p1[0] - r.p0[0]) * k + r.a[0] * b; o.y = r.p0[1] + (p1[1] - r.p0[1]) * k + r.a[1] * b; o.z = r.p0[2] + (p1[2] - r.p0[2]) * k + r.a[2] * b;
+  if (r.size !== undefined) o.r = r.size + (o.tr - r.size) * k;
   if (r.alpha !== undefined) o.vis = r.alpha + (o.tvis - r.alpha) * k;
   if (core && o !== core && o.tvis > .02 && core.tvis > .02 && u < 1) {
     const vx = o.x - core.x, vy = o.y - core.y, vz = o.z - core.z, d = Math.sqrt(vx * vx + vy * vy + vz * vz);

@@ -33,6 +33,9 @@ export function addDrawing(E) {
       E.flatRing(o.x, o.y, o.z, a.orad, -1.15, C.files, E.phone ? .22 : .17, E.phone ? 28 : 40, a.otilt, 0, 1, a.onode);
     }
   };
+  // Machine: the piece of the round under each agent has the colour of its planet, so the agents of one planet share one coloured arc.
+  E.rounds = () => { for (const a of E.W.agents) { const m = a.anchor; if (!m?.span || !E.inFocus(a) || a.route || m.route || a.vis < .2) continue;
+    E.flatRing(m.x, m.y, m.z, a.orad, -2.4, E.THEME.planet(a.project), .75 * a.vis, 48, 0, Math.atan2(a.z - m.z, a.x - m.x) - a.slot / 2, a.slot / TAU); } };
   E.beacon = (o, rad) => { const c = ['failed', 'approval'].includes(o.why) ? C.fail : C.need, t = reduce ? .4 : E.t;
     for (let i = 0; i < 2; i++) { const k = (t * .55 + i / 2) % 1; E.bbArc(o.x, o.y, o.z, rad * (1 + k * .9), 0, TAU, -1.5, c, (1 - k) * .95 * o.vis, 30); }
     E.sp(o.x, o.y, o.z, rad * 2.2, c, (.2 + .14 * sin(t * 5)) * o.vis, 0); };

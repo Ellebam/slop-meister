@@ -144,11 +144,11 @@ export function boot(THEME, makeWorld, tag) {
     if (openCard) { if (E.phone && !board.hidden) bd.toggle(false); card.hidden = false; cardSheet.apply(); fillCard(); } else if (!card.hidden) card.hidden = true;
     if (!fly) { cs.free = true; cs.flyDist = 0; margins(); return; }
     rig.clearPanelSaved(); margins(); cs.home = false; cs.free = false; cs.manual = false;
-    cs.flyDist = (o.type === 'project' ? 58 : o.type === 'core' ? 50 : 42) * (W.portrait ? 1.3 : 1); }
+    cs.flyDist = W.mode === 'machine' && o.span ? (o.span + o.foot) / TV * 1.35 / min(1, innerWidth / innerHeight) : (o.type === 'project' ? 58 : o.type === 'core' ? 50 : 42) * (W.portrait ? 1.3 : 1); }
   E.select = select;
   function closeCard() { const back = bd.ret; select(null); if (back) bd.toggle(true); }
   function setMode(mode) { playback.exit(); clearTimeout(resting); fling.letGo(); keyed = null; rig.clearPanelSaved(); const changed = mode !== W.mode, travel = rig.relayout(mode); E.markDirty(); uiState.update(s => { s.view.mode = mode; });
-    if (mode === 'boss' || (!E.phone && !dz.hidden && dz.dataset.full !== '1' && card.hidden)) { cs.free = true; cs.flyDist = 0; goHome(travel); }
+    if (mode !== 'project' || (!E.phone && !dz.hidden && dz.dataset.full !== '1' && card.hidden)) { cs.free = true; cs.flyDist = 0; goHome(travel); }
     else if (cs.auto && !cs.manual && !W.sel && E.now >= cs.userUntil) goHome(travel);
     else if (changed) rig.recentre(travel);
     rig.syncTree();
@@ -245,7 +245,7 @@ export function boot(THEME, makeWorld, tag) {
       const cdt = active ? vdt : calmDt; calmDt = 0; lastDrawMs = nowMs;
       if (!reduce || E.frames < 90) { for (const a of W.agents) a.cloud.step(E.t, cdt, a.state === 'work' ? 2 : a.state === 'think' || a.state === 'done' || a.state === 'harvest' || (a.state === 'gone' && a.end === 'harvest') ? 1 : 0); const b = W.busy(); W.core.cloud.step(E.t, cdt, b >= 8 ? 2 : b >= 4 ? 1 : 0); }
       R.begin(); THEME.background(E);
-      if (W.mode === 'project') E.orbits();
+      if (W.mode === 'project') E.orbits(); else if (W.mode === 'machine') E.rounds();
       if (E.bossK > .02) for (const a of W.agents) { const b = a.boss || W.hubs.you; R.seg(a.x, a.y, a.z, b.x, b.y, b.z, -1.2, .62, .72, 1, .1 * E.bossK, .42 * E.bossK); }
       for (const o of W.objs) if (o.vis > .02) THEME.draw[o.type](E, o);
       const view = E.historyView || W;

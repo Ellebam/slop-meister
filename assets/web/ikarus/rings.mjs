@@ -7,8 +7,8 @@ const TALL = 390 / 844, BARS = 161, share = (v, from, to) => clamp(Math.log(v / 
 export const shapeOf = (w, h) => ({wide: share(w / h, TALL, 1.6) + share(w / max(120, h - BARS), 2.1, 3.7), small: clamp((720 - min(w, h)) / 290, 0, 1)});
 // A small screen shows every object a little larger.
 export const sizeOf = small => 1 + .2 * small;
-// The camera looks from higher up at a tall window, and at the rings more than at the tree.
-export const pitchOf = (mode, wide) => lerp(1, mode === 'project' ? .7 : .5, min(1, wide));
+// The camera looks from higher up at a tall window, at the rings more than at the tree, and at the computers with their agents most of all.
+export const pitchOf = (mode, wide) => lerp(1, {project: .7, machine: .95}[mode] ?? .5, min(1, wide));
 
 // Good distances for seven shapes. ia, ib: the half axes of the inner ring, ic: how far it moves towards the reader. rx, rz: the way of the plots. oa, ob: the outer ring, up: how far its lower part comes in.
 // The names give the place of each service in degrees, 0 is the far side and 90 the right.

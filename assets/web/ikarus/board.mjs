@@ -16,6 +16,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
   const groups = () => sort !== 'group' ? [{title: 'All agents · ' + SORTS[sort][0], list: flat()}] : allGroups().map(g => ({...g, list: g.list.filter(a => !a.hidden)}));
   function allGroups() { const rank = W.mode === 'boss' ? bossOrder(W) : [], at = l => rank.includes(l) ? rank.indexOf(l) : rank.length;
     if (W.mode === 'boss') return [...W.leads].sort((a, b) => at(a) - at(b) || byName(a, b)).map(l => ({title: l.name + ' and team' + (l.boss ? ' · reports to ' + l.boss.name : ''), list: [l].concat(W.agents.filter(a => a.boss === l && !a.lead)), lead: l})).concat([{title: 'Report to you', list: W.directs}]);
+    if (W.mode === 'machine') return W.machines.map(m => ({title: m.name, list: W.agents.filter(a => a.machine === m)}));
     return W.projects.map(p => ({title: shownName(p), list: W.agents.filter(a => a.project === p), p})); }
   function buildBoard() { rows = []; heads = []; hosts = []; const frag = document.createDocumentFragment(); $('board-title').textContent = 'Agents · ' + (sort === 'group' ? 'by ' + (W.mode === 'project' ? 'planet' : W.mode) : SORTS[sort][0]); for (const s of document.querySelectorAll('#board-tools [data-sort]')) s.setAttribute('aria-pressed', String(s.dataset.sort === sort));
     // the live Agents panel opens with the state of each host in every grouping
@@ -35,7 +36,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
     if (lines.empty) out.push(el('p', 'sum', 'Nothing docked today')); for (const line of sums) out.push(el('p', 'sum', line)); done.replaceChildren(...out); }
   function refreshBoard() { if (sort !== 'group') { const now = flat(); if (now.length !== rows.length || now.some((a, i) => rows[i].a !== a)) { const at = body.scrollTop; buildBoard(); body.scrollTop = at; return; } }
     for (const h of hosts) setTxt(h.p, h.m.name + ' · ' + W.hostText(h.m)); if (done) refreshDone();
-    for (const r of rows) { const a = r.a; if (r.nt.data !== a.name) r.nt.data = a.name; setTxt(r.tg, a.machine.name); setTxt(r.s, W.stateWord(a));
+    for (const r of rows) { const a = r.a; if (r.nt.data !== a.name) r.nt.data = a.name; setTxt(r.tg, W.mode === 'machine' ? shownName(a.project) : a.machine.name); setTxt(r.s, W.stateWord(a));
       const st = stateKey(a), ovFlag = a.over && a.state !== 'gone' ? '1' : '';
       if (r.b.dataset.state !== st) r.b.dataset.state = st;
       if (r.b.dataset.over !== ovFlag) r.b.dataset.over = ovFlag;

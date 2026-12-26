@@ -59,7 +59,7 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
   // The picture turns round the heart as long as one sees it. Further in, it turns round the middle of the window.
   const overview = () => W.mode === 'project' && !E.follow && (!W.sel || cs.free);
   const inWindow = p => p[2] > 1 && abs(p[0]) < p[2] * TV * cam.w / cam.h && abs(p[1]) < p[2] * TV;
-  function turn(dy, dp) { const p = overview() && seen(cam, core()), near = p && inWindow(p); cam.yaw += dy; cam.pitch = W.mode === 'boss' ? clamp(cam.pitch + dp, min(.06, cam.pitch), max(1.5, cam.pitch)) : cam.pitch + dp; if (dy || dp) zmaxAt = -9; if (near) hold(cam, p); }
+  function turn(dy, dp) { const p = overview() && seen(cam, core()), near = p && inWindow(p); cam.yaw += dy; cam.pitch = W.mode !== 'project' ? clamp(cam.pitch + dp, min(.06, cam.pitch), max(1.5, cam.pitch)) : cam.pitch + dp; if (dy || dp) zmaxAt = -9; if (near) hold(cam, p); }
   // The camera f from another distance, with the heart on the same place in the window.
   const heartAt = (f, dist) => { const b = seen(f, core()), deep = max(1, b[2] + dist - f.dist); return hold({yaw: f.yaw, pitch: f.pitch, dist, tx: 0, ty: 0, tz: 0}, [b[0] / b[2] * deep, b[1] / b[2] * deep, deep]); };
   // A new arrangement, or the end of a visit to one thing, brings the heart back to its place, also with Auto off or right after a move by hand. The angle stays, and the zoom too within its limit. Whoever turns or zooms meanwhile keeps that, because every picture asks for the goal again.
@@ -107,7 +107,7 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
     const modeChanged = mode !== W.mode, before = new Map(), snapNow = new Set();
     for (const o of W.objs) {
       if (o.fresh || o.vis <= .02) snapNow.add(o);
-      else before.set(o, {x: o.x, y: o.y, z: o.z});
+      else before.set(o, {x: o.x, y: o.y, z: o.z, r: o.r});
     }
     W.layout(mode);
     for (const o of W.objs) if ((instant || snapNow.has(o)) && o.type !== 'agent') { o.x = o.tx; o.y = o.ty; o.z = o.tz; if (instant) { o.vis = o.tvis; o.route = null; } }
@@ -120,6 +120,7 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
       const r = routes.get(o) || null;
       if (modeChanged && r) travel = max(travel, r.delay + r.dur);
       o.route = r;
+      if (r && o.type === 'machine' && before.has(o)) r.size = o.r = before.get(o).r; // a computer grows or shrinks on its way
     }
     if (modeChanged) glideUntil = E.now + travel;
     zmaxAt = -9;
@@ -184,9 +185,9 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
   function syncLayout() {
     const upright = innerHeight > innerWidth * 1.05, ph = isPhoneScene(), turned = upright !== W.portrait || ph !== W.phone; W.portrait = upright; W.phone = ph;
     const goal = shapeOf(innerWidth, innerHeight); if (goal.wide === W.shape.wide && goal.small === W.shape.small) return;
-    if (!E.reduce && E.drawnFrames) { shaping = true; if (turned && W.mode === 'boss') goHome(); return; } // a turned phone shows the whole tree again, also after a drag
+    if (!E.reduce && E.drawnFrames) { shaping = true; if (turned && W.mode !== 'project') goHome(); return; } // a turned phone shows the whole tree or all computers again, also after a drag
     E.fling?.off(); W.reshape(goal.wide, goal.small, OK, E.reduce); for (const o of W.objs) if (!o.route) { o.x = o.tx; o.y = o.ty; o.z = o.tz; } E.fling?.step(0);
-    lastTree = treeKey(); zmaxAt = -9; if (turned && W.mode === 'boss' || !cs.manual && !W.sel) goHome();
+    lastTree = treeKey(); zmaxAt = -9; if (turned && W.mode !== 'project' || !cs.manual && !W.sel) goHome();
   }
   const gliding = () => { panelEaseUntil = max(panelEaseUntil, E.now + .55); zmaxAt = -9; };
   // The window itself changed. The lens takes the change, so the first picture is the same as the last one. Then the window, the margins and the lens glide to their new values.
@@ -270,7 +271,7 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
       if (sel && !cs.free) cs.whole = false;
       if (aim && !overview()) aim = null;
       if (aim) aimStep(dt); else if (cs.whole && cs.manual && !sel && overview()) { const f = around(cam.yaw, cam.pitch), k = E.reduce ? 1 : 1 - exp(-dt * 12); cam.dist += (f.dist - cam.dist) * k; cam.tx += (f.tx - cam.tx) * k; cam.ty += (f.ty - cam.ty) * k; cam.tz += (f.tz - cam.tz) * k; }
-      if (W.mode === 'boss') cam.pitch += (clamp(cam.pitch, .06, 1.5) - cam.pitch) * (1 - exp(-dt * 6)); // a pitch that Planet left behind comes back into the limits
+      if (W.mode !== 'project') cam.pitch += (clamp(cam.pitch, .06, 1.5) - cam.pitch) * (1 - exp(-dt * 6)); // a pitch that Planet left behind comes back into the limits
       turn(cs.vy * dt, cs.vp * dt); const d = exp(-dt * 4.5); cs.vy *= d; cs.vp *= d;
       if (sel && E.follow) {
         const f = E.follow.flight, other = f?.from === sel ? f.to : f?.from, b = other?.vis > .02 ? other : sel;

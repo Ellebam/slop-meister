@@ -56,7 +56,7 @@ export function makeMix() {
   const strength = (E, o) => E.follow && !E.inFocus(o) ? .16 * o.vis : o.vis;
   const gas = (E, o, c, R0, list, A) => { const t = E.ta; for (const p of list) { const a = p[4] + t * p[5] * .2, ca = cos(a), sa = sin(a); E.sp(o.x + (p[0] * ca - p[2] * sa) * R0, o.y + p[1] * R0, o.z + (p[0] * sa + p[2] * ca) * R0, R0 * p[3] * .8, c, .11 * A, 0); } };
   return {
-    id: 'space', name: 'Mix A · Space', seed: 23, orbit: 3.6, strength,
+    id: 'space', name: 'Mix A · Space', seed: 23, orbit: 3.6, strength, planet: p => TINT[p.idx % 5],
     look: {bg0: [.05, .03, .095], bg1: [.008, .004, .02], bloom: 1.04, thr: .37, expo: 1.2, grain: .03},
     colors: {computer: '#ffae80', files: '#4cc9ff', run: '#ffb833', model: '#b78bff', talk: '#2ce6b8', world: '#ff6fa8', you: '#fff2a8', need: '#ffd24a', fail: '#ff5a5a', ok: '#78ff5c', over: '#ff4d1a', gone: '#9aa7bd'},
     // one palette for an agent's state, in the scene, the labels and the Board: a state names a colour above
@@ -120,7 +120,8 @@ export function makeMix() {
         // from Game map: the progress bar and manager chevron above the agent (hidden when Labels are off or for drawn Orca bots whose avatar rings already mark their role).
         if (E.ui?.labels !== false && !(a.bot && a.drawn)) {
           const bh = rb * 2.55, bx = a.x + U[0] * bh, by = y0 + U[1] * bh, bz = a.z + U[2] * bh, bp = ph ? 3.4 : 3;
-          bar(E, bx, by, bz, rb * 1.3, 1, a.progress, a.state === 'wait' ? L.c : C.ok, WHITE, bp, live);
+          // Machine shows many agents close together, so an agent without a tracked task has no empty bar there. A task at the start keeps its bar.
+          if (E.W.mode !== 'machine' || a.progress !== null) bar(E, bx, by, bz, rb * 1.3, 1, a.progress, a.state === 'wait' ? L.c : C.ok, WHITE, bp, live);
           // overage runs past the end of the bar: one ember cell per extra round
           for (let i = 0; i < min(a.over, 4) && !dy; i++) { const w = rb * .44, u0 = rb * 1.3 + rb * .14 + i * (w + rb * .12), f = i < a.over - 1 ? 1 : a.overP, ax = bx + R[0] * u0, az = bz + R[2] * u0;
             E.seg(ax, by, az, bx + R[0] * (u0 + w), by, bz + R[2] * (u0 + w), -bp, C.over, .28 * live, .28 * live); if (f > 0) E.seg(ax, by, az, bx + R[0] * (u0 + w * f), by, bz + R[2] * (u0 + w * f), -bp, C.over, .95 * live, .95 * live); }

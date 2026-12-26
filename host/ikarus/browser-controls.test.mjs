@@ -36,7 +36,7 @@ test('touch and mouse gestures drive the camera, scene click opens a card, and D
       await page.goto(config.origin + '/');
       await page.waitForFunction(() => window.__ikarus?.W?.agents?.length === 2 && window.__ikarus.frames > 3);
       await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
-      assert.equal(await page.getByRole('button', {name: 'Machine', exact: true}).count(), 0, 'the Machine view is gone');
+      assert.equal(await page.getByRole('button', {name: 'Machine', exact: true}).count(), 1, 'the Machine view is back');
       await page.locator('#b-home').click();
       await page.waitForFunction(() => window.__ikarus.W.machines.find(m => m.id === 'mac').vis > .5);
       const macAt = () => page.evaluate(() => { const E = window.__ikarus, m = E.W.machines.find(m => m.id === 'mac'); E.cs.auto = false; return E.cam.project(m.x, m.y, m.z); });
