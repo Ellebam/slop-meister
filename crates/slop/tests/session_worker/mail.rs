@@ -420,8 +420,13 @@ fn manager_route_only_changes_after_a_confirmed_local_miss() {
     assert_eq!(calls.len(), 1);
     assert!(!calls[0].contains("--on "));
 
-    for subject in ["missing-local", "missing-absent"] {
+    for subject in ["missing-local", "missing-absent", "missing-runtime"] {
         let (receipt, calls, mails) = settle(subject, &to, 0);
+        if subject == "missing-runtime" {
+            assert_eq!(calls.len(), 3);
+            assert!(calls[1].starts_with("orchestration request-show "));
+            assert!(calls[1].contains(number(&calls[0])));
+        }
         let sends: Vec<_> = calls
             .iter()
             .filter(|c| c.starts_with("orchestration send "))
@@ -441,6 +446,7 @@ fn manager_route_keeps_other_refusals_and_unknown_outcomes_local() {
         ("missing-local", "bot:Other", json!(false)),
         ("refused", "bot:Demo", json!(false)),
         ("unknown-bot", "bot:Demo", json!(false)),
+        ("unknown-bot", "bot:Sample", json!(false)),
         ("uncertain", "bot:Demo", json!("unknown")),
         ("wrong-target", "bot:Demo", json!("unknown")),
     ] {
@@ -473,6 +479,7 @@ fn manager_route_never_repeats_a_possibly_delivered_request() {
     let retry = [&to[..], &["--retry-request", "req_old"]].concat();
     for (subject, args) in [
         ("missing-uncertain", &to[..]),
+        ("missing-runtime-unknown", &to[..]),
         ("missing-retry", &retry[..]),
     ] {
         let (receipt, calls, mails) = settle(subject, args, 1);

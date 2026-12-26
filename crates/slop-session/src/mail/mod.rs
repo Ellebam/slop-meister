@@ -264,6 +264,21 @@ fn refusal(error: &Value, args: &[&str]) -> String {
     text
 }
 
+// Some Orca versions report a local miss as a runtime error. Ignore any host suggestion.
+fn runtime_miss(error: &Value, target: Option<&str>) -> bool {
+    let Some(name) = target.and_then(|to| to.strip_prefix("bot:")) else {
+        return false;
+    };
+    error["code"] == "runtime_error"
+        && error["message"]
+            .as_str()
+            .and_then(|s| s.lines().next())
+            .and_then(|line| {
+                line.strip_prefix(&format!("There is no bot named {name} on this computer"))
+            })
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('.'))
+}
+
 struct Refusal {
     reason: String,
     missing_bot: bool,
@@ -333,17 +348,20 @@ fn attempt(
             // Only a definitive refusal of the first attempt can change the destination.
             let definite =
                 reply["ok"] == false && data["committed"] != true && data["recovery"].is_null();
+            let runtime = runtime_miss(error, target);
+            let missing = error["code"] == "bot_not_found" || runtime;
             let refused = || Refusal {
                 reason: refusal(error, &args),
-                missing_bot: !maybe_sent && definite && error["code"] == "bot_not_found",
+                missing_bot: !maybe_sent && definite && missing,
             };
-            if error["code"] == "request_mismatch" || !maybe_sent && data["requestSent"] == false {
+            // For a text match require an absent request even if requestSent is false.
+            if error["code"] == "request_mismatch"
+                || !runtime && !maybe_sent && data["requestSent"] == false
+            {
                 return Err(refused());
             }
             // An uncertain write or a missing bot cannot be resolved by another send.
-            do_not_repeat = error["code"] == "bot_not_found"
-                || data["committed"] == true
-                || !data["recovery"].is_null();
+            do_not_repeat = missing || data["committed"] == true || !data["recovery"].is_null();
             denied = definite.then(refused);
             maybe_sent = true;
         }
