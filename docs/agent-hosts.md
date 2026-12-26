@@ -105,7 +105,7 @@ Any machine with Holodeck settings (`/etc/slopmeister/grove.json` on Linux, `~/.
 
 ### Rust shadow checks
 
-For G4, use disposable data and test ports. Set the Board and Holodeck units to read separate settings with `--config FILE`. Run `ikarus serve holodeck --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `ikarus bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
+For G4, use disposable data and test ports. Set the Board and Holodeck units to read separate settings with `--config FILE`. Run `ikarus serve holodeck --config FILE --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `ikarus bloom cleanup --config FILE` under the agent account. Without `--config` both commands use the live pages of the computer. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
 
 For the Star Map, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `ikarus collect` under the agent account, `ikarus receive DIRECTORY HOST` under the forced SSH command and `ikarus serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
 

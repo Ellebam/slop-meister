@@ -6,7 +6,10 @@
 name = "Old release notes"
 reason = "They describe versions that were released under the old name."
 files = '^docs/releases\.md$'
-texts = ['^- Large Grove pages now open', 'the decision board, Grove or Ikarus, save']
+texts = [
+    '^- Large Grove pages now open on slow connections, and the Star Map no longer marks all agents ',
+    '^7\. If you run the decision board, Grove or Ikarus, save your data and settings first\. ',
+]
 
 [[keep]]
 name = "The one sentence that explains the old name"
@@ -26,11 +29,17 @@ reason = "Installed computers read them under exactly this name."
 texts = ['\bgrove\.json\b', '"grove\.toml"']
 
 [[keep]]
-name = "Commands and services on a server"
-reason = "Installed units, SSH rules and scripts call them. A new name would need new rights on every server."
+name = "Program on a server"
+reason = "Installed units and SSH rules call it. A new name would need new rights on every server."
+files = '^(docs/agent-hosts\.md|crates/slop-tools/src/bloom/publish/mod\.rs|crates/slop/tests/serve/grove\.rs)$'
+texts = ['/usr/local/bin/grove receive\b']
+
+[[keep]]
+name = "Commands and services in code"
+reason = "Installed units have these names and call these words, and doctor looks for them."
+files = '^crates/slop(|-serve|-setup|-tools)/src/.+\.rs$'
 texts = [
-    '/usr/local/bin/grove (receive|cleanup)\b',
-    '\bslop-(serve-grove|grove-cleanup)\b',
+    '"slop-(serve-grove|grove-cleanup)"',
     '"serve", "grove"',
     '"decision-board" \| "grove"',
     '\("grove", Some\("(receive|cleanup)"\)\)',

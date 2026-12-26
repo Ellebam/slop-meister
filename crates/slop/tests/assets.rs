@@ -538,6 +538,13 @@ fn a_new_text_with_the_old_name_of_the_page_server_is_found() {
         ("crates/slop-tools/src/api.rs", "\"grove: optional\"", 1),
         ("docs/releases.md", "- Grove has a new door.", 1),
         (
+            "docs/releases.md",
+            "- Large Grove pages now open on tablets.",
+            1,
+        ),
+        ("docs/orca.md", "Call [\"serve\", \"grove\"].", 1),
+        ("docs/orca.md", "Restart slop-serve-grove.", 1),
+        (
             "docs/orca.md",
             "Settings are in `/etc/slopmeister/grove.json`.",
             0,
