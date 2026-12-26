@@ -69,13 +69,13 @@ Expect every case to pass. The first file calculates the places without a browse
 
 To check by hand, open the page on a computer and on a phone. Resize the window or turn the phone. The rings glide to the new form in about a second. Tap a computer and compare its CPU and memory with the computer itself. Stop its collector and expect unknown within about a minute.
 
-### Labels and camera: names and state first, a calm camera
+### Labels and camera: waiting marks first, calm camera
 
 ```sh
 node --test host/ikarus/labels.test.mjs host/ikarus/pick.test.mjs host/ikarus/board-page.test.mjs host/ikarus/camera-page.test.mjs host/ikarus/mobile-labels.test.mjs host/ikarus/panel-recenter.test.mjs host/ikarus/layout-panel.test.mjs
 ```
 
-Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels never cover each other. They keep clear of agents, hubs and planets while there is room. In a crowd, the name of an agent that needs you or works may cover other agents or a planet. It never covers the block of a computer or of a service. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
+Expect every case to pass. The first test file draws 36 agents on a phone and on a wide window and fails if any agent name appears on the map. In the Planet view, the marks of waiting agents get their place before planet labels. Labels never cover each other and keep clear of agents, computers and planets while there is room. In a full picture, a mark may cover other agents or a planet, but it never covers the block of a computer or a service. On a 390 by 844 phone viewport, the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the user's view stays until Auto takes it back.
 
 ### Decisions: you answer the board inside the Star Map
 
@@ -125,7 +125,7 @@ Expect both to pass. `task host:test` checks the syntax of every `.mjs` file in 
 These need a deployed host and a real phone, so the tests above cannot prove them:
 
 - Compare the running binary with the verified release and inspect the viewer and collector service status.
-- Open the page on a real phone with at least a dozen agents. Every waiting and working agent shows its name, and the Agents panel drags smoothly.
+- Open the page on a real phone with at least a dozen agents. The map draws no agent names, even when you tap an agent, and every waiting agent shows a mark that says only what it needs. Tap an agent to find its name on its card, and check that the Agents panel lists every agent and drags smoothly.
 - With a Mac collector, read `/api/state` and confirm each machine names the released revision and sends events younger than one minute.
 - With a remote board, answer one test question in Decisions on the phone and one on the computer, then read both with the board's pickup command.
 - Run `node host/ikarus/measure.mjs --local-feed --headed` on a desktop and note the median and worst delay.

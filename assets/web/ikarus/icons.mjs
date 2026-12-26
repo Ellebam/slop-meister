@@ -110,7 +110,7 @@ export function addIcons(E, g2) {
     const frame = (a, x, y, r) => hues.has(a.id) && drawFrame(gx, {x, y, r, id: a.id, colour: hues.get(a.id), t, work: workOf(a), alpha: E.THEME.strength(E, a), rings: a.dispatcher ? 2 : hasCrew.has(a) ? 1 : 0});
     const icons = fit(shown, workers);
     g2.imageSmoothingQuality = 'medium';
-    // The drawn place is where a tap lands and where the tag, the chip and the selection ring sit. Its radius keeps the labels of other agents off the picture.
+    // The drawn place is where a tap lands and where the chip and the selection ring sit. Its radius keeps labels off the picture.
     for (const {a, img, x, y, r} of icons) {
       if (a.bot) a.drawn = {x, y, r};
       g2.globalAlpha = E.THEME.strength(E, a);
