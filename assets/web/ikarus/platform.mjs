@@ -2,7 +2,7 @@
 // Something is up only when the server says so and the page has seen it within the time below. Everything else is unknown, never healthy and never zero.
 import {isHost} from './sim.mjs';
 
-const COMPUTER_MS = 60000, SERVICE_MS = 120000, EVENT_MS = 60000, COMPUTERS = 32, JOBS = 50, EVENTS = 200, SEEN = 2000, STEP = .4, ID = 100;
+const COMPUTER_MS = 60000, SERVICE_MS = 120000, EVENT_MS = 60000, COMPUTERS = 33, JOBS = 50, EVENTS = 200, SEEN = 2000, STEP = .4, ID = 100;
 const OUTSIDE = new Set(['claude', 'gpt', 'gemini', 'github', 'web']); // nothing else can be a service, so no block marks You or the Vault
 const SIGNS = new Set(['queued', 'running', 'passed', 'failed']);
 const WORDS = {'run started': 'CI started', 'run passed': 'CI passed', 'run failed': 'CI failed', 'run cancelled': 'CI cancelled', push: 'push', 'pull request': 'pull request', merge: 'merge'};

@@ -21,7 +21,7 @@ const card = page => page.locator('#card-body').innerText();
 async function open(page, id) { if (await page.locator('#card').isVisible()) await page.locator('#card-close').click(); await cameraStill(page); const p = await at(page, id); await tapped(page, () => page.mouse.click(p.x, p.y)); await page.locator('#card').waitFor(); return card(page); }
 const words = page => page.evaluate(() => { const E = window.__ikarus; return Object.fromEntries([...E.W.machines, ...Object.values(E.W.hubs)].map(o => [o.id, E.W.health(o)])); });
 // Counts how often the page writes the word unknown onto the picture.
-const watch = page => page.addInitScript(() => { window.unknowns = 0; const write = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { if (text === 'unknown') window.unknowns++; return write.call(this, text, ...rest); }; });
+const watch = page => page.addInitScript(() => { window.unknowns = window.signs = 0; const write = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { if (text === 'unknown') window.unknowns++; if (text === 'own CI') window.signs++; return write.call(this, text, ...rest); }; });
 
 test('Demo keeps the rings in the window at six sizes, through a whole turn and while the window changes', {timeout: 240000}, async () => {
   const ikarus = await startIkarus({browser}), context = await browser.newContext({viewport: {width: SIZES[0][0], height: SIZES[0][1]}}), page = await context.newPage(), errors = [];
@@ -86,10 +86,10 @@ test('with reduced motion the plots stand still, and data that gets old turns in
       // How often the word stands in one picture. A picture at rest is not drawn again, so the first one is asked for.
       E.markDirty(); for (const n = E.drawnFrames; E.drawnFrames === n;) await next(); await next(); let last = window.unknowns; E.markDirty(); for (const n = E.drawnFrames; E.drawnFrames === n;) await next(); await next(); const before = window.unknowns - last;
       // Now nobody asks. The page itself must see that the data got old.
-      last = window.unknowns; window.ahead = 70000; const from = performance.now(); while (window.unknowns === last && performance.now() - from < 8000) await next(); await next();
-      return {before, count: window.unknowns - last, willow: W.health(willow), ci: W.ciJobs(willow), github: W.health(W.hubs.github)}; });
+      last = window.unknowns; window.signs = 0; window.ahead = 70000; const from = performance.now(); while (window.unknowns === last && performance.now() - from < 8000) await next(); await next();
+      return {before, count: window.unknowns - last, signs: window.signs > 0, willow: W.health(willow), ci: W.ciJobs(willow), github: W.health(W.hubs.github)}; });
     // Birch has no data and spruce never sent, then Pine and Willow join them.
-    assert.deepEqual({...seen, ci: seen.ci?.length}, {before: 2, count: 4, willow: 'unknown', ci: 4, github: 'up'}, 'a computer is fresh for 60 s and a service for 120 s, and the picture says so at once');
+    assert.deepEqual({...seen, ci: seen.ci?.length}, {before: 2, count: 4, signs: true, willow: 'unknown', ci: 4, github: 'up'}, 'a computer is fresh for 60 s and a service for 120 s, and the picture says so at once');
     assert.deepEqual(ikarus.errors, []);
   } finally { await context.close(); await ikarus.stop(); }
 });
