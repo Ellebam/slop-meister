@@ -149,7 +149,7 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       assert.match(lines[0], /^Claude Code · Mac · hollow-fixture · (\d+ \w+ )?\d\d:\d\d to \d\d:\d\d · 1 h 00 min worked$/);
       assert.match(lines[1], /^Codex · Mac · private project · (\d+ \w+ )?\d\d:\d\d to \d\d:\d\d · at least 5 min worked · started earlier$/);
       assert.deepEqual(await done.locator('.sum').allInnerTexts(), ['hollow-fixture · 1 task · at least 1 h 00 min', 'private project · 1 task · at least 5 min']);
-      await setMode('Boss');
+      await setMode('Commander');
       const wave = page.locator('#board-body section').filter({hasText: 'spine-lead and team'});
       assert.equal(await wave.locator('button.row').count(), 2);
       await setMode('Planet');

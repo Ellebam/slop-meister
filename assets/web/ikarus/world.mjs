@@ -20,7 +20,7 @@ export function liveWorld(opts, clock = Date.now) {
   const keep = s => { seen.set(s.id, s); if (seen.size > SEEN_LIMIT) seen.delete(seen.keys().next().value); return s; };
 
   function facts(a, s) {
-    a.name = text(s.name) || 'unnamed'; a.tool = TOOL[s.tool] || 'unknown'; a.status = text(s.status);
+    a.name = text(s.name, 200) || 'unnamed'; a.tool = TOOL[s.tool] || 'unknown'; a.status = text(s.status);
     fade(a, a.status === 'orphaned' || a.status === 'stale' && a.faded === true);
     const stage = STAGES.includes(s.stage) ? s.stage : '', rank = STAGES.indexOf(stage), rounds = Number.isSafeInteger(s.rounds) && s.rounds >= 0 ? s.rounds : null;
     if (rounds !== null) { const more = rounds > a.rounds; a.rounds = a.over = rounds; if (more) W.overFx(a); }
@@ -83,8 +83,8 @@ export function liveWorld(opts, clock = Date.now) {
   // An orphaned terminal and a session that left the snapshot fade and leave the counts.
   const fade = (a, faded) => { a.faded = faded; if (!a.hidden) a.tvis = faded ? FADED : 1; };
   function sessions(state, now) {
-    const contexts = Array.isArray(state.contexts) ? state.contexts : [], names = new Map(contexts.map(c => [c?.id, text(c?.name)])), live = new Set();
-    const listed = new Map(); for (const c of contexts) if (c?.kind === 'project' && Array.isArray(c.agents)) for (const id of c.agents) listed.set(id, [...listed.get(id) || [], text(c.name)]);
+    const contexts = Array.isArray(state.contexts) ? state.contexts : [], names = new Map(contexts.map(c => [c?.id, text(c?.name, 200)])), live = new Set();
+    const listed = new Map(); for (const c of contexts) if (c?.kind === 'project' && Array.isArray(c.agents)) for (const id of c.agents) listed.set(id, [...listed.get(id) || [], text(c.name, 200)]);
     const machById = new Map(W.hosts.map(m => [m.id, m]));
     for (const s of state.sessions) { const id = text(s?.id, 200), machine = machById.get(s?.host); if (!id || !machine) continue;
       const plot = text(s.plot, 64), name = plot && plot !== 'unknown' ? plot : 'planet unknown'; let p = projects.get(name), a = agents.get(id); const start = !a && life.get('session start:' + id);
@@ -121,7 +121,7 @@ export function liveWorld(opts, clock = Date.now) {
         : e.rawType === 'planner_response' ? (m.includes('claude') ? ['claude', 'Claude'] : m.includes('gpt') ? ['gpt', 'GPT'] : ['gemini', 'Gemini'])
         : ['claude', 'Claude'];
       return [from, W.hubs[hub], 'model', label + (Number.isSafeInteger(e.tokens) ? ' · ' + amount(e.tokens) + ' tokens' : '')]; }
-    if (act) { const command = e.kind === 'command', step = command && Object.hasOwn(STEP, e.step) ? STEP[e.step] : null, program = command && /^[a-z0-9]{1,12}$/.test(e.program || '') ? 'run · ' + e.program : '';
+    if (act) { const command = e.kind === 'command', step = command && Object.hasOwn(STEP, e.step) ? STEP[e.step] : null, program = command && /^[a-z0-9]{1,12}$/.test(e.program || '') ? 'run · ' + (e.program === 'slop' || e.program === 'slopmeister' ? 'ikarus' : e.program) : '';
       const [kc, target, word] = step || act, place = key => key === 'local' ? W.local(from) : W.hubs[key];
       if (!step && program && e.github === true) return [from, W.hubs.github, 'world', program + ' · GitHub'];
       return [from, place(target), kc, step ? word : program || (e.kind.startsWith('file ') && Object.hasOwn(FILE, e.fileClass) ? e.kind.slice(5) + ' · ' + FILE[e.fileClass] : word)]; }

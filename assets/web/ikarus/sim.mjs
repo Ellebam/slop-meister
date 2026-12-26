@@ -271,7 +271,9 @@ export const OVERSEES = {};
 // The name that a person reads for a planet, by its key. The service sends the table. `name` of a planet stays the key, for every comparison, order and saved state.
 export const PLANETS = {};
 export const planetName = key => Object.hasOwn(PLANETS, key) ? PLANETS[key] : key;
-export const shownName = o => o.type === 'project' ? planetName(o.name) : o.name;
+// Only the session's own planet can replace a prefix. Keep the suffix and the stored name intact.
+export const sessionName = (name, key) => key && (name === key || name.startsWith(key + '-')) ? planetName(key) + name.slice(key.length) : name;
+export const shownName = o => o.type === 'project' ? planetName(o.name) : o.type === 'agent' && !o.bot ? sessionName(o.name, o.project?.name) : o.name;
 export const byName = (a, b) => a.name.localeCompare(b.name, 'en', {sensitivity: 'base'}) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const TIER = {top: 10, mid: 3, step: 4.2};
 // The rows of the tree: tops (dispatchers), cols (one column each, in left-to-right order) and crew (the agents of each column in its order).

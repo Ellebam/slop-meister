@@ -1,6 +1,7 @@
 // Decisions: the open questions of the decision board inside Ikarus. The page reads them from the board and sends each answer to it.
 // The Ikarus server sees no question and no answer. This file holds the state and the rules that protect a decision:
 // a guard after each change of the question, a lock on a question that came by itself, and a hold of 5 s with Undo for ordinary answers.
+import {shownName} from './sim.mjs';
 import {boardApi} from './decisions-api.mjs';
 import {EMPTY, LIMIT, ansOf, foot} from './decisions-form.mjs';
 import {view} from './decisions-view.mjs';
@@ -39,10 +40,10 @@ export function startDecisions(E, origin) {
     return id && W.agents.find(a => a.id === id && a.state !== 'gone') || null; };
   const hostIdOf = (q, a) => a?.machine?.id ?? (q.env || home());
   const hostLabel = (q, a) => a?.machine?.name ?? W.machines.find(m => m.id === hostIdOf(q, a))?.name ?? hostIdOf(q, a);
-  const baseName = (q, a) => (a?.name ?? q.run).replace(/^bot:/, '') || 'an agent';
+  const baseName = (q, a) => (a ? shownName(a) : q.run).replace(/^bot:/, '') || 'an agent';
   const multiHost = name => {
     const hosts = new Set();
-    for (const a of W.agents) if (a.state !== 'gone' && a.name.replace(/^bot:/, '') === name) hosts.add(a.machine?.id ?? '');
+    for (const a of W.agents) if (a.state !== 'gone' && shownName(a).replace(/^bot:/, '') === name) hosts.add(a.machine?.id ?? '');
     for (const o of D.Q) { const oa = D.agent(o); if (baseName(o, oa) === name) hosts.add(hostIdOf(o, oa)); }
     return hosts.size > 1;
   };

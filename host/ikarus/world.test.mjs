@@ -160,3 +160,13 @@ test('a host named like a hub, the heart or a project keeps its own object, so i
   for (const id of names) assert.equal(W.objs.find(o => o.id === id)?.type, 'machine', id);
   assert.ok(W.projects.some(p => p.name === 'fixture'));
 });
+
+test('a recorded command shows the current program name without rewriting the event', () => {
+  const {W, run} = world(), old = event('old', 'command', 0, {program: 'slopmeister'});
+  W.apply(state([session('one')], [old]));
+  const labels = [];
+  W.launch = (from, to, kind, label) => labels.push(label);
+  run(2);
+  assert.deepEqual(labels, ['run · ikarus']);
+  assert.equal(old.program, 'slopmeister');
+});

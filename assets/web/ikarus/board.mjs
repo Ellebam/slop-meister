@@ -1,6 +1,7 @@
 // Ikarus page, part 5: the Agents panel, the list of every agent. All page text goes in through textContent.
 import {min} from './gl.mjs';
-import {attention, stateKey, bossOrder, byName, shownName} from './sim.mjs';
+import {attention, stateKey, bossOrder, byName, planetName, sessionName, shownName} from './sim.mjs';
+import {identifiers} from './card.mjs';
 import {attachSheet} from './sheets.mjs';
 
 export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
@@ -8,17 +9,17 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
   let rows = [], heads = [], hosts = [], done = null, doneKey = '', sort = init?.sort ?? 'group', saved = 0;
   const body = $('board-body'), api = {ret: false};
   // Sorted by state: what needs the operator first, then work, then the rest. The Agents panel then lists the agents flat.
-  const SORTS = {state: ['need first', (a, b) => attention(a) - attention(b) || a.name.localeCompare(b.name)], name: ['by name', (a, b) => a.name.localeCompare(b.name)]};
+  const SORTS = {state: ['need first', (a, b) => attention(a) - attention(b) || shownName(a).localeCompare(shownName(b))], name: ['by name', (a, b) => shownName(a).localeCompare(shownName(b))]};
   const flat = () => W.agents.filter(a => !a.hidden).sort(SORTS[sort][1]);
   // at most this many ember cells after a bar, one per extra round; the state word gives the exact count
   const OVER_CELLS = 4;
   // a session that starts is not on the Agents panel before it shows
   const groups = () => sort !== 'group' ? [{title: 'All agents · ' + SORTS[sort][0], list: flat()}] : allGroups().map(g => ({...g, list: g.list.filter(a => !a.hidden)}));
   function allGroups() { const rank = W.mode === 'boss' ? bossOrder(W) : [], at = l => rank.includes(l) ? rank.indexOf(l) : rank.length;
-    if (W.mode === 'boss') return [...W.leads].sort((a, b) => at(a) - at(b) || byName(a, b)).map(l => ({title: l.name + ' and team' + (l.boss ? ' · reports to ' + l.boss.name : ''), list: [l].concat(W.agents.filter(a => a.boss === l && !a.lead)), lead: l})).concat([{title: 'Report to you', list: W.directs}]);
+    if (W.mode === 'boss') return [...W.leads].sort((a, b) => at(a) - at(b) || byName(a, b)).map(l => ({title: shownName(l) + ' and team' + (l.boss ? ' · reports to ' + shownName(l.boss) : ''), list: [l].concat(W.agents.filter(a => a.boss === l && !a.lead)), lead: l})).concat([{title: 'Report to you', list: W.directs}]);
     if (W.mode === 'machine') return W.machines.map(m => ({title: m.name, list: W.agents.filter(a => a.machine === m)}));
     return W.projects.map(p => ({title: shownName(p), list: W.agents.filter(a => a.project === p), p})); }
-  function buildBoard() { rows = []; heads = []; hosts = []; const frag = document.createDocumentFragment(); $('board-title').textContent = 'Agents · ' + (sort === 'group' ? 'by ' + (W.mode === 'project' ? 'planet' : W.mode) : SORTS[sort][0]); for (const s of document.querySelectorAll('#board-tools [data-sort]')) s.setAttribute('aria-pressed', String(s.dataset.sort === sort));
+  function buildBoard() { rows = []; heads = []; hosts = []; const frag = document.createDocumentFragment(); $('board-title').textContent = 'Agents · ' + (sort === 'group' ? 'by ' + {project: 'planet', machine: 'machine', boss: 'commander'}[W.mode] : SORTS[sort][0]); for (const s of document.querySelectorAll('#board-tools [data-sort]')) s.setAttribute('aria-pressed', String(s.dataset.sort === sort));
     // the live Agents panel opens with the state of each host in every grouping
     if (W.hostText) { const box = el('div', 'hosts'); for (const m of W.hosts) { const p = el('p'); box.append(p); hosts.push({m, p}); } frag.append(box); }
     for (const g of groups()) { const sec = el('section', 'grp'), h = el('h3'), hm = el('span', 'gm'), hb = el('div', 'pbar'), hi = el('i'), gf = el('small', 'gf'); hb.append(hi); const gt = el('span', 'gt', g.title); h.append(gt, hm); sec.append(h, hb); if (g.lead && W.waveText) sec.append(gf); heads.push({g, gt, hm, hb, gf});
@@ -29,14 +30,16 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
     if (W.doneToday) { done = el('section', 'grp done'); doneKey = ''; frag.append(done); } // Done today closes the Agents panel in every grouping, apart from the running work
     $('board-body').replaceChildren(frag); refreshBoard(); }
   function refreshDone() { const d = W.doneToday(), sums = W.doneSums(d), lines = {hosts: d.hosts.map(h => W.doneHost(h, d.tasks)),
-      tasks: d.tasks.map(t => [t.name ?? 'private session', W.doneText(t)]), sums, empty: d.complete && !d.tasks.length}, key = JSON.stringify(lines);
+      tasks: d.tasks.map(t => [sessionName(t.name ?? 'private session', t.project), W.doneText(t), t.name, t.project]), sums, empty: d.complete && !d.tasks.length}, key = JSON.stringify(lines);
     if (key === doneKey) return; doneKey = key;
     const h = el('h3'), box = el('div', 'hosts'); h.append(el('span', 'gt', 'Done today')); for (const line of lines.hosts) box.append(el('p', '', line));
-    const out = [h, box]; for (const [name, text] of lines.tasks) { const r = el('div', 'drow'); r.append(el('span', 'n', name), el('small', 'm', text)); out.push(r); }
+    const out = [h, box]; for (const [name, text, original, project] of lines.tasks) { const r = el('div', 'drow'); r.append(el('span', 'n', name), el('small', 'm', text));
+      if (project && planetName(project) !== project) r.append(identifiers(el, [original, project].filter(Boolean)));
+      out.push(r); }
     if (lines.empty) out.push(el('p', 'sum', 'Nothing docked today')); for (const line of sums) out.push(el('p', 'sum', line)); done.replaceChildren(...out); }
   function refreshBoard() { if (sort !== 'group') { const now = flat(); if (now.length !== rows.length || now.some((a, i) => rows[i].a !== a)) { const at = body.scrollTop; buildBoard(); body.scrollTop = at; return; } }
     for (const h of hosts) setTxt(h.p, h.m.name + ' · ' + W.hostText(h.m)); if (done) refreshDone();
-    for (const r of rows) { const a = r.a; if (r.nt.data !== a.name) r.nt.data = a.name; setTxt(r.tg, W.mode === 'machine' ? shownName(a.project) : a.machine.name); setTxt(r.s, W.stateWord(a));
+    for (const r of rows) { const a = r.a, name = shownName(a); if (r.nt.data !== name) r.nt.data = name; setTxt(r.tg, W.mode === 'machine' ? shownName(a.project) : a.machine.name); setTxt(r.s, W.stateWord(a));
       const st = stateKey(a), ovFlag = a.over && a.state !== 'gone' ? '1' : '';
       if (r.b.dataset.state !== st) r.b.dataset.state = st;
       if (r.b.dataset.over !== ovFlag) r.b.dataset.over = ovFlag;

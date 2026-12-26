@@ -1,4 +1,6 @@
 // Pure formatting, lookup tables and text helpers for the live Ikarus world.
+import {planetName} from './sim.mjs';
+
 export const STAGES = ['resume', 'frame', 'answer', 'plan-review', 'implement', 'proof', 'test-guide', 'tester', 'ship', 'diff-review', 'fix-pass', 'accept', 'finalize'];
 export const DONE = STAGES.indexOf('accept');
 export const ACT = {command: ['run', 'local', 'command'], 'file read': ['files', 'local', 'read · file'], 'file edit': ['files', 'local', 'edit · file'],
@@ -29,7 +31,7 @@ export function addWorldText(W, {clock, getHostsLive}) {
   const hm = seconds => { const d = new Date(seconds * 1000), day = d.toDateString() === new Date(clock()).toDateString() ? '' : d.toLocaleDateString('en-GB', {day: 'numeric', month: 'short'}) + ' ';
     return day + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const open = a => STAGES.indexOf(a.stage) < DONE;
-  const projectName = t => t.project === null ? 'private project' : t.project === '' ? 'no repository' : t.project;
+  const projectName = key => key === null ? 'private project' : key === '' ? 'no repository' : planetName(key);
 
   W.projProgress = p => total(W.agents.filter(a => a.project === p));
   W.groupProgress = total;
@@ -44,9 +46,9 @@ export function addWorldText(W, {clock, getHostsLive}) {
   // A bot shows its repositories only, and a session without a recorded step says no more than that.
   W.metaText = a => {
     const step = a.bot || !W.link ? [] : a.stage ? [(a.lead ? 'own ' : '') + a.stage, a.stepAt && W.since(a.stepAt) + ' in step'] : a.mode === 'freeform' ? ['freeform', a.startAt && W.since(a.startAt)] : [];
-    return [...step, (a.repos || []).join(', ')].filter(Boolean).join(' · ');
+    return [...step, (a.repos || []).map(planetName).join(', ')].filter(Boolean).join(' · ');
   };
-  W.projRepos = p => [...new Set(W.agents.filter(a => a.project === p).flatMap(a => a.repos || []))].sort();
+  W.projRepos = p => [...new Set(W.agents.filter(a => a.project === p).flatMap(a => a.repos || []))].map(planetName).sort();
   // A host without a fresh snapshot reads unknown, never as a host without work.
   W.hostText = m => !W.link || !m.feed || m.feed.status === 'unavailable' ? 'host unknown' : m.feed.status + ' · progress ' + (m.progress === 'kept' ? 'kept from the last reading' : m.progress);
   W.doneToday = () => { const midnight = new Date(clock()); midnight.setHours(0, 0, 0, 0);
@@ -56,11 +58,11 @@ export function addWorldText(W, {clock, getHostsLive}) {
     return {hosts, tasks, complete: hosts.every(h => h.status === 'read')}; };
   W.doneHost = (h, tasks) => h.m.name + ' · ' + (h.status === 'unknown' ? 'host unknown' : h.status !== 'read' ? 'history ' + h.status :
     tasks.filter(t => t.machine === h.m).length + ' docked');
-  W.doneText = t => [t.tool, t.machine.name, projectName(t), hm(t.start) + ' to ' + hm(t.end), (t.earlier ? 'at least ' : '') + span(t.seconds) + ' worked',
+  W.doneText = t => [t.tool, t.machine.name, projectName(t.project), hm(t.start) + ' to ' + hm(t.end), (t.earlier ? 'at least ' : '') + span(t.seconds) + ' worked',
     t.earlier && 'started earlier'].filter(Boolean).join(' · ');
   W.doneSums = ({tasks, complete}) => { const sums = new Map();
-    for (const t of tasks) { const key = projectName(t), sum = sums.get(key) ?? {n: 0, seconds: 0, earlier: false}; sums.set(key, {n: sum.n + 1, seconds: sum.seconds + t.seconds, earlier: sum.earlier || t.earlier}); }
-    return [...sums].map(([key, sum]) => key + ' · ' + sum.n + (sum.n === 1 ? ' task' : ' tasks') + ' · ' + (!complete || sum.earlier ? 'at least ' : '') + span(sum.seconds)); };
+    for (const t of tasks) { const key = t.project, sum = sums.get(key) ?? {n: 0, seconds: 0, earlier: false}; sums.set(key, {n: sum.n + 1, seconds: sum.seconds + t.seconds, earlier: sum.earlier || t.earlier}); }
+    return [...sums].map(([project, sum]) => projectName(project) + ' · ' + sum.n + (sum.n === 1 ? ' task' : ' tasks') + ' · ' + (!complete || sum.earlier ? 'at least ' : '') + span(sum.seconds)); };
   W.waveText = lead => { const workers = W.workersOf(lead).filter(a => !a.faded), unknown = workers.filter(a => typeof a.own !== 'number' && a.mode !== 'freeform').length,
       stopped = workers.filter(a => a.status === 'connected' && a.live !== 'working' && (a.turn === 'ended' || a.turn === 'asks') && a.stage && open(a)).length;
     return [unknown && unknown + ' unknown', stopped && stopped + ' stopped before acceptance', lead.state === 'wait' && 'manager needs you'].filter(Boolean).join(' · '); };
