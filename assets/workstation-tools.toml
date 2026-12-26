@@ -308,11 +308,10 @@ install_linux = "use rclone on Linux, see docs/drive-access.md"
 login = "sign in to Google Drive for desktop and mirror My Drive"
 doc = "docs/drive-access.md"
 
-# The row of `ikarus doctor` for this tool says holodeck.
 [[tool]]
 id = "grove"
 check = "external"
-doctor_check = "grove"
+doctor_check = "holodeck"
 platforms = ["darwin"]
 purpose = "SSH settings and remote host for publishing hologram HTML pages"
 feature_off = "publishing hologram HTML explainer pages to Holodeck"

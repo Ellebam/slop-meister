@@ -54,7 +54,7 @@ texts = ['\bGROVE_UNEXPECTED_ENTRY\b']
 name = "Keys in lists for programs"
 reason = "They are ids, and no person reads them in a report."
 files = '^(assets/workstation-tools|fixtures/baseline/workloads)\.toml$'
-texts = ['^((id|doctor_check) = "grove"$|grove = )']
+texts = ['^(id = "grove"$|grove = )']
 
 [[keep]]
 name = "Names in code"
