@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {projectMessage, query, readHost, sourceReader, commandFor} from './source.mjs';
+import {botRows, botSessions} from './source-bots.mjs';
 import {metadata,readMetadata} from './metadata.mjs';
 import {allowed, createServer, PORT} from './server.mjs';
 import http from 'node:http';
@@ -218,6 +219,12 @@ test('a message from another machine or with a malformed id leaves the rest of t
     check((await collectOnce('spruce', {}, options)).snapshot);
   } finally { await rm(home, {recursive: true}); }
 });
+test('local bots keep their Orca links only when the list supplies a valid id', () => {
+  const rows = botRows({bots: [{name: 'Arlo', id: 'bot-1'}, {name: 'Kim'}, {name: 'Emery', id: 'a/b'}, {name: 'Fern', id: 'bot-2', server: 'spruce'}]});
+  const sessions = botSessions(rows, 'mac', 1);
+  assert.deepEqual(sessions.map(s => [s.name, s.botId]), [['Arlo', 'bot-1'], ['Kim', undefined], ['Emery', undefined]]);
+});
+
 test('local Orca bots join the snapshot after the terminal checks, under Bobbin, and a failed bot read changes nothing else', async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-bots-'))), terminal = n => ({handle: 'term-' + n, worktreePath: join(home, 'w' + n), agentIdentity: 'claude', connected: true});
   // the bot read takes no limit; Orca refuses one

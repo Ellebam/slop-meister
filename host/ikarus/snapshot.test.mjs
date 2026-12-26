@@ -131,6 +131,13 @@ test('version 2 carries the new fixed kinds and a bounded token count, and refus
   assert.ok(Buffer.byteLength(JSON.stringify(full)) < SNAPSHOT_LIMIT);
 });
 
+test('only bot sessions carry valid Orca bot ids through the snapshot', () => {
+  const sent = (botId, id = 'mac:bot:Arlo') => validateSnapshot({...snapshot(), sessions: [{host: 'mac', id, botId}]}, 'mac').sessions[0];
+  for (const id of ['bot-1', 'A_'.repeat(64)]) assert.equal(sent(id).botId, id);
+  for (const id of ['a/b', 'a'.repeat(129), 'access-request', '', 1]) assert.ok(!Object.hasOwn(sent(id), 'botId'));
+  assert.ok(!Object.hasOwn(sent('bot-1', 'mac:term'), 'botId'));
+});
+
 test('the facts of a session and the flavour of an event pass only as fixed words and bounded numbers', () => {
   const input = snapshot('spruce'), base = {id: 'spruce:term', host: 'spruce', name: 'fixture'};
   const facts = extra => { const [session] = validateSnapshot({...input, sessions: [{...base, ...extra}]}, 'spruce').sessions;
