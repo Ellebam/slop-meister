@@ -19,12 +19,13 @@ const PUBLIC: &str = "slopmeister";
 
 /// Refuses an overlay that takes the restart from a worker which still has it with the live one. The notes name the
 /// versions that have lost it already or could not be asked. They stop nothing.
-pub(crate) fn check(paths: &Paths, overlay: &Path, live: Option<&Path>) -> io::Result<Vec<String>> {
-    if !overlay.try_exists()? {
-        return Ok(vec![]);
-    }
-    let overlay = overlay.canonicalize()?;
-    let live = live.map(Path::canonicalize).transpose()?;
+pub(crate) fn check(paths: &Paths, overlay: &Path, live: &Path) -> io::Result<Vec<String>> {
+    // Without an overlay a worker has only the public planets.
+    let real = |path: &Path| match path.canonicalize() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        other => other.map(Some),
+    };
+    let (overlay, live) = (real(overlay)?, real(live)?);
     let mut notes = vec![];
     let mut found = BTreeSet::new();
     for record in state::records(&paths.state())? {
@@ -82,29 +83,39 @@ pub(crate) fn check(paths: &Paths, overlay: &Path, live: Option<&Path>) -> io::R
             ));
             continue;
         }
-        let mut reasons = BTreeMap::<(bool, String), Vec<String>>::new();
+        let mut taken = BTreeMap::<String, Vec<String>>::new();
+        let (mut lost, mut reasons) = (vec![], BTreeSet::new());
         for (planet, workers) in planets {
-            let Some(why) = ask(paths, &exe, Some(&overlay), &planet, early)? else {
+            let Some(why) = ask(paths, &exe, overlay.as_deref(), &planet, early)? else {
                 continue;
             };
-            let lost = live.as_ref() == Some(&overlay)
-                || ask(paths, &exe, live.as_deref(), &planet, early)?.is_some();
-            reasons.entry((lost, why)).or_default().extend(workers);
-        }
-        for ((lost, why), workers) in reasons {
-            let version = version(&exe);
-            if lost {
-                notes.push(format!(
-                    "version {version} of {} already cannot read the settings, {why}. \
-                     A restart needs --redispatch --upgrade",
-                    some(&workers)
-                ));
+            let before = if live == overlay {
+                Some(why.clone())
             } else {
-                refused.push(format!(
-                    "version {version} of {} cannot read this overlay, {why}",
-                    workers.join(", ")
-                ));
+                ask(paths, &exe, live.as_deref(), &planet, early)?
+            };
+            if let Some(why) = before {
+                lost.extend(workers);
+                reasons.insert(why);
+            } else {
+                taken.entry(why).or_default().extend(workers);
             }
+        }
+        for (why, workers) in taken {
+            refused.push(format!(
+                "version {} of {} cannot read this overlay, {why}",
+                version(&exe),
+                workers.join(", ")
+            ));
+        }
+        if !lost.is_empty() {
+            notes.push(format!(
+                "version {} of {} already cannot read the settings, {}. \
+                 A restart needs --redispatch --upgrade",
+                version(&exe),
+                some(&lost),
+                reasons.into_iter().collect::<Vec<_>>().join(" and ")
+            ));
         }
     }
     if refused.is_empty() {

@@ -567,7 +567,7 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
         vec![]
     } else {
         let overlay = config::bots::overlay(&home)?;
-        stored::check(&Paths::new(&home)?, &overlay, Some(&overlay))
+        stored::check(&Paths::new(&home)?, &overlay, &overlay)
             .unwrap_or_else(|e| vec![format!("the stored versions were not checked, {e}")])
     };
     let mut result = select(

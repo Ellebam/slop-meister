@@ -78,7 +78,7 @@ fn an_overlay_waits_for_each_version_that_a_worker_still_uses() {
     };
     // Someone removed all programs. The worker cannot restart, so it stops nothing.
     worker(&t, "gone", &"7".repeat(64), "slopmeister");
-    let reply = run(&render(&known), "");
+    let reply = run(&render(&more), "");
     assert!(
         reply.contains("the stored version of gone is gone"),
         "{reply}"
@@ -92,7 +92,7 @@ fn an_overlay_waits_for_each_version_that_a_worker_still_uses() {
 [ "$(env | grep -c '^XDG_\|^SLOP')" = 0 ] || exit 9
 f=$HOME/.config/slop/overlay
 grep -qs dock $f/bots.toml && echo "$f/plots: cannot render: $(readlink $f)/bots.toml:9: unknown skill" >&2 && exit 1
-[ "$3" = slopmeister ] || [ ! -f $f/bots.toml ] || [ -d $f/plots/$3 ] && exit
+[ "$3" = slopmeister ] || [ -d $f/plots/$3 ] && exit
 echo "$HOME/.local/share/slop/dist/0a/plots/$3/plot.toml: target: no launchable planet declared" >&2
 exit 1"#,
             home.display()
@@ -158,12 +158,18 @@ echo "$(readlink $f)/plots/extra/plot.toml: autopilot: unknown key" >&2; exit 1"
     told(&t.ok(&["install"]));
     // The planet of a worker must stay. Another worker of the same version does not need it.
     let private = worker(&t, "private", &old, "extra");
-    run(
-        &render(&known),
-        "version 1.0.0 (old) of private cannot read this overlay, plots/extra/plot.toml: target: no launchable planet declared\nNothing",
-    );
-    fs::remove_dir_all(private).unwrap();
+    let rollback = ["render", "--rollback"].map(String::from);
+    for args in [&render(&known)[..], &rollback] {
+        run(
+            args,
+            "version 1.0.0 (old) of private cannot read this overlay, plots/extra/plot.toml: target: no launchable planet declared\nNothing",
+        );
+    }
+    fs::remove_dir_all(&private).unwrap();
     told(&run(&render(&known), ""));
+    // These two have no planet with the live settings already, so one line says why.
+    worker(&t, "private", &old, "extra");
+    let other = worker(&t, "other", &old, "other");
     let before = snapshot(&home);
     // Only a version that loses its restart is a reason. The others stay notes.
     let out = t.cmd(&t.slop).args(render(&newer)).output().unwrap();
@@ -180,7 +186,13 @@ echo "$(readlink $f)/plots/extra/plot.toml: autopilot: unknown key" >&2; exit 1"
         ]
     );
     told(rest);
+    let planets = "version 1.0.0 (old) of private, other already cannot read the settings, plots/extra/plot.toml: target: no launchable planet declared and plots/other/plot.toml: target: no launchable planet declared. A restart";
+    assert!(rest.contains(planets), "{rest}");
     assert_eq!(snapshot(&home), before);
+
+    for ws in [private, other] {
+        fs::remove_dir_all(ws).unwrap();
+    }
 
     // The overlay can also be a checkout that moved by itself. Then a restart is lost before the install.
     let overlay = home.join(".config/slop/overlay");
