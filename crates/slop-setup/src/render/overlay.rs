@@ -232,7 +232,11 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         .or(previous.as_deref())
         .ok_or_else(|| io::Error::other("no previous overlay"))?;
     let next = fingerprint(stage)?;
-    let mut reply = stored::check(&paths, &stage.join("overlay"))?;
+    let mut reply = {
+        let live = paths.overlay();
+        let live = live.try_exists()?.then_some(live);
+        stored::check(&paths, &stage.join("overlay"), live.as_deref())?
+    };
     let release = Digest::of(&std::env::current_exe()?)?;
     let (dist, _) = workspace::produce_at(&paths, &release, &stage.join("overlay"), true)
         .map_err(|_| io::Error::other("invalid overlay or private render failed"))?;

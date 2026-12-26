@@ -561,11 +561,14 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
         return Err(io::Error::other("choose --all or a selection"));
     }
     let home = config::home()?;
-    // A preview writes nothing, and a rollback restores what was there.
+    // A restart reads the live overlay, also when it is a linked checkout that moved. So an install takes nothing
+    // away and only tells which workers lost their restart.
     let notes = if preview || rollback.is_some() {
         vec![]
     } else {
-        stored::check(&Paths::new(&home)?, &config::bots::overlay(&home)?)?
+        let overlay = config::bots::overlay(&home)?;
+        stored::check(&Paths::new(&home)?, &overlay, Some(&overlay))
+            .unwrap_or_else(|e| vec![format!("the stored versions were not checked, {e}")])
     };
     let mut result = select(
         &home,

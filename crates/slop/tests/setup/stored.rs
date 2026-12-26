@@ -28,7 +28,7 @@ fn worker(t: &Setup, name: &str, release: &str, planet: &str) -> PathBuf {
 }
 
 /// The settings repository with one skill in the bot list.
-fn settings(t: &mut Setup, skill: &str) -> String {
+fn settings(t: &mut Setup, skill: &str, planet: Option<&str>) -> String {
     let cwd = std::mem::replace(&mut t.cwd, t.root.join("settings"));
     let slop = t.cwd.join("slop");
     put(
@@ -39,6 +39,16 @@ fn settings(t: &mut Setup, skill: &str) -> String {
         ),
     );
     put(slop.join("rules.md"), "Rules");
+    let _ = fs::remove_dir_all(slop.join("plots"));
+    if let Some(planet) = planet {
+        let public = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/plots/slopmeister");
+        for entry in public.read_dir().unwrap() {
+            let file = entry.unwrap();
+            let text = fs::read_to_string(file.path()).unwrap();
+            let text = text.replace("slopmeister", planet);
+            put(slop.join("plots").join(planet).join(file.file_name()), text);
+        }
+    }
     t.git(&["init", "-q"]);
     t.git(&["add", "."]);
     t.git(&["commit", "-qm", skill]);
@@ -57,8 +67,9 @@ fn an_overlay_waits_for_each_version_that_a_worker_still_uses() {
         mode(home.join(dir), 0o700);
     }
     put(home.join(".config/slop/host"), "sample");
-    let known = settings(&mut t, "launch-agent");
-    let newer = settings(&mut t, "dock");
+    let more = settings(&mut t, "launch-agent", Some("extra"));
+    let known = settings(&mut t, "launch-agent", None);
+    let newer = settings(&mut t, "dock", None);
     let repo = t.root.join("settings").to_str().unwrap().to_owned();
     let render = |rev: &str| ["render", "--overlay", &repo, "--revision", rev].map(String::from);
     let run = |args: &[String], error: &str| {
@@ -102,6 +113,16 @@ exit 1"#,
 fi
 [ "$*" = "plots show slopmeister" ] && [ -d "$PLOT_DECLARATIONS" ] || exit 9"#,
     );
+    // It lost its restart with settings that went live before. Finished work often keeps its folder.
+    let dead = version(
+        &t,
+        "0.5.0 (dead)",
+        r#"f=$HOME/.config/slop/overlay; [ -e $f ] || exit 0
+echo "$(readlink $f)/plots/extra/plot.toml: autopilot: unknown key" >&2; exit 1"#,
+    );
+    for name in ["a", "b", "c", "d"] {
+        worker(&t, name, &dead, "slopmeister");
+    }
     let mute = version(&t, "0.9.0 (mute)", "exit 3");
     let changed = version(&t, "0.8.0 (changed)", "touch \"$HOME/ran\"; exit 1");
     let mark = t.root.join("ran");
@@ -122,15 +143,19 @@ fi
     put(broken.join(".slopmeister-config/state.json"), "{");
 
     let notes = [
+        "version 0.5.0 (dead) of 4 workers, among them a, b, c already cannot read the settings, plots/extra/plot.toml: autopilot: unknown key. A restart needs --redispatch --upgrade",
         "version 0.9.0 (mute) of mute cannot answer, so it was not checked, exit code 3 without a reason",
         "the stored version of changed is gone or changed",
         "the stored version of gone is gone or changed",
         "work/broken\" uses, so it was not checked",
     ];
-    let reply = run(&render(&known), "");
-    for note in notes {
-        assert!(reply.contains(note), "{note}: {reply}");
-    }
+    let told = |reply: &str| {
+        for note in notes {
+            assert!(reply.contains(note), "{note}: {reply}");
+        }
+    };
+    told(&run(&render(&more), ""));
+    told(&t.ok(&["install"]));
     // The planet of a worker must stay. Another worker of the same version does not need it.
     let private = worker(&t, "private", &old, "extra");
     run(
@@ -138,34 +163,40 @@ fi
         "version 1.0.0 (old) of private cannot read this overlay, plots/extra/plot.toml: target: no launchable planet declared\nNothing",
     );
     fs::remove_dir_all(private).unwrap();
+    told(&run(&render(&known), ""));
     let before = snapshot(&home);
-    let refusal = [
-        "version 0.7.0 (early) of third cannot read this overlay, bots.toml:9: unknown skill\n",
-        "version 1.0.0 (old) of first, second cannot read this overlay, bots.toml:9: unknown skill\n",
-        "Nothing was changed.",
-    ];
-    let refused = |args: &[String]| refusal.map(|line| run(args, line));
-    refused(&render(&newer));
+    // Only a version that loses its restart is a reason. The others stay notes.
+    let out = t.cmd(&t.slop).args(render(&newer)).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let refused = String::from_utf8(out.stderr).unwrap();
+    let (reasons, rest) = refused.split_once("Nothing was changed.").unwrap();
+    let mut reasons: Vec<_> = reasons.lines().collect();
+    reasons.sort_unstable();
+    assert_eq!(
+        reasons,
+        [
+            "version 0.7.0 (early) of third cannot read this overlay, bots.toml:9: unknown skill",
+            "version 1.0.0 (old) of first, second cannot read this overlay, bots.toml:9: unknown skill",
+        ]
+    );
+    told(rest);
     assert_eq!(snapshot(&home), before);
 
-    // The overlay can also be a checkout that moved by itself. Then the install is the first to look.
+    // The overlay can also be a checkout that moved by itself. Then a restart is lost before the install.
     let overlay = home.join(".config/slop/overlay");
     fs::rename(&overlay, t.root.join("aside")).unwrap();
     symlink(t.root.join("settings/slop"), &overlay).unwrap();
     mode(t.root.join("settings/slop"), 0o700);
-    let before = snapshot(&home.join(".local"));
-    refused(&["install".into()]);
-    assert_eq!(snapshot(&home.join(".local")), before);
-    assert!(!home.join(".codex").exists() && !mark.exists());
+    let reply = t.ok(&["install"]);
+    told(&reply);
+    let lost = "version 1.0.0 (old) of first, second already cannot read the settings, bots.toml:9: unknown skill";
+    assert!(reply.contains(lost), "{reply}");
 
     // A finished worker has no folder any more.
     for name in ["first", "second", "third"] {
         fs::remove_dir_all(second.with_file_name(name)).unwrap();
     }
     let reply = t.ok(&["install"]);
-    assert!(home.join(".codex/AGENTS.md").is_file());
-    for note in notes {
-        assert!(reply.contains(note), "{note}: {reply}");
-    }
-    assert!(!reply.contains("work/first") && !mark.exists(), "{reply}");
+    told(&reply);
+    assert!(!reply.contains("first") && !mark.exists(), "{reply}");
 }

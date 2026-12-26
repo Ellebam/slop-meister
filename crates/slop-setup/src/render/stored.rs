@@ -17,13 +17,14 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// Each version carries this planet itself.
 const PUBLIC: &str = "slopmeister";
 
-/// Refuses an overlay that a version of an existing worker cannot read. The notes name what could not be asked.
-/// Such a worker cannot restart with its version anyway, so it stops nothing.
-pub(crate) fn check(paths: &Paths, overlay: &Path) -> io::Result<Vec<String>> {
+/// Refuses an overlay that takes the restart from a worker which still has it with the live one. The notes name the
+/// versions that have lost it already or could not be asked. They stop nothing.
+pub(crate) fn check(paths: &Paths, overlay: &Path, live: Option<&Path>) -> io::Result<Vec<String>> {
     if !overlay.try_exists()? {
         return Ok(vec![]);
     }
     let overlay = overlay.canonicalize()?;
+    let live = live.map(Path::canonicalize).transpose()?;
     let mut notes = vec![];
     let mut found = BTreeSet::new();
     for record in state::records(&paths.state())? {
@@ -64,8 +65,7 @@ pub(crate) fn check(paths: &Paths, overlay: &Path) -> io::Result<Vec<String>> {
     };
     let mut refused = vec![];
     for (id, planets) in versions {
-        let all = planets.values().flatten().cloned().collect::<Vec<_>>();
-        let all = all.join(", ");
+        let all = some(&planets.values().flatten().cloned().collect::<Vec<_>>());
         let Some(exe) = program(paths, &id) else {
             notes.push(format!(
                 "the stored version of {all} is gone or changed, so it was not checked. \
@@ -82,18 +82,29 @@ pub(crate) fn check(paths: &Paths, overlay: &Path) -> io::Result<Vec<String>> {
             ));
             continue;
         }
-        let mut reasons = BTreeMap::<String, Vec<String>>::new();
+        let mut reasons = BTreeMap::<(bool, String), Vec<String>>::new();
         for (planet, workers) in planets {
-            if let Some(why) = ask(paths, &exe, Some(&overlay), &planet, early)? {
-                reasons.entry(why).or_default().extend(workers);
-            }
+            let Some(why) = ask(paths, &exe, Some(&overlay), &planet, early)? else {
+                continue;
+            };
+            let lost = live.as_ref() == Some(&overlay)
+                || ask(paths, &exe, live.as_deref(), &planet, early)?.is_some();
+            reasons.entry((lost, why)).or_default().extend(workers);
         }
-        for (why, workers) in reasons {
-            refused.push(format!(
-                "version {} of {} cannot read this overlay, {why}",
-                version(&exe),
-                workers.join(", ")
-            ));
+        for ((lost, why), workers) in reasons {
+            let version = version(&exe);
+            if lost {
+                notes.push(format!(
+                    "version {version} of {} already cannot read the settings, {why}. \
+                     A restart needs --redispatch --upgrade",
+                    some(&workers)
+                ));
+            } else {
+                refused.push(format!(
+                    "version {version} of {} cannot read this overlay, {why}",
+                    workers.join(", ")
+                ));
+            }
         }
     }
     if refused.is_empty() {
@@ -106,6 +117,14 @@ pub(crate) fn check(paths: &Paths, overlay: &Path) -> io::Result<Vec<String>> {
     );
     refused.extend(notes);
     Err(io::Error::other(refused.join("\n")))
+}
+
+/// Finished work often keeps its folder, so a note stays short.
+fn some(workers: &[String]) -> String {
+    match workers {
+        [a, b, c, _, ..] => format!("{} workers, among them {a}, {b}, {c}", workers.len()),
+        _ => workers.join(", "),
+    }
 }
 
 /// The stored program, only when a restart would run it too.
