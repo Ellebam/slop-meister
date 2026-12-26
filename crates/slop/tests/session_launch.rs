@@ -321,3 +321,28 @@ fn launch_waits_for_another_render() {
         assert_eq!(second["ok"], true, "{second}");
     });
 }
+
+#[test]
+fn only_claude_workers_omit_unused_tools() {
+    let mut t = World::new("slopmeister-tools");
+    t.env.insert("TEST_TOOL", "claude".into());
+    private_dir(&t.root.join("claude/projects"));
+    let reply = t.launch(&["--tool", "claude", "--model", "fixture-model"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+
+    let paths = slop_core::api::paths::Paths::new(&t.home).unwrap();
+    let digest = slop_core::api::release::Digest::try_from("0".repeat(64)).unwrap();
+    let dist = slop_setup::api::workspace_tree(&paths, &digest).unwrap();
+    for (file, worker) in [
+        (dist.join("claude/settings.json"), false),
+        (dist.join("claude/bots/bot-settings.json.tmpl"), false),
+        (t.ws.join(".claude/access-settings.json"), true),
+    ] {
+        let settings = read(&file);
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        for tool in ["ListAgents", "ReadNotifications", "ReportFindings"] {
+            assert_eq!(deny.contains(&json!(tool)), worker, "{file:?} {tool}");
+        }
+        assert!(!deny.contains(&json!("ScheduleWakeup")), "{file:?}");
+    }
+}
