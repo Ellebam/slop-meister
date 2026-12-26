@@ -837,3 +837,51 @@ fn a_setup_cannot_open_the_fence_of_the_suite() {
     s.write(&own, r#"{"permissions":{"allow":["Write"]}}"#);
     refused(&["--case", "guess"], "could open the fence");
 }
+
+/// A personal ignore rule can keep a file out of Git, and then the task cannot be solved from any other copy.
+#[test]
+fn every_file_that_a_repeated_failure_expects_is_in_git() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // The build copy of cargo-mutants has no repository, so Git names no file there.
+    if !root.join(".git").exists() {
+        eprintln!("not checked: this copy has no Git repository");
+        return;
+    }
+    let mut seen = 0;
+    for folder in ["evals/cases", "evals/kept"] {
+        for dir in root.join(folder).read_dir().unwrap() {
+            let dir = dir.unwrap().path();
+            let out = Command::new("git")
+                .args(["ls-files", "project", "home"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let files = String::from_utf8(out.stdout).unwrap();
+            // The start script can make a file too.
+            let start = std::fs::read_to_string(dir.join("start.sh")).unwrap_or_default();
+            let made = start.lines().filter(|line| !line.starts_with('#'));
+            let made = made.flat_map(str::split_whitespace);
+            let paths: Vec<&str> = files.lines().chain(made).collect();
+            let case: Value =
+                serde_json::from_slice(&std::fs::read(dir.join("case.json")).unwrap()).unwrap();
+            let words = case["expect"].as_array().unwrap().iter();
+            for word in words.flat_map(|e| e["has"].as_array().unwrap()) {
+                let word = word.as_str().unwrap().trim_end_matches(':');
+                let is_file = !word.contains(' ')
+                    && word.rsplit_once('.').is_some_and(|(_, end)| {
+                        !end.is_empty() && end.chars().all(|c| c.is_ascii_alphabetic())
+                    });
+                if is_file {
+                    seen += 1;
+                    assert!(
+                        paths.iter().any(|path| Path::new(path).ends_with(word)),
+                        "{}: {word} is not in Git",
+                        dir.display()
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen > 0);
+}
