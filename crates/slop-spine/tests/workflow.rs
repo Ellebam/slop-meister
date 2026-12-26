@@ -167,6 +167,7 @@ impl World {
             &check,
             r#"echo check >> "$HOME/checks"
 test ! -e "$HOME/blocked" || exit 78
+if test "$3" = repository; then exec cat "$HOME/inventory"; fi
 if test -f "$HOME/foreign"; then set -- "$1" "$2" "$3" "$4" /other; fi
 test "$1 $2 $3 $4" = "--json workspace check --verify-only"
 printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","verified":true}}' "$5""#,

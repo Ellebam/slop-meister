@@ -336,15 +336,17 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
     // A fresh index sees edits even when setup has marked files assume-unchanged.
     let git = |args: &[&str]| {
         ship::output(
-            ship::child(copy, "git")?
-                .env("GIT_INDEX_FILE", index)
-                .args([
+            ship::git_command(
+                copy,
+                &[
                     "-c",
                     "core.fsmonitor=false",
                     "-c",
                     "core.untrackedCache=false",
-                ])
-                .args(args),
+                ],
+            )?
+            .env("GIT_INDEX_FILE", index)
+            .args(args),
         )
     };
     git(&["read-tree", tree])?;

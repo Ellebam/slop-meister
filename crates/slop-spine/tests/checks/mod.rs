@@ -185,7 +185,7 @@ fn github_delivery(push: Option<&str>) {
     script(
         &w.home.join("bin/git"),
         r#"case "$1" in
-remote) echo https://github.com/example/demo.git ;;
+remote) test "$PWD" = "$HOME/work" || exec /usr/bin/git "$@"; echo https://github.com/example/demo.git ;;
 push) for ref in "$@"; do :; done; /usr/bin/git push origin "$ref" && touch "$HOME/blocked" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,
@@ -196,7 +196,11 @@ esac"#,
         &r#"for a in "$@"; do case "$a" in --title=*) title=${a#--title=} ;; esac; done
 case "$1 $2" in
 "repo view") echo '{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"}}' ;;
-"pr list") if test -f "$HOME/pr" && test "$3 $4" = "--head HEAD_BRANCH"; then
+"pr list") if test -f "$HOME/move"; then
+    git -C "$(cat "$HOME/move")" commit --allow-empty -qm "Commit the same tree"
+    mv "$HOME/move" "$HOME/moved"
+fi
+if test -f "$HOME/pr" && test "$3 $4" = "--head HEAD_BRANCH"; then
 printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"HEAD_BRANCH","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"%s","body":"No review"}]' "$(git rev-parse HEAD)" "$(cat "$HOME/title")"
 else echo '[]'; fi ;;
 "pr create") test "$3 $4" = "--head HEAD_BRANCH" || exit 1; echo "$title" > "$HOME/title"; echo create >> "$HOME/pr" ;;
@@ -238,6 +242,23 @@ esac"#
     assert_eq!(
         sent,
         format!("{}\trefs/heads/{head}", w.git(&["rev-parse", "HEAD"]))
+    );
+
+    // A companion can move to a direct child with the same tested tree during the PR lookup.
+    let other = World::new("[profile.default.end_reviewer]\nenabled=false");
+    other.slop(&["candidate", "freeze"]);
+    other.slop(&["spine", "gate"]);
+    let rows = json!([{"worktree":w.repo},{"worktree":other.repo}]);
+    let inventory = json!({"v":1,"exit_code":0,"ok":true,"result":{"repositories":rows}});
+    fs::write(w.home.join("inventory"), inventory.to_string()).unwrap();
+    launch["repositories"] = rows;
+    state::save(&w.dir.join("state.json"), &launch).unwrap();
+    fs::write(w.home.join("move"), other.repo.to_str().unwrap()).unwrap();
+    w.fails(&deliver("Another title"), "changed HEAD");
+    assert!(w.home.join("moved").exists());
+    assert_eq!(
+        fs::read_to_string(w.home.join("pr")).unwrap(),
+        "create\nedit\n"
     );
 }
 

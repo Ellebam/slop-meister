@@ -56,6 +56,13 @@ fn check_the_rules_in_intermediate_commits() {
 #[test]
 fn status_checks_the_session_worktree() {
     let w = tested();
+    let clean = w.home.join("clean");
+    w.git(&["clone", "-q", ".", clean.to_str().unwrap()]);
+    w.git(&["config", "core.worktree", clean.to_str().unwrap()]);
+    fs::write(w.repo.join("change"), "two").unwrap();
+    w.fails(DELIVER, "uncommitted");
+    w.absent();
+    fs::write(w.repo.join("change"), "one").unwrap();
     w.git(&["config", "core.worktree", w.home.to_str().unwrap()]);
     assert_eq!(w.slop(DELIVER)["pushed"], true);
 }
@@ -120,4 +127,15 @@ fn a_replacement_does_not_change_the_checked_tree() {
         w.git(&["ls-remote", "origin", "refs/heads/feature"])
             .starts_with(&head)
     );
+}
+
+#[test]
+fn gate_setup_checks_the_files_in_its_own_checkout() {
+    let w = World::new(
+        r#"mutation={setup=['sh','-ec','git config core.worktree "$HOME/work" && echo two > change'],command=['test','-f','change'],timeout_s=10}
+[profile.default]
+stability='high'"#,
+    );
+    w.slop(&["candidate", "freeze"]);
+    w.fails(&["spine", "gate"], "changed the frozen tree");
 }
