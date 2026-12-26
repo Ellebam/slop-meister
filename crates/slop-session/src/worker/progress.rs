@@ -21,23 +21,56 @@ const DAY: u64 = 24 * 60 * MINUTE;
 const LATE: u64 = 8 * 60 * MINUTE;
 const TOLD: usize = 20;
 
-// Workers also write a date or other words before the time.
 static LOOK_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[Ll]ook again .*?\b([01][0-9]|2[0-3]):([0-5][0-9]) UTC\b").unwrap()
+    let date = r"[0-9]{4}-[0-9]{2}-[0-9]{2}";
+    let clock = r"([01][0-9]|2[0-3]):([0-5][0-9])";
+    Regex::new(&format!(
+        r"[Ll]ook again .*?\b(?:({date})T{clock}Z|(?:({date}|[0-9]{{1,2}} [A-Za-z]{{3}}) )?{clock} UTC)\b"
+    )).unwrap()
 });
 
-// The next such time after the line was written, or a fixed wait for a line without a time.
-fn look_again(line: &str, written: u64) -> u64 {
+fn wait_date(text: &str, written: u64) -> Option<time::Date> {
+    use time::{Date, Month, OffsetDateTime, format_description};
+    if !text.contains(' ') {
+        return Date::parse(text, &format_description::well_known::Iso8601::DEFAULT).ok();
+    }
+    let today = OffsetDateTime::from_unix_timestamp_nanos(i128::from(written) * 1_000_000).ok()?;
+    // A short January date written in December refers to the coming year.
+    let year = today.year() + i32::from(today.month() == Month::December && text.ends_with("Jan"));
+    let short =
+        format_description::parse_borrowed::<2>("[day padding:none] [month repr:short] [year]")
+            .unwrap();
+    Date::parse(&format!("{text} {year}"), &short).ok()
+}
+
+fn look_again(line: &str, written: u64, saved: Option<u64>) -> u64 {
     let Some(at) = LOOK_AGAIN.captures(line) else {
-        return written + WAIT;
+        return saved.unwrap_or(written + WAIT);
     };
+    let i = if at.get(1).is_some() { 1 } else { 4 };
     let number = |i: usize| at[i].parse::<u64>().unwrap_or(0);
-    let time = written / DAY * DAY + (number(1) * 60 + number(2)) * MINUTE;
-    if time + MINUTE > written {
+    let clock = (number(i + 1) * 60 + number(i + 2)) * MINUTE;
+    let today = written / DAY * DAY;
+    let time = today + clock;
+    let next = if time + MINUTE > written {
         time
     } else {
         time + DAY
+    };
+    // Repair an old clock-only deadline, but never restart a wait after an unrelated notes edit.
+    let old = if i == 1 { written + WAIT } else { next };
+    if let Some(due) = saved
+        && due != old
+    {
+        return due;
     }
+    if let Some(date) = at.get(i).and_then(|m| wait_date(m.as_str(), written)) {
+        let midnight = date.midnight().assume_utc().unix_timestamp().max(0) as u64 * 1000;
+        if midnight <= today + 14 * DAY {
+            return midnight + clock;
+        }
+    }
+    next
 }
 
 fn limit(command: &str) -> u64 {
@@ -205,10 +238,17 @@ impl Progress {
             self.wait = None;
         }
         let line = r["waitingOn"].as_str()?;
-        if self.wait.as_ref().is_none_or(|wait| wait.line != line) {
+        let written = r["notesAt"].as_u64().unwrap_or(t);
+        if let Some(wait) = &mut self.wait
+            && wait.line == line
+        {
+            if !wait.sent && r["notesAt"].is_u64() {
+                wait.due = look_again(line, written, Some(wait.due));
+            }
+        } else {
             self.wait = Some(Wait {
                 line: line.into(),
-                due: look_again(line, r["notesAt"].as_u64().unwrap_or(t)),
+                due: look_again(line, written, None),
                 sent: false,
                 sent_at: 0,
                 last: false,

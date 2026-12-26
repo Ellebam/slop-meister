@@ -467,6 +467,33 @@ fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
 }
 
 #[test]
+fn dated_waits_keep_faults_and_approvals_visible_in_status() {
+    let w = World::new();
+    let mut timer = Timer::new(&w);
+    let future = ago(-3 * 24 * 60).date();
+    for time in ["12:00 UTC".to_owned(), format!("{future} 12:00 UTC")] {
+        fs::write(
+            timer.work.join("demo-NOTES.md"),
+            format!("Waiting on: build, look again {time}\n"),
+        )
+        .unwrap();
+        assert_eq!(timer.activity()["waiting"], true);
+        for (state, wait) in [
+            ("error", Value::Null),
+            ("waiting", json!({"kind":"approval"})),
+        ] {
+            let agent = &mut timer.record["worktrees"][0]["agents"][0];
+            agent["state"] = state.into();
+            agent["agentWait"] = wait.clone();
+            let status = timer.worker(&["status"]);
+            let row = &status["workers"][0];
+            assert_eq!(row["state"], state);
+            assert_eq!(row["wait"], wait["kind"]);
+        }
+    }
+}
+
+#[test]
 fn an_ended_sign_in_wakes_once_for_each_host() {
     let w = World::new();
     let mut timer = Timer::new(&w);
@@ -480,6 +507,17 @@ fn an_ended_sign_in_wakes_once_for_each_host() {
         let agent = json!({"agentType":"claude","orcaSessionId":id,"hasLivePty":true,"state":"done","agentWait":null,"lastAssistantMessage":"text","stateStartedAt":ago(1).unix_timestamp() * 1000});
         trees.push(json!({"path":work,"agents":[agent]}));
         args.extend(["--member", "local", work.to_str().unwrap(), id, "0"].map(String::from));
+    }
+    // Each worker below triggers its own sign-in wake, regardless of the waiting line.
+    let later = ago(-60);
+    let clock = format!("{:02}:{:02} UTC", later.hour(), later.minute());
+    let future = ago(-3 * 24 * 60).date();
+    for (name, time) in [("one", format!("{future} {clock}")), ("two", clock)] {
+        fs::write(
+            w.home.join(name).join(format!("{name}-NOTES.md")),
+            format!("Waiting on: build, look again {time}\n"),
+        )
+        .unwrap();
     }
     timer.record["worktrees"] = json!(trees);
     let args: Vec<_> = args.iter().map(String::as_str).collect();
