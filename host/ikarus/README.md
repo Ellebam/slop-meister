@@ -42,7 +42,7 @@ See [the host guide](../README.md#the-star-map) for service boundaries and [agen
 
 Drag an empty place to turn the scene, Shift-drag to move it and use the wheel or a pinch to zoom. A click or a tap on an object opens its card, and Escape or **Show all** takes you back. With **Auto** on, the camera frames the whole fleet and then rests until the scene changes. It goes back to the full view after ten seconds without input.
 
-The map draws no agent names, not even for an agent you tap. Tap or click an agent to find its name on its card, or open the **Agents** panel that lists every agent. A waiting agent shows a mark on the map that says only what it needs, such as "approval" or "question". Planets, computers, services, the Vault, the heart of the fleet and "You" keep their labels, and the **Labels** button switches these labels on and off while waiting marks stay. With **Labels** off, a planet, a computer or a service still shows its name while its card is open.
+The map draws no agent names, not even for an agent you tap. Tap or click an agent to find its name on its card, or open the **Agents** panel that lists every agent. A waiting agent shows a mark on the map that says only what it needs, such as "approval" or "question". When many agents wait close together, some marks may not fit. Planets, computers, services, the Vault, the heart of the fleet and "You" keep their labels, and the **Labels** button switches these labels on and off while waiting marks stay. With **Labels** off, a planet, a computer or a service still shows its name while its card is open.
 
 To follow one agent, open its card and choose **Focus**. Press its name at the bottom, touch the scene or press Escape to stop.
 
