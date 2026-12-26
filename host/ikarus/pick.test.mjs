@@ -31,6 +31,16 @@ test('a tap near the edge of a bot picture opens the bot even with a closer work
   assert.equal(hit([bot, worker], 118), 'worker');
 });
 
+test('separate bot pictures answer at their own centres even when the projected discs overlap', () => {
+  const far = {...obj('far', 100, 100, 40, 2.5), drawn: {x: 100, y: 100, r: 11}};
+  const near = {...obj('near', 124, 100, 36, 2.5), drawn: {x: 124, y: 100, r: 11}};
+  assert.equal(hit([far, near], 100), 'far');
+  assert.equal(hit([far, near], 110), 'far');
+  assert.equal(hit([far, near], 124), 'near');
+  assert.equal(hit([far, near], 112), 'near', 'only the finger area reaches both pictures');
+  assert.equal(hit([far, {...near, drawn: null}], 100), 'near', 'without a picture the projected disc still counts');
+});
+
 test('the tap does not depend on the order of the list', () => {
   // three objects in a chain: each next one is 0.7 percent deeper and smaller. The nearest and the one within one percent of it compete, the smaller wins, and the farthest never does.
   const chain = [obj('a', 100, 100, 100, 3), obj('b', 100, 100, 100.7, 2), obj('c', 100, 100, 101.4, 1)];
