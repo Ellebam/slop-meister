@@ -16,7 +16,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
   // a session that starts is not on the Agents panel before it shows
   const groups = () => sort !== 'group' ? [{title: 'All agents · ' + SORTS[sort][0], list: flat()}] : allGroups().map(g => ({...g, list: g.list.filter(a => !a.hidden)}));
   function allGroups() { const rank = W.mode === 'boss' ? bossOrder(W) : [], at = l => rank.includes(l) ? rank.indexOf(l) : rank.length;
-    if (W.mode === 'boss') return [...W.leads].sort((a, b) => at(a) - at(b) || byName(a, b)).map(l => ({title: shownName(l) + ' and team' + (l.boss ? ' · reports to ' + shownName(l.boss) : ''), list: [l].concat(W.agents.filter(a => a.boss === l && !a.lead)), lead: l})).concat([{title: 'Report to you', list: W.directs}]);
+    if (W.mode === 'boss') return [...W.leads].sort((a, b) => at(a) - at(b) || byName(a, b)).map(l => ({list: [l].concat(W.agents.filter(a => a.boss === l && !a.lead)), lead: l})).concat([{title: 'Report to you', list: W.directs}]);
     if (W.mode === 'machine') return W.machines.map(m => ({title: m.name, list: W.agents.filter(a => a.machine === m)}));
     return W.projects.map(p => ({title: shownName(p), list: W.agents.filter(a => a.project === p), p})); }
   function buildBoard() { rows = []; heads = []; hosts = []; const frag = document.createDocumentFragment(); $('board-title').textContent = 'Agents · ' + (sort === 'group' ? 'by ' + {project: 'planet', machine: 'machine', boss: 'commander'}[W.mode] : SORTS[sort][0]); for (const s of document.querySelectorAll('#board-tools [data-sort]')) s.setAttribute('aria-pressed', String(s.dataset.sort === sort));
@@ -52,6 +52,7 @@ export function addBoard(E, {$, el, setTxt, pct, fill, margins, select}) {
       if (W.metaText) { const sl = a.status === 'connected' ? '' : '1'; if (r.b.dataset.stale !== sl) r.b.dataset.stale = sl; setTxt(r.m, W.metaText(a)); } }
     for (const h of heads) { const g = h.g, p = g.p ? W.projProgress(g.p) : W.groupProgress(g.list.filter(a => !a.lead)), on = g.list.filter(a => !a.faded), busy = on.filter(a => a.state === 'work' || a.state === 'think').length;
       const parts = []; if (g.p) { setTxt(h.gt, shownName(g.p)); parts.push(W.projText(g.p)); } if (typeof p === 'number') parts.push(pct(p)); parts.push(busy + ' of ' + on.length + ' busy');
+      if (g.lead) setTxt(h.gt, shownName(g.lead) + ' and team' + (g.lead.boss ? ' · reports to ' + shownName(g.lead.boss) : ''));
       setTxt(h.hm, parts.join(' · '));
       h.hb.hidden = typeof p !== 'number';
       if (typeof p === 'number') fill(h.hb, p, true);

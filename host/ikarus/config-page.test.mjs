@@ -92,3 +92,33 @@ test('a saved boss tree opens as Commander and keeps the full button row', {time
     }
   } finally { await ikarus.stop(); }
 });
+
+test('late planet names refresh open cards and Commander headings', {timeout: 90000}, async () => {
+  const agent = {host: 'mac', tool: 'Codex', status: 'connected', turn: 'open'};
+  const ikarus = await startIkarus({sessions: [
+    {...agent, id: 'mac:term-lead', name: 'atlas-lead', plot: 'atlas', role: 'manager'},
+    {...agent, id: 'mac:term-task', name: 'task', plot: 'shed', manager: 'atlas-lead', managerHost: 'mac'},
+  ]});
+  try {
+    const page = await ikarus.open();
+    await page.locator('[data-mode="boss"]').click();
+    await page.locator('#b-board').click();
+    await page.locator('#board-body .gt', {hasText: 'atlas-lead and team'}).waitFor();
+    const seen = [];
+    for (const [type, name] of [['project', 'Sky'], ['machine', 'Orbit'], ['agent', 'Cloud']]) {
+      await page.evaluate(type => {
+        const E = window.__ikarus, task = E.W.agents.find(a => a.name === 'task');
+        E.select(type === 'project' ? task.boss.project : type === 'machine' ? task.machine : task);
+      }, type);
+      await page.locator('#card-body', {hasText: '-lead'}).waitFor();
+      // Apply the late configuration to the versioned module the page actually loaded.
+      await page.evaluate(async name => {
+        const {PLANETS} = await import(new URL('sim.mjs', document.querySelector('script[type=module]').src));
+        PLANETS.atlas = name; window.__ikarus.markDirty();
+      }, name);
+      await page.locator('#board-body .row', {hasText: name + '-lead'}).waitFor();
+      seen.push((await page.innerText('#card-body')).match(/\w+-lead/)?.[0], await page.textContent('#board-body .gt'));
+    }
+    assert.deepEqual(seen, ['Sky-lead', 'Sky-lead and team', 'Orbit-lead', 'Orbit-lead and team', 'Cloud-lead', 'Cloud-lead and team']);
+  } finally { await ikarus.stop(); }
+});
