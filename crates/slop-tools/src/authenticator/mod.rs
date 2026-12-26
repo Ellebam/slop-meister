@@ -25,10 +25,11 @@ const LIVE: &str = "https://login.live.com";
 type Result<T> = std::result::Result<T, &'static str>;
 
 // Restrict the read to the sign-in page and its displayed account. Never return page text
-// or a driver diagnostic to the caller. The personal page counts only what it shows once.
+// or a driver diagnostic to the caller. The personal page counts only what it draws, and only once.
 const READ: &str = r##"() => {
     const first = names => document.querySelector(names);
-    const once = names => document.querySelectorAll(names).length === 1 ? first(names) : null;
+    const once = names => document.querySelectorAll(names).length === 1
+        && first(names).getClientRects().length ? first(names) : null;
     const [find, account, number] = {
         "https://login.microsoftonline.com": [first, "#displayName, #userDisplayName", "#idRichContext_DisplaySign"],
         "https://login.live.com": [once, "#bannerText", '[data-testid="description"]'],

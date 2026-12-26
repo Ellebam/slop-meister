@@ -31,6 +31,7 @@ pub(super) struct Prompt<'a> {
     controls: BTreeMap<&'a str, Node<'a>>,
     app: bool,
     texts: usize,
+    last: Option<&'a str>,
 }
 impl<'a> Prompt<'a> {
     // Accept only Android's hierarchy of node tags. Reject ambiguous attributes,
@@ -51,6 +52,7 @@ impl<'a> Prompt<'a> {
         let mut app = true;
         let mut found = false;
         let mut texts = 0;
+        let mut last = None;
         let mut controls = BTreeMap::new();
         loop {
             body = body.trim_start();
@@ -62,6 +64,7 @@ impl<'a> Prompt<'a> {
                     controls,
                     app,
                     texts,
+                    last,
                 });
             }
             if let Some(rest) = body.strip_prefix("</node>") {
@@ -95,7 +98,8 @@ impl<'a> Prompt<'a> {
             app &= node.get("package") == Some(&"com.azure.authenticator");
             let shown = |key| node.get(key).is_some_and(|text| !text.is_empty());
             texts += usize::from(shown("text") || shown("content-desc"));
-            if let Some(&id) = node.get("resource-id")
+            last = node.get("resource-id").copied();
+            if let Some(id) = last
                 && names.contains(&id)
                 && controls.insert(id, node).is_some()
             {
@@ -153,9 +157,14 @@ impl<'a> Prompt<'a> {
         code: &str,
         keyboard: Option<i32>,
     ) -> Result<(i32, i32)> {
-        // A text beside these four means another screen or a second request.
+        // A text beside these four means another screen or a second request. What comes after the
+        // button is drawn over it.
         let count = PERSONAL.len();
-        if !self.app || self.controls.len() != count || self.texts != count {
+        if !self.app
+            || self.controls.len() != count
+            || self.texts != count
+            || self.last != Some(APPROVE)
+        {
             return Err(MISSING);
         }
         let text = |id| self.controls[id].get("text").copied().unwrap_or_default();
@@ -166,7 +175,7 @@ impl<'a> Prompt<'a> {
         if text(APPROVE) != "APPROVE" || text(DENY) != "DENY" {
             return Err(MISSING);
         }
-        if unfold(text(OWNER)) != format!("Microsoft\n{account}") {
+        if unfold(text(OWNER)).replace("&amp;", "&") != format!("Microsoft\n{account}") {
             return Err(ACCOUNT);
         }
         if shown != code {

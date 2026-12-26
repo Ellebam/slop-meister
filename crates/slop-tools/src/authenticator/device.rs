@@ -64,12 +64,12 @@ impl Device<'_> {
         }
         Ok(())
     }
-    /// The screen of a personal request is on top and no other request screen is open.
-    fn session(&self) -> Result<()> {
+    /// The activity on top, and how many request screens are open anywhere on the phone.
+    fn activity(&self) -> Result<(bool, usize)> {
         static TOP: std::sync::LazyLock<Regex> =
             std::sync::LazyLock::new(|| Regex::new(r"(?m)^ *topResumedActivity=(.*)$").unwrap());
         static OPEN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-            Regex::new(r"ActivityRecord\{(\S+) u\d+ com\.azure\.authenticator/\S*\.(?:MsaSession|MfaAuthDialog)Activity ").unwrap()
+            Regex::new(r"ActivityRecord\{(\S+) u\d+ com\.azure\.authenticator/\S*\.(?:MsaSession|MfaAuthDialog)Activity t\d+\}").unwrap()
         });
         static PERSONAL: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
             Regex::new(r"^ActivityRecord\{\S+ u\d+ com\.azure\.authenticator/\.ui\.ngc\.msa\.MsaSessionActivity t\d+\}\r?$").unwrap()
@@ -82,10 +82,12 @@ impl Device<'_> {
             .collect::<Vec<_>>();
         open.sort_unstable();
         open.dedup();
-        match top.collect::<Vec<_>>().as_slice() {
-            [one] if PERSONAL.is_match(one) && open.len() == 1 => Ok(()),
-            _ => Err(MISSING),
-        }
+        let personal = match top.collect::<Vec<_>>().as_slice() {
+            [] => return Err(MISSING),
+            [one] => PERSONAL.is_match(one),
+            _ => false,
+        };
+        Ok((personal, open.len()))
     }
     fn screen(&self) -> Result<String> {
         self.call(&["exec-out", "uiautomator", "dump", "/dev/tty"], b"")
@@ -110,6 +112,8 @@ impl Device<'_> {
             .map(|s| s.as_str())
             .collect::<Vec<_>>();
         match states.as_slice() {
+            // Android names no window and a state in one answer only when something is wrong.
+            [_, ..] if !typed && text.contains(NO_KEYBOARD[0]) => return Err(COVERED),
             ["isVisible=false"] => return Ok(None),
             ["isVisible=true"] => {}
             [] if !typed && text.lines().eq(NO_KEYBOARD) => return Ok(None),
@@ -132,7 +136,7 @@ fn request_code(sentence: &str) -> Option<&str> {
     static SENTENCE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(concat!(
             "^Approve request ([A-Z0-9]{4,8}) on your Microsoft Authenticator app",
-            r"(?: to(?: [A-Z]?[a-z]+(?:['’-][a-z]+)*)+)?\.$"
+            r"(?: to(?: (?:I|[A-Z]?[a-z]+)(?:['’-][a-z]+)*)+)?\.$"
         ))
         .unwrap()
     });
@@ -169,7 +173,7 @@ pub(super) fn approve(
         &["shell", r#"read -r n; input text "$n""#],
         format!("{number}\n").as_bytes(),
     )?;
-    if challenge(browser, account, NUMBER, &[ORIGIN, LIVE])? != page {
+    if challenge(browser, account, NUMBER, &[ORIGIN])? != page {
         return Err(NUMBER);
     }
     let keyboard = device.keyboard(true)?;
@@ -199,29 +203,36 @@ fn personal(
     // The phone must show the address exactly as the page does.
     let shown = page["account"].as_str().ok_or(ACCOUNT)?;
     let request = |keyboard| {
-        device.session()?;
+        if device.activity()? != (true, 1) {
+            return Err(MISSING);
+        }
         Prompt::parse(&device.screen()?, PERSONAL)?.personal(shown, code, keyboard)
     };
     device.check()?;
     request(None)?;
+    let keyboard = device.keyboard(false)?;
     if challenge(browser, account, CODE, &[LIVE])? != *page {
         return Err(CODE);
     }
-    device
-        .tap(request(device.keyboard(false)?)?)
-        .map_err(|_| UNKNOWN)?;
+    device.tap(request(keyboard)?).map_err(|_| UNKNOWN)?;
+    let mut moved = || look(browser, UNKNOWN).is_ok_and(|now| now["number"] != page["number"]);
+    let pause = || std::thread::sleep(Duration::from_secs(1));
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
         let screen = device.screen().map_err(|_| UNKNOWN)?;
-        // The phone alone does not prove an approval, so the page must have moved on too.
-        if Prompt::parse(&screen, PERSONAL)
+        let closed = Prompt::parse(&screen, PERSONAL)
             .map_err(|_| UNKNOWN)?
             .closed()
-            && look(browser, UNKNOWN).is_ok_and(|now| now["number"] != page["number"])
-        {
-            return Ok("AUTHENTICATOR_APPROVED");
+            && device.activity().map_err(|_| UNKNOWN)?.1 == 0;
+        // The phone alone proves no approval, so the page must have moved on too. The second look
+        // keeps a page that only draws itself again from counting.
+        if closed && moved() {
+            pause();
+            if moved() {
+                return Ok("AUTHENTICATOR_APPROVED");
+            }
         }
-        std::thread::sleep(Duration::from_secs(1));
+        pause();
     }
     Err(UNKNOWN)
 }
@@ -233,6 +244,7 @@ fn takes_only_a_whole_code_from_the_known_sentence() {
         " to access sensitive information.",
         ".",
         " to sign in to your Microsoft account.",
+        " to confirm I started this sign-in.",
     ] {
         assert_eq!(request_code(&ending(end)), Some("K7XQ2"), "{end}");
     }

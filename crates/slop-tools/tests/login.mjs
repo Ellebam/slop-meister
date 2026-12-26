@@ -70,7 +70,7 @@ function personal(s, args) {
   const next = list => list.length > 1 ? list.shift() : list[0]
   if (args[0] === 'exec-out') return s.signed && !s.stuck ? dialog([{depth:0,kind:'TextView',id:'list',bounds:'[0,0][9,9]',text:'Accounts'}])
     : s.signed && s.follower ? dialog(s.follower) : dialog(next(s.screens))
-  if (args[1] === 'dumpsys') return next(s.tops)
+  if (args[1] === 'dumpsys') return s.signed && !s.stuck ? activities([record('.MainActivity','5e6f')],s.hidden ? [record(session)] : []) : next(s.tops)
   // Everything else than one press on the button is a fault, above all typing.
   assert.deepEqual(args, ['shell','input','tap',...PRESS])
   s.taps.push(args[4])
@@ -81,7 +81,7 @@ function personal(s, args) {
 
 function device(s, {args, input}) {
   assert.deepEqual(args.splice(0,2), ['-s','emulator-5554'])
-  if (s.screens && ['exec-out','input','activities'].some(word => args.includes(word))) return personal(s,args)
+  if (s.screens && args[0] !== 'emu' && !args.includes('InputMethod')) return personal(s,args)
   switch (args.join(' ')) {
     case 'emu avd name': return s.device ?? 'authenticator'
     case 'exec-out uiautomator dump /dev/tty': return screen(s)
@@ -106,8 +106,12 @@ function device(s, {args, input}) {
 
 function reply(s, route, data) {
   if (route === '/device') return device(s,data)
-  if (route === '/page' && s.pages) return s.signed && !s.waiting ? {origin:live, path:'/next', elements:{}}
-    : s.pages.length > 1 ? s.pages.shift() : s.pages[0]
+  if (route === '/page' && s.pages) {
+    // A page that draws itself again has no text in every second look.
+    if (s.signed && s.blink) return s.looks++ % 2 ? s.pages[0] : {...s.pages[0], elements:{}}
+    if (s.signed && !s.waiting) return {origin:live, path:'/next', elements:{}}
+    return s.pages.length > 1 ? s.pages.shift() : s.pages[0]
+  }
   if (route === '/page') return {
     origin: s.entered && s.moved || s.origin, path:'/test',
     elements: s.elements ?? {userDisplayName:account, idTxtBx_SAOTCC_OTC:'', idRichContext_DisplaySign:s.number},
@@ -127,7 +131,8 @@ function reply(s, route, data) {
 
 // Runs the page script of the program itself against a page that has only these elements.
 function look(script, {origin,path,elements}) {
-  const all = list => list.split(', ').flatMap(s => elements[s] ?? elements[s.slice(1)] ?? []).map(innerText => ({innerText}))
+  const all = list => list.split(', ').flatMap(s => elements[s] ?? elements[s.slice(1)] ?? []).map(one =>
+    ({innerText:one.hidden ?? one, getClientRects:() => one.hidden ? [] : [1]}))
   const document = {querySelector: list => all(list)[0] ?? null, querySelectorAll: all}
   return new Function('location','document','return ('+script+')()')({origin,pathname:path},document)
 }
@@ -313,12 +318,12 @@ async function approvals(lane, binary, home, state, runtime, server, s) {
   const banner = '#bannerText', text = '[data-testid="description"]'
   const page = (elements={}, change={}) => ({origin:live, path:'/ppsecure/post.srf',
     elements:{[banner]:account, [text]:sentence(code), '[data-testid="title"]':'Approve sign-in request', ...elements}, ...change})
-  // The dialog with changes by resource-id. `null` takes the element out.
+  // The dialog with changes by resource-id. `null` takes the element out. More elements lie under the buttons.
   const question = code => `Approve sign-in request ${code}?`, person = name => 'Microsoft&#10;'+name
   const asked = (change={},...more) => [...DIALOG.map(([depth,kind,id,bounds]) => ({depth,kind,id,bounds,
     text:{[title]:question(code),[owner]:person(account),[approve]:'APPROVE',[deny]:'DENY'}[id], ...change[id]}))
-    .filter(({id}) => change[id] !== null), ...more]
-  const says = (id,text) => asked({[id]:{text}}), node = change => ({depth:3,kind:'TextView',id:'',bounds:'[18,1071][701,1100]',...change})
+    .filter(({id}) => change[id] !== null)].toSpliced(4,0,...more)
+  const says = (id,text) => asked({[id]:{text}}), node = change => ({depth:4,kind:'TextView',id:'',bounds:'[18,1071][701,1100]',...change})
   const top = (...tops) => ({tops})
   const none = 'AUTHENTICATOR_NO_REQUEST_CODE', number = 'AUTHENTICATOR_NO_MATCH_NUMBER'
   const stranger = 'AUTHENTICATOR_WRONG_ACCOUNT', differs = 'AUTHENTICATOR_WRONG_REQUEST_CODE'
@@ -340,6 +345,8 @@ async function approvals(lane, binary, home, state, runtime, server, s) {
     ['two accounts on the page',stranger,on(page({[banner]:[account,account]}))],
     ['account in the old place',stranger,on(page({[banner]:[],userDisplayName:account,displaySign:'42'}))],
     ['personal names on the work host',stranger,at(origin)],
+    ['a hidden account on the page',stranger,on(page({[banner]:{hidden:account}}))],
+    ['a hidden code on the page',none,on(page({[text]:{hidden:sentence(code)}}))],
     ['no code on the page',none,on(page({[text]:[]}))],
     ['two codes on the page',none,on(page({[text]:[sentence(code),sentence(code)]}))],
     ['two codes in the sentence',none,on(page({[text]:sentence(code+' '+code)}))],
@@ -348,6 +355,9 @@ async function approvals(lane, binary, home, state, runtime, server, s) {
     ['an address in the purpose',none,on(page({[text]:sentence(code,` to sign in as ${account}.`)}))],
     ['a page that only looks similar',none,on(page({[text]:`Enter ${code} in your Microsoft Authenticator app.`}))],
     ['a number instead of the code',none,on(page({[text]:'42',displaySign:'42',idRichContext_DisplaySign:'42'}))],
+    ['an account with a sign that XML escapes','AUTHENTICATOR_APPROVED',{signer:'a&'+account,
+      pages:[page({[banner]:'a&'+account})],screens:[says(owner,person('a&amp;'+account))]},1],
+    ['an escaped sign in another account',stranger,phone(says(owner,person('a&amp;'+account)))],
     ['wrong account on the phone',stranger,phone(says(owner,person(other)))],
     ['longer account on the phone',stranger,phone(says(owner,person('a'+account)))],
     ['empty account on the phone',stranger,phone(says(owner,person('')))],
@@ -375,6 +385,8 @@ async function approvals(lane, binary, home, state, runtime, server, s) {
     ['another app over the request',prompt,phone(asked({},node({from:'com.example.app'})))],
     ['another activity on top',prompt,top(activities([record('.MainActivity')]))],
     ['another app on top',prompt,top(activities([record('com.example.app/.ui.ngc.msa.MsaSessionActivity')]))],
+    ['the request behind another activity',prompt,top(activities([record('.MainActivity','3c4d')],[record(session)]))],
+    ['a work request on top',prompt,top(activities([record(work)]))],
     ['a longer activity name',prompt,top(activities([record(session+'2')]))],
     ['a request that is already closing',prompt,top(activities([record(session,'1a2b',' f}}')]))],
     ['two activities on top',prompt,top(activities([record(session),record('.MainActivity','3c4d')]))],
@@ -383,6 +395,7 @@ async function approvals(lane, binary, home, state, runtime, server, s) {
     ['a work request behind it',prompt,top(activities([record(session)],[record(work,'3c4d')]))],
     ['a failed answer about the activity','AUTHENTICATOR_DEVICE_ERROR',top('canary')],
     ['the activity changes before the press',prompt,top(activities([record(session)]),activities([record('.MainActivity')]))],
+    ['something drawn over the button',prompt,phone([...asked(),node({kind:'FrameLayout',bounds:'[18,1071][701,1415]'})])],
     ['no button',prompt,phone(asked({[approve]:null}))],
     ['no second button',prompt,phone(asked({[deny]:null}))],
     ['another word on the button',prompt,phone(says(approve,'OK'))],
@@ -392,6 +405,7 @@ async function approvals(lane, binary, home, state, runtime, server, s) {
     ['a covered button',keys,{window:'isVisible=true touchable region=SkRegion((0,1200,720,1480))'}],
     ['no keyboard window','AUTHENTICATOR_APPROVED',{window:NO_KEYBOARD},1],
     ['a cut answer about the keyboard',keys,{window:NO_KEYBOARD.split('\n')[0]}],
+    ['a mixed answer about the keyboard',keys,{window:NO_KEYBOARD+'\nisVisible=false'}],
     ['an empty answer about the keyboard',keys,{window:''}],
     ['a failed answer about the keyboard','AUTHENTICATOR_DEVICE_ERROR',{window:'canary'}],
     ['another device','AUTHENTICATOR_WRONG_DEVICE',{device:'other'}],
@@ -406,12 +420,15 @@ async function approvals(lane, binary, home, state, runtime, server, s) {
     ['the press fails',unsure,{broken:true},1],
     ['the page still waits after the press',unsure,{waiting:true},1],
     ['the request stays after the press',unsure,{stuck:true},1],
+    ['the page only draws itself again',unsure,{blink:true},1],
+    ['the request hides behind another app',unsure,{hidden:true},1],
     ['another request follows the press',unsure,{stuck:true,follower:says(title,question(wrong))},1],
   ]
   for (const [name,result,change,taps=0] of cases.filter((_,i) => i % LANES === lane)) {
-    Object.assign(s,{test:name,pages:[page()],screens:[asked()],tops:[activities([record(session)])],follower:undefined,device:undefined,window:undefined,broken:false,waiting:false,stuck:false,
+    Object.assign(s,{test:name,pages:[page()],screens:[asked()],tops:[activities([record(session)])],follower:undefined,signer:account,
+      device:undefined,window:undefined,broken:false,waiting:false,stuck:false,blink:false,hidden:false,looks:0,
       signed:false,submitted:false,taps:[],...change})
-    const {stdout,stderr} = await invoke(['authenticator','approve',state,'--account',account])
+    const {stdout,stderr} = await invoke(['authenticator','approve',state,'--account',s.signer])
     assert.deepEqual(JSON.parse(stdout),{result},name)
     assert.equal(s.taps.length,taps,name)
     assert.equal(s.submitted,false,name)
@@ -474,7 +491,7 @@ async function test(binary, home, state, runtime, server, s) {
     ['match','AUTHENTICATOR_APPROVED',['125','175'],{}],
     ['numberless',none,[],{elements:{userDisplayName:account}}],
     ['two','AUTHENTICATOR_NO_PROMPT',[],{}],
-    ['moved',none,['125'],{moved:live,elements:{...page,'#bannerText':account}}],
+    ['moved',none,['125'],{moved:live,}],
     ['covered','AUTHENTICATOR_KEYBOARD_COVERS',['125'],{window:'isVisible=true touchable region=SkRegion((0,150,50,200))'}],
     ['unknown keyboard','AUTHENTICATOR_KEYBOARD_COVERS',['125'],{window:NO_KEYBOARD}],
   ]) {
