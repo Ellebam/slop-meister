@@ -1,4 +1,4 @@
-use super::{Config, Viewer, frame};
+use super::{Config, Held, Places, Viewer, frame};
 use crate::{WEB, receive::snapshot::text};
 use base64::prelude::*;
 use http_body_util::{BodyExt, Either, Full, Limited};
@@ -53,8 +53,19 @@ fn immutable(res: &mut Reply) {
     );
 }
 
-pub(super) async fn route(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) -> Reply {
-    let mut res = handle(req, cfg, viewer).await;
+pub(super) async fn route(
+    req: Request<Incoming>,
+    cfg: &Config,
+    viewer: &RefCell<Viewer>,
+    places: &Places,
+    held: &Held,
+) -> Reply {
+    let stream = matches!(req.uri().path(), "/api/events" | "/api/sender-commands");
+    let mut res = if places.enter(stream, held).await {
+        handle(req, cfg, viewer).await
+    } else {
+        refuse(503, "busy")
+    };
     let h = res.headers_mut();
     h.entry("cache-control")
         .or_insert("no-store".parse().unwrap());

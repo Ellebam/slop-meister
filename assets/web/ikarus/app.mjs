@@ -11,6 +11,10 @@ button.setAttribute('aria-pressed', String(demo));
 button.addEventListener('click', () => { location.href = demo ? './' : './?demo'; });
 if (demo) { document.body.classList.add('demo'); document.getElementById('world').textContent = 'Demo'; }
 
+// The note stands in the page itself and shows by its style after ten seconds, so it needs no script. A part that is loaded later shows it at once.
+const note = document.getElementById('noload'), notLoaded = kind => { note.className = kind; note.hidden = false; };
+note.hidden = true;
+
 const CONFIG_WAIT_MS = 5000;
 const own = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
 
@@ -18,7 +22,7 @@ if (demo) {
   import('./demo.mjs').then(({demoWorld, DEMO_TAG}) => {
     const E = boot(makeMix(), demoWorld, () => DEMO_TAG);
     if (E) E.configReady = true;
-  });
+  }, () => notLoaded('now'));
 } else {
   // Start config and the live event stream BEFORE boot() so network I/O overlaps WebGL initialization.
   const configPromise = fetch(new URL('./api/config', location.href), {signal: AbortSignal.timeout(CONFIG_WAIT_MS)})
@@ -136,7 +140,7 @@ if (demo) {
           decisionsLoading = false;
           startDecisions(E, config.board);
           if (target) renew();
-        }).catch(() => { decisionsLoading = false; });
+        }, () => { decisionsLoading = false; notLoaded('now part'); }).catch(() => { decisionsLoading = false; });
       }
     });
   };

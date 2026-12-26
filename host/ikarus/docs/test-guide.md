@@ -51,6 +51,15 @@ node --test host/ikarus/token-card.test.mjs host/ikarus/browser.test.mjs host/ik
 
 Expect every case to pass on desktop (1440 by 900 and 1280 by 800), phone (393 by 852 and 390 by 844), landscape phone and tall desktop viewports. The synthetic snapshots go through the real store, server and stream. The page reads `Live` with `2 of 3 hosts`, flies one light per event and opens the matching card from the Agents panel. On a worker card, the total matches the counts by tool. A card without counts omits the section. The page still starts when `/api/config` is slow. On a phone the scene draws again after the browser took its graphics context, and a page that was away refreshes by itself.
 
+### Loading: many connections and a missing script
+
+```sh
+cargo test --locked -p slop --test ikarus many_connections
+node --test host/ikarus/load-page.test.mjs
+```
+
+Expect every case to pass. The first file tests the real server. It opens 62 connections, then sends a request on each, and gets 62 complete answers. Two pages load completely with ten page streams and four sender streams open. Clients sending nothing delay nobody and lose their place after five seconds. Connections above the limit of 128 close at once. An answer above the limit of 20 waits at most five seconds. The second file opens the real page in Chromium at 390 and 1440 pixels wide, holding back one script. After ten seconds the page says it could not load completely. Choosing Try again loads it. To check by hand, block `app.mjs` in the network tools of the browser and reload.
+
 ### Orbit and Boss: agents keep their places
 
 ```sh

@@ -13,11 +13,12 @@ use live::Live;
 use serde_json::{Value, json};
 use slop_core::Command;
 use std::{
-    cell::RefCell, collections::HashMap, convert::Infallible, env, io::Read, rc::Rc, time::Duration,
+    cell::RefCell, collections::HashMap, convert::Infallible, env, io::Read, rc::Rc, sync::Arc,
+    time::Duration,
 };
 use tokio::{
     net::TcpListener,
-    sync::{Semaphore, mpsc, oneshot},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     task::spawn_local,
     time::{interval, timeout},
 };
@@ -27,6 +28,50 @@ pub const COMMANDS: &[Command] = &[Command {
 }];
 
 type Channel = mpsc::Sender<Bytes>;
+/// What one connection holds until it closes.
+type Held = RefCell<Vec<OwnedSemaphorePermit>>;
+
+/// Every place is taken for one connection, so the three numbers bound the open connections.
+struct Places {
+    /// A new connection, also one that sends nothing. One above it closes without an answer.
+    open: Arc<Semaphore>,
+    /// Answers that run at the same time. One above it waits.
+    answers: Arc<Semaphore>,
+    /// Ten pages and four senders, and streams that are still closing.
+    streams: Arc<Semaphore>,
+}
+
+impl Places {
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn new() -> Self {
+        let places = |n| Arc::new(Semaphore::new(n));
+        Self {
+            open: places(128),
+            answers: places(20),
+            streams: places(32),
+        }
+    }
+
+    /// Called when the header is there, so a silent client never takes the place of an answer.
+    /// A stream gives its first place back, because it stays open for long.
+    async fn enter(&self, stream: bool, held: &Held) -> bool {
+        let place = if stream {
+            self.streams.clone().try_acquire_owned().ok()
+        } else {
+            let wait = timeout(Self::WAIT, self.answers.clone().acquire_owned());
+            wait.await.ok().and_then(|place| place.ok())
+        };
+        let Some(place) = place else { return false };
+        let mut held = held.borrow_mut();
+        if stream {
+            held.clear();
+        }
+        held.push(place);
+        true
+    }
+}
+
 #[derive(Default)]
 struct Viewer {
     live: Live,
@@ -129,8 +174,7 @@ async fn serve(port: u16) -> Result<()> {
     let viewer = Rc::new(RefCell::new(Viewer::default()));
     viewer.borrow_mut().sync(&cfg, false);
     println!("Ikarus viewer started on http://{}", cfg.local);
-    let limit = Semaphore::new(20);
-    let limit = std::sync::Arc::new(limit);
+    let places = Rc::new(Places::new());
     let mut timer = interval(Duration::from_millis(500));
     let mut ticks = 0;
     loop {
@@ -141,15 +185,17 @@ async fn serve(port: u16) -> Result<()> {
             },
             accepted=listener.accept()=>{
                 let (stream,peer)=accepted?;
-                let Ok(permit)=limit.clone().try_acquire_owned() else{continue};
+                let Ok(open)=places.open.clone().try_acquire_owned() else{continue};
                 if !peer.ip().is_loopback(){continue}
                 let cfg=cfg.clone();
                 let viewer=viewer.clone();
+                let places=places.clone();
                 spawn_local(async move{
-                    let _permit=permit;
+                    let held=Rc::new(Held::new(vec![open]));
                     let svc=service_fn(move|req|{
                         let cfg=cfg.clone();let viewer=viewer.clone();
-                        async move{Ok::<_,Infallible>(web::route(req,&cfg,&viewer).await)}
+                        let places=places.clone();let held=held.clone();
+                        async move{Ok::<_,Infallible>(web::route(req,&cfg,&viewer,&places,&held).await)}
                     });
                     let _=timeout(Duration::from_secs(3600),http1::Builder::new().timer(TokioTimer::new())
                         .header_read_timeout(Duration::from_secs(5)).max_buf_size(16384).keep_alive(false)
