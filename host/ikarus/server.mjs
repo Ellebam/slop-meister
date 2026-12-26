@@ -46,9 +46,9 @@ export function planetNames(env = process.env) {
   for (const [key, name] of all) {
     if (!PROJECT.test(key)) throw wrong(`${JSON.stringify(key)} is no planet key.`);
     if (typeof name !== 'string' || name !== name.trim() || !/^\P{C}{1,40}$/u.test(name)) throw wrong(`the display name of planet "${key}" must have 1 to 40 visible characters and no space at its ends.`);
-    const same = name.toUpperCase().toLowerCase(), first = seen.get(same);
+    const same = name.toLowerCase().toUpperCase().toLowerCase(), first = seen.get(same);
     if (first) throw wrong(`the planets "${first}" and "${key}" have the same display name "${name}".`);
-    if (same !== key && Object.hasOwn(names, same)) throw wrong(`the display name "${name}" of planet "${key}" is the key of another planet.`);
+    if (same !== key && Object.hasOwn(names, same)) throw wrong(`the display name "${name}" of planet "${key}" is the key of the planet "${same}".`);
     seen.set(same, key);
   }
   return names;

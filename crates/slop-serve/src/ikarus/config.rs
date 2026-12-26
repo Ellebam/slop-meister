@@ -70,7 +70,7 @@ fn check_planets(names: &str) -> std::result::Result<Value, String> {
                 "the display name of planet {key:?} must have 1 to 40 visible characters and no space at its ends."
             ));
         }
-        let same = name.to_uppercase().to_lowercase();
+        let same = name.to_lowercase().to_uppercase().to_lowercase();
         if let Some(first) = seen.insert(same.clone(), key) {
             return Err(format!(
                 "the planets {first:?} and {key:?} have the same display name {name:?}."
@@ -78,7 +78,7 @@ fn check_planets(names: &str) -> std::result::Result<Value, String> {
         }
         if same != *key && table.get(&same).is_some() {
             return Err(format!(
-                "the display name {name:?} of planet {key:?} is the key of another planet."
+                "the display name {name:?} of planet {key:?} is the key of the planet {same:?}."
             ));
         }
     }
@@ -335,7 +335,15 @@ fn planets_that_read_the_same_are_refused() {
     );
     no(
         r#"{"garden":"Shed","shed":"Barn"}"#,
-        "the display name \"Shed\" of planet \"garden\" is the key of another planet.",
+        "the display name \"Shed\" of planet \"garden\" is the key of the planet \"shed\".",
+    );
+    no(
+        r#"{"garden":"Straße","shed":"STRAẞE"}"#,
+        "the planets \"garden\" and \"shed\" have the same display name \"STRAẞE\".",
+    );
+    no(
+        r#"{"garden":"Straße","strasse":"Barn"}"#,
+        "the display name \"Straße\" of planet \"garden\" is the key of the planet \"strasse\".",
     );
     for names in ["[]", "1", "{"] {
         no(

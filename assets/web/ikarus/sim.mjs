@@ -159,7 +159,7 @@ export function createWorld(opts) {
   W.place = function (orbitK, still) { const time = W.epoch + W.t, clock = still ? 0 : turnAt(time), jump = cos(clock - W.clock) < .9995; W.clock = clock; turnPlots();
     if (jump) for (const p of W.projects) if (p.turn && !p.route) { p.x = p.tx; p.y = p.ty; p.z = p.tz; }
     for (const a of W.agents) { const an = a.anchor; if (!an) continue; const g = a.oang + (still ? a.held : time) * a.ospeed * orbitK, dx = cos(g) * a.orad, dz = sin(g) * a.orad, z = dz * cos(a.otilt), c = cos(a.onode), n = sin(a.onode);
-      a.tx = an.x + dx * c + z * n; a.ty = an.y + dz * sin(a.otilt); a.tz = an.z - dx * n + z * c; if (jump && !a.route) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } } };
+      a.tx = an.x + dx * c + z * n; a.ty = an.y + dz * sin(a.otilt); a.tz = an.z - dx * n + z * c; a.seen = [an.x, an.y, an.z]; if (jump && !a.route) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } } };
 
   // ---- actions
   const local = a => W.mode === 'project' && a.bot && a.seat || a.project;

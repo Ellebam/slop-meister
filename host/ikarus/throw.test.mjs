@@ -131,7 +131,7 @@ test('zooming out leaves the heart in its place, and brings one that stands besi
 function thrown(s, o, part, speed = 0) {
   const {W, fling, at, rig} = s, c = at(o.anchor || W.core), a = at(o), d = a.map((v, i) => (v - c[i]) * part), l = length(d) || 1, z = a.map((v, i) => v + d[i]);
   fling.take(o, ...a); fling.move(...z, 10); s.picture(2); for (let i = 1; i <= 4; i++) fling.move(...z.map((v, k) => v + d[k] / l * speed * i * .01), 1000 + i * 10); fling.letGo(1040);
-  return () => { fling.off(); W.step(1 / 60); W.place(1, false); rig.stepObjects(1 / 60); return fling.step(1 / 60); };
+  return (dt = 1 / 60) => { fling.off(); W.step(dt); W.place(1, false); rig.stepObjects(dt); return fling.step(dt); };
 }
 const around = o => { const c = o.anchor || {x: 0, y: 0, z: 0}, d = [o.x - c.x, o.y - c.y, o.z - c.z]; if (!o.anchor) return Math.atan2(d[2], d[0]); const {sin, cos} = Math, n = o.onode, t = o.otilt; return Math.atan2(d[0] * sin(n) * cos(t) + d[1] * sin(t) + d[2] * cos(n) * cos(t), d[0] * cos(n) - d[2] * sin(n)); };
 
@@ -200,6 +200,19 @@ test('an agent whose session moves to another planet in the air flies on from wh
     for (let i = 0; i < 700; i++) { next(); if (hold && i === 9) { assert.equal(fling.held(), o, `${name}: it falls out of the hand`); fling.letGo(500); } const q = at(o); steps.push(length(q.map((v, k) => v - last[k]))); last = q; }
     assert.ok(steps[0] < 25, `${name}: it jumps by ${steps[0].toFixed(0)} px`); assert.ok(Math.max(...steps) < 25, `${name}: one picture moves it by ${Math.max(...steps).toFixed(0)} px`);
     assert.ok(!fling.flying(), `${name}: it still flies`); assert.ok(length([o.x - o.tx, o.y - o.ty, o.z - o.tz]) < .1, `${name}: it is not at its new planet`);
+  }
+});
+
+test('the last agent of a planet flies on without a jump when its session moves, the old planet goes and the new one takes another place', () => {
+  // A busy computer draws ten pictures a second. The way must not depend on that.
+  for (const [w, h] of SIZES) for (const dt of [1 / 60, .1]) for (const after of [1, 80]) {
+    const s = scene(w, h), {W, rig, at, fling} = s, [from, to] = [...W.projects].sort((a, b) => a.name < b.name ? -1 : 1), o = W.agents.find(a => a.anchor === from && !a.lead), name = `${w}, ${Math.round(1 / dt)} pictures a second, thrown ${after} pictures before`;
+    for (const x of [...W.agents]) if (x !== o && x.project !== to) W.remove(x); for (const p of [...W.projects]) if (p !== from && p !== to) W.remove(p); o.project = from; rig.relayout('project');
+    for (const x of W.objs) Object.assign(x, {x: x.tx, y: x.ty, z: x.tz, route: null}); W.place(1, false); Object.assign(o, {x: o.tx, y: o.ty, z: o.tz});
+    const next = thrown(s, o, .8, 300), start = [to.x, to.z]; for (let i = 0; i < after; i++) next(); let last = at(o), most = 0;
+    o.project = to; W.remove(from); rig.relayout('project'); for (let i = 0; i < 12 / dt; i++) { next(dt); const q = at(o); most = Math.max(most, length(q.map((v, k) => v - last[k]))); last = q; }
+    assert.ok(length([to.x - start[0], to.z - start[1]]) > 20, `${name}: the new planet keeps its place, so this proves nothing`);
+    assert.ok(most / dt < 2700, `${name}: it moves at ${(most / dt).toFixed(0)} px a second`); assert.ok(!fling.flying() && length([o.x - o.tx, o.y - o.ty, o.z - o.tz]) < .1, `${name}: it is not at its new planet`);
   }
 });
 

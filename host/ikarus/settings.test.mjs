@@ -44,7 +44,9 @@ test('display names of planets are refused unless a person can tell the planets 
   // The map writes capitals, so these read the same there.
   no('{"shed":"IKARUS","garden":"Ikarus"}', 'the planets "garden" and "shed" have the same display name "IKARUS".');
   no('{"garden":"Straße","shed":"Strasse"}', 'the planets "garden" and "shed" have the same display name "Strasse".');
-  no('{"garden":"Shed","shed":"Barn"}', 'the display name "Shed" of planet "garden" is the key of another planet.');
+  no('{"garden":"Straße","shed":"STRAẞE"}', 'the planets "garden" and "shed" have the same display name "STRAẞE".');
+  no('{"garden":"Straße","strasse":"Barn"}', 'the display name "Straße" of planet "garden" is the key of the planet "strasse".');
+  no('{"garden":"Shed","shed":"Barn"}', 'the display name "Shed" of planet "garden" is the key of the planet "shed".');
   for (const planets of ['[]', '1', '{']) no(planets, 'it is no JSON object from planet key to display name.');
   no('{"Garden":"x"}', '"Garden" is no planet key.');
   for (const name of ['', ' x', 'x ', 'a\nb', 'a\u202eb', 'x'.repeat(41), 5, null]) no(JSON.stringify({garden: name}), 'the display name of planet "garden" must have 1 to 40 visible characters and no space at its ends.');
