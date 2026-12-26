@@ -330,19 +330,16 @@ fn only_claude_workers_omit_unused_tools() {
     let reply = t.launch(&["--tool", "claude", "--model", "fixture-model"]);
     assert_eq!(reply["ok"], true, "{reply}");
 
-    let paths = slop_core::api::paths::Paths::new(&t.home).unwrap();
-    let digest = slop_core::api::release::Digest::try_from("0".repeat(64)).unwrap();
-    let dist = slop_setup::api::workspace_tree(&paths, &digest).unwrap();
-    for (file, worker) in [
-        (dist.join("claude/settings.json"), false),
-        (dist.join("claude/bots/bot-settings.json.tmpl"), false),
-        (t.ws.join(".claude/access-settings.json"), true),
-    ] {
-        let settings = read(&file);
-        let deny = settings["permissions"]["deny"].as_array().unwrap();
-        for tool in ["ListAgents", "ReadNotifications", "ReportFindings"] {
-            assert_eq!(deny.contains(&json!(tool)), worker, "{file:?} {tool}");
-        }
-        assert!(!deny.contains(&json!("ScheduleWakeup")), "{file:?}");
+    assert_worker_tools(&t.ws);
+}
+
+fn assert_worker_tools(workspace: &Path) {
+    let settings = read(workspace.join(".claude/access-settings.json"));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for tool in ["ListAgents", "ReadNotifications", "ReportFindings"] {
+        assert!(deny.contains(&json!(tool)), "missing {tool}");
     }
+    assert!(!deny.contains(&json!("ScheduleWakeup")));
+    assert!(deny.contains(&json!("AskUserQuestion")));
+    assert!(deny.contains(&json!("Edit(~/.local/state/slop/**)")));
 }

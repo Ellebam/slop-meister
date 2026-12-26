@@ -299,8 +299,8 @@ pub fn build(
     perms["additionalDirectories"] = json!(writable);
     let deny = perms["deny"].as_array_mut().ok_or("missing deny rules")?;
     deny.push(json!("Edit(~/.local/state/slop/**)"));
-    if s["run"] == "worker" && s["tool"] == "claude" {
-        // Bare names remove tool descriptions at startup. Self-paced /loop needs ScheduleWakeup.
+    // A worker can switch to Claude without rebuilding its settings. Self-paced /loop needs ScheduleWakeup.
+    if matches!(s["run"].as_str(), Some("worker" | "proof")) {
         deny.extend(["ListAgents", "ReadNotifications", "ReportFindings"].map(Value::from));
     }
     let mut excludes = vec![];
