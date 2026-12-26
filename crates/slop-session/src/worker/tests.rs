@@ -2413,6 +2413,11 @@ fn dated_waits_fall_back_to_the_clock_for_invalid_or_distant_dates() {
     ] {
         dated_wait(line, written, "2026-12-26T16:00:00Z");
     }
+    dated_wait(
+        "29 Feb 16:00 UTC",
+        "2028-12-26T15:00:00Z",
+        "2028-12-26T16:00:00Z",
+    );
     dated_wait("2027-01-09 15:00 UTC", written, "2027-01-09T15:00:00Z");
 }
 

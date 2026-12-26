@@ -41,13 +41,12 @@ fn wait_date(text: &str, written: u64) -> Option<time::Date> {
         format_description::parse_borrowed::<2>("[day padding:none] [month repr:short] [year]")
             .unwrap();
     let date = Date::parse(&format!("{text} {}", today.year()), &short).ok()?;
-    // Keep recent past dates due, but roll over when next year's date is closer.
-    if let Ok(next) = date.replace_year(today.year() + 1)
-        && next - today < today - date
-    {
-        return Some(next);
+    // A short date over half a year behind us refers to next year, if valid there.
+    if (today - date).whole_days() > 365 / 2 {
+        date.replace_year(today.year() + 1).ok()
+    } else {
+        Some(date)
     }
-    Some(date)
 }
 
 fn look_again(line: &str, written: u64, saved: Option<u64>) -> u64 {
