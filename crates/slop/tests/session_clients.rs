@@ -293,6 +293,25 @@ fn dispatcher_permission_modes_without_starting_a_worker() {
             .unwrap()
             .contains("--dangerously-skip-permissions")
     );
+    let paths = slop_core::api::paths::Paths::new(&home).unwrap();
+    let dist = slop_setup::api::workspace_tree(&paths, &digest.try_into().unwrap()).unwrap();
+    let dispatcher = Path::new(other["result"]["workspace"].as_str().unwrap());
+    for file in [
+        dist.join("claude/settings.json"),
+        dist.join("claude/bots/bot-settings.json.tmpl"),
+        dispatcher.join(".claude/access-settings.json"),
+    ] {
+        let settings = read(file.clone());
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        for tool in [
+            "ListAgents",
+            "ReadNotifications",
+            "ReportFindings",
+            "ScheduleWakeup",
+        ] {
+            assert!(!deny.iter().any(|rule| rule == tool), "{file:?} {tool}");
+        }
+    }
     println!(
         "{} dispatcher argv claude bypassPermissions codex full",
         std::env::consts::OS

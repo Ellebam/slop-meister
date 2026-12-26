@@ -321,3 +321,25 @@ fn launch_waits_for_another_render() {
         assert_eq!(second["ok"], true, "{second}");
     });
 }
+
+#[test]
+fn only_claude_workers_omit_unused_tools() {
+    let mut t = World::new("slopmeister-tools");
+    t.env.insert("TEST_TOOL", "claude".into());
+    private_dir(&t.root.join("claude/projects"));
+    let reply = t.launch(&["--tool", "claude", "--model", "fixture-model"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+
+    assert_worker_tools(&t.ws);
+}
+
+fn assert_worker_tools(workspace: &Path) {
+    let settings = read(workspace.join(".claude/access-settings.json"));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for tool in ["ListAgents", "ReadNotifications", "ReportFindings"] {
+        assert!(deny.contains(&json!(tool)), "missing {tool}");
+    }
+    assert!(!deny.contains(&json!("ScheduleWakeup")));
+    assert!(deny.contains(&json!("AskUserQuestion")));
+    assert!(deny.contains(&json!("Edit(~/.local/state/slop/**)")));
+}

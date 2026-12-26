@@ -625,6 +625,7 @@ fn repin_changes_tool_profile_and_gate() {
     assert_eq!(comp_state["repins"].as_array().unwrap().len(), 1);
 
     for member in [ws, &companion] {
+        assert_worker_tools(member);
         t.ok(
             &t.home,
             &["workspace", "check", "--verify-only", path(member)],

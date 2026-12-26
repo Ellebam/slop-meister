@@ -1044,6 +1044,7 @@ fn proof_permission_modes() {
         let state = read(t.config(&t.ws).join("state.json"));
         assert_eq!(state["unattended"], full);
         assert_eq!(state["shipping"], "deny");
+        assert_worker_tools(&t.ws);
         let access = read(t.ws.join(".claude/access-settings.json"));
         let denies = access["permissions"]["deny"].as_array().unwrap();
         assert!(denies.contains(&json!("Bash(gh issue create *)")));
