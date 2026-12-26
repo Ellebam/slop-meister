@@ -322,10 +322,11 @@ fn svg(text: &str, alt: &str, count: usize) -> Result<String> {
             rest = after;
         } else {
             let end = rest.find('<').unwrap_or(rest.len());
-            if open.is_empty() && !rest[..end].trim().is_empty() {
+            if !open.is_empty() {
+                out += &escape(&decode(&rest[..end])?);
+            } else if !rest[..end].trim().is_empty() {
                 return Err("it needs exactly one <svg> around everything".into());
             }
-            out += &escape(&decode(&rest[..end])?);
             rest = &rest[end..];
         }
     }

@@ -8,7 +8,17 @@ fn row() -> Value {
 }
 
 fn drive(action: &str, lost: Option<Value>, code: i32, ops: &[&str]) -> Value {
-    let w = World::new();
+    exchange(&World::new(), action, lost, None, code, ops)
+}
+
+fn exchange(
+    w: &World,
+    action: &str,
+    lost: Option<Value>,
+    answer: Option<Value>,
+    code: i32,
+    ops: &[&str],
+) -> Value {
     let dir = w.home.join("state/slopmeister/board");
     fs::create_dir_all(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -29,6 +39,7 @@ fn drive(action: &str, lost: Option<Value>, code: i32, ops: &[&str]) -> Value {
                 "post" if lost.is_some() && calls.len() == 1 => continue,
                 "post" => json!({"number":19,"url":"http://127.0.0.1:8447"}),
                 "list" => json!({"questions":lost.clone().unwrap_or_else(||json!([row()]))}),
+                "read" | "take" if answer.is_some() => answer.clone().unwrap(),
                 "read" | "take" => {
                     let mut r = row();
                     r["state"] = "answered".into();
@@ -116,6 +127,95 @@ fn drive(action: &str, lost: Option<Value>, code: i32, ops: &[&str]) -> Value {
         assert_eq!(calls[0], calls[2]);
     }
     receipt
+}
+
+fn refused(w: &World, expect: Value, reply: Value) -> Value {
+    let path = w.home.join("expect");
+    fs::write(&path, expect.to_string()).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    exchange(
+        w,
+        "pickup --number 19 --once --expect expect",
+        None,
+        Some(reply),
+        1,
+        &["take"],
+    )
+}
+
+fn action(answer: Value) -> Value {
+    json!({"number":19,"title":"Merge?","state":"answered","actions":[],"answer":answer})
+}
+
+#[test]
+fn unmatched_button_reports_the_board_reason() {
+    let reason = "the pressed action differs from the fresh read";
+    let reply = action(json!({"type":"action","note":"","matched":null,"reason":reason}));
+    let want = json!({"kind":"merge","target":{},"text":""});
+    assert_eq!(
+        refused(&World::new(), want, reply),
+        json!({"number":19,"approved":null,"note":"","reason":reason})
+    );
+}
+
+#[test]
+fn changed_body_reports_the_local_refusal() {
+    let w = World::new();
+    let path = w.home.join("body");
+    fs::write(&path, "edited").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let want = json!({"kind":"pr-comment","target":{"body_file":path},"text":"original"});
+    let reply = action(json!({"type":"action","note":"","matched":want}));
+    assert_eq!(
+        refused(&w, want, reply),
+        json!({"number":19,"approved":null,"note":"","reason":"the body file differs from the approved text"})
+    );
+}
+
+#[test]
+fn batch_note_reports_why_nothing_was_approved() {
+    let reason = "no action button was pressed";
+    let mut reply =
+        action(json!({"type":"action","note":"wait","matched":[],"refused":[],"reason":reason}));
+    reply["approve_all"] = true.into();
+    assert_eq!(
+        refused(&World::new(), json!([null, null]), reply),
+        json!({"number":19,"approved":[],"refused":[],"note":"wait","reason":reason})
+    );
+}
+
+#[test]
+fn pickup_reports_operator_removal() {
+    let reply = json!({"error":"question 19 was removed from the board by the operator"});
+    let want = json!({"kind":"merge","target":{},"text":""});
+    assert_eq!(
+        refused(&World::new(), want, reply)["error"],
+        "the operator removed this question from the board"
+    );
+}
+
+#[test]
+fn plain_pickup_hides_the_button_source_and_unrelated_errors() {
+    let read = |reply| {
+        exchange(
+            &World::new(),
+            "pickup --number 19",
+            None,
+            Some(reply),
+            1,
+            &["read"],
+        )
+    };
+    let reply =
+        action(json!({"type":"action","note":"wait","matched":null,"value":2,"source":"phone"}));
+    let result = read(reply);
+    assert_eq!(result["note"], "wait");
+    assert_eq!(result.get("approved"), Some(&Value::Null));
+    for key in ["value", "source", "answer", "action"] {
+        assert!(result.get(key).is_none());
+    }
+    let other = json!({"error":"question 20 was removed from the board by the operator"});
+    assert_eq!(read(other)["error"], "board refused request");
 }
 
 #[test]
