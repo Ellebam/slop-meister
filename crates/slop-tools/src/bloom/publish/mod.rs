@@ -6,7 +6,7 @@ use slop_core::{Command, api::process};
 use std::{path::Path, time::Duration};
 
 pub const COMMANDS: &[Command] = &[Command {
-    path: &["bloom", "publish"],
+    path: &["hologram", "publish"],
     flags: &[("config", 1), ("worktree", 1), ("page", 1)],
 }];
 

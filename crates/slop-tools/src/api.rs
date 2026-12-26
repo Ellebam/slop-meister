@@ -50,7 +50,7 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
                 }
             });
         }
-        ["bloom", "build"] => {
+        ["hologram", "build"] => {
             return Some(match crate::bloom::build::run(matches) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err((code, message)) => {
@@ -59,7 +59,7 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
                 }
             });
         }
-        ["bloom", "shots"] => crate::bloom::shots::run(matches),
+        ["hologram", "shots"] => crate::bloom::shots::run(matches),
         _ => return grove(command, matches),
     };
     Some(match result {
@@ -74,7 +74,7 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
 fn grove(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process::ExitCode> {
     use crate::bloom::{cleanup, publish, receive};
     use std::{path::Path, process::ExitCode};
-    let ["bloom", op @ ("receive" | "cleanup" | "publish")] = command else {
+    let ["hologram", op @ ("receive" | "cleanup" | "publish")] = command else {
         return None;
     };
     let default = if *op == "publish" {

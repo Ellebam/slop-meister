@@ -29,7 +29,7 @@ if (/<\/script/i.test(script)) throw Error('Unsafe bundle');
 process.stdout.write(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
-<title>Bloom</title><style>${css}
+<title>Hologram</title><style>${css}
 main{max-width:48rem;margin:auto;padding:1rem}</style>
 <main></main><script id="document" type="application/json">${document}</script>
 <script>${script}

@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::MetadataExt,
 };
 pub const COMMANDS: &[Command] = &[Command {
-    path: &["bloom", "receive"],
+    path: &["hologram", "receive"],
     flags: &[("config", 1)],
 }];
 

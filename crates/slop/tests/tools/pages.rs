@@ -51,6 +51,23 @@ fn words_become_one_page_and_stay_words() {
     );
     assert!(!page.contains("<script") && page.matches("</style>").count() == 1);
     assert!(page.contains("default-src 'none'") && page.contains("SIL Open Font License"));
+    let current = Command::new(env!("CARGO_BIN_EXE_slop"))
+        .current_dir(folder.path())
+        .args([
+            "hologram",
+            "build",
+            "--words",
+            "words.txt",
+            "--page",
+            "current.html",
+        ])
+        .output()
+        .unwrap();
+    assert!(current.status.success(), "{current:?}");
+    assert_eq!(
+        fs::read_to_string(folder.path().join("current.html")).unwrap(),
+        page
+    );
     // The example in the help is the first thing that an agent copies.
     let help = Command::new(env!("CARGO_BIN_EXE_slop"))
         .args(["bloom", "build", "--help"])

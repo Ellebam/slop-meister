@@ -9,7 +9,7 @@ import {createServer} from 'node:net';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {slop} from '../../fixtures/ikarus/viewer.mjs';
 
-test('Bloom displays a board document in the Holodeck sandbox without a board connection', async t => {
+test('Hologram displays a board document in the Holodeck sandbox without a board connection', async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(),'dil-page-')));
   const work = join(directory,'work'), pages = join(directory,'pages'), config = join(directory,'grove.json');
   const source = join(work,'bloom-map.html'), host = 'grove.example.ts.net:8443';
@@ -52,6 +52,7 @@ test('Bloom displays a board document in the Holodeck sandbox without a board co
     await route.fulfill({response});
   });
   await page.goto(url);
+  assert.equal(await page.title(),'Hologram');
   await page.getByText('Choose a rating').first().waitFor();
   assert.equal(await page.getByAltText('Map').evaluate(async img=>{await img.decode();return img.naturalWidth}),1);
   assert.equal(await page.getByRole('slider').getAttribute('aria-valuenow'),'3');
