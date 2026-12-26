@@ -529,6 +529,55 @@ fn a_run_without_an_answer_does_not_hold_back_the_newer_ones() {
 }
 
 #[test]
+fn a_rerun_without_an_answer_does_not_show_the_jobs_of_the_first_try() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    step(&mut github, &mut fake);
+    let end = fake.now + 20_000;
+    fake.runs(json!([run(1, "completed", json!("success"), end)]));
+    let passed = json!({"jobs":[work(11, "completed", json!("success"), end, "own")]});
+    fake.set("runs/1/jobs", passed);
+    assert_eq!(states(&step(&mut github, &mut fake)), ["11 passed"]);
+    let mut again = run(1, "in_progress", Value::Null, fake.now);
+    again["run_attempt"] = 2.into();
+    fake.runs(json!([again]));
+    fake.dead = vec!["runs/1/jobs".into()];
+    for _ in 0..5 {
+        assert_eq!(states(&step(&mut github, &mut fake)).len(), 0);
+    }
+    let mut block = github.block(fake.now);
+    crate::receive::platform::aged(&mut block, fake.now);
+    assert_eq!(block["ci"]["state"], "unknown");
+}
+
+#[test]
+fn ended_runs_without_an_answer_are_all_gone_after_ten_minutes() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    let rows = |status: &str, conclusion: Value, at| {
+        json!(
+            (1..=25)
+                .map(|id| run(id, status, conclusion.clone(), at))
+                .collect::<Vec<_>>()
+        )
+    };
+    fake.dead = vec!["/jobs?".into()];
+    fake.runs(rows("in_progress", Value::Null, START));
+    step(&mut github, &mut fake);
+    fake.runs(rows("completed", json!("success"), fake.now));
+    step(&mut github, &mut fake);
+    let seen = fake.now;
+    while fake.now <= seen + FINISHED {
+        assert!(!github.runs.is_empty());
+        step(&mut github, &mut fake);
+    }
+    let mut block = step(&mut github, &mut fake);
+    crate::receive::platform::aged(&mut block, fake.now);
+    assert_eq!(
+        (github.runs.len(), &block["ci"]["state"]),
+        (0, &json!("up"))
+    );
+}
+
+#[test]
 fn a_silent_github_ends_the_round_soon() {
     let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
     fake.runs(

@@ -210,6 +210,7 @@ struct Repository {
 #[derive(Default)]
 struct Run {
     repository: usize,
+    attempt: u64,
     etag: String,
     /// The jobs were complete at this time. A run that was there before the first reading has none yet.
     known: Option<i64>,
@@ -222,6 +223,15 @@ struct Run {
     complete: bool,
     done: bool,
     jobs: Vec<(u64, &'static str, i64)>,
+}
+
+impl Run {
+    /// Nobody asks for its jobs any more, and only those with an end stay.
+    fn finish(&mut self) {
+        self.done = true;
+        self.jobs
+            .retain(|(_, state, _)| matches!(*state, "passed" | "failed"))
+    }
 }
 
 struct Runner {
@@ -463,11 +473,21 @@ impl Github {
             }
             let run = self.runs.entry(id).or_insert_with(|| Run {
                 repository: r,
+                attempt,
                 known: before,
                 ..Run::default()
             });
             run.listed = true;
-            if run.done && (open || ended) {
+            if run.attempt != attempt {
+                // The jobs of the last try say nothing about this one.
+                *run = Run {
+                    repository: r,
+                    attempt,
+                    known: before,
+                    listed: true,
+                    ..Run::default()
+                }
+            } else if run.done && (open || ended) {
                 run.known = before;
                 run.ended = None;
                 run.done = false
@@ -483,6 +503,13 @@ impl Github {
     /// Reads the jobs of the open runs, the one with the oldest try first, and those of an ended run once more.
     /// A run that never answers goes to the end like any other, so it cannot hold back the runs after it.
     fn jobs(&mut self, source: &mut dyn Source) {
+        let at = source.now();
+        // An ended run is over after ten minutes, also when its turn has not come.
+        for run in self.runs.values_mut() {
+            if run.ended.is_some_and(|end| at - end > FINISHED) {
+                run.finish()
+            }
+        }
         let mut open: Vec<_> = self
             .runs
             .iter()
@@ -542,9 +569,7 @@ impl Github {
                 None => run.complete && !run.listed,
             };
             if over {
-                run.done = true;
-                run.jobs
-                    .retain(|(_, state, _)| matches!(*state, "passed" | "failed"))
+                run.finish()
             }
         }
     }
