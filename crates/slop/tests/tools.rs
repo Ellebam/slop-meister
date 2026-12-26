@@ -33,6 +33,9 @@ mod ci;
 #[path = "tools/mac.rs"]
 mod mac;
 
+#[path = "tools/pages.rs"]
+mod pages;
+
 #[path = "tools/release.rs"]
 mod release;
 
