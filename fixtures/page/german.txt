@@ -1,0 +1,34 @@
+title: Gemeinschaftsgarten Holunderfeld
+language: de
+kind: Saisonbericht
+intro: April bis Oktober, 48 Mitglieder auf 36 Beeten
+note: Gute Ernte, kleine Reparaturen offen. | Wir haben 1.240 kg geerntet, und eine Entscheidung steht für das Frühjahr an.
+
+section: Gemeinschaftsgartenbewirtschaftung im Jahresrückblick
+lead: Wie viel Gemüse und Obst haben wir geerntet? | 1.240 kg | 36 Beete | 980 kg | 36 Beete | Dank milder Frühlingswochen und frischem Kompost wuchs die Ernte um 260 kg.
+number: Wie viele Stunden half jedes Mitglied pro Woche? | 3,5 h | 48 Mitglieder | 4,2 h | 44 Mitglieder | Vier neue Mitglieder entlasteten das Team, sodass alle weniger Stunden leisten mussten.
+number: Wie viel Regenwasser fingen unsere Tanks auf? | 8.400 l | 4 Tanks | 6.900 l | 4 Tanks | Ein neuer Laubfang an der Dachrinne brachte 1.500 l mehr nutzbares Gießwasser.
+number: Wie hoch waren die gemeinsamen Kosten pro Mitglied? | 42,50 EUR | volle Saison | 46,00 EUR | volle Saison | Durch vier zusätzliche Mitglieder sank der Beitrag pro Person um 3,50 EUR bei 2.040 EUR Gesamtkosten.
+good: Alle 36 Beete blieben durchgehend gepflegt. | Trotz heißer Juliwochen musste kein einziges Beet aufgegeben werden.
+bars: Ernte nach Pflanzengruppe | Gruppe | Menge
+- Tomaten und Paprika | 340 kg
+- Kartoffeln und Möhren | 290 kg
+- Zucchini und Kürbis | 250 kg
+- Salat und Spinat | 190 kg
+- Beeren und Kräuter | 170 kg
+text: Die Saison verlief ruhig und zuverlässig. Bei unseren monatlichen Tagen unter dem Motto „Offenes Gartentor“ schauten viele Nachbarn vorbei, und vier von ihnen übernahmen direkt eigene Aufgaben. Besonders gut lief das „Ernteteilen“ am Sonntagnachmittag, weil reifes Gemüse sofort auf den Tisch kam und nichts im Beet verdarb.
+
+section: Planung und Gemüseanbauflächenverteilung
+table: Übersicht der vier Gartenbereiche
+- Bereich | Beete | Fläche | Ernte
+- Sonnenseite Süd | 12 | 180 m² | 490 kg
+- Kräuter- und Beerenrand | 8 | 95 m² | 260 kg
+- Halbschatten West | 10 | 145 m² | 310 kg
+- Hochbeete am Weg | 6 | 60 m² | 180 kg
+card: Regenwasserbewässerungsanlage braucht neue Dichtungen | Am vierten Tank tropft das Ventil seit August und verliert bei Regen etwa 20 l pro Woche. | Im März zwei neue Gummiringe einsetzen, das kostet 18 EUR.
+card: Geräteschuppeninstandhaltung im Herbst abschließen | Zwei Dachlatten am Schuppen sind feucht und der Griff der großen Schubkarre wackelt. | Beide Punkte am Arbeitssamstag im Oktober gemeinsam reparieren.
+text: Für das kommende Jahr bleiben alle 36 Beete auf unseren 480 m² Fläche in der bisherigen Aufteilung. Drei Wartelistenplätze sind noch frei, falls weitere Haushalte aus der Straße mitmachen möchten. Den gemeinsamen Kompost setzen wir Mitte März um, damit die frische Erde rechtzeitig vor der Aussaat bereitliegt.
+decision: Wie nutzen wir den freien Streifen neben dem Kompost?
+- Drei neue Hochbeete bauen | Kostet 360 EUR für Holz und Erde, bringt aber zusätzliche Fläche für ältere Mitglieder. | Empfohlen, weil zwei Interessierte auf der Warteliste genau danach gefragt haben.
+- Ein kleines Gewächshaus aufstellen | Verlängert die Tomatenzeit um sechs Wochen, kostet aber 1.150 EUR und braucht mehr Pflege.
+- Wildblumenwiese aussäen | Kostet nur 35 EUR für Saatgut und hilft Bienen, vergrößert die Ernte aber nicht.

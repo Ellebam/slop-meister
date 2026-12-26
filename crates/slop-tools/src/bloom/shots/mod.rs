@@ -15,7 +15,7 @@ const LARGE: &str = "the page exceeds Grove's 64 MiB bound";
 const INVALID: &str = "each image must be a complete PNG or JPEG file";
 const STYLE: &str = "body{margin:0;font:16px system-ui,sans-serif;background:#111;color:#eee}h1{font-size:1.2rem;margin:1rem}figure{margin:0 0 1.5rem}figure img{display:block;max-width:100%;height:auto}figcaption{padding:.4rem 1rem;font-size:.9rem;overflow-wrap:anywhere}figure>.close{display:none}figure:target{position:fixed;inset:0;margin:0;overflow:auto;background:#000;z-index:1}figure:target img{max-width:none}figure:target>.close{display:block;position:sticky;top:0;left:0;padding:.8rem 1rem;background:#000;color:#fff}";
 
-fn kind(data: &[u8]) -> Result<&'static str, &'static str> {
+pub(super) fn kind(data: &[u8]) -> Result<&'static str, &'static str> {
     if let Some(mut chunks) = data.strip_prefix(b"\x89PNG\r\n\x1a\n") {
         let mut pixels = false;
         if chunks.get(4..8) != Some(b"IHDR") {
@@ -53,7 +53,7 @@ fn kind(data: &[u8]) -> Result<&'static str, &'static str> {
     Err(INVALID)
 }
 
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
