@@ -90,6 +90,15 @@ impl Live {
     /// The block of this computer's own collector for the moment `at`. A paired computer cannot send one.
     fn platform(&self, cfg: &Config, at: i64) -> Option<Value> {
         let mut block = self.nodes.get(cfg.nodes.last()?)?.get("platform")?.clone();
+        // The computer of our CI is there without agents and without metrics too. Then nobody knows its load.
+        let ci = block["ci"]["computer"].clone();
+        if let Some(rows) = block["computers"].as_array_mut()
+            && ci.is_string()
+            && !cfg.nodes.iter().any(|n| ci == n.as_str())
+            && !rows.iter().any(|c| c["id"] == ci)
+        {
+            rows.push(json!({"id":ci,"sampledAt":null,"cpu":null,"memory":null}))
+        }
         aged(&mut block, at);
         for c in block["computers"].as_array_mut().into_iter().flatten() {
             let id = text(&c["id"]).to_owned();
