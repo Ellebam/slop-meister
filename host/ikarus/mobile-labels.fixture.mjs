@@ -29,10 +29,22 @@ export function liveFixtures(now) {
   };
 }
 
+// One picture moves the page by at most 0.1 s, however long it takes to draw, so a slow machine needs the same pictures and more time. This wait gives up only when both are used up: `timeout` and `pictures`. A page that draws almost nothing fails at `end`.
+export async function waitDrawn(page, done, arg = null, {timeout = 15000, pictures = 60, end = 150000} = {}) {
+  const frames = () => page.evaluate(() => window.__ikarus.frames), from = await frames(), began = performance.now();
+  for (let left = timeout; ; left = Math.max(1, Math.min(timeout, end - (performance.now() - began)))) {
+    try { return await page.waitForFunction(done, arg, {timeout: left}); } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      const drawn = await frames() - from, spent = performance.now() - began;
+      if (drawn >= pictures || spent >= end) throw new Error(`not done after ${drawn} pictures in ${(spent / 1000).toFixed(0)} s`, {cause: error});
+    }
+  }
+}
+
 // The page draws its labels less often than it moves the camera, and a label can still change its place in the next picture.
 export async function waitSettled(page, label, {minDist = 0, maxDist = 1e9} = {}) {
   try {
-    await page.waitForFunction(({minDist, maxDist}) => {
+    await waitDrawn(page, ({minDist, maxDist}) => {
       const {cam, placed, W} = window.__ikarus, last = window.lastPicture;
       if (last?.id === placed[0]) return false;
       const names = new Set([...W.projects.map(o => o.name.toUpperCase()), ...Object.values(W.hubs).map(o => o.name)]);
@@ -40,9 +52,9 @@ export async function waitSettled(page, label, {minDist = 0, maxDist = 1e9} = {}
       const labels = placed.filter(r => names.has(r[4])).map(r => `${r[4]} ${r.slice(0, 4).map(Math.round)}`).join(', ');
       window.lastPicture = {id: placed[0], camera, labels, before: last && {camera: last.camera, labels: last.labels}};
       return cam.dist > minDist && cam.dist < maxDist && last?.camera === camera && last.labels === labels;
-    }, {minDist, maxDist}, {timeout: 15000});
+    }, {minDist, maxDist});
   } catch (error) {
     const last = await page.evaluate(() => window.lastPicture);
-    throw new Error(`${label}: camera or labels did not settle in 15 s, last two pictures: ${JSON.stringify(last)}`, {cause: error});
+    throw new Error(`${label}: camera or labels did not settle, ${error.message}, last two pictures: ${JSON.stringify(last)}`, {cause: error});
   }
 }
