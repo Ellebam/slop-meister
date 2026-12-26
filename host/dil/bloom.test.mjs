@@ -9,7 +9,7 @@ import {createServer} from 'node:net';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {slop} from '../../fixtures/ikarus/viewer.mjs';
 
-test('Bloom displays a board document in the Grove sandbox without a board connection', async t => {
+test('Bloom displays a board document in the Holodeck sandbox without a board connection', async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(),'dil-page-')));
   const work = join(directory,'work'), pages = join(directory,'pages'), config = join(directory,'grove.json');
   const source = join(work,'bloom-map.html'), host = 'grove.example.ts.net:8443';
@@ -44,7 +44,7 @@ test('Bloom displays a board document in the Grove sandbox without a board conne
   const errors = [], requests = [];
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text())});
   page.on('pageerror',err=>errors.push(err.message));
-  // The test replaces the TLS front end. Keep Grove's actual response and headers.
+  // The test replaces the TLS front end. Keep Holodeck's actual response and headers.
   await page.route('**/*',async route=>{
     requests.push(route.request().url());
     if (route.request().url() !== url) return route.abort();

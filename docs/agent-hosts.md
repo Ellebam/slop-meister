@@ -2,7 +2,7 @@
 
 You can run agents on as many of your computers as you like. Each computer runs its own workers, and your bots start and check them across computers through [remote dispatch](remote-dispatch.md). You can start with one computer and add the next one later. Each computer needs its own setup and sign-ins.
 
-Ikarus runs on **macOS** and **Linux**. Ubuntu is the tested system. The setup up to the first sign-in was also tried on Debian and Fedora. Install commands in the tool list are for Ubuntu and Debian, so use the same tools from your own package manager elsewhere. On Linux an administrator must install Orca (the `.deb` or `.rpm` from its [releases](https://github.com/stablyai/orca/releases/latest)), `lsof` and the build tools. Without administrator rights, unpack [`gh`](https://github.com/cli/cli/releases/latest), [`rg`](https://github.com/BurntSushi/ripgrep/releases/latest), [`jq`](https://github.com/jqlang/jq/releases/latest) and [Node.js](https://nodejs.org/en/download) below `~/.local` and link their programs, also `npm`, in `~/.local/bin`. The optional Linux host layer (Home Assistant approvals, Grove page hosting, and the decision board) requires Linux, and Grove's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
+Ikarus runs on **macOS** and **Linux**. Ubuntu is the tested system. The setup up to the first sign-in was also tried on Debian and Fedora. Install commands in the tool list are for Ubuntu and Debian, so use the same tools from your own package manager elsewhere. On Linux an administrator must install Orca (the `.deb` or `.rpm` from its [releases](https://github.com/stablyai/orca/releases/latest)), `lsof` and the build tools. Without administrator rights, unpack [`gh`](https://github.com/cli/cli/releases/latest), [`rg`](https://github.com/BurntSushi/ripgrep/releases/latest), [`jq`](https://github.com/jqlang/jq/releases/latest) and [Node.js](https://nodejs.org/en/download) below `~/.local` and link their programs, also `npm`, in `~/.local/bin`. The optional Linux host layer (Home Assistant approvals, Holodeck page hosting, and the decision board) requires Linux, and Holodeck's pinned Caddy binary targets x86-64. Each machine owns the workers it runs.
 
 [Overview](../README.md) · [All documentation](README.md) · [Remote dispatch](remote-dispatch.md)
 
@@ -45,7 +45,7 @@ You perform every account sign-in and credential install. Because the two local 
 
 ## Vault storage and history
 
-The vault is optional. Without one, `ikarus doctor` reports `cellar: ok, not configured`, just like optional commit signing, `op` tokens, the agent browser, Grove, and Context Meter. A plain local folder works on its own. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before agents edit notes.
+The vault is optional. Without one, `ikarus doctor` reports `cellar: ok, not configured`, just like optional commit signing, `op` tokens, the agent browser, Holodeck, and Context Meter. A plain local folder works on its own. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before agents edit notes.
 
 For multi-machine notes, Google Drive sync is optional and encouraged: use Google Drive for desktop (mirroring My Drive, since shared drives stay streamed) on macOS, and `rclone bisync` on Linux with its credentials in a protected file ([Drive sync on Linux](drive-access.md#sync-on-linux)). Both expose the vault at `~/.slopmeister/vault`.
 
@@ -91,22 +91,24 @@ Keep `~/.config/ikarus/hosts.json` and the machine alias in `~/.config/ikarus/ho
 
 Use [host setup](../host/README.md) to check the collector and receiver. On a shared machine keep traffic local. For a second machine register a separate sender and confirm its identity and transport before accepting snapshots.
 
-## Grove
+<a id="grove"></a>
 
-**Grove** serves [Hologram](../assets/skills/hologram/SKILL.md) HTML explainer pages from a Linux host over private tailnet HTTPS on port `8443` using a confined Caddy reader, a root-owned intake binary, and an hourly cleanup timer.
+## Holodeck
 
-Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes hologram pages for all planets automatically. Machines without Grove settings keep pages as local worktree files.
+**Holodeck** serves [Hologram](../assets/skills/hologram/SKILL.md) HTML explainer pages from a Linux host over private tailnet HTTPS on port `8443` using a confined Caddy reader, a root-owned intake binary, and an hourly cleanup timer.
+
+Any machine with Holodeck settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes hologram pages for all planets automatically. Machines without Holodeck settings keep pages as local worktree files. Files, commands and services that still say `grove` belong to Holodeck.
 
 `ikarus bloom build --words <words file> --page <page>` turns a words file into one self-contained page without network loads, and hand-written pages stay possible. Without pictures a page is about 65 to 80 KiB, mostly letters, and a PNG or JPEG adds its size plus a third. It prints both sizes and warns above 512 KiB because the host keeps 64 MiB total and drops the oldest pages first. The look lives in `assets/web/page/` with Newsreader letters beside the SIL Open Font License 1.1 text. `host/page.test.mjs` checks English and German pages at 360, 390, 768, 1300, 1440 and 1920 px in light and dark mode.
 
-`/usr/local/bin/grove receive` reads bounded UTF-8 HTML on stdin and prints an HTTPS URL with a random 128-bit filename (called locally on Linux, or via `~/.ssh/slopmeister-remote.conf` from macOS). `grove cleanup` deletes pages older than 7 days and trims the oldest pages to stay within 64 MiB under the same lock, flagging any unknown files for manual inspection. See the [host guide](../host/README.md#grove-operation-and-recovery) for deployment and rollback.
+`/usr/local/bin/grove receive` reads bounded UTF-8 HTML on stdin and prints an HTTPS URL with a random 128-bit filename (called locally on Linux, or via `~/.ssh/slopmeister-remote.conf` from macOS). The same command with `cleanup` deletes pages older than 7 days and trims the oldest pages to stay within 64 MiB under the same lock, flagging any unknown files for manual inspection. See the [host guide](../host/README.md#holodeck-operation-and-recovery) for deployment and rollback.
 
 ### Rust shadow checks
 
-For G4, use disposable data and test ports. Set the Board and Grove units to read separate settings with `--config FILE`. Run `ikarus serve grove --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `ikarus bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
+For G4, use disposable data and test ports. Set the Board and Holodeck units to read separate settings with `--config FILE`. Run `ikarus serve holodeck --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `ikarus bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
 
 For the Star Map, point `IKARUS_STATE_DIR` and `IKARUS_PUBLISH_DIR` at the same disposable directory. Use `ikarus collect` under the agent account, `ikarus receive DIRECTORY HOST` under the forced SSH command and `ikarus serve ikarus --port 0` under the reader. Check the [embedded viewer and sender](../host/ikarus/docs/test-guide.md#scenarios) before testing a paired Mac.
 
-1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Grove and the Star Map.
+1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Holodeck and the Star Map.
 2. For C-serve-2, inspect each mount and network view. Record each denial when a role attempts to read files, connect to sockets, signal or trace either other role.
-3. For C-serve-3, check each proxy origin and allowed route in a browser. Verify that a sandboxed Grove page cannot read data of the Star Map or post to the Board. Keep live routes unchanged.
+3. For C-serve-3, check each proxy origin and allowed route in a browser. Verify that a sandboxed Holodeck page cannot read data of the Star Map or post to the Board. Keep live routes unchanged.

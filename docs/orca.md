@@ -80,7 +80,7 @@ Ikarus creates and [removes](workspace-removal.md#orcas-sidebar) worktrees and l
 - **Open Branch Diff** compares a worker's committed branch against its base (`orca file open-changed` shows uncommitted changes only).
 - **Annotate AI Diff** lets you leave inline comments and click **Send** ("Send notes to an agent") to pass every unsent note as one prompt.
 - **Markdown view** lets you read plans and leave review notes.
-- **hologram pages:** Ask any worker for `hologram` to generate a self-contained HTML explainer. On machines with [Grove](agent-hosts.md#grove), pages publish to a private tailnet HTTPS link. Operator questions go to the [decision board](board.md) where configured (or a hologram decision page when three or more choices are open without a board).
+- **hologram pages:** Ask any worker for `hologram` to generate a self-contained HTML explainer. On machines with [Holodeck](agent-hosts.md#holodeck), pages publish to a private tailnet HTTPS link. Operator questions go to the [decision board](board.md) where configured (or a hologram decision page when three or more choices are open without a board).
 - **Linked PRs:** Follow each worktree's pull request directly from Orca while the worker runs.
 
 Leave Orca's built-in supervision, bundled skills, and non-bot automations unused so Ikarus stays the single owner of rules, delivery, and claims.
