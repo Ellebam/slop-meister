@@ -857,9 +857,12 @@ fn every_file_that_a_repeated_failure_expects_is_in_git() {
                 .output()
                 .unwrap();
             assert!(out.status.success());
-            let mut files = String::from_utf8(out.stdout).unwrap();
+            let files = String::from_utf8(out.stdout).unwrap();
             // The start script can make a file too.
-            files += &std::fs::read_to_string(dir.join("start.sh")).unwrap_or_default();
+            let start = std::fs::read_to_string(dir.join("start.sh")).unwrap_or_default();
+            let made = start.lines().filter(|line| !line.starts_with('#'));
+            let made = made.flat_map(str::split_whitespace);
+            let paths: Vec<&str> = files.lines().chain(made).collect();
             let case: Value =
                 serde_json::from_slice(&std::fs::read(dir.join("case.json")).unwrap()).unwrap();
             let words = case["expect"].as_array().unwrap().iter();
@@ -872,7 +875,7 @@ fn every_file_that_a_repeated_failure_expects_is_in_git() {
                 if is_file {
                     seen += 1;
                     assert!(
-                        files.contains(word),
+                        paths.iter().any(|path| Path::new(path).ends_with(word)),
                         "{}: {word} is not in Git",
                         dir.display()
                     );

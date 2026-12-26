@@ -111,8 +111,10 @@ fn one_mail(host: &str, manager: &str, address: &str) {
     checks();
     // A slow answer repeats a mail with its number, and Orca delivers a number once.
     let sent = mails();
-    let numbers: BTreeSet<_> = sent.iter().map(|call| number(call)).collect();
+    let arguments = sent.iter().map(|call| call.split('\t').next().unwrap());
+    let numbers: BTreeSet<_> = arguments.map(number).collect();
     assert_eq!(numbers.len(), 1, "{sent:?}");
+    assert!(sent.iter().all(|call| *call == sent[0]), "{sent:?}");
     assert!(sent[0].contains(address), "{sent:?}");
     assert!(
         sent[0].contains("--type handoff --subject Merged: Demo/shop#7 "),
