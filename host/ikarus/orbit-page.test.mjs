@@ -74,7 +74,7 @@ test('agents circle their plot slowly and stay tappable, a bot with crew sits wi
       await page.evaluate(() => { const E = window.__ikarus, c = E.W.objs.find(x => x.type === 'project' && x.name === 'fixture'); E.cs.auto = false; E.cs.rest = false; E.cam.tx = c.x; E.cam.ty = c.y; E.cam.tz = c.z; E.cam.dist = 40;
         const taken = (o, p) => E.W.objs.some(x => { if (x === o || x.vis < .5) return false; const q = E.cam.project(x.x, x.y, x.z); if (!q) return false; const d = Math.hypot(q.x - p.x, q.y - p.y);
           return d < 12 || (d < x.r * q.s * 1.2 && (q.w * 1.01 < p.w || (q.w <= p.w * 1.01 && (x.r < o.r || (x.r === o.r && q.w < p.w))))); });
-        const read = name => { const o = E.W.agents.find(x => x.name === name), p = E.cam.project(o.x, o.y, o.z); return {x: p.x, y: p.y, free: !taken(o, p) && p.x > 20 && p.x < innerWidth - 20 && p.y > 90 && p.y < innerHeight - 120}; };
+        const read = name => { const o = E.W.agents.find(x => x.name === name), p = E.cam.project(o.x, o.y, o.z); if (!p) return {free: false}; /* behind the camera */ return {x: p.x, y: p.y, free: !taken(o, p) && p.x > 20 && p.x < innerWidth - 20 && p.y > 90 && p.y < innerHeight - 120}; };
         // A step moves the clock and places every agent on its orbit at once, so the search needs no frames.
         window.__seek = name => { for (let step = 0; step < 80; step++) { const at = read(name); if (at.free) return at;
           E.W.epoch += 37; E.W.place(E.THEME.orbit === undefined ? 1 : E.THEME.orbit, false); for (const a of E.W.agents) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } } return null; }; });
