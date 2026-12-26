@@ -8,7 +8,7 @@ Ikarus runs many coding agents in parallel over your projects and computers, wit
 
 You need Git and a signed-in coding agent such as Claude Code or Codex for a first look. Running tasks also needs the GitHub CLI and [Orca](https://github.com/stablyai/orca), the app with the terminals for your agents.
 
-To start, [build or download Ikarus](#install), run `ikarus render` in its folder, open your agent there and enter `onboard me`.
+[Install Ikarus](#install), then try your [first task](#first-task).
 
 [Install](#install) · [First task](#first-task) · [Docs](docs/README.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md)
 
@@ -32,30 +32,36 @@ Ikarus works with [Claude Code](https://code.claude.com/docs/en/setup), [Codex](
 
 ## Install
 
-Either way, clone the repository first.
+From version 2.0.0 on, install the latest release on an Apple silicon Mac or x86-64 Linux with one line. You need curl, tar, gzip, a SHA-256 tool and OpenSSH with `ssh-keygen -Y verify`.
+
+```sh
+curl -fsSL https://github.com/Ellebam/ikarus/releases/latest/download/install.sh | sh
+```
+
+To read the script first, download it and run the copy you inspected.
+
+```sh
+curl -fsSL https://github.com/Ellebam/ikarus/releases/latest/download/install.sh -o install.sh &&
+    cat install.sh
+```
+
+If you trust the script, run `sh install.sh`. Run the one line again to update. For a fixed version, replace `latest/download` with `download/v2.0.0`. Add `~/.local/bin` to your PATH, then run `ikarus --version`. See [Releases](docs/releases.md#install-or-update-from-a-release) for signature checks and older versions.
+
+### Build from source
+
+On other computers, build from source. Automated tests do not cover them. You need [Rust](https://rustup.rs) and a C compiler. On Ubuntu or Debian, run `sudo apt install git curl build-essential` for the rest.
 
 ```sh
 git clone https://github.com/Ellebam/ikarus.git
 cd ikarus
-```
-
-### Build from source
-
-You need [Rust](https://rustup.rs) and a C compiler. On Ubuntu or Debian, run `sudo apt install git curl build-essential` for the rest.
-
-```sh
 cargo build --locked --bin ikarus
 export PATH="$PWD/target/debug:$PATH"   # again in each new terminal
 ikarus --version
 ```
 
-### Use a ready file
-
-From version 1.2.0 on, releases ship a signed file for Apple silicon Macs and Linux x86-64, with commands in [Install or update from a release](docs/releases.md#install-or-update-from-a-release). On other computers, build from source. Automated tests do not cover them.
-
 ## First task
 
-From the repository folder, render the agent instructions into `dist/`, where links such as `AGENTS.md` point.
+For this example, clone the repository and enter its folder as shown above if you installed from a release. From there, render the agent instructions into `dist/`, where links such as `AGENTS.md` point.
 
 ```sh
 ikarus render
