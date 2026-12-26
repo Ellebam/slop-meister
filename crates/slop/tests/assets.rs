@@ -406,8 +406,8 @@ fn keep_list(source: &str) -> Vec<Kept> {
 }
 
 /// Every place of the old name in one file, its path included, that no entry of the list covers.
-fn old_names(path: &str, text: &str, list: &[Kept]) -> Vec<String> {
-    let old = regex::Regex::new(r"(?i)slop[-_ ]?meister").unwrap();
+fn old_names(word: &str, path: &str, text: &str, list: &[Kept]) -> Vec<String> {
+    let old = regex::Regex::new(word).unwrap();
     let mut inside = vec![false; list.len()];
     let mut found = vec![];
     for (number, line) in std::iter::once(path).chain(text.lines()).enumerate() {
@@ -451,15 +451,18 @@ fn old_names(path: &str, text: &str, list: &[Kept]) -> Vec<String> {
     found
 }
 
-#[test]
-fn old_name_stands_only_in_the_keep_list() {
+const PROJECT: &str = "(?i)slop[-_ ]?meister";
+const PAGE_SERVER: &str = "(?i)grove";
+
+/// Reads every file of the repository. `names` is the list of the places that may keep the old name.
+fn stands_only_in(names: &str, old: &str, new: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // The build copy of cargo-mutants has no repository, so Git names no file there.
     if !root.join(".git").exists() {
         eprintln!("not checked: this copy has no Git repository");
         return;
     }
-    let source = fs::read_to_string(root.join("fixtures/old-name.toml")).unwrap();
+    let source = fs::read_to_string(root.join(names)).unwrap();
     let list = keep_list(&source);
     let out = Command::new("git")
         .args(["ls-files", "-z", "-t", "-co", "--exclude-standard"])
@@ -472,7 +475,7 @@ fn old_name_stands_only_in_the_keep_list() {
     for file in files.split_terminator('\0') {
         let (tag, path) = file.split_once(' ').unwrap();
         // S marks a file that the launcher covers with its delivered copy. The list itself has to name the old name.
-        if tag == "S" || path == "fixtures/old-name.toml" {
+        if tag == "S" || path == names {
             continue;
         }
         let Ok(meta) = root.join(path).symlink_metadata() else {
@@ -485,6 +488,7 @@ fn old_name_stands_only_in_the_keep_list() {
             vec![]
         };
         found.extend(old_names(
+            old,
             path,
             std::str::from_utf8(&bytes).unwrap_or(""),
             &list,
@@ -492,7 +496,7 @@ fn old_name_stands_only_in_the_keep_list() {
     }
     assert!(
         found.is_empty(),
-        "{} places show the old name. Write Ikarus, or add an entry with a reason to fixtures/old-name.toml:\n{}",
+        "{} places show the old name. Write {new}, or add an entry with a reason to {names}:\n{}",
         found.len(),
         found.join("\n")
     );
@@ -503,6 +507,57 @@ fn old_name_stands_only_in_the_keep_list() {
         .map(|(text, _)| text.as_str())
         .collect();
     assert!(unused.is_empty(), "no longer needed: {unused:?}");
+}
+
+#[test]
+fn old_name_stands_only_in_the_keep_list() {
+    stands_only_in("fixtures/old-name.toml", PROJECT, "Ikarus");
+}
+
+#[test]
+fn old_name_of_the_page_server_stands_only_in_the_keep_list() {
+    stands_only_in("fixtures/holodeck-name.toml", PAGE_SERVER, "Holodeck");
+}
+
+#[test]
+fn a_new_text_with_the_old_name_of_the_page_server_is_found() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let list = keep_list(&fs::read_to_string(root.join("fixtures/holodeck-name.toml")).unwrap());
+    for (path, text, count) in [
+        ("docs/orca.md", "Publish the page to Grove.", 1),
+        (
+            "assets/skills/hologram/SKILL.md",
+            "Open Grove, then look.",
+            1,
+        ),
+        (
+            "crates/slop-tools/src/api.rs",
+            "eprintln!(\"Grove, refused.\");",
+            1,
+        ),
+        ("crates/slop-tools/src/api.rs", "\"grove: optional\"", 1),
+        ("docs/releases.md", "- Grove has a new door.", 1),
+        (
+            "docs/releases.md",
+            "- Large Grove pages now open on tablets.",
+            1,
+        ),
+        ("docs/orca.md", "Call [\"serve\", \"grove\"].", 1),
+        ("docs/orca.md", "Restart slop-serve-grove.", 1),
+        (
+            "docs/orca.md",
+            "Settings are in `/etc/slopmeister/grove.json`.",
+            0,
+        ),
+        (
+            "docs/orca.md",
+            "Grove reads `/etc/slopmeister/grove.json`.",
+            1,
+        ),
+    ] {
+        let found = old_names(PAGE_SERVER, path, text, &list);
+        assert_eq!(found.len(), count, "{path}: {text}");
+    }
 }
 
 #[test]
@@ -525,6 +580,7 @@ fn old_name_is_found_in_every_spelling_and_place() {
         ("notes", "## Old\nSlopmeister\n## Later\nSlopmeister", 1),
         ("other", "## Old\nSlopmeister", 1),
     ] {
-        assert_eq!(old_names(path, text, &list).len(), count, "{path}: {text}");
+        let found = old_names(PROJECT, path, text, &list);
+        assert_eq!(found.len(), count, "{path}: {text}");
     }
 }

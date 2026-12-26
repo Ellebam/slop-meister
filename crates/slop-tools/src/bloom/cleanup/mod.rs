@@ -145,6 +145,6 @@ pub(crate) fn run(cfg: &Value) -> Result<String> {
     let (dir, _lock) = lock(cfg)?;
     let (n, size) = prune(&dir, None)?;
     Ok(format!(
-        "Grove cleanup: removed {n} pages, retained {size} bytes"
+        "Holodeck cleanup: removed {n} pages, retained {size} bytes"
     ))
 }

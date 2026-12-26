@@ -113,7 +113,7 @@ fn grove(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process::E
             ExitCode::from(65)
         }
         Err(_) => {
-            eprintln!("Grove refused the source, settings or storage.");
+            eprintln!("Holodeck refused the source, settings or storage.");
             ExitCode::FAILURE
         }
     })

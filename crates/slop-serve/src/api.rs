@@ -99,7 +99,7 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
         ["serve", "board"] => {
             crate::board::start(matches.get_one("config"), matches.get_flag("local"))
         }
-        ["serve", "grove"] => {
+        ["serve", "holodeck"] | ["serve", "grove"] => {
             crate::grove::start(matches.get_one("config"), matches.get_one("port"))
         }
         ["serve", "board-notify"] => crate::notify::start(matches),

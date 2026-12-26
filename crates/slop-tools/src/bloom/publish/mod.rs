@@ -80,7 +80,7 @@ pub(crate) fn run(root: &Path, page: &Path, config: &Path) -> Result<String> {
     match result {
         Ok(url) => Ok(url),
         Err(_) => {
-            eprintln!("Grove unavailable. Kept the page locally.");
+            eprintln!("Holodeck unavailable. Kept the page locally.");
             Ok(page.to_string_lossy().into_owned())
         }
     }

@@ -62,7 +62,8 @@ fn add(
         ("serve", "board-request") => Some("Relay one Board request"),
         ("serve", "board-notify") => Some("Deliver pending Board notices"),
         ("bloom", "build") => Some("Turn a file of words into one finished page"),
-        ("serve", "grove") => Some("Serve published Grove pages on loopback"),
+        ("serve", "holodeck") => Some("Serve the published hologram pages on loopback"),
+        ("serve", "grove") => Some("Old name of serve holodeck, which installed services call"),
         ("op", _) => Some("Use the configured 1Password route"),
         ("action", "jira-read" | "asc-read" | "confluence-read") => {
             Some("Run a selected service read")

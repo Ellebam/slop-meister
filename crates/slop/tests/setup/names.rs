@@ -53,16 +53,20 @@ fn an_update_links_the_second_name_and_the_way_back_takes_it_away() {
 fn the_way_back_waits_for_another_install() {
     let t = releases("old");
     t.ok(&["update", "--rollback"]);
-    let lock = Paths::new(&t.home).unwrap().state().join("install.lock");
+    let paths = Paths::new(&t.home).unwrap();
+    let current = paths.data().join("current");
+    let before = fs::read_link(&current).unwrap();
+    let lock = paths.state().join("install.lock");
     let other = slop_core::api::lock::Lock::acquire(&lock).unwrap();
     std::thread::scope(|scope| {
         let back = scope.spawn(|| t.ok(&["update", "--rollback"]));
-        let second = || std::thread::sleep(std::time::Duration::from_secs(1));
-        while version(&t, "slop") != "slop 1.0.0\n" {
+        // Start no program here, because its first start can outlast the 30 seconds of the way back.
+        while fs::read_link(&current).unwrap() == before {
             assert!(!back.is_finished());
-            second();
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        second();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(!back.is_finished() && t.home.join(LINK).is_symlink());
         drop(other);
         let report = back.join().unwrap();
         assert!(report.contains("unlink .local/bin/ikarus"), "{report}");
