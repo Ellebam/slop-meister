@@ -1,5 +1,5 @@
 // Ikarus page, part 3: the drawing helpers that the theme uses.
-import {TAU, sin, cos, abs, min, max, clamp} from './gl.mjs';
+import {TAU, sin, cos, abs, min, max, hypot, clamp} from './gl.mjs';
 import {stateKey, shownName} from './sim.mjs';
 
 const ringCache = new Map();
@@ -39,8 +39,18 @@ export function addDrawing(E) {
   E.beacon = (o, rad) => { const c = ['failed', 'approval'].includes(o.why) ? C.fail : C.need, t = reduce ? .4 : E.t;
     for (let i = 0; i < 2; i++) { const k = (t * .55 + i / 2) % 1; E.bbArc(o.x, o.y, o.z, rad * (1 + k * .9), 0, TAU, -1.5, c, (1 - k) * .95 * o.vis, 30); }
     E.sp(o.x, o.y, o.z, rad * 2.2, c, (.2 + .14 * sin(t * 5)) * o.vis, 0); };
-  E.trail = (f, k, span, n, w, c, a) => { span = Math.min(k, span); let p = E.pos(f, k), px = p[0], py = p[1], pz = p[2];
-    for (let i = 1; i <= n; i++) { const kk = k - span * i / n; p = E.pos(f, kk); R.seg(px, py, pz, p[0], p[1], p[2], w * (1 - .8 * (i - .5) / n), c[0], c[1], c[2], a * (1 - (i - 1) / n), a * (1 - i / n)); px = p[0]; py = p[1]; pz = p[2]; } };
+  // The one place where the size of a flying light becomes pixels of the page. `size` is [in the scene, least pixels], so no distance of the camera and no screen makes a light thin.
+  const wide = (q, size) => max(size[0] * q.s, size[1]);
+  E.reach = (p, size) => { const q = cam.project(p[0], p[1], p[2]); return q ? wide(q, size) / q.s : 0; };
+  E.light = (p, size, c, a, shape, k = 1) => R.light(p[0], p[1], p[2], E.reach(p, size) * k, c[0], c[1], c[2], a, shape);
+  // A tail along the path, wide at the head and thin at the end. The span is the share of the way and its least pixels. It gives back the share that it covers.
+  const line = [];
+  E.trail = (f, k, look, c, a, rest = 1) => {
+    const from = cam.project(f.from.x, f.from.y, f.from.z), to = cam.project(f.to.x, f.to.y, f.to.z), n = look.parts;
+    const span = min(k, from && to ? max(look.span[0], look.span[1] / max(1, hypot(to.x - from.x, to.y - from.y))) : look.span[0]) * rest; let m = 0;
+    for (let i = 0; i <= n; i++) { const u = i / n, p = E.pos(f, k - span * u), q = cam.project(p[0], p[1], p[2]); if (!q) break; line[m] = q.x; line[m + 1] = q.y; line[m + 2] = wide(q, look.tail) * (1 - .85 * u); line[m + 3] = a * (1 - u); m += 4; }
+    if (m > 4) R.band(line, m / 4, c[0], c[1], c[2]);
+    return span; };
   const lk = {c: C.computer, gain: 1, mode: 0};
   E.agentLook = a => { const pulse = reduce ? 1 : .78 + .22 * sin(E.t * 5 + a.seed * 9);
     // one table gives the colour of a state here, on the labels and on the Board

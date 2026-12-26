@@ -77,6 +77,14 @@ node --test host/ikarus/machine-view.test.mjs host/ikarus/machine-page.test.mjs
 
 Expect every case to pass. The first file calculates the places without a browser for one, two, three and five computers in every window shape. No two rounds meet, and all computers fit a phone. Agents take calm ways between the three views, also when the view changes again on the way. The second file opens the real page with more than thirty invented agents on one, two and five computers at 390 and 1440 pixels. No name and no mark covers an agent. A computer without agents and one without an answer stay visible. It also checks the button, the saved choice after a reload, the Agents list grouped by computer, Demo, Replay, reduced motion, a round where all agents wait, a reload with Auto off and a turned phone.
 
+### Flying lights: strong at every size
+
+```sh
+node --test host/ikarus/lights-page.test.mjs
+```
+
+Expect every case to pass. The test opens the real page with 36 invented agents on nine planets. It runs at 390 pixels wide with screen density 2 and 1, and at 1440 pixels. It draws each flying light alone, reading pixels at normal camera distance and 2.5 times as far. Cases cover model requests, file changes, commands, web work, messages and answers. A case fails if a head or tail is thinner than its minimum page pixel width. It also fails if a tail loses legend colour where several lights share a path. By hand, open the page, press Demo and zoom out. Lights keep bright heads and visible tails, with names readable in front.
+
 ### Labels and camera: waiting marks first, calm camera
 
 ```sh
