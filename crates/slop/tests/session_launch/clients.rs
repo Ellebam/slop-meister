@@ -1313,6 +1313,9 @@ fn a_new_shell_finds_the_op_of_its_session_after_the_files_of_the_user() {
     let system = "source $ZDOTDIR/.zshenv; PATH=$HOME/.local/bin:$PATH; source $ZDOTDIR/.zprofile";
     let system = format!("{system}; {FIND}");
     assert_eq!(shell(&env, &["/bin/zsh", "-fc", &system]), op);
+    // An empty PATH must not become one that ends in the current folder.
+    let empty = "source $ZDOTDIR/.zshenv; PATH=; source $ZDOTDIR/.zlogout; echo $PATH";
+    assert_eq!(shell(&env, &["/bin/zsh", "-fc", empty]), pin);
     let nested = "/bin/bash -lc '/bin/zsh -lc \"command -v op\"'";
     assert_eq!(shell(&env, &["/bin/zsh", "-c", nested]), op);
 
@@ -1415,6 +1418,10 @@ fn a_session_keeps_the_zdotdir_and_bash_env_of_the_user() {
             .collect();
     }
 
+    // Bash itself does not run a command that follows a quote in this value.
+    env.insert("IKARUS_BASH_ENV".into(), "x\"; echo ran; \"".into());
+    assert_eq!(shell(&env, &["/bin/bash", "-c", FIND]), op);
+
     // Each start writes the files again and follows no link.
     assert_eq!(
         files.metadata().unwrap().permissions().mode() & 0o777,
@@ -1447,6 +1454,9 @@ fn a_launch_names_another_op_before_the_worker_starts() {
     t.env.insert("SHELL", path(&own).into());
     let args = ["--tool", "codex", "--model", "fixture-model"];
     let state = t.home.join(".local/state/slop");
+    // On macOS the folder for temporary files is behind a link.
+    symlink(&t.tools, t.root.join("a:link")).unwrap();
+    t.env.insert("TMPDIR", path(&t.root.join("a:link")).into());
     let ready = t.launch(&[&args[..], &["--preflight"]].concat());
     let warnings = ready["result"]["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1, "{ready}");
@@ -1459,7 +1469,10 @@ fn a_launch_names_another_op_before_the_worker_starts() {
     let left = |dir: &Path| {
         let names = dir.read_dir().unwrap().map(|e| e.unwrap().file_name());
         names
-            .filter(|n| n.to_string_lossy().starts_with("shell-"))
+            .filter(|n| {
+                let name = n.to_string_lossy();
+                name.starts_with("shell-") || name.starts_with(".tmp")
+            })
             .count()
     };
     assert_eq!(left(&state), 0);

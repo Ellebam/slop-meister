@@ -34,7 +34,7 @@ if [[ "$(whence -p op)" == {op} ]]; then _ikarus_op=1; else _ikarus_op=; fi
 {begin}if [[ -n ${{_ikarus_zdotdir-}} ]]; then ZDOTDIR=$_ikarus_zdotdir; else unset ZDOTDIR; fi
 if [[ ${{HISTFILE-}} == {history} ]]; then HISTFILE=${{ZDOTDIR:-${{HOME-}}}}/.zsh_history; fi
 if [[ -r ${{ZDOTDIR:-${{HOME-}}}}/{name} ]]; then source "${{ZDOTDIR:-${{HOME-}}}}/{name}"; fi
-if [[ -n ${{_ikarus_op-}} && "$(whence -p op)" != {op} ]]; then PATH={first}:$PATH; fi
+if [[ -n ${{_ikarus_op-}} && "$(whence -p op)" != {op} ]]; then PATH={first}${{PATH:+:$PATH}}; fi
 _ikarus_zdotdir=${{ZDOTDIR-}}
 export ZDOTDIR={own}
 "#
@@ -52,11 +52,15 @@ elif [ -z "${{IKARUS_BASH_ENV-}}" ]; then return 0
 elif [ "$(type -P op)" = {op} ]; then _ikarus_op=1
 else _ikarus_op=; fi
 if [ -n "${{IKARUS_BASH_ENV-}}" ]; then
-  eval "_ikarus_file=\"$IKARUS_BASH_ENV\""
+  # Bash expands this value as if in quotes. With one of its own it is taken as it is.
+  case $IKARUS_BASH_ENV in
+    *[\"\\]*) _ikarus_file=$IKARUS_BASH_ENV ;;
+    *) eval "_ikarus_file=\"$IKARUS_BASH_ENV\"" ;;
+  esac
   case $_ikarus_file in */*) ;; *) _ikarus_file=./$_ikarus_file ;; esac
   if [ -f "$_ikarus_file" ]; then . "$_ikarus_file"; fi
 fi
-if [ -n "${{_ikarus_op-}}" ] && [ "$(type -P op)" != {op} ]; then PATH={first}:$PATH; fi
+if [ -n "${{_ikarus_op-}}" ] && [ "$(type -P op)" != {op} ]; then PATH={first}${{PATH:+:$PATH}}; fi
 unset _ikarus_op _ikarus_file
 "#
     );
@@ -65,7 +69,7 @@ unset _ikarus_op _ikarus_file
     Ok(format!(
         r#"case ${{ZDOTDIR-}} in */slop/shell-*) ;; *) IKARUS_ZDOTDIR=${{ZDOTDIR-}} ;; esac
 case ${{BASH_ENV-}} in */slop/shell-*) ;; *) IKARUS_BASH_ENV=${{BASH_ENV-}} ;; esac
-export IKARUS_ZDOTDIR IKARUS_BASH_ENV PATH={first}:"$PATH" ZDOTDIR={own} BASH_ENV={file}
+export IKARUS_ZDOTDIR IKARUS_BASH_ENV PATH={first}"${{PATH:+:$PATH}}" ZDOTDIR={own} BASH_ENV={file}
 "#
     ))
 }
@@ -74,7 +78,9 @@ export IKARUS_ZDOTDIR IKARUS_BASH_ENV PATH={first}:"$PATH" ZDOTDIR={own} BASH_EN
 /// It works in a folder of its own, so a preflight leaves nothing behind.
 pub(crate) fn other_op(binary: &Path) -> Result<Vec<String>, String> {
     const FAILED: &str = "cannot prepare the op check";
-    let temp = tempfile::tempdir().map_err(|_| FAILED)?;
+    // The usual folder for this is behind a link on macOS and can have a colon in its name.
+    let state = crate::workspace::home()?.state();
+    let temp = tempfile::tempdir_in(state).map_err(|_| FAILED)?;
     let pin = temp.path().join("op");
     crate::launch::pin::ensure(&pin)?;
     let pinned = pin.join("op");
@@ -103,7 +109,7 @@ pub(crate) fn other_op(binary: &Path) -> Result<Vec<String>, String> {
         let found = found
             .filter_map(|l| l.strip_prefix("ikarus-op="))
             .next_back();
-        let shell = shell.display();
+        let shell = sanitize_text(&shell.to_string_lossy(), 400);
         let what = match found {
             Some(path) if Path::new(path) == pinned => return None,
             Some(path) if path.starts_with('/') => sanitize_text(path, 400),
