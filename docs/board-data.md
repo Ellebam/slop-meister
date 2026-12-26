@@ -10,7 +10,7 @@ When the board process has `IKARUS_PLANETS`, the reply also includes a `planets`
 
 `images` lists the question's screenshots in the order the agent named them, each as `{"position", "type", "bytes"}`, where `position` counts from 1 and `type` is `image/png` or `image/jpeg`. It is an empty list without screenshots. `GET /api/image/<number>/<position>` returns `{"number", "position", "type", "data"}` with the file as base64 in `data`, so a page shows it as a `data:` URL. It has the same operator, `Origin` and `Host` checks as `GET /api/questions`. A question with an answer or a removal has no images, so the route returns status 404 with `{"error"}`.
 
-A non-null `actions` list makes an action question. Show one button per action and Approve all when `approve_all` is true, and ignore `options` and `input`. Each action carries `kind`, `target`, `text` and the fixed `command` a press approves, as [board action buttons](board-actions.md) describes. This question offers a push, a merge and Approve all, with the token and commits shortened.
+A non-null `actions` list makes an action question. Show one button per action and Approve all when `approve_all` is true, and ignore `options` and `input`. Each action carries `kind`, `target`, `text` and the fixed `command` a press approves, as [board action buttons](board-actions.md) describes. Show the saved command verbatim, including an older executable name. This example shortens the token and commits.
 
 ```json
 {"number": 1, "token": "2AEV…", "run": "run_aaaaaa01", "environment": "mac", "plot": "code",

@@ -67,6 +67,12 @@ texts = [
 ]
 
 [[keep]]
+name = "Program in a recorded Star Map event"
+reason = "The viewer reads this exact program from older snapshots and displays Ikarus."
+files = '^assets/web/ikarus/world\.mjs$'
+texts = ["e\\.program === 'slopmeister' \\? 'ikarus'"]
+
+[[keep]]
 name = "Name of the rules for this project"
 reason = "The rules, the notes and the sessions of this project are stored under this name, and settings of today point to it."
 texts = [

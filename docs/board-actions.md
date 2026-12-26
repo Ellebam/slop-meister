@@ -6,7 +6,9 @@ A question can carry `actions` instead of `options` and `input`. These are one t
 
 A local board refuses a question with actions unless its `actions` setting is on, see [modes](board.md#modes). Only then can it record a `local` press. Any process of this user, an agent session included, can forge the Origin and press, so turn `actions` on only where no agent session runs as this user.
 
-| Kind | Command |
+Ikarus shows the exact command saved with each question. Older workers know only the executable named `slop`.
+
+| Kind | Stored command |
 |---|---|
 | `commit` | `git -C <directory> commit --message <text>` |
 | `push` | `slop deliver --push-only --cwd <directory>` |

@@ -10,7 +10,7 @@ use std::{
 };
 
 pub const COMMANDS: &[Command] = &[Command {
-    path: &["bloom", "cleanup"],
+    path: &["hologram", "cleanup"],
     flags: &[("config", 1)],
 }];
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

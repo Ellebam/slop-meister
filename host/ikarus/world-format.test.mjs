@@ -110,3 +110,32 @@ test('confirmed freeform sessions without a checklist leave the unknown count wh
   assert.equal(W.countText(W.agents), '1 manager, 2 unknown');
   assert.equal(W.waveText(agent('lead')), '2 unknown');
 });
+
+test('planet names preserve session suffixes, distinct repositories and daily totals', async t => {
+  const {PLANETS, shownName} = await import('./sim.mjs');
+  Object.assign(PLANETS, {atlas: 'Sky', 'atlas-lab': 'Workshop'});
+  t.after(() => { delete PLANETS.atlas; delete PLANETS['atlas-lab']; });
+  const {W, run, agent} = world();
+  const ids = ['atlas-4', 'atlas-lab-4', 'atlascope-4'];
+  const snapshot = state(ids.map((id, i) => session(id, {plot: ['atlas', 'atlas-lab', 'atlascope'][i]})), []);
+  snapshot.contexts[0].name = 'atlas';
+  snapshot.contexts.push({kind: 'project', agents: ['spruce:atlas-4'], name: 'atlas-lab'});
+  W.apply(snapshot); run(.05);
+  const a = agent(ids[0]);
+  assert.deepEqual(ids.map(id => shownName(agent(id))), ['Sky-4', 'Workshop-4', 'atlascope-4']);
+  assert.deepEqual(a.repos, ['atlas', 'atlas-lab']);
+  assert.equal(W.metaText(a), 'Sky, Workshop');
+  assert.deepEqual(W.projRepos(a.project), ['Sky', 'Workshop']);
+  const tasks = ['atlas', 'atlas-lab', 'atlas', 'atlascope'].map(project => ({project, seconds: 180}));
+  assert.deepEqual(W.doneSums({tasks, complete: true}), ['Sky · 2 tasks · 6 min', 'Workshop · 1 task · 3 min', 'atlascope · 1 task · 3 min']);
+});
+
+test('long names remain available to copy even when only their last letters differ', () => {
+  const {W, agent} = world(), prefix = 'a'.repeat(80), names = [prefix + '-one', prefix + '-two'];
+  const snapshot = state(names.map(id => session(id)), []);
+  snapshot.contexts[0].name = names[0];
+  snapshot.contexts.push({kind: 'project', name: names[1], agents: ['spruce:' + names[0]]});
+  W.apply(snapshot);
+  assert.deepEqual(names.map(id => agent(id).name), names);
+  assert.deepEqual(agent(names[0]).repos, names);
+});

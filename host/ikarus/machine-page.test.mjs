@@ -57,7 +57,7 @@ test('the button Machine groups the map and the list by computer, the choice sta
   const ikarus = await start(5), context = await browser.newContext({viewport: {width: 1440, height: 900}}), page = await context.newPage(), errors = []; page.setDefaultTimeout(60000); page.on('pageerror', error => errors.push(error.message));
   try {
     await page.goto(ikarus.origin + '/'); await clearSoftware3d(page); await page.waitForFunction(() => window.__ikarus.W.agents.length > 30 && window.__ikarus.W.machines.length === 5);
-    assert.deepEqual(await page.locator('#controls button[data-mode]').allTextContents(), ['Planet', 'Machine', 'Boss']); assert.equal(await page.evaluate(() => window.__ikarus.W.mode), 'project');
+    assert.deepEqual(await page.locator('#controls button[data-mode]').allTextContents(), ['Planet', 'Machine', 'Commander']); assert.equal(await page.evaluate(() => window.__ikarus.W.mode), 'project');
     const click = async mode => { await page.locator(`#controls button[data-mode="${mode}"]`).click(); await page.waitForFunction(m => window.__ikarus.W.mode === m, mode); };
     assert.ok(await bars(page) > 0, 'Planet keeps the empty bars'); await click('machine'); await rest(page); assert.equal(await bars(page), 0, 'an agent without a tracked task has a bar in Machine'); assert.ok(await page.evaluate(() => window.__ikarus.W.agents.every(a => a.anchor === a.machine) && window.__ikarus.W.projects.every(p => p.vis < .05)));
     // The view changes again while the agents still move, and everything arrives.

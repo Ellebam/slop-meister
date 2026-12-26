@@ -80,6 +80,8 @@ body[data-link=offline] #tag{color:color-mix(in srgb,var(--c-need) 80%,var(--mut
 .panel>header{display:flex;align-items:center;gap:4px;padding:10px 8px 6px 14px;border-bottom:0}
 .panel>header h2{font-size:14px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #card-title.whole{white-space:normal;overflow-wrap:anywhere}
+.identifiers{font-size:13px;overflow-wrap:anywhere;color:var(--mute)}
+.identifiers summary{cursor:pointer;padding:5px 0}
 .x{width:36px;height:36px;flex:none;border:0;border-radius:50%;background:none;box-shadow:none;font-size:20px;line-height:1;color:var(--mute);transition:color .16s,text-shadow .16s}
 .x:hover{color:var(--ink);text-shadow:0 0 12px color-mix(in srgb,var(--accent) 75%,transparent)}
 .sfull{display:none}
@@ -142,7 +144,7 @@ body.sheet-drag{cursor:ns-resize;user-select:none;-webkit-user-select:none}
 .orca-err{flex:1 0 100%;margin:0;padding:2px 4px 0;color:var(--c-need);font-size:12px;text-align:center}
 body.touch .orca-btn{font-size:14px}
 #card-body{padding:10px 14px 14px;overflow:auto;font-size:13px;display:grid;gap:9px;overscroll-behavior:contain;contain:layout style}
-#card-body .sub{color:var(--mute);font-size:12px}
+#card-body .sub{color:var(--mute);font-size:12px;overflow-wrap:anywhere}
 #card-body .st{font-weight:700}
 #card-body .st.need{color:var(--c-need)}
 #card-body .st.fail{color:var(--c-fail)}

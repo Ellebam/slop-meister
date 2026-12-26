@@ -1,7 +1,7 @@
 // What Decisions shows: the queue, the question in the pane, the receipt bar under the header, and the short part in the card of an agent that asks.
 // Every text of a question goes through decisions-md.mjs, and every name through esc, so the board can put no markup into the page.
 import {esc, inline, table, md} from './decisions-md.mjs';
-import {planetName} from './sim.mjs';
+import {planetName, shownName} from './sim.mjs';
 import {LIMIT, KIND, count, form, foot, keys} from './decisions-form.mjs';
 
 const {min, max, round, floor} = Math;
@@ -31,7 +31,7 @@ export function view(D) { const {E, W, S, $, dz, scroll, bar, chip, cq, card} = 
   const plotMark = q => { const p = plotOf(q); return cluster(p ? TINT[p.idx % 5] : 'var(--mute)'); };
   // the bot that asks, or the bot that the asking agent works for, with its picture from the Ikarus server
   const botChip = q => { const a = D.agent(q), b = a && (a.bot ? a : a.boss?.bot ? a.boss : null), name = b && esc(b === a ? nameOf(q) : b.name.replace(/^bot:/, ''));
-    return b?.icon ? `<span class="bot" title="${b === a ? `The bot ${name} asks` : `${esc(a.name)} works for the bot ${name}`}"><img src="./api/icon?id=${encodeURIComponent(b.id)}&amp;v=${b.icon}" alt="">${name}</span>` : ''; };
+    return b?.icon ? `<span class="bot" title="${b === a ? `The bot ${name} asks` : `${esc(shownName(a))} works for the bot ${name}`}"><img src="./api/icon?id=${encodeURIComponent(b.id)}&amp;v=${b.icon}" alt="">${name}</span>` : ''; };
   const word = D.word = n => { const h = D.heldOf(n); return h ? (h.going ? 'leaves' : 'held') : S.sent[n].how === 'removed' ? 'removed' : 'sent'; }; // an answer counts as sent only when the board has it
   const stateOf = q => { const s = S.sent[q.n]; return s ? (s.how === 'removed' ? 'gone' : 'done') : q.closed ? 'gone' : q.kind === 'action' ? 'fail' : 'need'; };
 
@@ -82,7 +82,7 @@ ${q.closed ? '' : `<p class="sub src"><span>${a ? '' : 'The agent that asks has 
   // the card of an asker leads to its question. Fleet Heart and You lead to the whole queue only when open questions exist.
   function lead() { const o = W.sel, all = D.order(); if (card.hidden || !o) return '';
     if (o.type === 'core' || o === W.hubs.you) return all.length ? `<h3>Decisions</h3><p>${all.length === 1 ? 'One question waits' : all.length + ' questions wait'} for your decision. The oldest waits for ${age(all[0])}.</p><button type="button" class="da" data-dz>Open Decisions</button>` : '';
-    const l = all.filter(q => D.agent(q) === o); return l.length ? `<h3>Decisions</h3><p>${l.length === 1 ? 'One question' : l.length + ' questions'} of ${esc(o.name)} wait${l.length === 1 ? 's' : ''} for your decision, for ${age(l[0])}.</p><button type="button" class="da" data-q="${l[0].n}">Answer</button>` : ''; }
+    const l = all.filter(q => D.agent(q) === o); return l.length ? `<h3>Decisions</h3><p>${l.length === 1 ? 'One question' : l.length + ' questions'} of ${esc(shownName(o))} wait${l.length === 1 ? 's' : ''} for your decision, for ${age(l[0])}.</p><button type="button" class="da" data-q="${l[0].n}">Answer</button>` : ''; }
 
   const vv = visualViewport, root = document.documentElement;
   D.grow = t => { t.style.height = 'auto'; t.style.height = min(t.scrollHeight + 2, max(120, round(vv.height * .4))) + 'px'; }; // a field is as high as its text, up to a part of the visible screen

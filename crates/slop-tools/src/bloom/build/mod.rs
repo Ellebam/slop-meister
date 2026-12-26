@@ -16,7 +16,7 @@ use slop_core::Command;
 use words::{Block, Result, Stop, lengths, stop};
 
 pub const COMMANDS: &[Command] = &[Command {
-    path: &["bloom", "build"],
+    path: &["hologram", "build"],
     flags: &[("words", 1), ("page", 1)],
 }];
 
@@ -510,7 +510,7 @@ pub fn run(args: &clap::ArgMatches) -> std::result::Result<(), (u8, String)> {
     let (Some(source), Some(target)) = (file("words"), file("page")) else {
         return Err((
             2,
-            "bloom build needs --words <file> and --page <file>".into(),
+            "hologram build needs --words <file> and --page <file>".into(),
         ));
     };
     let unread = |_| {
