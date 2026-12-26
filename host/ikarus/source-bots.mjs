@@ -3,7 +3,7 @@ import {dirname, join} from 'node:path';
 import {open, mkdtemp, readFile, writeFile, realpath, rm} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
-import {isIcon, ICON_LIMIT} from './snapshot.mjs';
+import {isBotId, isIcon, ICON_LIMIT} from './snapshot.mjs';
 
 export const BOT_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 // IKARUS_DISPATCHER names the dispatcher bot. The other Orca bots of its host report to it. Without it no bot leads.
@@ -16,7 +16,7 @@ export const AGENT_TOOLS = {claude: 'Claude Code', codex: 'Codex', antigravity: 
 const rows = value => Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : [];
 
 // Only the bots of this host. A bot listed with a server runs on a paired host, which reports it itself.
-export const botRows = value => ({bots: rows(value?.bots).slice(0, 50).map(row => Object.fromEntries(['name', 'agent', 'paused', 'server'].map(key => [key, row[key]])))});
+export const botRows = value => ({bots: rows(value?.bots).slice(0, 50).map(row => Object.fromEntries(['id', 'name', 'agent', 'paused', 'server'].map(key => [key, row[key]])))});
 
 // A bot's Orca image is a 512 px PNG of up to half a megabyte. The Mac shrinks it to a small icon with its own sips tool, and only when the file changed.
 // The folder is the lowercase registered name, never a scan of the bots folder. A missing or unusable image reads as no icon.
@@ -62,6 +62,7 @@ export function botSessions(value, host, observedAt, icons = new Map(), activity
   const dispatcher = Boolean(lead) && bots.some(bot => bot.name === lead);
   return bots.map(bot => ({id: `${host}:bot:${bot.name}`, host, name: bot.name, tool: AGENT_TOOLS[bot.agent] || 'unknown',
     role: dispatcher && bot.name === lead ? 'dispatcher' : 'bot', status: bot.paused === true ? 'disconnected' : 'connected', plot: 'bots', observedAt,
+    ...(isBotId(bot.id) ? {botId: bot.id} : {}),
     ...(icons.has(bot.name) ? {icon: icons.get(bot.name)} : {}), ...(activity.has(bot.name) ? {activeAt: activity.get(bot.name)} : {}),
     ...(tokens.has(bot.name) ? {tokenUse: tokens.get(bot.name)} : {}),
     ...(dispatcher && bot.name !== lead ? {manager: lead, managerHost: host} : {})}));

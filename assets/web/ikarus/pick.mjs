@@ -5,7 +5,7 @@ export function pickAt(objs, project, x, y, phone) {
   const drawn = [], finger = [];
   for (const o of objs) { if (o.vis < .5) continue; const p = project(o.x, o.y, o.z); if (!p) continue;
     if (o.drawn) { p.x = o.drawn.x; p.y = o.drawn.y; } // a moved image answers where it is drawn
-    const d = hypot(p.x - x, p.y - y), r = o.r * p.s * 1.2;
+    const d = hypot(p.x - x, p.y - y), r = o.drawn?.r ?? o.r * p.s * 1.2;
     if (d < r) drawn.push({o, w: p.w}); else if (d < max(phone ? 26 : 22, r)) finger.push({o, w: p.w}); }
   const hits = drawn.length ? drawn : finger;
   if (!hits.length) return null;

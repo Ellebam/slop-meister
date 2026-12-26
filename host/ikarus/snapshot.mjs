@@ -25,6 +25,8 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const label = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200) : '';
 export const id = value => typeof value === 'string' && /^[\w:.-]{1,240}$/.test(value) ? value : '';
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+// Orca reserves the access-request route under orca://bot/.
+export const isBotId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value) && value !== 'access-request';
 export const SESSION_LIMIT = 200;
 // A host name becomes the file <host>.json, so it is short and lowercase, and never the cursor file or a path.
 export const isHost = value => typeof value === 'string' && /^[a-z][a-z0-9-]{0,30}$/.test(value) && value !== 'cursor';
@@ -100,6 +102,7 @@ export function validateSnapshot(input, host, {allowIconRef = false} = {}) {
       manager: sessionName(session.manager), managerHost: isHost(session.managerHost) ? session.managerHost : '',
       turn: word(session.turn, ['open', 'quiet', 'ended', 'asks', 'approval']),
       ...iconFields,
+      ...(isBot && isBotId(session.botId) ? {botId: session.botId} : {}),
       // A bot has no turn. The time of its last chat activity, in seconds, says whether it works.
       ...(isBot && whole(session.activeAt, TIME_LIMIT) ? {activeAt: whole(session.activeAt, TIME_LIMIT)} : {}),
       ...(tokenUse ? {tokenUse} : {})};
