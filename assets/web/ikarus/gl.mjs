@@ -60,7 +60,7 @@ void main(){ float d=length(uv); float a;
  else if(sh<2.5){ vec2 p=abs(uv); a=(exp(-p.x*26.)*exp(-p.y*3.2)+exp(-p.y*26.)*exp(-p.x*3.2)+exp(-d*d*36.))*smoothstep(1.,.6,d); }
  else if(sh<3.5){ float k=(d-.84)*13.; a=exp(-k*k); }
  else { float m=abs(uv.x)+abs(uv.y); a=smoothstep(.74,.68,m)*(.35+.65*smoothstep(.5,.62,m)); }
- o=vec4(c.rgb*c.a*a,1.); }`);
+ a*=c.a; o=vec4(c.rgb*a,min(a*1.8,1.)); }`);
 
   const pSeg = prog(`
 layout(location=0) in vec2 q; layout(location=1) in vec3 A; layout(location=2) in vec3 B; layout(location=3) in float wd; layout(location=4) in vec4 col; layout(location=5) in float a1;
@@ -75,10 +75,13 @@ void main(){ vec4 pa=vp*vec4(A,1.), pb=vp*vec4(B,1.); float n=.05;
 in vec2 uv; in vec4 c; out vec4 o;
 void main(){ float y=uv.y*uv.y; float a=exp(-y*5.)*.75+exp(-y*50.)*.7; o=vec4(c.rgb*c.a*a*smoothstep(1.,.7,abs(uv.y)),1.); }`);
 
+  // Flat triangles, and the tail of a flying light as one joined band without gaps in a bend. `side` is 0 for flat and runs from 1 to 3 across a band.
   const pTri = prog(`
-layout(location=0) in vec3 P; layout(location=1) in vec4 col; uniform mat4 vp; out vec4 c;
-void main(){ gl_Position=vp*vec4(P,1.); gl_Position.z=0.; c=col; }`, `
-in vec4 c; out vec4 o; void main(){ o=vec4(c.rgb*c.a,1.); }`);
+layout(location=0) in vec3 P; layout(location=1) in vec4 col; layout(location=2) in float side; uniform mat4 vp; out vec4 c; out float s;
+void main(){ gl_Position=vp*vec4(P,1.); gl_Position.z=0.; c=col; s=side; }`, `
+in vec4 c; in float s; out vec4 o;
+void main(){ if(s<.5){ o=vec4(c.rgb*c.a,1.); return; }
+ float y=s-2., q=y*y, a=min(c.a*(exp(-q*5.)*.75+exp(-q*50.)*.7)*smoothstep(1.,.7,abs(y)),1.); o=vec4(c.rgb*a,smoothstep(0.,.15,a)); }`);
 
   const FS_VS = `out vec2 uv; void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); uv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
   const pDown = prog(FS_VS, `
@@ -102,15 +105,16 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
   const particles = createParticlePass(gl, quad, prog);
   const par = gl.getExtension('KHR_parallel_shader_compile');
 
-  const MAXS = 16000, MAXL = 16000, MAXT = 12000;
-  const sp = new Float32Array(MAXS * 9), sg = new Float32Array(MAXL * 12), tr = new Float32Array(MAXT * 7);
-  let ns = 0, nl = 0, nt = 0, linked = false, linkPolls = 0;
+  const MAXS = 16000, MAXL = 16000, MAXT = 12000, MAXF = 2000, MAXB = 12000;
+  const sp = new Float32Array(MAXS * 9), sg = new Float32Array(MAXL * 12), tr = new Float32Array(MAXT * 7), fr = new Float32Array(MAXF * 9), bd = new Float32Array(MAXB * 7);
+  let ns = 0, nl = 0, nt = 0, nf = 0, nb = 0, runs = [], linked = false, linkPolls = 0;
   const mkVao = (bytes, stride, attrs, inst) => { const v = gl.createVertexArray(); gl.bindVertexArray(v);
     if (inst) { gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); }
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
     for (const [loc, size, off] of attrs) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); if (inst) gl.vertexAttribDivisor(loc, 1); }
     gl.bindVertexArray(null); return {v, b}; };
   const vS = mkVao(sp.byteLength, 36, [[1, 4, 0], [2, 4, 16], [3, 1, 32]], true);
+  const SPRITE = [[1, 4, 0], [2, 4, 16], [3, 1, 32]], vLight = mkVao(fr.byteLength, 36, SPRITE, true), vBand = mkVao(bd.byteLength, 28, [[0, 3, 0], [1, 4, 12], [2, 1, 8]], false), page = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, -1, 1, 0, 1]);
   const vL = mkVao(sg.byteLength, 48, [[1, 3, 0], [2, 3, 12], [3, 1, 24], [4, 4, 28], [5, 1, 44]], true);
   const vT = mkVao(tr.byteLength, 28, [[0, 3, 0], [1, 4, 12]], false);
   const vF = gl.createVertexArray();
@@ -154,9 +158,19 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
     for (let i = 0; i < 2; i++) { mips.push(target(mw, mh)); if (min(mw, mh) <= 8) break; mw = max(2, mw >> 1); mh = max(2, mh >> 1); }
   }
 
+  const put = (to, i, x, y, z, s, r, g, b, a, shape) => { to[i] = x; to[i + 1] = y; to[i + 2] = z; to[i + 3] = s; to[i + 4] = r; to[i + 5] = g; to[i + 6] = b; to[i + 7] = a; to[i + 8] = shape || 0; };
   return {gl, hdr: () => fmt === gl.R11F_G11F_B10F || fmt === gl.RGBA16F, ready, resize, setBackground: particles.setBackground, prewarmClouds: particles.prewarm, bg: particles.bg, cloud: particles.cloud,
-    begin() { ns = nl = nt = 0; particles.begin(); },
-    sp(x, y, z, s, r, g, b, a, shape) { if (ns >= MAXS) return; const i = ns++ * 9; sp[i] = x; sp[i + 1] = y; sp[i + 2] = z; sp[i + 3] = s; sp[i + 4] = r; sp[i + 5] = g; sp[i + 6] = b; sp[i + 7] = a; sp[i + 8] = shape || 0; },
+    begin() { ns = nl = nt = nf = nb = 0; runs = []; particles.begin(); },
+    sp(x, y, z, s, r, g, b, a, shape) { if (ns < MAXS) put(sp, ns++ * 9, x, y, z, s, r, g, b, a, shape); },
+    // The flying lights are drawn last, one after the other, and each covers what lies behind it. So two lights that meet keep their colours and do not add up to white.
+    // `runs` holds where each tail starts in the two lists, because a tail opens the next light.
+    light(x, y, z, s, r, g, b, a, shape) { if (nf < MAXF) put(fr, nf++ * 9, x, y, z, s, r, g, b, a, shape); },
+    // `p` holds n points of a tail, each with x, y, half the width and the strength
+    band(p, n, r, g, b) {
+      if (nb + (n - 1) * 6 > MAXB) return; runs.push([nb, nf]);
+      const at = (i, side) => { const o = i * 4, u = max(0, i - 1) * 4, v = min(n - 1, i + 1) * 4, dx = p[v] - p[u], dy = p[v + 1] - p[u + 1], l = hypot(dx, dy) || 1, w = p[o + 2] * side / l, j = nb++ * 7;
+        bd[j] = p[o] - dy * w; bd[j + 1] = p[o + 1] + dx * w; bd[j + 2] = side + 2; bd[j + 3] = r; bd[j + 4] = g; bd[j + 5] = b; bd[j + 6] = p[o + 3]; };
+      for (let i = 0; i + 1 < n; i++) { at(i, -1); at(i, 1); at(i + 1, 1); at(i, -1); at(i + 1, 1); at(i + 1, -1); } },
     seg(ax, ay, az, bx, by, bz, w, r, g, b, a0, a1) { if (nl >= MAXL) return; const i = nl++ * 12; sg[i] = ax; sg[i + 1] = ay; sg[i + 2] = az; sg[i + 3] = bx; sg[i + 4] = by; sg[i + 5] = bz; sg[i + 6] = w; sg[i + 7] = r; sg[i + 8] = g; sg[i + 9] = b; sg[i + 10] = a0; sg[i + 11] = a1 === undefined ? a0 : a1; },
     tri(x, y, z, r, g, b, a) { if (nt >= MAXT) return; const i = nt++ * 7; tr[i] = x; tr[i + 1] = y; tr[i + 2] = z; tr[i + 3] = r; tr[i + 4] = g; tr[i + 5] = b; tr[i + 6] = a; },
     counts: () => [ns, nl, nt],
@@ -169,6 +183,13 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
       if (nl) { uni(pSeg); gl.bindVertexArray(vL.v); gl.bindBuffer(gl.ARRAY_BUFFER, vL.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sg, 0, nl * 12); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nl); }
       if (ns) { uni(pSprite); gl.bindVertexArray(vS.v); gl.bindBuffer(gl.ARRAY_BUFFER, vS.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sp, 0, ns * 9); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ns); }
       particles.render(cam, W, Hh);
+      if (nb || nf) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (nb) { page[0] = 2 / cam.w; page[5] = -2 / cam.h; gl.useProgram(pTri.p); gl.uniformMatrix4fv(pTri.u.vp, false, page); gl.bindBuffer(gl.ARRAY_BUFFER, vBand.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, bd, 0, nb * 7); }
+      if (nf) { uni(pSprite); gl.bindBuffer(gl.ARRAY_BUFFER, vLight.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, fr, 0, nf * 9); }
+      const balls = (from, to) => { if (to <= from) return; gl.useProgram(pSprite.p); gl.bindVertexArray(vLight.v); for (const [loc, size, off] of SPRITE) gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 36, from * 36 + off); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, to - from); };
+      balls(0, runs.length ? runs[0][1] : nf);
+      runs.forEach(([b, l], i) => { const [b1, l1] = runs[i + 1] || [nb, nf]; gl.useProgram(pTri.p); gl.bindVertexArray(vBand.v); gl.drawArrays(gl.TRIANGLES, b, b1 - b); balls(l, l1); });
+      gl.blendFunc(gl.ONE, gl.ONE);
       gl.bindVertexArray(vF); gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
       gl.useProgram(pDown.p); gl.uniform1i(pDown.u.T, 0);
       let src = scene; mips.forEach((m, i) => { gl.bindFramebuffer(gl.FRAMEBUFFER, m.f); gl.viewport(0, 0, m.w, m.h); gl.bindTexture(gl.TEXTURE_2D, src.t);

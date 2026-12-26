@@ -1,6 +1,6 @@
 # Star Map
 
-Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light, and in the **Planet** view it circles its planet. Actions fly across the page as short beams. Agents waiting for you glow. You also answer open questions from the remote [decision board](../../docs/board.md) there, on your phone or on your computer. The page itself still shows the name Ikarus.
+Star Map is the live page of Ikarus. It shows your agents as a small space scene in the browser. Each agent is a light, and in the **Planet** view it circles its planet. Actions fly across the page as bright lights with a tail. Agents waiting for you glow. You also answer open questions from the remote [decision board](../../docs/board.md) there, on your phone or on your computer. The page itself still shows the name Ikarus.
 
 In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
