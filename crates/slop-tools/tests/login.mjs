@@ -13,15 +13,17 @@ import { fileURLToPath } from 'node:url'
 const account = 'tester@example.test'
 const other = 'other@example.test'
 const origin = 'https://login.microsoftonline.com'
+const live = 'https://login.live.com'
 const exec = promisify(execFile)
 const ARTIFACTS = 'tmp/playwright-artifacts-test'
 
 function screen(s) {
   const name = s.test === 'mismatch' ? other : account
-  const nodes = s.signed ? [['done','Done']] : [
+  const request = [
     ['titleTextView','Sign in'], ['auth_message_text_view','Test&#10;' + name],
     ['auth_enter_correct_num_text_input',s.entered], ['positiveButton','Yes'],
   ]
+  const nodes = s.signed ? [['done','Done']] : s.test === 'two' ? [...request,...request] : request
   return '<?xml version="1.0"?><hierarchy>' + nodes.map(([id,text],i) =>
     '<node package="com.azure.authenticator" text="' + text + '" enabled="true" ' +
     'resource-id="com.azure.authenticator:id/' + id + '" bounds="[0,' + i*50 + '][50,' + (i+1)*50 + ']" />'
@@ -33,10 +35,12 @@ function device(s, {args, input}) {
   switch (args.join(' ')) {
     case 'emu avd name': return 'authenticator'
     case 'exec-out uiautomator dump /dev/tty': return screen(s)
-    case 'shell dumpsys window InputMethod': return 'isVisible=false'
+    case 'shell dumpsys window InputMethod': return s.test === 'covered'
+      ? 'isVisible=true touchable region=SkRegion((0,150,50,200))' : 'isVisible=false'
   }
   if (args.slice(0,3).join(' ') === 'shell input tap') {
     s.tapped = true
+    s.taps.push(args[4])
     if (args[4] !== '175') assert.equal(args[4], '125')
     else {
       s.presses++
@@ -54,8 +58,8 @@ function device(s, {args, input}) {
 function reply(s, route, data) {
   if (route === '/device') return device(s,data)
   if (route === '/page') return {
-    origin: s.test === 'foreign' ? 'https://wrong.example.test' : origin,
-    account: s.test === 'other' ? other : account, path:'/test', field:true, number:s.number,
+    origin: s.entered && s.moved || s.origin, path:'/test',
+    elements: s.elements ?? {userDisplayName:account, idTxtBx_SAOTCC_OTC:'', idRichContext_DisplaySign:s.number},
   }
   assert.equal(route, '/fill')
   s.submitted = true
@@ -70,6 +74,15 @@ function reply(s, route, data) {
   return {result:'BROWSER_BLOCKED',phase:'preflight'}
 }
 
+// Runs the page script of the program itself against a page that has only these elements.
+function look(script, {origin,path,elements}) {
+  const document = {querySelector: list => {
+    const id = list.split(', ').map(s => s.slice(1)).find(id => id in elements)
+    return id === undefined ? null : {innerText:elements[id]}
+  }}
+  return new Function('location','document','return ('+script+')()')({origin,pathname:path},document)
+}
+
 async function tool(home, name, args) {
   assert.ok(!Object.keys(process.env).some(k => k.startsWith('BROWSER_LOGIN_')))
   const fault = fs.existsSync(home+'/failure') ? fs.readFileSync(home+'/failure','utf8') : ''
@@ -82,7 +95,7 @@ async function tool(home, name, args) {
     const answer = await request('/device',{args,input:fs.readFileSync(0,'utf8').trim()})
     if (answer === 'canary') process.exitCode = 3
     console.log(answer)
-  } else if (args.includes('eval')) console.log('### Result\n'+JSON.stringify(JSON.stringify(await request('/page',{})))+'\n###')
+  } else if (args.includes('eval')) console.log('### Result\n'+JSON.stringify(look(args.at(-1),await request('/page',{})))+'\n###')
   else if (basename(args[0]) === 'playwright-cli.js') {
     fs.appendFileSync(home+'/calls',args.slice(1).join(' ')+'\n')
     if (args[1] === '-s=keep') keeper(home,args[2])
@@ -260,7 +273,9 @@ async function test(binary, home, state, runtime, server, s) {
   fs.writeFileSync(owner,JSON.stringify({profile,worktree:process.cwd(),own:'owned',mode:'playwright',filtered:true}),{mode:0o600})
   for (const test of ['other','foreign','expired','code','mismatch','broken','match']) {
     Object.assign(s,{test,code:String(randomInt(100000,1000000)),number:String(randomInt(100,1000)),
-      signed:false,tapped:false,presses:0,submitted:false,entered:''})
+      signed:false,tapped:false,presses:0,submitted:false,entered:'',taps:[],
+      origin: test === 'foreign' ? 'https://wrong.example.test' : origin,
+      elements: test === 'other' ? {userDisplayName:other, idTxtBx_SAOTCC_OTC:''} : undefined})
     const action = ['match','mismatch','broken'].includes(test) ? 'approve' : 'code'
     const ok = ['match','code'].includes(test)
     env.BROWSER_LOGIN_OTP = s.code
@@ -277,6 +292,37 @@ async function test(binary, home, state, runtime, server, s) {
     assert.equal(s.tapped,['match','broken'].includes(test))
     assert.equal(s.presses,s.tapped ? 1 : 0)
     assert.equal(s.submitted,['code','expired'].includes(test))
+  }
+  // One more host with its own elements. Every refusal comes before YES, which is at 175.
+  const page = number => ({userDisplayName:account, displaySign:number})
+  const none = 'AUTHENTICATOR_NO_MATCH_NUMBER'
+  for (const [test,result,change] of [
+    ['match','AUTHENTICATOR_APPROVED',{}],
+    ['subdomain',none,{origin:'https://account.live.com'}],
+    ['deeper',none,{origin:'https://a.login.live.com'}],
+    ['longer',none,{origin:'https://login.live.com.example.org'}],
+    ['plain',none,{origin:'http://login.live.com'}],
+    ['port',none,{origin:'https://login.live.com:8443'}],
+    ['wrong','AUTHENTICATOR_WRONG_ACCOUNT',{elements:{userDisplayName:other,displaySign:'42'}}],
+    ['nobody','AUTHENTICATOR_WRONG_ACCOUNT',{elements:{displaySign:'42'}}],
+    ['numberless',none,{elements:{userDisplayName:account}}],
+    ['worknames',none,{elements:{userDisplayName:account,idRichContext_DisplaySign:'42'}}],
+    ['livenames',none,{origin,elements:page('42')}],
+    ['mismatch','AUTHENTICATOR_WRONG_ACCOUNT',{}],
+    ['two','AUTHENTICATOR_NO_PROMPT',{}],
+    ['moved',none,{moved:origin,elements:{...page('42'),idRichContext_DisplaySign:'42'},number:'42'}],
+    ['covered','AUTHENTICATOR_KEYBOARD_COVERS',{}],
+    ['code','AUTHENTICATOR_NO_CODE_PAGE',{elements:{...page('42'),idTxtBx_SAOTCC_OTC:''}}],
+  ]) {
+    const number = String(randomInt(10,100))
+    Object.assign(s,{test,number,origin:live,elements:page(number),moved:undefined,
+      signed:false,tapped:false,submitted:false,entered:'',taps:[],...change})
+    const {stdout,stderr} = await invoke(['authenticator',test === 'code' ? 'code' : 'approve',state,'--account',account])
+    assert.deepEqual(JSON.parse(stdout),{result},test)
+    assert.ok(!stderr.includes(account),test)
+    assert.equal(s.signed,test === 'match',test)
+    assert.deepEqual(s.taps,{match:['125','175'],moved:['125'],covered:['125']}[test] ?? [],test)
+    assert.equal(s.submitted,false,test)
   }
   await gone(invoke,home,state,runtime,s.browser)
   fs.writeFileSync(home+'/tmutil','#!/bin/sh\nexit 0\n',{mode:0o700})

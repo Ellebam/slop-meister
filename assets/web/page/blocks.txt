@@ -1,0 +1,30 @@
+Words file: one block on one line, "name: part | part". Rows of a block follow it as "- part | part". A line that starts with # is a remark. A | cannot stand inside a part. Pages are English, "language: de" makes a German one.
+
+  title: name of the page, needed once
+  kind: small word above the title
+  intro: one line below the title, such as date and scope
+  language: en or de, also decides how numbers are read
+  labels: now | before (the names of the two values in all numbers)
+  note: bold start | rest (what the reader must know first)
+  good: bold start | rest (a result that is fine)
+  section: heading
+  sub: quiet sentence below a heading
+  text: paragraph
+  lead: like number, the most important one of a section
+  number: question | now | its unit | before | its unit | sentence | other bar lengths, such as 2.4 5
+  card: heading | text | advice
+  bars: caption | name of the rows | name of the values, rows: name | value
+  table: caption, rows: cell | cell, the first row is the head
+  list: rows: text
+  steps: rows: short name | text, in a fixed order
+  picture: file | description for people who cannot see it | sentence below it
+  decision: question | fixed number, rows: option | what it means | my advice
+  fold: name (closed detail, holds the blocks up to the next heading, number, card, note, decision or fold)
+
+Shortest example:
+
+  title: Backup check
+  note: All good. | Nothing to decide.
+  section: This week
+  number: How long did the backup take? | 12 min | 7 runs | 19 min | 7 runs | Faster, because old files are skipped.
+  card: Keep the old copies? | They use 40 GB. | My advice: delete them in March.
