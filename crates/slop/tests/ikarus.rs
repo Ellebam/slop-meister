@@ -84,6 +84,11 @@ fn viewer_and_receiver_reveal() {
 }
 
 #[test]
+fn many_connections_at_once_all_get_an_answer() {
+    run_node("fixtures/ikarus/connections.mjs");
+}
+
+#[test]
 fn two_planets_with_one_display_name_stop_the_viewer_with_the_reason() {
     let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
     let out = sandbox
