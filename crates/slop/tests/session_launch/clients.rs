@@ -1447,9 +1447,9 @@ fn a_launch_names_another_op_before_the_worker_starts() {
     let mut t = World::new("slopmeister-other-op");
     let other = t.home.join(".local/bin/op");
     executable(other.clone(), "#!/bin/sh\necho other\n");
-    // This shell has files that Ikarus does not know.
+    // This shell has files that Ikarus does not know. It names a relative path only as a login shell.
     let own = t.tools.join("own-shell");
-    let start = "#!/bin/sh\nPATH=\"$HOME/.local/bin:$PATH\"\n";
+    let start = "#!/bin/sh\n[ \"$1\" = -lc ] || exit\nPATH=\".local/bin:$PATH\"\n";
     executable(own.clone(), format!("{start}eval \"$2\"\n"));
     t.env.insert("SHELL", path(&own).into());
     let args = ["--tool", "codex", "--model", "fixture-model"];
@@ -1459,13 +1459,14 @@ fn a_launch_names_another_op_before_the_worker_starts() {
     t.env.insert("TMPDIR", path(&t.root.join("a:link")).into());
     let ready = t.launch(&[&args[..], &["--preflight"]].concat());
     let warnings = ready["result"]["warnings"].as_array().unwrap();
-    assert_eq!(warnings.len(), 1, "{ready}");
-    for name in [&own, &other] {
-        assert!(
-            warnings[0].as_str().unwrap().contains(path(name)),
-            "{ready}"
-        );
-    }
+    let said = |n: usize| warnings[n].as_str().unwrap();
+    assert_eq!(warnings.len(), 2, "{ready}");
+    let start_of = |form: &str| format!("{} {form} finds ", own.display());
+    assert!(said(0).starts_with(&(start_of("-c") + "an op that it does not name")));
+    assert!(
+        said(1).starts_with(&(start_of("-lc") + path(&other))),
+        "{ready}"
+    );
     let left = |dir: &Path| {
         let names = dir.read_dir().unwrap().map(|e| e.unwrap().file_name());
         names
