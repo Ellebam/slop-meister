@@ -97,6 +97,8 @@ Use [host setup](../host/README.md) to check the collector and receiver. On a sh
 
 Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes hologram pages for all planets automatically. Machines without Grove settings keep pages as local worktree files.
 
+`ikarus bloom build --words <words file> --page <page>` turns a words file into one self-contained page without network loads, and hand-written pages stay possible. Without pictures a page is about 65 to 80 KiB, mostly letters, and a PNG or JPEG adds its size plus a third. It prints both sizes and warns above 512 KiB because the host keeps 64 MiB total and drops the oldest pages first. The look lives in `assets/web/page/` with Newsreader letters beside the SIL Open Font License 1.1 text. `host/page.test.mjs` checks English and German pages at 360, 390, 768, 1300, 1440 and 1920 px in light and dark mode.
+
 `/usr/local/bin/grove receive` reads bounded UTF-8 HTML on stdin and prints an HTTPS URL with a random 128-bit filename (called locally on Linux, or via `~/.ssh/slopmeister-remote.conf` from macOS). `grove cleanup` deletes pages older than 7 days and trims the oldest pages to stay within 64 MiB under the same lock, flagging any unknown files for manual inspection. See the [host guide](../host/README.md#grove-operation-and-recovery) for deployment and rollback.
 
 ### Rust shadow checks

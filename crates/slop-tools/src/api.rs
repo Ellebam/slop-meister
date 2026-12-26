@@ -1,6 +1,6 @@
 use slop_core::api::{Unavailable, doctor::Check, units::Unit};
 
-pub use crate::COMMANDS;
+pub use crate::{COMMANDS, bloom::build::BLOCKS};
 pub const CHECKS: &[Check] = &[];
 pub const UNITS: &[Unit] = &[Unit {
     name: "slop-grove-cleanup",
@@ -47,6 +47,15 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
                 Err(e) => {
                     eprintln!("the watch cannot work: {e}");
                     ExitCode::FAILURE
+                }
+            });
+        }
+        ["bloom", "build"] => {
+            return Some(match crate::bloom::build::run(matches) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, message)) => {
+                    eprintln!("{message}");
+                    ExitCode::from(code)
                 }
             });
         }
