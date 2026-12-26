@@ -24,6 +24,13 @@ test('a tap on the centre of an object opens it, not a nearer one that only the 
   assert.equal(hit([far, near], 100, 125), 'far');
 });
 
+test('a tap near the edge of a bot picture opens the bot even with a closer worker in finger reach', () => {
+  // The projected disc has a radius of 6 px, but the picture spans 11 px from the centre.
+  const bot = {...obj('bot', 100, 100, 40, .5), drawn: {x: 100, y: 100, r: 11}}, worker = obj('worker', 118, 100, 39, .5);
+  for (const dx of [0, 3, 6, 10]) assert.equal(hit([bot, worker], 100 + dx), 'bot', `${dx} px from the middle`);
+  assert.equal(hit([bot, worker], 118), 'worker');
+});
+
 test('the tap does not depend on the order of the list', () => {
   // three objects in a chain: each next one is 0.7 percent deeper and smaller. The nearest and the one within one percent of it compete, the smaller wins, and the farthest never does.
   const chain = [obj('a', 100, 100, 100, 3), obj('b', 100, 100, 100.7, 2), obj('c', 100, 100, 101.4, 1)];
