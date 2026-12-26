@@ -2,6 +2,7 @@
 import test, {after, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {cameraStill, clearSoftware3d, launchBrowser, startIkarus, tapped} from './decisions-board.fixture.mjs';
+import {waitDrawn} from './mobile-labels.fixture.mjs';
 import {createServer} from './server.mjs';
 
 let browser; before(async () => { browser = await launchBrowser(); }); after(() => browser.close());
@@ -14,7 +15,10 @@ const withComputers = (count, change = p => p) => (value, config, icon) => creat
   computers: COMPUTERS.slice(0, count).map(([id, label, cpu, memory]) => cpu ? {id, label, ...up(now - 5000), cpu, memory} : {id, label, state: 'unknown', sampledAt: null, cpu: null, memory: null}),
   services: [], ci: {computer: 'mac', ...up(now - 5000), jobs: [{id: '1', state: 'running'}, {id: '2', state: 'passed'}]}, events: []})}; }, config, icon);
 const start = count => startIkarus({host: 'mac', sessions: workers('mac', count > 1 ? 22 : 34), extraHosts: count > 1 ? [{host: 'spruce', sessions: workers('spruce', 13)}] : [], browser, create: withComputers(count)});
-const rest = page => page.waitForFunction(() => window.__ikarus.W.objs.every(o => !o.route && Math.abs(o.vis - o.tvis) < .04) && window.__ikarus.cs.rest);
+// The view rests when the camera does and every agent at a computer is on its round. On its way an agent can cross the round, so three pictures in a row must show it. A slow page trails the moving place of an agent for ever, so only the distance to the computer counts.
+const rest = async page => { await page.evaluate(() => { window.resting = {picture: window.__ikarus.frames, seen: 0}; });
+  await waitDrawn(page, () => { const {W, cs, frames} = window.__ikarus, r = window.resting; if (r.picture === frames) return false; r.picture = frames;
+    r.seen = cs.rest && W.objs.every(o => !o.route && Math.abs(o.vis - o.tvis) < .04) && W.agents.every(a => a.anchor !== a.machine || Math.abs(Math.hypot(a.x - a.machine.x, a.z - a.machine.z) - a.orad) < .25) ? r.seen + 1 : 0; return r.seen >= 3; }); };
 const saved = (context, mode) => context.addInitScript(mode => { if (!localStorage.getItem('ikarus-ui-state')) localStorage.setItem('ikarus-ui-state', JSON.stringify({view: {mode, auto: true, labels: true}})); }, mode);
 // All words and marks of one picture with their boxes, and what they cover. The saved box of a mark has 3 pixels of air on each side. The page draws the names again after 60 ms at the latest, so the picture waits longer than that.
 const picture = page => page.evaluate(async () => { const E = window.__ikarus, {W, cam} = E, texts = [], fill = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (text, ...at) { texts.push(text); return fill.call(this, text, ...at); };
