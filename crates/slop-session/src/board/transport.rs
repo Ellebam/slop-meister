@@ -203,7 +203,13 @@ impl Endpoint {
         if !v.is_object() {
             return Err(failed);
         }
-        if v.get("error").is_some() {
+        if let Some(error) = v.get("error") {
+            if matches!(request["op"].as_str(), Some("read" | "take"))
+                && let Some(number) = request["number"].as_u64()
+                && error == &format!("question {number} was removed from the board by the operator")
+            {
+                return Err("the operator removed this question from the board");
+            }
             return Err("board refused request");
         }
         Ok(v)

@@ -47,9 +47,20 @@ fn actions(q: &Value, want: &Value) -> Result<(u8, Value)> {
     let mut result = json!({"number":q["number"],"note":answer["note"]});
     if q["approve_all"] != true {
         let a = &answer["matched"];
-        let valid = verify(a, want).is_ok();
-        result["approved"] = if valid { a.clone() } else { Value::Null };
-        return Ok((u8::from(!valid), result));
+        if let Err(reason) = verify(a, want) {
+            let reason = if a.is_null() {
+                answer["reason"]
+                    .as_str()
+                    .unwrap_or("the board matched no action")
+            } else {
+                reason
+            };
+            result["approved"] = Value::Null;
+            result["reason"] = reason.into();
+            return Ok((1, result));
+        }
+        result["approved"] = a.clone();
+        return Ok((0, result));
     }
     let mut approved = Vec::new();
     let mut refused = answer["refused"].as_array().cloned().unwrap_or_default();
@@ -66,6 +77,9 @@ fn actions(q: &Value, want: &Value) -> Result<(u8, Value)> {
     refused.sort_by_key(|v| v["action"].as_u64());
     result["approved"] = json!(approved);
     result["refused"] = refused.into();
+    if let Some(reason) = answer["reason"].as_str() {
+        result["reason"] = reason.into();
+    }
     Ok((u8::from(approved.is_empty()), result))
 }
 
