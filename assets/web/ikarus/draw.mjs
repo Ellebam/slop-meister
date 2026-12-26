@@ -33,6 +33,9 @@ export function addDrawing(E) {
       E.flatRing(o.x, o.y, o.z, a.orad, -1.15, C.files, E.phone ? .22 : .17, E.phone ? 28 : 40, a.otilt, 0, 1, a.onode);
     }
   };
+  // Machine: the piece of the round under each agent has the colour of its planet, so the agents of one planet share one coloured arc.
+  E.rounds = () => { for (const a of E.W.agents) { const m = a.anchor; if (!m?.span || !E.inFocus(a) || a.route || m.route || a.vis < .2) continue;
+    E.flatRing(m.x, m.y, m.z, a.orad, -2.4, E.THEME.planet(a.project), .75 * a.vis, 48, 0, Math.atan2(a.z - m.z, a.x - m.x) - a.slot / 2, a.slot / TAU); } };
   E.beacon = (o, rad) => { const c = ['failed', 'approval'].includes(o.why) ? C.fail : C.need, t = reduce ? .4 : E.t;
     for (let i = 0; i < 2; i++) { const k = (t * .55 + i / 2) % 1; E.bbArc(o.x, o.y, o.z, rad * (1 + k * .9), 0, TAU, -1.5, c, (1 - k) * .95 * o.vis, 30); }
     E.sp(o.x, o.y, o.z, rad * 2.2, c, (.2 + .14 * sin(t * 5)) * o.vis, 0); };
@@ -66,14 +69,15 @@ export function addPlayback(E, $, select) {
     for (const f of W.flights) if (!seen.has(f)) {
       seen.add(f);
       const {from, to, kc, label, t0, dur, seed, seed2, back, hero} = f;
-      history.push({from: from.id, to: to.id, kc, label, t0: W.epoch + t0, dur, seed, seed2, back, hero});
+      history.push({from: from.id, to: to.id, at: to === W.local(from) ? W.mode : null, kc, label, t0: W.epoch + t0, dur, seed, seed2, back, hero});
     }
     while (history.length > 512 || history.length && history[0].t0 + history[0].dur < cutoff) history.shift();
   }
   function seek() {
     const t = end + scrub.valueAsNumber, flights = [];
     for (const f of sample) if (f.t0 <= t && t < f.t0 + f.dur) {
-      const from = W.objs.find(o => o.id === f.from), to = W.objs.find(o => o.id === f.to);
+      // An action at the agent's own place goes to its computer in the Machine view and to its planet elsewhere, whatever the view was when it ran.
+      const from = W.objs.find(o => o.id === f.from), moved = from && f.at && (f.at === 'machine') !== (W.mode === 'machine'), to = moved ? W.local(from) : W.objs.find(o => o.id === f.to);
       if (from?.vis > .02 && to?.vis > .02) flights.push({...f, from, to});
     }
     E.historyView = {t, flights};

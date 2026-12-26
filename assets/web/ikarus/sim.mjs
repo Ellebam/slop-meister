@@ -53,6 +53,7 @@ export function createWorld(opts) {
 
   // The orbit of one agent comes from its id alone, so a reload or another join order gives the same one. The planes differ in tilt and in turn about the vertical axis.
   // A plot with more than about eight agents, four on a phone, widens its orbits by the root of the count, up to GROW times. CALM is the fastest orbit in units a second before the theme's orbit factor.
+  const LANE = {first: 9, step: 4.5, seat: 4.7}; // the rounds of the Machine view, in the size of a large screen
   const GROW = 1.6, CALM = .3; // the base orbit is as tight as nine agents allow without bunching up
   // The plots a bot oversees stand side by side in the ring, and the bot circles the point between their cores whenever both are shown. A bot also manages workers it did not launch, so its crew alone cannot tell this.
   const between = (p, q) => { const o = {mid: true, pair: [p, q], turn: p.turn, name: `${p.name} and ${q.name}`}, at = () => (p.turn.a + q.turn.a) / 2 + W.clock, x = () => p.turn.rx * cos(at()), z = () => p.turn.rz * sin(at());
@@ -76,11 +77,12 @@ export function createWorld(opts) {
   // Many computers share one ring, so they all get smaller together once two of them come closer than `room`.
   function sizeOurs(room) { let gap = 1e9; const list = [W.hubs.vault, ...W.machines]; if (W.mode === 'project') list.push(W.hubs.you);
     list.forEach((a, i) => { for (const b of list.slice(i + 1)) gap = min(gap, hypot(a.tx - b.tx, a.tz - b.tz)); });
-    for (const m of W.machines) m.r = BLOCK * sizeOf(W.shape.small) * clamp((gap - 2.2) / (room - 2.2), .4, 1); }
+    for (const m of W.machines) m.r = m.tr = BLOCK * sizeOf(W.shape.small) * clamp((gap - 2.2) / (room - 2.2), .4, 1); }
   // Everything follows from W.shape, and the page glides its two numbers. So there is no switch between a phone and a computer.
   W.layout = function (mode) {
-    W.mode = mode; W.rings = null; for (const o of [...W.machines, ...W.projects]) { o.tvis = 1; o.turn = null; } for (const a of W.agents) a.anchor = null;
+    W.mode = mode; W.rings = null; for (const o of [...W.machines, ...W.projects]) { o.tvis = 1; o.turn = null; o.span = 0; } for (const a of W.agents) a.anchor = null;
     if (mode === 'project') { layoutRings(); sizeOurs(7.9); return; }
+    if (mode === 'machine') { layoutMachines(); return; }
     // The tree stands upright in a wide window and lies in a tall one, and a very flat window has width to spare. Between them every object stands in between.
     const {wide} = W.shape, places = (tall, flat) => { layoutTree(tall, flat); return W.objs.map(o => [o.tx, o.ty, o.tz]); };
     if (wide <= 0) layoutTree(true, false); else if (wide === 1) layoutTree(false, false); else if (wide >= 2) layoutTree(false, true);
@@ -119,6 +121,37 @@ export function createWorld(opts) {
         x.ospeed = min(.04 / Math.pow((6.4 + o.frac * 2.4) / 5, 1.5) * o.pace, CALM / ((6.4 + o.frac * 2.4) * GROW)); x.held = 0; } }
     for (const a of W.agents) { const plots = a.bot && Object.hasOwn(OVERSEES, a.name) ? OVERSEES[a.name].map(n => shown.find(p => p.name === n)) : null; if (plots?.every(Boolean)) a.anchor = between(...plots); }
   }
+  // Machine: every computer is a large block with its agents in lanes round it. The planets step back, and the agents of one planet stand together in one piece of the round.
+  function crewRound(m, k) {
+    const crew = W.agents.filter(a => a.machine === m).sort((a, b) => a.project === b.project ? b.lead - a.lead || (a.id < b.id ? -1 : 1) : a.project.name < b.project.name || (a.project.name === b.project.name && a.project.id < b.project.id) ? -1 : 1);
+    const lanes = [], n = crew.length; let room = 0; while (room < n) { const r = (LANE.first + lanes.length * LANE.step) * k, seats = floor(TAU * r / (LANE.seat * k)); lanes.push({r, seats}); room += seats; }
+    // Every lane is equally full. The seats go round by their angle, so a planet takes the same piece of all lanes.
+    let left = n, open = room; const seats = lanes.flatMap(({r, seats}) => { const c = Math.round(left * seats / open); left -= c; open -= seats; return Array.from({length: c}, (_, j) => ({r, c, a: (j + .5) / c * TAU})); }).sort((p, q) => p.a - q.a || p.r - q.r);
+    // The speed is the same at every size: the angles count on the wall clock, so another speed would throw an agent to another place.
+    const far = lanes.at(-1)?.r || 0;
+    crew.forEach((a, i) => { const s = seats[i]; Object.assign(a, {anchor: m, orad: s.r, oang: s.a, slot: TAU / s.c, otilt: 0, onode: 0, held: 0, ospeed: CALM / 14}); });
+    m.r = m.tr = 3.8 * k; m.span = n ? far + 2.2 * k : 5.6 * k;
+  }
+  function layoutMachines() {
+    const {wide, small, low = 0} = W.shape, k = sizeOf(small), tall = min(1, wide), flat = max(0, wide - 1), list = W.machines, pair = list.length > 2 ? 2 : 1, {you, vault} = W.hubs;
+    for (const p of W.projects) p.tvis = 0; for (const m of list) crewRound(m, k);
+    // The window in pixels, as far as its shape tells. The lines under a computer have a fixed size in pixels, so they need more room in a small picture.
+    const asp = .462 * Math.pow(3.463, tall) * (1 + flat), side = 690 - 300 * small, pw = side * max(1, asp), ph = max(200, side / min(1, asp) - 185 - low);
+    let foot = 5, spots = [], box = null;
+    for (let i = 0; i < 4; i++) { spots = spread(list.map(m => m.span + .8 * k + foot / 2)); box = [0, 1].map(n => [min(-14 * k * (1 - n), ...spots.map(s => s[n] - s[2])), max(14 * k * (1 - n), ...spots.map(s => s[n] + s[2]))]);
+      foot = 46 / .84 / min(pw / (box[0][1] - box[0][0] + 12 * k), ph / .84 / (box[1][1] - box[1][0] + 20 * k)); }
+    // Two stand side by side in a tall window, in rows. The whole arrangement turns with the window, so a wide one shows columns, and a very flat one a single row.
+    function spread(R) { let v = 0; const at = [], turn = tall * PI / 2, c = cos(turn), s = sin(turn), total = R.reduce((sum, r) => sum + 2 * r, 0);
+      for (let i = 0; i < R.length; i += pair) { const row = R.slice(i, i + pair), h = max(...row); row.forEach((r, j) => at.push([row.length < 2 ? 0 : j ? row[0] : -row[1], v + h, r])); v += 2 * h; }
+      let x = -total / 2; const out = at.map(([a, b, r]) => { b -= v / 2; x += r; const p = [lerp(a * c + b * s, x, flat), lerp(b * c - a * s, 0, flat), r]; x += r; return p; });
+      let f = 1; out.forEach((p, i) => { for (const q of out.slice(i + 1)) f = max(f, (p[2] + q[2]) / max(.1, hypot(p[0] - q[0], p[1] - q[1]))); });
+      return out.map(p => [p[0] * f, p[1] * f, p[2]]); }
+    // You, the heart and the Vault stand in one row on the far side, the outside services on a frame with round corners about everything, in the directions of the Planet view.
+    const row = 6.5 * k + .4 * foot, top = box[1][0] - row - 7.5 * k, mid = (top + box[1][1]) / 2, cx = (box[0][0] + box[0][1]) / 2, hx = (box[0][1] - box[0][0]) / 2 + 5 * k, hz = (box[1][1] - top) / 2 + 5 * k, d = distances(tall);
+    list.forEach((m, i) => { m.foot = foot; stand(m, spots[i][0] - cx, 0, spots[i][1] - foot / 2 - mid); });
+    [you, W.core, vault].forEach((o, i) => stand(o, (i - 1) * (8.5 * k + .4 * foot), 0, top + 7.5 * k - mid));
+    for (const h of OUTER) { const a = d[h.key] * PI / 180, s = sin(a), c = -cos(a), q = Math.pow(s ** 6 + c ** 6, 1 / 6); stand(h, s / q * hx, 0, c / q * hz); }
+  }
   const turnPlots = () => { for (const p of W.projects) if (p.turn) { const a = p.turn.a + W.clock; stand(p, p.turn.rx * cos(a), 0, p.turn.rz * sin(a)); } };
   // Boss: You and the tree of agents, and below it on the floor the order of the rings again: the heart, ours, the plots, not ours. Nothing turns, so the lines of the tree stay readable.
   function layoutTree(tall, flat) {
@@ -141,8 +174,8 @@ export function createWorld(opts) {
     side(OUTER.slice(0, 3), 1, end(sorted.length - half)); side(OUTER.slice(3), -1, end(half));
   }
   // The window changed its shape: everything moves by exactly the change of its place, so nothing lags and nothing jumps.
-  W.reshape = function (wide, small, orbitK, still) {
-    const f = sizeOf(small) / sizeOf(W.shape.small), was = W.objs.map(o => [o.tx, o.ty, o.tz]); W.shape = {wide, small};
+  W.reshape = function (wide, small, orbitK, still, low = 0) {
+    const f = sizeOf(small) / sizeOf(W.shape.small), was = W.objs.map(o => [o.tx, o.ty, o.tz]); W.shape = {wide, small, low};
     if (f !== 1) for (const o of W.objs) o.r *= f;
     W.layout(W.mode); W.place(orbitK, still);
     W.objs.forEach((o, i) => { if (o.route) return; o.x += o.tx - was[i][0]; o.y += o.ty - was[i][1]; o.z += o.tz - was[i][2]; });
@@ -151,7 +184,8 @@ export function createWorld(opts) {
     // The camera frames the whole way of the plots, not where they are now, so it stands still while they turn.
     if (ring) { let r = 0; for (const a of W.agents) if (a.anchor?.turn) r = max(r, own(a));
       for (let i = 0; i < 16; i++) { const a = i / 16 * TAU; out.push({x: ring.rx * cos(a), y: 0, z: ring.rz * sin(a), r: r || 6}); } }
-    for (const o of W.objs) { if (o.tvis < .5 || o.turn || o.anchor) continue; const r = o.type === 'agent' ? o.r * 2.1 + .4 : o.type === 'project' ? o.r * 2.3 + 1 : o.type === 'machine' ? o.r * 2.3 + floorGap : o.r + 1.5;
+    for (const m of W.machines) if (m.span) { for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, r = 2.4; out.push({x: m.tx + (m.span - r) * cos(a), y: 0, z: m.tz + (m.span - r) * sin(a), r}); } out.push({x: m.tx, y: 0, z: m.tz + m.span + m.foot, r: 0}); }
+    for (const o of W.objs) { if (o.tvis < .5 || o.turn || o.anchor || o.span) continue; const r = o.type === 'agent' ? o.r * 2.1 + .4 : o.type === 'project' ? o.r * 2.3 + 1 : o.type === 'machine' ? o.r * 2.3 + floorGap : o.r + 1.5 + .2 * (W.machines[0]?.span && W.machines[0].foot || 0);
       out.push({x: o.tx, y: o.ty, z: o.tz, r}); }
     return out; };
   // Every angle counts on the wall clock (epoch is the wall time at world time 0), so a reload, another device or a late first snapshot puts everything at the same place. `still` holds every angle.
@@ -162,7 +196,7 @@ export function createWorld(opts) {
       a.tx = an.x + dx * c + z * n; a.ty = an.y + dz * sin(a.otilt); a.tz = an.z - dx * n + z * c; a.seen = [an.x, an.y, an.z]; if (jump && !a.route) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } } };
 
   // ---- actions
-  const local = a => W.mode === 'project' && a.bot && a.seat || a.project;
+  const local = a => W.mode === 'machine' ? a.machine : W.mode === 'project' && a.bot && a.seat || a.project;
   W.local = local;
   function launch(from, to, kc, label, o) {
     o = o || {}; if (from.state === 'gone' || (to.state === 'gone' && !o.birth)) return null; const d = hypot(to.tx - from.tx, to.ty - from.ty, to.tz - from.tz);

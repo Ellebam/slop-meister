@@ -28,7 +28,7 @@ test('Demo keeps the rings in the window at six sizes, through a whole turn and 
   page.setDefaultTimeout(60000); page.on('pageerror', error => errors.push(error.message));
   try {
     await page.goto(ikarus.origin + '/?demo'); await clearSoftware3d(page); await page.waitForFunction(() => window.__ikarus.cs.rest);
-    assert.deepEqual(await page.locator('#controls button[data-mode]').evaluateAll(all => all.map(b => b.dataset.mode)), ['project', 'boss']);
+    assert.deepEqual(await page.locator('#controls button[data-mode]').evaluateAll(all => all.map(b => b.dataset.mode)), ['project', 'machine', 'boss']);
     for (const [width, height] of SIZES) {
       // The window glides to its new form. No picture may jump there, and it ends at the form that a fresh page would have.
       await page.evaluate(() => { const E = window.__ikarus; window.glide = []; E.onDraw = () => window.glide.push([E.dt, E.W.shape.wide, E.W.core.x, E.W.hubs.github.x, E.W.hubs.github.z]); });
