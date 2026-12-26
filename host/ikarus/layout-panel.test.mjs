@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {standInBoard, startIkarus, launchBrowser, question, cameraStill} from './decisions-board.fixture.mjs';
+import {waitDrawn} from './mobile-labels.fixture.mjs';
 
 const FLEET = [
   {id: 'mac:bot:Bobbin', host: 'mac', name: 'Bobbin', tool: 'Claude Code', role: 'dispatcher', status: 'connected', plot: 'bots', turn: 'open'},
@@ -133,12 +134,12 @@ test('Decisions open/close moves only camera (~300 ms ease), keeps plots still, 
     await ikarus.publish([...FLEET, {id: 'mac:term-em1', host: 'mac', name: 'em1', tool: 'Claude Code', role: 'worker', status: 'connected', plot: 'self', turn: 'open', manager: 'Emery', managerHost: 'mac'}]);
     await page.waitForFunction(() => window.__ikarus.W.agents.some(a => a.name === 'em1'));
     // The worker can appear one frame before Emery starts moving.
-    await page.waitForFunction(() => window.__emeryRouted && !window.__ikarus.W.agents.find(x => x.name === 'Emery')?.route, null, {timeout: 10000});
+    await waitDrawn(page, () => window.__emeryRouted && !window.__ikarus.W.agents.find(x => x.name === 'Emery')?.route, null, {timeout: 10000});
     const transition = await page.evaluate(() => { const em = window.__ikarus.W.agents.find(x => x.name === 'Emery'); return {anchor: em?.anchor?.name, routed: window.__emeryRouted, crossedCore: window.__emeryCrossedCore, minVis: window.__emeryMinVis, routeActive: Boolean(em?.route)}; });
     assert.equal(transition.anchor, 'self'); assert.equal(transition.routed, true); assert.ok(transition.minVis > 0.95); assert.equal(transition.crossedCore, false); assert.equal(transition.routeActive, false);
 
     // Plot -> Boss: plots, computers and services travel in sight and never cross the Fleet heart, and the agents glide without fading.
-    await page.waitForFunction(() => window.__ikarus.W.mode === 'project' && window.__ikarus.W.objs.every(o => !o.route) && window.__ikarus.W.agents.every(a => a.faded || a.vis > .99), null, {timeout: 15000});
+    await waitDrawn(page, () => window.__ikarus.W.mode === 'project' && window.__ikarus.W.objs.every(o => !o.route) && window.__ikarus.W.agents.every(a => a.faded || a.vis > .99));
     await page.evaluate(() => {
       const E = window.__ikarus; window.__plotCrossCore = false; window.__modeMinLocalVis = 1; window.__modeRouted = 0;
       const prev = E.onDraw;
@@ -149,7 +150,7 @@ test('Decisions open/close moves only camera (~300 ms ease), keeps plots still, 
       };
     });
     await page.locator('#controls button[data-mode="boss"]').click();
-    await page.waitForFunction(() => window.__ikarus.W.objs.every(o => !o.route) && window.__ikarus.W.projects.every(p => p.vis > 0.8), null, {timeout: 15000});
+    await waitDrawn(page, () => window.__ikarus.W.objs.every(o => !o.route) && window.__ikarus.W.projects.every(p => p.vis > 0.8));
     const mb = await page.evaluate(() => ({plotCrossCore: window.__plotCrossCore, minVis: window.__modeMinLocalVis, routed: window.__modeRouted}));
     assert.equal(mb.plotCrossCore, false, 'Plot->Boss landmarks must not cross Fleet heart while visible');
     assert.ok(mb.routed > 0, 'Plot->Boss must glide the agents');
