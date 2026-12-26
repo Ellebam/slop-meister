@@ -1,6 +1,6 @@
 use super::*;
 use crate::browser::input::exchange;
-use prompt::{COVERED, PERSONAL, Prompt, WORK};
+use prompt::{COVERED, MISSING, PERSONAL, Prompt, WORK};
 use regex::Regex;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -63,6 +63,29 @@ impl Device<'_> {
             return Err("AUTHENTICATOR_WRONG_DEVICE");
         }
         Ok(())
+    }
+    /// The screen of a personal request is on top and no other request screen is open.
+    fn session(&self) -> Result<()> {
+        static TOP: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new(r"(?m)^ *topResumedActivity=(.*)$").unwrap());
+        static OPEN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+            Regex::new(r"ActivityRecord\{(\S+) u\d+ com\.azure\.authenticator/\S*\.(?:MsaSession|MfaAuthDialog)Activity ").unwrap()
+        });
+        static PERSONAL: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+            Regex::new(r"^ActivityRecord\{\S+ u\d+ com\.azure\.authenticator/\.ui\.ngc\.msa\.MsaSessionActivity t\d+\}\r?$").unwrap()
+        });
+        let text = self.call(&["shell", "dumpsys", "activity", "activities"], b"")?;
+        let top = TOP.captures_iter(&text).map(|c| c.extract::<1>().1[0]);
+        let mut open = OPEN
+            .captures_iter(&text)
+            .map(|c| c.extract::<1>().1[0])
+            .collect::<Vec<_>>();
+        open.sort_unstable();
+        open.dedup();
+        match top.collect::<Vec<_>>().as_slice() {
+            [one] if PERSONAL.is_match(one) && open.len() == 1 => Ok(()),
+            _ => Err(MISSING),
+        }
     }
     fn screen(&self) -> Result<String> {
         self.call(&["exec-out", "uiautomator", "dump", "/dev/tty"], b"")
@@ -173,14 +196,20 @@ fn personal(
     page: &Value,
 ) -> Result<&'static str> {
     let code = page["number"].as_str().and_then(request_code).ok_or(CODE)?;
+    // The phone must show the address exactly as the page does.
+    let shown = page["account"].as_str().ok_or(ACCOUNT)?;
+    let request = |keyboard| {
+        device.session()?;
+        Prompt::parse(&device.screen()?, PERSONAL)?.personal(shown, code, keyboard)
+    };
     device.check()?;
-    Prompt::parse(&device.screen()?, PERSONAL)?.personal(account, code, None)?;
+    request(None)?;
     if challenge(browser, account, CODE, &[LIVE])? != *page {
         return Err(CODE);
     }
-    let keyboard = device.keyboard(false)?;
-    let target = Prompt::parse(&device.screen()?, PERSONAL)?.personal(account, code, keyboard)?;
-    device.tap(target).map_err(|_| UNKNOWN)?;
+    device
+        .tap(request(device.keyboard(false)?)?)
+        .map_err(|_| UNKNOWN)?;
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
         let screen = device.screen().map_err(|_| UNKNOWN)?;

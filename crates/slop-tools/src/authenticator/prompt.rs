@@ -11,24 +11,26 @@ static BOUNDS: LazyLock<Regex> = LazyLock::new(|| {
 pub(super) const MISSING: &str = "AUTHENTICATOR_NO_PROMPT";
 pub(super) const COVERED: &str = "AUTHENTICATOR_KEYBOARD_COVERS";
 const SCREEN: &str = "AUTHENTICATOR_NO_SCREEN";
-const TITLE: &str = "titleTextView";
-const FIELD: &str = "auth_enter_correct_num_text_input";
-const YES: &str = "positiveButton";
-const MESSAGE: &str = "auth_message_text_view";
+const TITLE: &str = "com.azure.authenticator:id/titleTextView";
+const FIELD: &str = "com.azure.authenticator:id/auth_enter_correct_num_text_input";
+const YES: &str = "com.azure.authenticator:id/positiveButton";
+const MESSAGE: &str = "com.azure.authenticator:id/auth_message_text_view";
 /// The controls of a request with a number, for a work account.
 pub(super) const WORK: &[&str] = &[TITLE, MESSAGE, FIELD, YES];
-// PLACEHOLDER: nobody has seen the personal screen yet. These names exist on no phone, so every
-// personal request ends with a refusal.
-const OWNER: &str = "PLACEHOLDER_account";
-const CODE: &str = "PLACEHOLDER_code";
-const APPROVE: &str = "PLACEHOLDER_approve";
+// Three of these names are in every Android dialog, so they count only with the package, the
+// activity, the whole title and the account.
+const QUESTION: &str = "android:id/alertTitle";
+const OWNER: &str = "com.azure.authenticator:id/auth_message";
+const APPROVE: &str = "android:id/button1";
+const DENY: &str = "android:id/button2";
 /// The controls of a request with a code, for a personal account.
-pub(super) const PERSONAL: &[&str] = &[OWNER, CODE, APPROVE];
+pub(super) const PERSONAL: &[&str] = &[QUESTION, OWNER, APPROVE, DENY];
 type Node<'a> = BTreeMap<&'a str, &'a str>;
 
 pub(super) struct Prompt<'a> {
     controls: BTreeMap<&'a str, Node<'a>>,
     app: bool,
+    texts: usize,
 }
 impl<'a> Prompt<'a> {
     // Accept only Android's hierarchy of node tags. Reject ambiguous attributes,
@@ -48,6 +50,7 @@ impl<'a> Prompt<'a> {
         let mut depth = 0;
         let mut app = true;
         let mut found = false;
+        let mut texts = 0;
         let mut controls = BTreeMap::new();
         loop {
             body = body.trim_start();
@@ -55,7 +58,11 @@ impl<'a> Prompt<'a> {
                 if depth != 0 || !found || tail.contains('<') {
                     return Err(SCREEN);
                 }
-                return Ok(Self { controls, app });
+                return Ok(Self {
+                    controls,
+                    app,
+                    texts,
+                });
             }
             if let Some(rest) = body.strip_prefix("</node>") {
                 if depth == 0 {
@@ -86,9 +93,9 @@ impl<'a> Prompt<'a> {
                 body = &body[raw.len()..];
             }
             app &= node.get("package") == Some(&"com.azure.authenticator");
-            if let Some(id) = node
-                .get("resource-id")
-                .and_then(|v| v.strip_prefix("com.azure.authenticator:id/"))
+            let shown = |key| node.get(key).is_some_and(|text| !text.is_empty());
+            texts += usize::from(shown("text") || shown("content-desc"));
+            if let Some(&id) = node.get("resource-id")
                 && names.contains(&id)
                 && controls.insert(id, node).is_some()
             {
@@ -118,11 +125,8 @@ impl<'a> Prompt<'a> {
         if !self.app || self.controls.len() != 4 {
             return Err(MISSING);
         }
-        let message = self.controls[MESSAGE]
-            .get("text")
-            .ok_or(ACCOUNT)?
-            .replace("&#10;", "\n")
-            .replace("&#xA;", "\n");
+        let message = self.controls[MESSAGE].get("text").ok_or(ACCOUNT)?;
+        let message = unfold(message);
         if !message
             .lines()
             .next_back()
@@ -149,17 +153,27 @@ impl<'a> Prompt<'a> {
         code: &str,
         keyboard: Option<i32>,
     ) -> Result<(i32, i32)> {
-        if !self.app || self.controls.len() != PERSONAL.len() {
+        // A text beside these four means another screen or a second request.
+        let count = PERSONAL.len();
+        if !self.app || self.controls.len() != count || self.texts != count {
             return Err(MISSING);
         }
         let text = |id| self.controls[id].get("text").copied().unwrap_or_default();
-        if !text(OWNER).eq_ignore_ascii_case(account) {
+        let shown = text(QUESTION)
+            .strip_prefix("Approve sign-in request ")
+            .and_then(|s| s.strip_suffix('?'))
+            .ok_or(MISSING)?;
+        if text(APPROVE) != "APPROVE" || text(DENY) != "DENY" {
+            return Err(MISSING);
+        }
+        if unfold(text(OWNER)) != format!("Microsoft\n{account}") {
             return Err(ACCOUNT);
         }
-        if text(CODE) != code {
+        if shown != code {
             return Err("AUTHENTICATOR_WRONG_REQUEST_CODE");
         }
-        if self.controls[APPROVE].get("enabled") != Some(&"true") {
+        if ["enabled", "clickable"].map(|key| self.controls[APPROVE].get(key)) != [Some(&"true"); 2]
+        {
             return Err("AUTHENTICATOR_BUTTON_DISABLED");
         }
         self.point(APPROVE, keyboard)
@@ -174,6 +188,10 @@ impl<'a> Prompt<'a> {
         }
         Ok(((left + right) / 2, (top + bottom) / 2))
     }
+}
+/// The phone writes the line breaks of a text as XML references.
+fn unfold(text: &str) -> String {
+    text.replace("&#10;", "\n").replace("&#xA;", "\n")
 }
 #[test]
 fn rejects_partial_and_mixed_screen_data() {
