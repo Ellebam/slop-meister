@@ -32,9 +32,7 @@ fn snapshot(s: &Session, base: &str) -> Result<String> {
     let index = tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?;
     let git = |args: &[&str]| {
         ship::output(
-            ship::child(s.repo(), "git")?
-                .args(args)
-                .env("GIT_INDEX_FILE", index.path().join("index")),
+            ship::git_command(s.repo(), args)?.env("GIT_INDEX_FILE", index.path().join("index")),
         )
     };
     git(&["read-tree", base])?;
@@ -75,15 +73,16 @@ pub fn freeze(s: &Session) -> Result<Candidate> {
     Ok(c)
 }
 pub fn current(s: &Session) -> Result<Candidate> {
-    if s.launch.directory {
-        return Err("directory session has no Git repository".into());
-    }
+    at(s, &s.git(&["rev-parse", "HEAD"])?)
+}
+
+pub(crate) fn at(s: &Session, head: &str) -> Result<Candidate> {
     let c: Candidate = s.load("candidate.json")?;
     if c.owner != s.binding()
         || c.id != id(&c.owner, &c.base, &c.tree)
         || !oid(&c.base)
         || !oid(&c.tree)
-        || s.git(&["rev-parse", "HEAD"])? != c.base
+        || head != c.base
         || snapshot(s, &c.base)? != c.tree
     {
         return Err("candidate changed or foreign".into());

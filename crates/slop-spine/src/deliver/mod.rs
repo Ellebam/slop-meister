@@ -29,7 +29,7 @@ static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) mod github;
 use review::members::Group;
 
-fn records(s: &Session, id: &str, base: &str) -> Result<Value> {
+fn records(s: &Session, id: &str, base: &str, head: &str) -> Result<Value> {
     let mut tests = json!({});
     for (kind, required) in [
         ("gate", true),
@@ -52,7 +52,7 @@ fn records(s: &Session, id: &str, base: &str) -> Result<Value> {
             continue;
         }
         let found = match kind {
-            "gate" => carry::gate(s, id, base),
+            "gate" => carry::gate(s, id, base, head),
             _ => Record::require(s, kind, id).map(|()| "passed".into()),
         };
         let found = found.map_err(|e| match kind {
@@ -104,16 +104,20 @@ fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String, Vec<Val
     let mut selected = None;
     for (index, s) in group.primary.members().enumerate() {
         let inspect = || {
-            let head = s.git(&["rev-parse", "HEAD"])?;
-            let target = ship::target(s, if index == group.current { sha } else { &head })?;
-            let c = candidate::current(s).or_else(|_| candidate::verify(s, &head))?;
-            if c.tree != s.git(&["rev-parse", "HEAD^{tree}"])? {
+            let head = if index == group.current {
+                sha.to_owned()
+            } else {
+                s.git(&["rev-parse", "HEAD"])?
+            };
+            let target = ship::target(s, &head)?;
+            let c = candidate::at(s, &head).or_else(|_| candidate::verify(s, &head))?;
+            if c.tree != s.git(&["rev-parse", &format!("{head}^{{tree}}")])? {
                 return Err("commit the frozen tree first".to_owned());
             }
-            Ok((target, c.id))
+            Ok((target, c.id, head))
         };
-        let ((push, base), id) = inspect().map_err(|e| format!("{}: {e}", s.label()))?;
-        let results = records(s, &id, &base).map_err(|e| format!("{}: {e}", s.label()))?;
+        let ((push, base), id, head) = inspect().map_err(|e| format!("{}: {e}", s.label()))?;
+        let results = records(s, &id, &base, &head).map_err(|e| format!("{}: {e}", s.label()))?;
         if index == group.current {
             selected = Some((push, base));
         }
@@ -214,16 +218,16 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> R
             return Err("only prerelease tags allowed".into());
         }
         let name = format!("refs/tags/{t}");
+        let local = s.git(&["rev-parse", "--verify", "--end-of-options", &name])?;
         if s.git(&[
             "rev-parse",
             "--verify",
             "--end-of-options",
-            &format!("{name}^{{commit}}"),
+            &format!("{local}^{{commit}}"),
         ])? != sha
         {
             return Err("tag not at HEAD".into());
         }
-        let local = s.git(&["rev-parse", "--verify", "--end-of-options", &name])?;
         match ship::remote(s, &name)? {
             Some(old) if old != local => return Err("remote tag differs".into()),
             None => tag_push = Some((local, name)),

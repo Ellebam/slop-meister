@@ -520,6 +520,8 @@ esac"#,
     let head = w.git(&["rev-parse", "HEAD"]);
     let open = json!({"number":8,"state":"OPEN","headRefOid":head,"headRefName":"feature","baseRefName":"main","headRepository":row["headRepository"],"title":"Next","url":"https://github.com/example/demo/pull/8","body":"Follows #7"});
     fs::write(w.home.join("open.json"), json!([row, open]).to_string()).unwrap();
+    // A local view of the prior branch must not change the recorded squash.
+    w.git(&["replace", &prior, &forged]);
     assert_eq!(w.slop(&args)["pr_action"], "created");
     assert!(w.home.join("create").exists());
     assert!(

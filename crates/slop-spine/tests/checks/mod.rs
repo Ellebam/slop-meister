@@ -1,5 +1,6 @@
 mod carry;
 mod cost;
+mod objects;
 #[cfg(target_os = "linux")]
 mod queue;
 mod reviews;
