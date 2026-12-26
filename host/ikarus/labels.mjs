@@ -20,7 +20,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
   // What belongs to the ring of our own things, to the outside services or to the heart stands still.
   const stands = o => o?.type === 'hub' || o?.type === 'machine' || o?.type === 'core', block = o => o.type === 'machine' || (o.type === 'hub' && o.key !== 'you');
   // The lines under the name of a block, in the same box, so they never stand at another object: the word unknown, or one sign for each job of our CI. In the Machine view a computer also says its state and its load.
-  const factLines = o => { if (!o || !block(o)) return []; const state = W.health?.(o); if (state === 'unknown') return [{text: state, signs: []}, W.mode === 'machine' && Array.isArray(W.ciJobs?.(o)) && ciLine(o)].filter(Boolean); // the list of the CI jobs has its own age
+  const factLines = o => { if (!o || !block(o)) return []; const state = W.health?.(o); if (state === 'unknown') return [{text: state, signs: []}, Array.isArray(W.ciJobs?.(o)) && ciLine(o)].filter(Boolean); // the list of the CI jobs has its own age
     const ci = ciLine(o), load = W.mode === 'machine' && o.type === 'machine' && W.load ? W.load(o) : null;
     return [W.mode === 'machine' && o.type === 'machine' && state && {text: state + (load ? ' · CPU ' + Math.round(load.cpu) + ' % · memory ' + Math.round(load.memory) + ' %' : ''), signs: []}, ci].filter(Boolean); };
   const ciLine = o => { const jobs = W.mode !== 'boss' && o.type === 'machine' ? W.ciJobs?.(o) : null; if (!jobs) return null; if (jobs === 'unknown') return {text: 'CI unknown', signs: []};

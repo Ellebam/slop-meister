@@ -15,12 +15,12 @@ The block is the field `platform` of the live state, beside `hosts` and `session
 
 | Field | What it holds |
 |---|---|
-| `computers` | Every computer that should send metrics, also one that is silent. At most 32. Its `id` is a host name as in `hosts`, and `label` has up to 40 characters |
+| `computers` | Every computer that should send metrics, also one that is silent, at most 32. The computer of `ci` comes last when it is neither here nor in `hosts`, with the state `unknown` and no numbers. Its `id` is a host name as in `hosts`, and `label` has up to 40 characters |
 | `state` of a computer, a service and `ci` | `up` or `unknown`, as the server saw it when it sent the state |
 | `computers[].sampledAt` | The time of the newest sample, or `null` when there is none |
 | `computers[].cpu`, `computers[].memory` | The used share in percent, from 0 to 100, or `null` when the number is missing or broken or the state is `unknown` |
 | `services` | The outside services that the server reads. Today only `github`, with the time of its last good answer or `null` |
-| `ci` | The computer that runs our CI jobs, the time of the oldest read that the list depends on or `null`, and up to 50 jobs. With the state `unknown` the list is empty. Leave the field out without a runner |
+| `ci` | The computer that runs our CI jobs, the time of the oldest read that the list depends on or `null`, and up to 50 jobs. With the state `unknown` the list is empty. One open run that the server cannot read makes the whole list `unknown`. Leave the field out without a runner |
 | `ci.jobs[].state` | `queued`, `running`, `passed` or `failed`. The server drops skipped and cancelled jobs, and drops a finished job after ten minutes |
 | `events` | Up to 200 GitHub events of the last three minutes. `at` is the time when the collector first saw the event |
 | `events[].kind` | `run started`, `run passed`, `run failed`, `run cancelled`, `push`, `pull request` or `merge`. A run that was only skipped gives no event |
@@ -52,13 +52,13 @@ The collector starts with `ikarus collect --continuous` and reads these settings
 | `IKARUS_METRICS_USER` | User name for the Basic login on the metrics server |
 | `IKARUS_METRICS_COMPUTERS` | Computers to show, separated by commas, at most 32. Each name is the `host` label of the Telegraf metrics `system_uptime`, `cpu_usage_idle` and `mem_used_percent` |
 | `IKARUS_GITHUB_REPOSITORIES` | Up to four repositories as `owner/name`, separated by commas. The collector asks GitHub through the GitHub CLI `gh` using the login it already has |
-| `IKARUS_RUNNER_LABEL` and `IKARUS_RUNNER_COMPUTER` | Label that your own CI runner has at GitHub and the name of the computer it runs on. Both need `IKARUS_GITHUB_REPOSITORIES` |
+| `IKARUS_RUNNER_LABEL` and `IKARUS_RUNNER_COMPUTER` | Label that your own CI runner has at GitHub and the name of the computer it runs on. The page shows this computer with its jobs also when it sends no agents and no metrics. Both need `IKARUS_GITHUB_REPOSITORIES` |
 | `IKARUS_PLATFORM_SECONDS` | Another pace from 1 to 300 seconds for both sources, for tests and trials. The hourly limit of GitHub calls stays |
 
 The three `IKARUS_METRICS_` settings work only together. The two `IKARUS_RUNNER_` settings work only together.
 
 The service gets the metrics password from the systemd credential `ikarus-metrics` with `LoadCredential=` instead of an environment setting. The collector reads it fresh before every query, so a new password takes effect after the service restarts and systemd loads it. Without this credential, every computer is `unknown`. The password and the GitHub login stay out of the snapshot and never reach the browser.
 
-The collector reads metrics every 15 seconds and GitHub every 30 seconds, with the first GitHub read 30 seconds after the start. Each GitHub round uses at most 16 calls, up to 1,920 calls in any 60 minutes. GitHub counts calls for workflow runs and jobs apart from all other calls and reports how many are left on each of the two counters. When one counter has fewer than 250 calls left, the collector stops only the calls of that counter until its reset time. The other calls go on. What it cannot read in that time becomes `unknown`.
+The collector reads metrics every 15 seconds and GitHub every 30 seconds, with the first GitHub read 30 seconds after the start. After two job lists in a row without an answer, the collector ends the round. A run that gives no answer waits behind the others for its next try. Each GitHub round uses at most 16 calls, up to 1,920 calls in any 60 minutes. GitHub counts calls for workflow runs and jobs apart from all other calls and reports how many are left on each of the two counters. When one counter has fewer than 250 calls left, the collector stops only the calls of that counter until its reset time. The other calls go on. What it cannot read in that time becomes `unknown`.
 
 The collector sends the branches along in its snapshot. To match an event to its worker, the server compares the branch of the event with the branch of each worker. The event gets the `session` only when exactly one connected worker has that branch. On a computer with an older collector that sends no branch, the name of the worker's folder counts instead. Events from forks and events on `main` or `master` get none. The branch itself stays on the server.
