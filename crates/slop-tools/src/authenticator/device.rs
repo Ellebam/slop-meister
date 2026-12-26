@@ -103,7 +103,7 @@ pub(super) fn approve(
         return Err(DEVICE);
     }
     let device = Device { adb, host };
-    let page = challenge(browser, account, NUMBER)?;
+    let page = challenge(browser, account, NUMBER, &[ORIGIN, LIVE])?;
     let number = page["number"]
         .as_str()
         .filter(|s| matches!(s.len(), 2 | 3) && s.bytes().all(|b| b.is_ascii_digit()))
@@ -116,7 +116,7 @@ pub(super) fn approve(
         &["shell", r#"read -r n; input text "$n""#],
         format!("{number}\n").as_bytes(),
     )?;
-    if challenge(browser, account, NUMBER)? != page {
+    if challenge(browser, account, NUMBER, &[ORIGIN, LIVE])? != page {
         return Err(NUMBER);
     }
     let keyboard = device.keyboard()?;
