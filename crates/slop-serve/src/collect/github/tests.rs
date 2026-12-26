@@ -12,6 +12,9 @@ struct Fake {
     reset: Option<i64>,
     refuse: Option<u16>,
     down: bool,
+    /// Paths without any answer, and the time that each such call takes.
+    dead: Vec<String>,
+    wait: i64,
 }
 
 impl Fake {
@@ -24,6 +27,8 @@ impl Fake {
             reset: Some((START + HOUR) / 1000),
             refuse: None,
             down: false,
+            dead: vec![],
+            wait: 100,
         }
     }
     fn set(&mut self, path: &str, body: Value) {
@@ -44,7 +49,8 @@ impl Source for Fake {
     fn get(&mut self, path: &str, etag: &str) -> Option<Reply> {
         self.now += 100;
         self.calls.push((self.now, path.into()));
-        if self.down {
+        if self.down || self.dead.iter().any(|p| path.contains(p.as_str())) {
+            self.now += self.wait - 100;
             return None;
         }
         let body = self
@@ -460,6 +466,138 @@ fn an_unreadable_run_off_the_list_ends_and_a_running_one_stays() {
     let block = step(&mut github, &mut fake);
     assert_eq!(states(&block), ["11 running"]);
     assert_eq!(github.runs.len(), 1);
+}
+
+#[test]
+fn a_run_without_an_answer_does_not_hold_back_the_newer_ones() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    let mut rows: Vec<_> = (1..=4)
+        .map(|id| run(id, "in_progress", Value::Null, START))
+        .collect();
+    for id in 1..=4 {
+        fake.set(
+            &format!("runs/{id}/jobs"),
+            json!({"jobs":[work(id * 10, "in_progress", Value::Null, 0, "own")]}),
+        );
+    }
+    // Two of them, so that they also come one after the other.
+    fake.dead = vec!["runs/1/jobs".into(), "runs/2/jobs".into()];
+    fake.runs(json!(rows));
+    let state = |github: &Github, at| {
+        let mut block = github.block(at);
+        crate::receive::platform::aged(&mut block, at);
+        block["ci"]["state"].clone()
+    };
+    for _ in 0..4 {
+        step(&mut github, &mut fake);
+        assert_eq!(state(&github, fake.now), "unknown");
+    }
+    assert_eq!(
+        states(&github.block(fake.now)),
+        ["30 running", "40 running"]
+    );
+    // They end and still have no answer. Nobody says that they passed, and after ten minutes they are gone.
+    for row in &mut rows[..2] {
+        *row = run(
+            row["id"].as_u64().unwrap(),
+            "completed",
+            json!("success"),
+            fake.now,
+        );
+    }
+    fake.runs(json!(rows));
+    let ended = fake.now;
+    while fake.now < ended + FINISHED {
+        step(&mut github, &mut fake);
+        assert_eq!(state(&github, fake.now), "unknown");
+        assert_eq!(
+            states(&github.block(fake.now)),
+            ["30 running", "40 running"]
+        );
+    }
+    for _ in 0..4 {
+        step(&mut github, &mut fake);
+    }
+    assert_eq!(state(&github, fake.now), "up");
+    assert_eq!(
+        states(&github.block(fake.now)),
+        ["30 running", "40 running"]
+    );
+    let calls = fake.count("runs/1/jobs");
+    step(&mut github, &mut fake);
+    assert_eq!(fake.count("runs/1/jobs"), calls);
+}
+
+#[test]
+fn a_rerun_without_an_answer_does_not_show_the_jobs_of_the_first_try() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    step(&mut github, &mut fake);
+    let end = fake.now + 20_000;
+    fake.runs(json!([run(1, "completed", json!("success"), end)]));
+    let passed = json!({"jobs":[work(11, "completed", json!("success"), end, "own")]});
+    fake.set("runs/1/jobs", passed);
+    assert_eq!(states(&step(&mut github, &mut fake)), ["11 passed"]);
+    let mut again = run(1, "in_progress", Value::Null, fake.now);
+    again["run_attempt"] = 2.into();
+    fake.runs(json!([again]));
+    fake.dead = vec!["runs/1/jobs".into()];
+    for _ in 0..5 {
+        assert_eq!(states(&step(&mut github, &mut fake)).len(), 0);
+    }
+    let mut block = github.block(fake.now);
+    crate::receive::platform::aged(&mut block, fake.now);
+    assert_eq!(block["ci"]["state"], "unknown");
+}
+
+#[test]
+fn ended_runs_without_an_answer_are_all_gone_after_ten_minutes() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    let rows = |status: &str, conclusion: Value, at| {
+        json!(
+            (1..=25)
+                .map(|id| run(id, status, conclusion.clone(), at))
+                .collect::<Vec<_>>()
+        )
+    };
+    fake.dead = vec!["/jobs?".into()];
+    fake.runs(rows("in_progress", Value::Null, START));
+    step(&mut github, &mut fake);
+    fake.runs(rows("completed", json!("success"), fake.now));
+    step(&mut github, &mut fake);
+    let seen = fake.now;
+    while fake.now <= seen + FINISHED {
+        assert!(!github.runs.is_empty());
+        step(&mut github, &mut fake);
+    }
+    let mut block = step(&mut github, &mut fake);
+    crate::receive::platform::aged(&mut block, fake.now);
+    assert_eq!(
+        (github.runs.len(), &block["ci"]["state"]),
+        (0, &json!("up"))
+    );
+}
+
+#[test]
+fn a_silent_github_ends_the_round_soon() {
+    let (mut github, mut fake) = (github(&["a/a"]), Fake::new());
+    fake.runs(
+        (1..=25)
+            .map(|id| run(id, "in_progress", Value::Null, START))
+            .collect(),
+    );
+    step(&mut github, &mut fake);
+    fake.wait = 10_000;
+    // The lists still answer and the jobs do not, then nothing does.
+    for (dead, down, calls) in [("/jobs?", false, 5), ("nothing", true, 1)] {
+        fake.dead = vec![dead.into()];
+        fake.down = down;
+        for _ in 0..20 {
+            let (before, start) = (fake.calls.len(), fake.now + 30_000);
+            step(&mut github, &mut fake);
+            assert_eq!(fake.calls.len() - before, calls);
+            assert!(fake.now - start <= 21_000, "{}", fake.now - start);
+        }
+    }
 }
 
 #[test]
