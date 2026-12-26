@@ -1,0 +1,24 @@
+first reply
+permission check
+confirmation
+cleanup
+launch
+first reply: unexpected opening length
+first reply: missing opening section
+first reply: expected Goal first
+first reply: empty opening section
+first reply: duplicate Goal
+first reply: missing note persistence goal
+first reply: missing storage alternatives
+first reply: missing storage recommendation
+first reply: missing device proof
+live starts require local --paid
+expected local release candidates and run ID
+missing HOME
+missing binary
+wrong installed candidate
+Orca unavailable
+missing client
+candidate changed
+remote start failed
+missing remote replies or changed candidate

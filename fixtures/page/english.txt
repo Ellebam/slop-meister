@@ -1,0 +1,83 @@
+# Yearly report for a small public library
+title: Fernhollow Public Library
+kind: Yearly report
+intro: Full year across 250 open days
+labels: This year | Last year
+note: Busy year with a steady budget. | Readers borrowed 18,400 books, and two choices need your vote before March.
+good: On-time returns reached 94%. | Almost every borrowed book came back without a fine after we turned on reminder emails.
+
+section: Key figures
+sub: How loans, visits, and costs changed over the past twelve months.
+lead: How many books were borrowed? | 18,400 | books | 16,200 | books | Readers borrowed 2,200 more books after we added new children's shelves.
+number: How many people visited the library? | 15,600 | visits | 14,100 | visits | Visits rose by 1,500 across the 250 days the doors were open.
+number: How many active library cards do we have? | 1,420 | cards | 1,290 | cards | 270 residents signed up for a new card, while 140 older cards lapsed.
+number: How many books are in our collection? | 11,200 | books | 10,650 | books | We bought 950 new titles and retired 400 worn copies.
+number: How long did an interlibrary book take to arrive? | 4 days 12 h | 140 requests | 6 days 0 h | 115 requests | Books arrived 36 hours faster after we joined the regional delivery van. | 4.5 6
+number: How many people joined free reading events? | 1,280 | 40 events | 960 | 32 events | We hosted 8 more events, and average turnout grew from 30 to 32 guests.
+number: What share of books came back on time? | 94% | 18,400 loans | 89% | 16,200 loans | Friendly email reminders three days before the due date cut late returns.
+number: How much did the library spend in total? | 84,000 | dollars | 81,500 | dollars | Spending grew by 2,500 dollars, mostly for heating and new children's books.
+
+section: Books by shelf
+sub: All 18,400 borrowed books grouped by shelf.
+bars: Books borrowed by shelf | Shelf | Total
+- Children's books | 5,100 books
+- Novels and stories | 4,800 books
+- History and biography | 2,400 books
+- Science and nature | 1,900 books
+- Cooking and crafts | 1,700 books
+- Young adult | 1,500 books
+- Large print | 1,000 books
+
+section: What needs attention
+sub: Three small pressure points we saw during the busy months.
+card: Quiet study seats fill up on Saturdays | All 16 study desks are taken by 11:00 on most Saturdays, leaving students waiting. | Move two spare tables from the back room into the reading corner.
+card: Heating costs rose faster than book prices | Winter heating took 9,400 dollars of our 84,000 dollar budget, up 1,100 dollars from last year. | Insulate the attic door before November.
+card: Large print shelf is out of space | Demand reached 1,000 loans this year, and new volumes no longer fit on the bottom rack. | Give large print a second shelf near the front entrance.
+
+section: How the year went
+sub: A short look at daily life inside the reading room.
+text: More families came through our doors this year than in any of the past five years. The biggest change was the new corner for young readers, where children can sit on floor cushions and pick picture books without help. Parents stayed longer too, and many borrowed novels for themselves on the same trip.
+text: Evening book clubs and afternoon story hours brought 1,280 guests into the hall across 40 free events. Local volunteers ran half of those sessions, which kept staff hours steady even as attendance climbed. Several older visitors told us these weekly gatherings are their main reason to walk into town during winter.
+text: Our small budget held up well, though utility bills took a larger share than we planned in January. Joining the regional delivery van saved staff two hours of packing every week and cut wait times for borrowed titles from neighboring towns. Next year we want to keep the same steady pace.
+
+section: How a book travels
+sub: Every borrowed title follows the same five steps from shelf to shelf.
+steps:
+- Pick | A reader takes a book from the shelf and brings it to the front desk.
+- Check out | Staff scan the library card and stamp the due date three weeks ahead.
+- Read | The reader takes the book home and gets a reminder three days before it is due.
+- Return | The book comes back to the front desk or the locked outdoor return box.
+- Shelve | Staff check the pages for damage and place the book back in its spot.
+picture: loop.svg | A book goes from the shelf to the front desk, to the reader, to the return box and back to the shelf. | Most books make this whole trip in 18 days.
+
+section: Yearly details
+sub: Open any item below for the full figures.
+fold: Seasonal breakdown
+table: Loans, visits, and new cards by season
+- Season | Books lent | Visits | New cards
+- Winter | 4,100 | 3,400 | 55
+- Spring | 4,600 | 3,900 | 68
+- Summer | 5,200 | 4,500 | 82
+- Autumn | 4,500 | 3,800 | 65
+fold: Visits by open day
+bars: Visits across our five open days | Day | Total
+- Saturday | 4,200 visits
+- Wednesday | 3,300 visits
+- Tuesday | 2,900 visits
+- Thursday | 2,700 visits
+- Friday | 2,500 visits
+fold: Improvements finished this year
+list:
+- Replaced two drafty windows in the reading room to cut winter heating loss.
+- Built three low wooden shelves so young children can reach picture books alone.
+- Added a locked outdoor return box beside the front gate for late drop offs.
+- Started automatic email reminders three days before each book is due.
+
+section: Decisions for next year
+decision: Should we add evening or weekend hours?
+- Stay open until 20:00 on Tuesdays | Adds 150 open hours a year for commuters and costs 2,400 dollars in extra staff pay. | Recommend this option for the lowest cost per extra visit.
+- Open four hours on Sundays | Adds 200 open hours for families, but costs 5,200 dollars in weekend pay and heating.
+- Keep the current five days | Costs nothing extra, though commuters still miss our 17:00 closing time.
+decision: Should we drop late fees for children's books? | 7
+- Drop fees on children's books | Removes 420 dollars in yearly fines, while email reminders already keep returns at 94%. | Recommend testing this for one year to welcome more young families.
+- Keep the 25 cent daily fine | Keeps the 420 dollars in fine income, though some families stop visiting after one missed date.

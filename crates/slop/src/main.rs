@@ -61,6 +61,7 @@ fn add(
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),
         ("serve", "board-notify") => Some("Deliver pending Board notices"),
+        ("bloom", "build") => Some("Turn a file of words into one finished page"),
         ("serve", "grove") => Some("Serve published Grove pages on loopback"),
         ("op", _) => Some("Use the configured 1Password route"),
         ("action", "jira-read" | "asc-read" | "confluence-read") => {
@@ -114,6 +115,7 @@ fn add(
              --children PAGE_ID [--start N] [--limit N]\n  \
              --permissions PAGE_ID",
         ),
+        ("bloom", "build") => Some(slop_tools::api::BLOCKS),
         ("action", "asc-read") => Some(
             "Supported options (see docs/service-actions-asc.md), N from 1 to 50:\n  \
              --builds [--limit N]\n  \
