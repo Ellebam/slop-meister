@@ -1,5 +1,9 @@
-use super::super::recovery::{FAKE, prepare};
+use super::super::{
+    mail::number,
+    recovery::{FAKE, prepare},
+};
 use super::*;
+use std::collections::BTreeSet;
 
 const GH: &[u8] = br#"#!/bin/sh
 set -eu
@@ -105,8 +109,10 @@ fn one_mail(host: &str, manager: &str, address: &str) {
     timer.stop();
     notes(&format!("review after {line}"));
     checks();
+    // A slow answer repeats a mail with its number, and Orca delivers a number once.
     let sent = mails();
-    assert_eq!(sent.len(), 1, "{sent:?}");
+    let numbers: BTreeSet<_> = sent.iter().map(|call| number(call)).collect();
+    assert_eq!(numbers.len(), 1, "{sent:?}");
     assert!(sent[0].contains(address), "{sent:?}");
     assert!(
         sent[0].contains("--type handoff --subject Merged: Demo/shop#7 "),

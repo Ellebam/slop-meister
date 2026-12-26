@@ -276,7 +276,7 @@ fn settle(subject: &str, extra: &[&str], code: i32) -> (Value, Vec<String>, usiz
     (receipt, calls, read("calls.mailbox").lines().count())
 }
 
-fn number(call: &str) -> &str {
+pub(super) fn number(call: &str) -> &str {
     let (_, rest) = call.split_once("--retry-request ").expect(call);
     rest.split_whitespace().next().unwrap()
 }
