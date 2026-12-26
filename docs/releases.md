@@ -107,6 +107,12 @@ In an isolated two-host drill with a disposable signing key, the Mac built in 25
 
 ## Install or update from a release
 
+From version 2.0.0 on, the [one-line installer](../README.md#install) needs no checkout, compiler or administrator rights. You trust the script you download from GitHub. It carries the public release key and the exact tag and commit. It checks the SHA-256 checksum and SSH signature of the archive for your computer and that commit before unpacking the program. A saved script always installs its own version. Download the latest script again to update.
+
+Each `.tar.gz` contains `ikarus`, `LICENSE` and `README.md`. The installer links both `~/.local/bin/ikarus` and `~/.local/bin/slop` to the active release. On later runs it uses the signed update below, so you can still roll back.
+
+### Install a single file by hand
+
 Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. You need `git`, `curl` and `ssh-keygen` (package `openssh-client`, on Fedora `openssh-clients`), but no compiler. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, first look above it for `command not found` and install that program. Otherwise stop there. The commands below then install nothing. The signature proves that the release key signed the file. [What the signature proves](#what-the-signature-proves) explains this and shows a second check for files that GitHub built.
 
 ```sh
@@ -461,7 +467,7 @@ Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main histor
 
 ### Build, sign and publish
 
-GitHub is the normal way. A tag like v1.2.0 starts a GitHub workflow for Ikarus. That workflow tests and builds the Linux file and the Mac file. It also attests where it built both. When all tests are green, the `sign` job waits for an approval in the `release-signing` environment. The owner, or an agent with the manager's release order, approves it on GitHub only for the ordered version and commit. The job then signs both files on a separate machine without running them. It keeps them as `signed-binaries` for seven days.
+GitHub is the normal way. A tag like v1.2.0 starts a GitHub workflow for Ikarus. That workflow tests and builds the Linux file and the Mac file. It also attests where it built both. When all tests are green, the `sign` job waits for an approval in the `release-signing` environment. The owner, or an agent with the manager's release order, approves it on GitHub only for the ordered version and commit. The job then signs the binaries and their archives on a separate machine without running them. It keeps them as `signed-binaries` for seven days.
 
 With the order for this version, a launched Mac worker or the owner publishes these files. This needs a clean checkout at the tag on the Mac, Rust and a signed-in GitHub CLI. `RUN_ID` is the number of the tag's workflow run, and the whole run must be green. `HOST` is the same SSH alias as for a trial.
 
@@ -469,7 +475,7 @@ With the order for this version, a launched Mac worker or the owner publishes th
 bash .github/scripts/release.sh --publish "$TAG" "$HOST" "$RUN_ID"
 ```
 
-The command first checks the tag, the run, the files and both signatures. If one of them is wrong, it stops with a reason and installs nothing. Then it installs the files on both hosts. Next, it requires a real first reply from Claude, Codex and agy on both hosts. A missing check or a failed reply stops publication. After that, it checks the tag and the files again and publishes the binaries, signatures, checksums and notes of this version. If it stops, inspect the installed version on both hosts and roll back if needed. Look at the release on GitHub before you run it again. If only the wording of a first reply was refused, roll back both hosts. The same order then covers at most two more tries with the same files. Any other fault needs a new order.
+The command first checks the tag, the run, the files and their signatures. If one of them is wrong, it stops with a reason and installs nothing. Then it installs the files on both hosts. Next, it requires a real first reply from Claude, Codex and agy on both hosts. A missing check or a failed reply stops publication. After that, it checks the tag and the files again and publishes the binaries, archives, signatures, installer, checksums and notes of this version. If it stops, inspect the installed version on both hosts and roll back if needed. Look at the release on GitHub before you run it again. If only the wording of a first reply was refused, roll back both hosts. The same order then covers at most two more tries with the same files. Any other fault needs a new order.
 
 ### The spare way over our own Mac
 
@@ -499,7 +505,7 @@ The command has three parts. Each part needs a clean checkout at the tag on the 
    bash .github/scripts/release.sh --publish "$TAG" "$HOST"
    ```
 
-   It checks the record and both signatures again and installs the files on both hosts. Then it requires a real first reply from Claude, Codex and agy on both. A missing check or failed reply stops publication. Inspect both links and roll back switched hosts if needed. After six replies it checks the tag and files again and publishes the binaries, signatures, checksums and the notes of this version. If it stops, you can run it again without a new signature. Check GitHub before retrying an interrupted publication.
+   It checks the record and all four signatures again and installs the files on both hosts. Then it requires a real first reply from Claude, Codex and agy on both. A missing check or failed reply stops publication. Inspect both links and roll back switched hosts if needed. After six replies it checks the tag and files again and publishes the binaries, archives, signatures, installer, checksums and notes of this version. If it stops, you can run it again without a new signature. Check GitHub before retrying an interrupted publication.
 
 The parts share the folder `~/.local/state/ikarus/release/<tag>`. Delete it to build again, or after the release.
 

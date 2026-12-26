@@ -31,6 +31,26 @@ else
 fi
 key="$PWD/crates/slop-setup/src/update/$1.pub"
 [[ -s $key ]] || { echo "The public $1 key is missing. See docs/releases.md." >&2; exit 1; }
+if [[ $1 == release ]]; then
+    package=$(mktemp -d "$3/package.XXXXXXXX")
+    trap 'rm -rf "$package"' EXIT
+    install -m 644 LICENSE "$package/LICENSE"
+    printf '# Ikarus\n\nRun `./ikarus --version` to check the program.\n\nSee https://github.com/Ellebam/ikarus/blob/%s/docs/releases.md for installation and updates.\n' "$2" > "$package/README.md"
+    chmod 644 "$package/README.md"
+    # Keep workstation names and extended attributes out of both archives.
+    export COPYFILE_DISABLE=1
+    if tar --version | grep -q 'GNU tar'; then
+        owner=(--numeric-owner --owner=0 --group=0)
+    else
+        owner=(--uid 0 --gid 0 --uname root --gname root)
+    fi
+    for target in aarch64-apple-darwin "$linux"; do
+        install -m 755 "$3/ikarus-$target" "$package/ikarus"
+        tar --format=ustar "${owner[@]}" -czf "$3/ikarus-$target.tar.gz" -C "$package" ikarus LICENSE README.md
+    done
+    rm -r "$package"
+    trap - EXIT
+fi
 cd "$3"
 [[ ! -e signing.env && ! -L signing.env ]] || exit 1
 printf 'SIGNING_KEY="op://%s/private key?ssh-format=openssh"\n' "$item" > signing.env
@@ -66,5 +86,8 @@ fi
         file=ikarus-$target
         [[ -f $file && ! -L $file && ! -e $file.sig && ! -L $file.sig ]] || exit 1
         /usr/bin/ssh-keygen -Y sign -f "$3" -n "slop-$1-$target-$2" "$file"
+        if [[ $1 == release ]]; then
+            /usr/bin/ssh-keygen -Y sign -f "$3" -n "slop-archive-$target-$2" "$file.tar.gz"
+        fi
     done
 ' bash "$1" "$2" "$key" "$linux"

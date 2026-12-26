@@ -219,7 +219,7 @@ else
         bash .github/scripts/sign.sh release "$revision" "$scratch" || stop 'Nothing is signed.'
         check_record "$scratch"
         check_tag
-        mv "$scratch/$mac.sig" "$scratch/$linux.sig" "$stage"
+        mv "$scratch/$mac.sig" "$scratch/$linux.sig" "$scratch/"ikarus-*.tar.gz{,.sig} "$stage"
         echo "Signed. Close this terminal. A worker can publish $tag now."
         exit 0
     fi
@@ -234,7 +234,8 @@ else
         done
     else
         check_record "$stage"
-        [[ -f $stage/$mac.sig && -f $stage/$linux.sig ]] || stop "The owner has not signed $tag."
+        [[ -f $stage/$mac.sig && ! -L $stage/$mac.sig && -f $stage/$linux.sig && ! -L $stage/$linux.sig ]] ||
+            stop "The owner has not signed $tag with regular signature files."
         cp "$stage/record" "$stage/$mac" "$stage/$mac.sig" "$stage/$linux" "$stage/$linux.sig" "$scratch"
         check_record "$scratch"
     fi
@@ -243,7 +244,20 @@ else
         ssh-keygen -Y verify -q -f "$scratch/signers" -I slop -n "slop-release-${file#ikarus-}-$revision" \
             -s "$scratch/$file.sig" < "$scratch/$file" || stop "The signature of $file is wrong."
     done
-    (cd "$scratch" && shasum -a 256 "$mac" "$mac.sig" "$linux" "$linux.sig" > checksums)
+    archives=$stage
+    [[ -z $signed_run ]] || archives="$scratch/files"
+    for file in "$mac" "$linux"; do
+        for part in "$file.tar.gz" "$file.tar.gz.sig"; do
+            [[ -f $archives/$part && ! -L $archives/$part ]] || stop "Missing archive or signature for $file."
+            cp "$archives/$part" "$scratch"
+        done
+        ssh-keygen -Y verify -q -f "$scratch/signers" -I slop -n "slop-archive-${file#ikarus-}-$revision" \
+            -s "$scratch/$file.tar.gz.sig" < "$scratch/$file.tar.gz" || stop "The signature of $file.tar.gz is wrong."
+        tar -xOzf "$scratch/$file.tar.gz" ikarus | cmp - "$scratch/$file" || stop "The archive differs from $file."
+    done
+    sed -e "s/@TAG@/$tag/" -e "s/@REVISION@/$revision/" -e "/^@SIGNER@$/r $scratch/signers" -e '/^@SIGNER@$/d' \
+        .github/scripts/install.sh > "$scratch/install.sh"
+    (cd "$scratch" && shasum -a 256 "$mac"{,.sig,.tar.gz,.tar.gz.sig} "$linux"{,.sig,.tar.gz,.tar.gz.sig} install.sh > checksums)
 fi
 mac_sha=$(digest "$scratch/$mac")
 linux_sha=$(digest "$scratch/$linux")
@@ -267,5 +281,6 @@ if [[ -z $trial ]]; then
     echo "Publishing $tag. Do not stop this step. After an error look at the release on GitHub first."
     trap '' HUP INT TERM
     gh release create "$tag" --verify-tag --repo "$repo" --notes-file "$scratch/notes.md" \
-        "$scratch/$mac" "$scratch/$mac.sig" "$scratch/$linux" "$scratch/$linux.sig" "$scratch/checksums"
+        "$scratch/$mac"{,.sig,.tar.gz,.tar.gz.sig} "$scratch/$linux"{,.sig,.tar.gz,.tar.gz.sig} \
+        "$scratch/install.sh" "$scratch/checksums"
 fi
