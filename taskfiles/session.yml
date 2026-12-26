@@ -19,13 +19,13 @@ tasks:
       - slop launch {{.CLI_ARGS}}
 
   plot:
-    desc: Look up a plot, task plot -- list, show <name> or declare <name>
+    desc: Look up a planet, task plot -- list, show <name> or declare <name>
     interactive: true
     cmds:
       - slop plots {{.CLI_ARGS}}
 
   issue:claims:
-    desc: Inspect GitHub ownership with backlog or inspect, reconcile an explicit saved claim, or close it during harvest
+    desc: Inspect GitHub ownership with backlog or inspect, reconcile an explicit saved claim, or close it during docking
     cmds:
       - slop claims {{.CLI_ARGS}}
 

@@ -237,7 +237,7 @@ function render(d) {
   app.append(mix, legend);
 
   const nav = el("nav", "chips");
-  nav.setAttribute("aria-label", "Plots");
+  nav.setAttribute("aria-label", "Planets");
   const ol = el("ol");
   plots.forEach(p => {
     const li = el("li"), a = el("a", cls(statusOf(p)), p.name);
@@ -272,7 +272,7 @@ function render(d) {
   }
   app.append(glance);
 
-  app.append(el("h2", null, "Plots"));
+  app.append(el("h2", null, "Planets"));
   plots.forEach(p => {
     const st = statusOf(p), done = list(p.done), next = list(p.next);
     const s = el("section", "plot " + cls(st));

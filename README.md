@@ -12,7 +12,7 @@ To start, [build or download Ikarus](#install), run `ikarus render` in its folde
 
 [Install](#install) · [First task](#first-task) · [Docs](docs/README.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md)
 
-[![The Star Map in a browser with demo data. Five named projects stand around a center called Fleet heart, each with its agents and progress bars. Lights with short labels such as "ask GPT" fly between them.](assets/live-view.webp)](assets/live-view.webp)
+[![The Star Map in a browser with demo data. Agents orbit five planets around the Fleet heart. Coloured lights trace their work. Group the map by Planet, Machine or Commander.](assets/live-view.webp)](assets/live-view.webp)
 
 This is the optional [Star Map](host/ikarus/README.md) with demo data. Agents circle their project, and lights fly between them as they work.
 

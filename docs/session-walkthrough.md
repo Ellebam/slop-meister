@@ -25,7 +25,7 @@ The bot reads the issue, writes a short **kickoff** brief with a checkable `Goal
 
 <picture>
   <source media="(max-width: 1099px)" srcset="../assets/task-starts-phone.webp" width="420">
-  <img src="../assets/task-starts.webp" width="838" alt="How a task starts, in three steps. 1 Ask the bot: launch the search box. 2 Workspace: the worker gets its own branch and its own copy. 3 The plan: open questions go to you.">
+  <img src="../assets/task-starts.webp" width="838" alt="Ask the bot to start the search task. The worker gets a branch and a copy of the project. You settle any open questions about the plan.">
 </picture>
 
 The worker opens in its own Orca terminal and dedicated Git worktree. The launcher prints `plot-session: delivered` with the workspace path, process ID, client and Orca session IDs, and delivery evidence, then adds the `agent:claimed` label to the GitHub issue. [Issue ownership](issue-claims.md) covers claims, and the [launcher skill](../assets/skills/launch-agent/SKILL.md) covers launch options and recovery.
@@ -41,7 +41,7 @@ Each task gets its own branch, its own Git worktree, and a fixed snapshot of its
 
 <picture>
   <source media="(max-width: 1099px)" srcset="../assets/two-tasks-phone.webp" width="420">
-  <img src="../assets/two-tasks.webp" width="838" alt="Two robots work side by side at two garden beds. One adds the search box, the other one fixes a bug. Each has its own branch and its own copy of the project. A board at each bed holds the rules, a copy that stays the same. The shed behind them is the vault, shared notes that are optional.">
+  <img src="../assets/two-tasks.webp" width="838" alt="Two robots work on separate planets. One adds search and one fixes a bug. Each has its own branch, project copy and fixed rules. The vault between them holds optional shared notes.">
 </picture>
 
 | Input | Claude Code | Codex | Antigravity (`agy`) |
@@ -78,7 +78,7 @@ At the end of the spine, the worker also runs the live check named in its plan (
 
 <picture>
   <source media="(max-width: 1099px)" srcset="../assets/task-ends-phone.webp" width="420">
-  <img src="../assets/task-ends.webp" width="838" alt="How a task ends, in three steps. 1 It works: a search for blue finds the blue mug. 2 Second test: another agent tries it. 3 You accept: then order docking.">
+  <img src="../assets/task-ends.webp" width="838" alt="Searching for blue finds the blue mug. Another agent checks the result. You accept the change and order docking.">
 </picture>
 
 On docking the worker closes a finished GitHub issue or [hands it back](issue-claims.md) if the remaining work has no open pull request or unsaved changes. It runs its own cleanup.
