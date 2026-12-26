@@ -2,12 +2,21 @@
 // An agent that needs the operator trembles and lights up. Every agent has a progress bar and every project a ticket bar.
 import {TAU, sin, cos, min, max, sqrt, floor, exp, PI, hypot, clamp, lerp, easeIO, mulberry, hex} from './gl.mjs';
 
+// The flying lights. Each size is [in the scene, least pixels of the page]. The way out is stronger than the way back, and a big one carries its label.
+export const LIGHT = {
+  big: {gain: 1, glow: [2.2, 20], head: [.6, 10], tail: [.6, 12], span: [.36, 90], parts: 16, spark: [.5, 6], sparks: 9},
+  out: {gain: .92, glow: [1.5, 14], head: [.45, 7.5], tail: [.44, 8.5], span: [.28, 60], parts: 12, spark: [.4, 4.5], sparks: 6},
+  back: {gain: .78, glow: [1, 10], head: [.32, 5.5], tail: [.3, 6], span: [.22, 40], parts: 10, spark: [.3, 3.5], sparks: 3},
+};
+
 export function makeMix() {
   const stars = [], motes = [], haze = [], puffs = [], WHITE = [1, 1, 1], TINT = ['#2fe0cf', '#ff7fc0', '#9d8bff', '#ffb45e', '#5fa8ff'].map(hex);
   const VB = new Float32Array(36), VT = new Float32Array(36), ICO = [], IE = [];
-  const DC = [0, 0, 0], Q = [0, 0, 0], KEYS = ['files', 'run', 'model', 'talk', 'world', 'you'];
+  const LIT = {}, DC = [0, 0, 0], Q = [0, 0, 0], KEYS = ['files', 'run', 'model', 'talk', 'world', 'you'];
   // a point on a circle that faces the viewer, `h` higher on the screen
   const bb = (E, X, Y, Z, an, d, h) => { const R = E.cam.right, U = E.cam.up, s = sin(an) * d, c = cos(an) * d + (h || 0); Q[0] = X + R[0] * s + U[0] * c; Q[1] = Y + R[1] * s + U[1] * c; Q[2] = Z + R[2] * s + U[2] * c; return Q; };
+  // The light curve of the picture pales a strong colour. This light lies halfway to the one that leaves the curve as the colour of the legend, so a tail is neither pale nor too deep.
+  const lit = (E, kc) => LIT[kc] ||= E.C[kc].map(v => (v - Math.log(1 - .93 * v) / E.THEME.look.expo) / 2);
   const hash = (i, s) => { const v = sin(i * 127.1 + s * 311.7) * 43758.5453; return v - floor(v); };
   // The face bisector points out from the ring centre. In additive light the far side must contribute less.
   function facet(cam, a, b, x, y, z, rad) {
@@ -189,14 +198,16 @@ export function makeMix() {
         E.bbArc(X, y, Z, r * (1.4 + 4 * (1 - e)), 0, TAU, -1.5, c, k * (1 - k) * 2.6, 40); if (k > .55) { const f = (k - .55) / .45; E.sp(X, y, Z, r * (1.5 + 3 * f), c, (1 - f) * (1 - f) * .9, 0); }
         return true; }
       return false; },
-    wake(E, f, k) { if (!f.back && k < .6 && (!E.follow || E.inFocus(f.from))) E.trail(f, 1, (f.hero ? .32 : .22) * (1 - k / .6), 6, f.hero ? .16 : .1, E.C[f.kc], .72 * (1 - k / .6)); },
+    wake(E, f, k) { if (k < .6 && (!E.follow || E.inFocus(f.from))) { const look = LIGHT[f.back ? 'back' : f.hero ? 'big' : 'out'], rest = 1 - k / .6; E.trail(f, 1, look, lit(E, f.kc), .85 * look.gain * rest, rest); } },
     flight(E, f, k) {
-      const c = E.C[f.kc], back = f.back, h = f.hero || E.follow?.flight === f, fade = min(1, k * 12);
-      const gain = E.follow && E.follow.flight !== f ? .12 : back ? (h ? .8 : .44) : h ? 1 : .76;
-      E.trail(f, k, back ? .16 : h ? .32 : .22, h ? 9 : 6, back ? .065 : h ? .16 : .1, c, gain * fade);
-      const p = E.pos(f, k);
-      E.sp(p[0], p[1], p[2], back ? .38 : h ? 1.1 : .7, c, gain * fade, 0);
-      E.sp(p[0], p[1], p[2], back ? -2.6 : h ? -5 : -3.6, c, 1.6 * gain * fade, 1);
+      const c = lit(E, f.kc), look = LIGHT[f.back ? 'back' : f.hero || E.follow?.flight === f ? 'big' : 'out'], a = min(1, k * 12) * (E.follow && E.follow.flight !== f ? .12 : look.gain);
+      const span = E.trail(f, k, look, c, a), R = E.cam.right, U = E.cam.up;
+      // Sparks swing round the tail. They follow the way and not the clock, so a paused Replay stands still.
+      for (let i = 0; i < look.sparks; i++) { const u = (i + .8) / look.sparks, kk = k - span * u; if (kk <= 0) break;
+        const p = E.pos(f, kk), swing = E.reach(p, look.tail) * (.5 + .5 * u) * sin(kk * 40 + i * 2.4 + f.seed * 20), up = cos(i * 1.7 + f.seed2 * 9);
+        for (let j = 0; j < 3; j++) p[j] += (R[j] * (1 - up) + U[j] * up) * swing;
+        E.light(p, look.spark, c, 1.5 * a * (1 - .6 * u), 0, 1 - .5 * u); }
+      const p = E.pos(f, k); E.light(p, look.glow, c, .9 * a, 0); E.light(p, look.head, c, 1.3 * a, 1); E.light(p, look.head, WHITE, 1.4 * a, 0, .8);
     },
   };
 }
