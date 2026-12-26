@@ -18,7 +18,7 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
   const sideOpen = () => (!dz.hidden && dz.dataset.full !== '1') || (!board.hidden && board.dataset.full !== '1');
   const snapCam = () => ({yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, tx: cam.tx, ty: cam.ty, tz: cam.tz});
   const basePitch = () => pitchOf(W.mode, W.shape.wide), baseYaw = () => 0;
-  const treeKey = () => W.mode === 'boss' ? 'boss;' + W.agents.map(a => [a.id, a.boss?.id, a.tx, a.ty, a.tz].join(',')).join(';') : '';
+  const treeKey = () => W.mode === 'boss' ? 'boss;' + W.agents.map(a => [a.id, a.boss?.id, a.tx, a.ty, a.tz].join(',')).join(';') : W.mode === 'machine' ? 'machine;' + W.machines.map(m => [m.id, m.tx, m.tz, m.span].join(',')).join(';') : '';
 
   function fit(yaw, pitch) {
     const cp = cos(pitch), sp = sin(pitch), sy = sin(yaw), cy = cos(yaw), S = W.fitSpheres(), m = windowNow(), {w, h} = m;
@@ -186,7 +186,9 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
     const upright = innerHeight > innerWidth * 1.05, ph = isPhoneScene(), turned = upright !== W.portrait || ph !== W.phone; W.portrait = upright; W.phone = ph;
     const goal = shapeOf(innerWidth, innerHeight); if (goal.wide === W.shape.wide && goal.small === W.shape.small) return;
     if (!E.reduce && E.drawnFrames) { shaping = true; if (turned && W.mode !== 'project') goHome(); return; } // a turned phone shows the whole tree or all computers again, also after a drag
-    E.fling?.off(); W.reshape(goal.wide, goal.small, OK, E.reduce); for (const o of W.objs) if (!o.route) { o.x = o.tx; o.y = o.ty; o.z = o.tz; } E.fling?.step(0);
+    E.fling?.off(); W.reshape(goal.wide, goal.small, OK, E.reduce);
+    // Agents go round the place where their planet or computer stands now, so they follow after it.
+    for (const agents of [false, true]) { if (agents) W.place(OK, E.reduce); for (const o of W.objs) if (!o.route && (o.type === 'agent') === agents) { o.x = o.tx; o.y = o.ty; o.z = o.tz; } } E.fling?.step(0);
     lastTree = treeKey(); zmaxAt = -9; if (turned && W.mode !== 'project' || !cs.manual && !W.sel) goHome();
   }
   const gliding = () => { panelEaseUntil = max(panelEaseUntil, E.now + .55); zmaxAt = -9; };
@@ -294,7 +296,7 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
   return {
     planeAt, turn, centre, zoom, TV, G, shiftOf, fit, basePitch, baseYaw, zoomMax, camStep, takeover, goHome, recentre, pan, syncLayout, stepShape, onWindow, onMargins, relayout, stepObjects, clearPanelSaved, treeKey,
     isGliding: () => shaping || Boolean(shown) || E.now < glideUntil || E.now < panelEaseUntil || Boolean(panelGoal || aim),
-    checkTree: () => { const tree = treeKey(); if (tree && tree !== lastTree) goHome(); lastTree = tree; },
+    checkTree: () => { const tree = treeKey(); if (tree && tree !== lastTree && (W.mode === 'boss' || !cs.manual && !W.sel)) goHome(); lastTree = tree; }, // in the Machine view a camera that the user moved stays
     syncTree: () => { lastTree = treeKey(); },
   };
 }

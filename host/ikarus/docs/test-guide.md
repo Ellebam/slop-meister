@@ -75,7 +75,7 @@ To check by hand, open the page on a computer and on a phone. Resize the window 
 node --test host/ikarus/machine-view.test.mjs host/ikarus/machine-page.test.mjs
 ```
 
-Expect every case to pass. The first file calculates the places without a browser for one, two, three and five computers in every window shape. No two rounds meet, and all computers fit a phone. Agents take calm ways between the three views, also when the view changes again on the way. The second file opens the real page with more than thirty invented agents on one, two and five computers at 390 and 1440 pixels. No name and no mark covers an agent. A computer without agents and one without an answer stay visible. It also checks the button, the saved choice after a reload, the Agents list grouped by computer, Demo and reduced motion.
+Expect every case to pass. The first file calculates the places without a browser for one, two, three and five computers in every window shape. No two rounds meet, and all computers fit a phone. Agents take calm ways between the three views, also when the view changes again on the way. The second file opens the real page with more than thirty invented agents on one, two and five computers at 390 and 1440 pixels. No name and no mark covers an agent. A computer without agents and one without an answer stay visible. It also checks the button, the saved choice after a reload, the Agents list grouped by computer, Demo, Replay, reduced motion, a round where all agents wait, a reload with Auto off and a turned phone.
 
 ### Labels and camera: waiting marks first, calm camera
 
