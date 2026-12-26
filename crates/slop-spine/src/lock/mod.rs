@@ -172,7 +172,11 @@ impl Session {
         if self.launch.directory {
             return Err("directory session has no Git repository".into());
         }
-        crate::ship::git(self.repo(), args)
+        use crate::ship;
+        ship::output_with_limit(
+            ship::git_command(self.repo())?.args(args),
+            ship::GIT_OUTPUT_LIMIT,
+        )
     }
     pub fn load<T: serde::de::DeserializeOwned>(&self, file: &str) -> Result<T> {
         state::load(&self.dir.join(file)).map_err(|_| format!("missing or invalid {file}"))

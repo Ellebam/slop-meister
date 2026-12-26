@@ -330,13 +330,13 @@ fn gate_dir(s: &Session) -> Result<(tempfile::TempDir, Lock)> {
 fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()> {
     use crate::ship;
     let changed = "gate setup changed the frozen tree";
-    if ship::git(copy, &["write-tree"])? != tree {
+    if ship::output(ship::git_command(copy)?.arg("write-tree"))? != tree {
         return Err(changed.into());
     }
     // A fresh index sees edits even when setup has marked files assume-unchanged.
     let git = |args: &[&str]| {
         ship::output(
-            ship::child(copy, "git")?
+            ship::git_command(copy)?
                 .env("GIT_INDEX_FILE", index)
                 .args([
                     "-c",

@@ -29,7 +29,7 @@ static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) mod github;
 use review::members::Group;
 
-fn records(s: &Session, id: &str, base: &str) -> Result<Value> {
+fn records(s: &Session, id: &str, base: &str, head: &str) -> Result<Value> {
     let mut tests = json!({});
     for (kind, required) in [
         ("gate", true),
@@ -52,7 +52,7 @@ fn records(s: &Session, id: &str, base: &str) -> Result<Value> {
             continue;
         }
         let found = match kind {
-            "gate" => carry::gate(s, id, base),
+            "gate" => carry::gate(s, id, base, head),
             _ => Record::require(s, kind, id).map(|()| "passed".into()),
         };
         let found = found.map_err(|e| match kind {
@@ -98,22 +98,22 @@ fn security(s: &Session) -> Result<()> {
     Ok(())
 }
 
-fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String, Vec<Value>)> {
+fn check(group: &Group, heads: &[String], dry: bool) -> Result<(String, String, Vec<Value>)> {
     security(&group.primary)?;
     let mut tests = Vec::new();
     let mut selected = None;
     for (index, s) in group.primary.members().enumerate() {
+        let head = &heads[index];
         let inspect = || {
-            let head = s.git(&["rev-parse", "HEAD"])?;
-            let target = ship::target(s, if index == group.current { sha } else { &head })?;
-            let c = candidate::current(s).or_else(|_| candidate::verify(s, &head))?;
-            if c.tree != s.git(&["rev-parse", "HEAD^{tree}"])? {
+            let target = ship::target(s, head)?;
+            let c = candidate::at(s, head).or_else(|_| candidate::verify(s, head))?;
+            if c.tree != s.git(&["rev-parse", &format!("{head}^{{tree}}")])? {
                 return Err("commit the frozen tree first".to_owned());
             }
             Ok((target, c.id))
         };
         let ((push, base), id) = inspect().map_err(|e| format!("{}: {e}", s.label()))?;
-        let results = records(s, &id, &base).map_err(|e| format!("{}: {e}", s.label()))?;
+        let results = records(s, &id, &base, head).map_err(|e| format!("{}: {e}", s.label()))?;
         if index == group.current {
             selected = Some((push, base));
         }
@@ -163,13 +163,19 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> R
     {
         return Err("PR requires --title and --body-file, tags require --push-only".into());
     }
-    let sha = s.git(&["rev-parse", "HEAD"])?;
+    // A repeat check before a second write must see the same commits in every workspace.
+    let heads = group
+        .primary
+        .members()
+        .map(|member| member.git(&["rev-parse", "HEAD"]))
+        .collect::<Result<Vec<_>>>()?;
+    let sha = heads[group.current].as_str();
     let _proof = group
         .primary
         .members()
         .map(crate::receipt::proof_guard)
         .collect::<Result<Vec<_>>>()?;
-    let (branch, base, tests) = check(group, &sha, dry)?;
+    let (branch, base, tests) = check(group, &heads, dry)?;
     // Stage timing tells us whether a review ran since freeze, never its verdict.
     let reviewed = group
         .primary
@@ -203,7 +209,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> R
     let pr = if let (Some(t), Some(b)) = (title, body) {
         let body = read_text(Path::new(b))?;
         let pr = github::Request::new(s, &branch, &base, t, &body)?;
-        pr.current(s, &sha)?;
+        pr.current(s, sha)?;
         Some(pr)
     } else {
         None
@@ -214,16 +220,16 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> R
             return Err("only prerelease tags allowed".into());
         }
         let name = format!("refs/tags/{t}");
+        let local = s.git(&["rev-parse", "--verify", "--end-of-options", &name])?;
         if s.git(&[
             "rev-parse",
             "--verify",
             "--end-of-options",
-            &format!("{name}^{{commit}}"),
+            &format!("{local}^{{commit}}"),
         ])? != sha
         {
             return Err("tag not at HEAD".into());
         }
-        let local = s.git(&["rev-parse", "--verify", "--end-of-options", &name])?;
         match ship::remote(s, &name)? {
             Some(old) if old != local => return Err("remote tag differs".into()),
             None => tag_push = Some((local, name)),
@@ -231,26 +237,26 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches, ask: review::Ask) -> R
         }
     }
     let name = format!("refs/heads/{branch}");
-    let pushed = ship::remote(s, &name)?.as_ref() != Some(&sha);
+    let pushed = ship::remote(s, &name)?.as_deref() != Some(sha);
     if pushed {
-        ship::push(s, &sha, &name)?;
+        ship::push(s, sha, &name)?;
     }
     result["pushed"] = json!(pushed);
     if let Some(t) = tag {
         result["tag"] = json!(t);
         result["tag_pushed"] = json!(tag_push.is_some());
         if let Some((local, r)) = tag_push {
-            if check(group, &sha, false)? != (branch.clone(), base.clone(), tests.clone()) {
+            if check(group, &heads, false)? != (branch.clone(), base.clone(), tests.clone()) {
                 return Err("target changed".into());
             }
             ship::push(s, &local, &r)?;
         }
     }
     if let Some(pr) = pr {
-        if check(group, &sha, false)? != (branch, base, tests) {
+        if check(group, &heads, false)? != (branch, base, tests) {
             return Err("target changed".into());
         }
-        pr.write(s, &sha, &mut result)?;
+        pr.write(s, sha, &mut result)?;
     }
     crate::stage::mark(s, "deliver", 0, "operator")?;
     if review::used_up(&group.primary)

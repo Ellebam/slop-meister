@@ -193,8 +193,9 @@ fn a_gate_does_not_count_after_changes_by_hand() {
     line.w.git(&["reset", "-q", "--hard", &line.tested]);
     line.merge("origin/main");
     let clean = line.w.git(&["rev-parse", "HEAD"]);
-    line.w.git(&["replace", &real, &clean]);
+    // Keep the real checkout clean so the check reaches the merge history.
     line.w.git(&["reset", "-q", "--hard", &real]);
+    line.w.git(&["replace", &real, &clean]);
     line.refused(after);
     line.w.git(&["replace", "-d", &real]);
     line.merge("origin/main");
@@ -390,5 +391,16 @@ fn a_merge_does_not_keep_the_benchmark() {
     line.w.fails(DELIVER, "foreign bench record");
     line.w.absent();
     line.w.slop(&["spine", "bench"]);
+    line.accepted();
+}
+
+#[test]
+fn a_clean_merge_keeps_its_record_with_local_grafts() {
+    let line = Line::new("");
+    line.grow("one");
+    line.merge("origin/main");
+    let head = line.w.git(&["rev-parse", "HEAD"]);
+    let graft = format!("{head} {}\n", line.tested);
+    write(&line.w.repo, ".git/info/grafts", &graft);
     line.accepted();
 }
