@@ -30,17 +30,24 @@ static LOOK_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 fn wait_date(text: &str, written: u64) -> Option<time::Date> {
-    use time::{Date, Month, OffsetDateTime, format_description};
+    use time::{Date, OffsetDateTime, format_description};
     if !text.contains(' ') {
         return Date::parse(text, &format_description::well_known::Iso8601::DEFAULT).ok();
     }
-    let today = OffsetDateTime::from_unix_timestamp_nanos(i128::from(written) * 1_000_000).ok()?;
-    // A short January date written in December refers to the coming year.
-    let year = today.year() + i32::from(today.month() == Month::December && text.ends_with("Jan"));
+    let today = OffsetDateTime::from_unix_timestamp_nanos(i128::from(written) * 1_000_000)
+        .ok()?
+        .date();
     let short =
         format_description::parse_borrowed::<2>("[day padding:none] [month repr:short] [year]")
             .unwrap();
-    Date::parse(&format!("{text} {year}"), &short).ok()
+    let date = Date::parse(&format!("{text} {}", today.year()), &short).ok()?;
+    // Keep recent past dates due, but roll over when next year's date is closer.
+    if let Ok(next) = date.replace_year(today.year() + 1)
+        && next - today < today - date
+    {
+        return Some(next);
+    }
+    Some(date)
 }
 
 fn look_again(line: &str, written: u64, saved: Option<u64>) -> u64 {
