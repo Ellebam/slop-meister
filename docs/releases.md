@@ -473,9 +473,13 @@ The command first checks the tag, the run, the files and both signatures. If one
 
 ### The spare way over our own Mac
 
-This is the spare way to release Ikarus. Use it only when GitHub has no Mac for the tag. Our own Mac then tests, builds and signs the release. We have never tried signing and publishing this way with a real release. The Mac test failed in our only trial. The fix ran on Linux only. It has not run on a Mac yet.
+Use this route only when GitHub has no Mac for the tag. Our own Mac runs the tests and builds the Mac file. The owner signs both files on that Mac.
 
-The command has three parts. Each part needs a clean checkout at the tag on the Mac and a signed-in GitHub CLI. The build also needs Rust, Node.js and the network. Each part stops when the tag points to a different commit on GitHub or is not on `main`. It also stops when the tag has a `mac` job that ran and failed on GitHub.
+On 26 December 2026 the full Mac job passed in a rehearsal with a local tag based on [commit `6d40d9a1`](https://github.com/Ellebam/ikarus/commit/6d40d9a159d68f7ce987ebac06295984a529dbea). We ran `--build` and `--sign` unchanged, with simulated GitHub replies, a stand-in Linux file and a throwaway key. A private copy of `--publish` verified both signatures and wrote the checksums. We checked the sums separately and stopped before the first install. The unmodified command continues straight to installation.
+
+No real release has used this route yet. The rehearsal left out the download from GitHub, signing with the release key and Touch ID, installation and first replies on both hosts, and publication.
+
+The command has three parts. Each part needs a clean checkout at the tag on the Mac, network access and a signed-in GitHub CLI. Both `--build` and `--publish` need Rust with Cargo on `PATH`. The build also needs Node.js and npm. Each part stops when the tag points to a different commit on GitHub or is not on `main`. It also stops when the tag has a `mac` job that ran and failed on GitHub.
 
 1. **Build.** A launched Mac worker or the owner starts this when the jobs `dependencies` and `build` of the tag are green. `RUN_ID` is the number of that workflow run.
 
