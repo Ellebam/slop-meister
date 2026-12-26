@@ -292,6 +292,7 @@ fn texts_show_the_new_command() {
         .filter_map(|line| line.strip_prefix("  "))
         .filter(|line| line.starts_with(|c: char| c.is_ascii_lowercase()))
         .map(|line| line.split_whitespace().next().unwrap().to_owned())
+        .chain(["cellar".to_owned()])
         .collect();
     assert!(names.iter().any(|name| name == "launch"), "{names:?}");
     let old = regex::Regex::new(&format!(

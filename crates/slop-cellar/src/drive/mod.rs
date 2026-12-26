@@ -30,7 +30,7 @@ pub(crate) fn alias(r: &Repo) -> Result<String> {
         slop_core::hosts::own(&r.host)?
     };
     if !valid(&name) {
-        return Err(fail("invalid cellar alias"));
+        return Err(fail("invalid mainframe alias"));
     }
     Ok(name)
 }
@@ -162,7 +162,7 @@ pub(crate) fn run(r: &Repo, resync: bool) -> Result<String> {
         if r.root.read_dir()?.next().is_some() {
             return Err(crate::repo::Error(
                 2,
-                "--resync requires an empty cellar".into(),
+                "--resync requires an empty mainframe".into(),
             ));
         }
         sync.args(["--resync", "--resync-mode", "newer"]);
@@ -173,7 +173,7 @@ pub(crate) fn run(r: &Repo, resync: bool) -> Result<String> {
         && (diagnostic.contains("cannot find prior") || diagnostic.contains("must run --resync"))
     {
         return Err(fail(
-            "missing or invalid Drive listings, preserve local files and run drive-sync --resync into an empty cellar",
+            "missing or invalid Drive listings, preserve local files and run ikarus mainframe drive-sync --resync into an empty mainframe",
         ));
     }
     if result.code != 0 || diagnostic.contains("duplicate") {

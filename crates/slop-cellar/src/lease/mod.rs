@@ -27,13 +27,13 @@ pub(crate) fn lock(dir: &Path) -> io::Result<Lock> {
         }
         let m = path.symlink_metadata()?;
         if !m.is_dir() || m.uid() != rustix::process::getuid().as_raw() {
-            return Err(io::Error::other("unsafe cellar lease directory"));
+            return Err(io::Error::other("unsafe mainframe lease directory"));
         }
         if m.mode() & forbidden != 0 {
             return Err(io::Error::other(if path == dir {
                 "unsafe Git directory permissions, run chmod go-w on the external Git directory"
             } else {
-                "cellar coordination directory must be private"
+                "mainframe coordination directory must be private"
             }));
         }
     }

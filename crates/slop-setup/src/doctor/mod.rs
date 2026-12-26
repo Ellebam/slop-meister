@@ -336,7 +336,7 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
         .unwrap_or_default();
     rows.push(
         if has_context(Path::new(cellar)) {
-            "cellar: ok"
+            "mainframe: ok"
         } else if args.get_one::<String>("cellar").is_none()
             && config.source("paths.cellar") == Some(slop_core::config::Source::Default)
             && std::env::var_os("SLOPMEISTER_VAULT").is_none()
@@ -344,9 +344,9 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
             && missing(&paths.data().join("cellar.git"))
             && missing(&home.join(".slopmeister/vault"))
         {
-            "cellar: ok, not configured"
+            "mainframe: ok, not configured"
         } else {
-            "cellar: problem, check paths.cellar"
+            "mainframe: problem, check paths.cellar"
         }
         .into(),
     );

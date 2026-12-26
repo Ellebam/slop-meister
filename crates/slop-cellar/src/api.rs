@@ -8,10 +8,10 @@ use slop_core::{
 };
 use std::{ffi::OsString, path::Path, process::ExitCode};
 pub const CHECKS: &[Check] = &[Check {
-    name: "cellar-history",
+    name: "mainframe-history",
     run: |paths| {
         let Ok(r) = repo::Repo::load(paths) else {
-            return Status::Problem("invalid cellar settings");
+            return Status::Problem("invalid mainframe settings");
         };
         if !r.dir.is_dir() {
             return Status::Disabled;
@@ -29,7 +29,7 @@ pub const CHECKS: &[Check] = &[Check {
         {
             Status::Healthy
         } else {
-            Status::Problem("missing or stale cellar bundle")
+            Status::Problem("missing or stale mainframe bundle")
         }
     },
 }];
@@ -85,7 +85,7 @@ pub fn run(argv: &[OsString]) -> Option<ExitCode> {
     if json {
         args.remove(0);
     }
-    if args.first() != Some(&"cellar") || args.len() < 2 {
+    if !matches!(args.first(), Some(&"mainframe" | &"cellar")) || args.len() < 2 {
         return None;
     }
     args.remove(0);

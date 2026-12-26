@@ -134,6 +134,24 @@ fn render_and_check_detect_single_faults() {
 }
 
 #[test]
+fn notes_examples_accept_either_spelling_but_only_declared_commands() {
+    let t = minimal();
+    let rules = t.cwd.join("permissions.toml");
+    let skill = t.cwd.join("src/skills/prepare/SKILL.md");
+    let declarations = text(&rules) + "\"mainframe commit\" = []\ndoctor = [\"cellar\"]\n";
+    let example =
+        text(&skill) + "Use `ikarus doctor --mainframe notes` and `ikarus cellar commit`.\n";
+    put(&rules, &declarations);
+    put(&skill, &example);
+    t.ok(&["render"]);
+    t.lean_check();
+    put(&rules, declarations.replace("mainframe", "cellar"));
+    put(&skill, example.replace("cellar commit", "mainframe sweep"));
+    t.ok(&["render"]);
+    t.check(&["check"], "unknown command");
+}
+
+#[test]
 fn delivered_links_stay_inside_the_workspace() {
     let t = minimal();
     let root = &t.cwd;

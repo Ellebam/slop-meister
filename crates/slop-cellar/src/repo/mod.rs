@@ -29,7 +29,7 @@ pub(crate) fn fail(msg: &str) -> Error {
     Error(1, msg.into())
 }
 pub(crate) fn usage() -> Error {
-    Error(2, "invalid cellar arguments".into())
+    Error(2, "invalid mainframe arguments".into())
 }
 pub(crate) fn reserved(name: &std::ffi::OsStr) -> bool {
     name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(".gitmodules")
@@ -139,7 +139,7 @@ impl Repo {
             || Path::new(value.trim_end_matches('\n')).canonicalize()?
                 != self.root.canonicalize()?
         {
-            return Err(fail("Git directory belongs to another cellar"));
+            return Err(fail("Git directory belongs to another mainframe"));
         }
         Ok(())
     }
@@ -188,14 +188,14 @@ impl Repo {
         } else {
             if empty {
                 fs::create_dir(self.root.join("_system"))?;
-                fs::write(self.root.join("_system/README.md"), "# Cellar\n")?;
+                fs::write(self.root.join("_system/README.md"), "# Mainframe\n")?;
             }
             self.git(&["add", "-A"])?;
             self.safe_tree(self.git(&["write-tree"])?.trim())?;
             self.git(&["commit", "-qm", &format!("Vault baseline {}", date("+%F")?)])?;
         }
         fs::rename(stage.path(), target)?;
-        Ok("cellar ready\n".into())
+        Ok("mainframe ready\n".into())
     }
 }
 pub(crate) fn date(format: &str) -> Result<String> {

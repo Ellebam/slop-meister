@@ -97,6 +97,25 @@ fn every_shipped_rule_has_both_names() {
         "dist/opencode/permission.json",
     ] {
         let text = text(t.cwd.join(file));
+        if file.starts_with("dist/claude/bots/") {
+            let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let allow = settings["permissions"]["allow"].as_array().unwrap();
+            for program in ["ikarus", "slop"] {
+                for group in ["mainframe", "cellar"] {
+                    let prefix = format!("Bash({program} {group}");
+                    let mut grants: Vec<_> = allow
+                        .iter()
+                        .filter_map(|rule| rule.as_str().unwrap().strip_prefix(&prefix))
+                        .collect();
+                    grants.sort_unstable();
+                    assert_eq!(
+                        grants,
+                        [" adopt *)", " commit *)", " status *)"],
+                        "{file} {prefix}"
+                    );
+                }
+            }
+        }
         let mut rules = ["slop", "ikarus"].map(|_| std::collections::BTreeSet::new());
         let mut list = "";
         for line in text.lines() {
@@ -113,6 +132,35 @@ fn every_shipped_rule_has_both_names() {
         }
         assert!(!rules[0].is_empty(), "{file}");
         assert_eq!(rules[0], rules[1], "{file}");
+    }
+}
+
+#[test]
+fn mainframe_and_cellar_share_help_and_literal_arguments() {
+    let t = Setup::new();
+    let help = t.ok(&["mainframe", "--help"]);
+    assert!(help.starts_with("mainframe"));
+    assert_eq!(t.ok(&["cellar", "--help"]), help);
+    let doctor = t.ok(&["doctor", "--help"]);
+    assert!(doctor.contains("--mainframe <mainframe>"));
+    for text in [t.ok(&["--help"]), help, doctor] {
+        assert!(text.contains("mainframe"));
+        assert_eq!(text.matches("cellar").count(), 1);
+        assert!(text.lines().last().unwrap().contains("cellar"));
+    }
+    put(t.home.join("notes/CONTEXT.md"), "# Notes");
+    for flag in ["--cellar", "--mainframe"] {
+        assert!(t.ok(&["doctor", flag, "notes"]).contains("mainframe: ok\n"));
+    }
+    write_program(
+        &t.root.join("clients/obsidian"),
+        "#!/bin/sh\necho \"$@\"\n",
+        0o700,
+    );
+    for group in ["cellar", "mainframe"] {
+        let args = ["--json", group, "obsidian", "--", "search", "--json"];
+        assert_eq!(t.ok(&args), "search --json\n");
+        t.check(&[group, "obsidian", "--", "delete"], "not read-only");
     }
 }
 
