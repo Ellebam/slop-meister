@@ -473,7 +473,11 @@ The command first checks the tag, the run, the files and both signatures. If one
 
 ### The spare way over our own Mac
 
-This is the spare way to release Ikarus. Use it only when GitHub has no Mac for the tag. Our own Mac then tests, builds and signs the release. We have never tried signing and publishing this way with a real release. The Mac test failed in our only trial. The fix ran on Linux only. It has not run on a Mac yet.
+Use this route only when GitHub has no Mac for the tag. Our own Mac runs the tests and builds the Mac file. The owner signs both files on that Mac.
+
+On 26 December 2026 we ran the full Mac job on a local tag. We simulated GitHub’s replies and used a stand-in Linux file. We signed both files with a throwaway key. A private copy of `--publish` verified both signatures and wrote the checksums. We checked the sums separately and stopped before the first install. The unmodified command continues straight to installation.
+
+No real release has used this route yet. The rehearsal left out the download from GitHub, signing with the release key and Touch ID, installation and first replies on both hosts, and publication.
 
 The command has three parts. Each part needs a clean checkout at the tag on the Mac and a signed-in GitHub CLI. The build also needs Rust, Node.js and the network. Each part stops when the tag points to a different commit on GitHub or is not on `main`. It also stops when the tag has a `mac` job that ran and failed on GitHub.
 
