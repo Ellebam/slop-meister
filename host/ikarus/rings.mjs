@@ -4,7 +4,7 @@ import {TAU, exp, abs, min, max, clamp, lerp} from './gl.mjs';
 // How the window looks. wide: 0 is a tall phone, 1 a computer screen, 2 a very flat window such as a phone on its side. small: 1 is a phone, 0 a large screen.
 // The aspect counts on a log scale, so halving and doubling the width weigh the same. A flat window loses much of its height to the two bars, so that part counts on top.
 const TALL = 390 / 844, BARS = 161, share = (v, from, to) => clamp(Math.log(v / from) / Math.log(to / from), 0, 1);
-export const shapeOf = (w, h) => ({wide: share(w / h, TALL, 1.6) + share(w / max(120, h - BARS), 2.1, 3.7), small: clamp((720 - min(w, h)) / 290, 0, 1)});
+export const shapeOf = (w, h) => ({wide: share(w / h, TALL, 1.6) + share(w / max(120, h - BARS), 2.1, 3.7), small: clamp((720 - min(w, h)) / 290, 0, 1), low: h > w && w <= 430 ? clamp(844 - h, 0, 300) + (w < 385 ? 40 : 0) : 0}); // low: the pixels that an upright phone is shorter than a common one, its lower bar has one more row when it is narrow
 // A small screen shows every object a little larger.
 export const sizeOf = small => 1 + .2 * small;
 // The camera looks from higher up at a tall window, at the rings more than at the tree, and at the computers with their agents most of all.

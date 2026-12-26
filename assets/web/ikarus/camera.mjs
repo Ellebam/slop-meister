@@ -184,9 +184,9 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
   // The shape of the window has a goal, and the rings glide to it. With reduced motion, and before the first picture, the new places are taken at once.
   function syncLayout() {
     const upright = innerHeight > innerWidth * 1.05, ph = isPhoneScene(), turned = upright !== W.portrait || ph !== W.phone; W.portrait = upright; W.phone = ph;
-    const goal = shapeOf(innerWidth, innerHeight); if (goal.wide === W.shape.wide && goal.small === W.shape.small) return;
+    const goal = shapeOf(innerWidth, innerHeight); if (goal.wide === W.shape.wide && goal.small === W.shape.small && goal.low === (W.shape.low || 0)) return;
     if (!E.reduce && E.drawnFrames) { shaping = true; if (turned && W.mode !== 'project') goHome(); return; } // a turned phone shows the whole tree or all computers again, also after a drag
-    E.fling?.off(); W.reshape(goal.wide, goal.small, OK, E.reduce);
+    E.fling?.off(); W.reshape(goal.wide, goal.small, OK, E.reduce, goal.low);
     // Agents go round the place where their planet or computer stands now, so they follow after it.
     for (const agents of [false, true]) { if (agents) W.place(OK, E.reduce); for (const o of W.objs) if (!o.route && (o.type === 'agent') === agents) { o.x = o.tx; o.y = o.ty; o.z = o.tz; } } E.fling?.step(0);
     lastTree = treeKey(); zmaxAt = -9; if (turned && W.mode !== 'project' || !cs.manual && !W.sel) goHome();
@@ -200,7 +200,7 @@ export function createCameraRig({E, W, cam, cs, ptrs, isPhoneScene, dz, board, O
   }
   function stepShape(dt) {
     if (shown) { const rest = spring(shown, shownSpeed, {w: cam.w, h: cam.h, ...cs.m, lens: 0}, dt); cam.fov = 2 * Math.atan(TV * exp(shown.lens)); if (rest) shown = null; cs.rest = false; gliding(); }
-    if (shaping) { const next = {...W.shape}; shaping = !spring(next, shapeSpeed, shapeOf(innerWidth, innerHeight), dt); W.reshape(next.wide, next.small, OK, E.reduce); lastTree = treeKey(); gliding(); }
+    if (shaping) { const next = {low: 0, ...W.shape}; shaping = !spring(next, shapeSpeed, shapeOf(innerWidth, innerHeight), dt); W.reshape(next.wide, next.small, OK, E.reduce, next.low); lastTree = treeKey(); gliding(); }
   }
 
   function easeTo(target, rate, snap) {

@@ -41,6 +41,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
   // a label keeps clear of other labels and of every other object's disc (and its own avatar/core disc when anchor is outside)
   const free = (x, y, w, h, own, over) => { if (x < 3 || y < 3 || x + w > iw - 3 || y + h > ih - 3) return false; for (const r of placed) if (x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]) return false;
     for (const d of discs) { if (over && !d.hw) continue;
+      if (d.round && stands(own) && !own.span) { const [cx, cy, rx, ry] = d.round; if (hypot(max(x - cx, 0, cx - x - w) / rx, max(y - cy, 0, cy - y - h) / ry) < 1) return false; } // in the Machine view it keeps off the whole round instead
       if (stands(own) && (d.a.turn || d.a.anchor) && (!own.span || d.a.route)) continue; // a name that stands never dodges what passes, but the name of a computer keeps off the agents that go round
       if (d.hw && d.a !== own) { if (x < d.x + d.hw && x + w > d.x - d.hw && y < d.y + d.hh && y + h > d.y - d.hh) return false; continue; }
       if (d.a === own || d.x + d.r <= x || d.x - d.r >= x + w || d.y + d.r <= y || d.y - d.r >= y + h) continue;
@@ -180,13 +181,15 @@ export function addLabels(E, g2, {cs, ui, icons}) {
       if (a.drawn && a.vis > .2) discs.push({a, x: a.drawn.x, y: a.drawn.y, r: a.drawn.r + 2});
       discs.push({a, x: p.x, y: p.y, r: bossMode ? a.r * p.s : a.r * p.s * (W.mode === 'machine' ? 1.1 : .45)}); }
     for (const o of W.objs) { if (o.type === 'agent') continue; const p = raw(o, .2); if (p) discs.push({a: o, x: p.x, y: p.y, ...block(o) && {hw: o.r * p.s * .8 + 2, hh: o.r * p.s * (1.5 * Math.abs(Math.cos(cam.pitch)) + .5 * Math.abs(Math.sin(cam.pitch))) + 2}, r: o.type === 'core' ? min(o.r * p.s * .45, 22) : o.r * p.s * .65}); }
+    if (W.mode === 'machine') for (const d of discs) { const o = d.a; if (!o.span || o.route) continue; const at = (u, v) => cam.project(o.x + Math.cos(cam.yaw) * u * o.span + Math.sin(cam.yaw) * v * o.span, o.y, o.z - Math.sin(cam.yaw) * u * o.span + Math.cos(cam.yaw) * v * o.span), far = at(0, -1), low = at(0, 1), side = at(1, 0);
+      if (far && low && side) d.round = [d.x, (far.y + low.y) / 2, Math.abs(side.x - d.x), Math.abs(low.y - far.y) / 2]; }
     const shown = a => { const p = P(a); return p && p.x >= m.l && p.x <= iw - m.r && p.y >= m.t && p.y <= ih - m.b; };
     // The agent that you tapped gets its mark first, so a crowd cannot take it, then red waits.
     const waiting = W.agents.filter(a => a.state === 'wait' && (!E.follow || E.inFocus(a)) && shown(a)).sort((a, b) => (b === W.sel) - (a === W.sel) || attention(a) - attention(b) || (a.id < b.id ? -1 : 1));
     const cp = W.core ? raw(W.core, -1) : null;
     // Names that stand come first, so nothing that moves can push them away. In Boss the planets stand too, and their names go before those of the computers beside them.
     if (stands(W.sel)) selected();
-    if (ui.labels) places(bossMode ? ['project', 'hub', 'machine'] : W.mode === 'machine' ? ['machine', 'hub', 'core'] : ['hub', 'machine']);
+    if (ui.labels) places(bossMode ? ['project', 'hub', 'machine'] : W.mode === 'machine' ? ['machine', 'core', 'hub'] : ['hub', 'machine']);
     // In the Machine view the mark goes further out in small steps, with a thin line to its agent. It never covers another agent there, only the mark of the agent that you tapped may do so.
     const [rings, step] = W.mode === 'machine' ? [20, 12] : [NEED_RINGS, RING];
     for (const a of waiting) { const p = P(a), off = a.r * p.s * 1.7 + 8; for (let k = 0; k < (W.mode === 'machine' && a !== W.sel ? 1 : 2) * rings && !chip(NEED_WORDS[a.why], p.x, p.y, off + step * (k % rings), color(a), true, 1, a, a, k >= rings, k % rings && W.mode === 'machine' ? a.r * p.s * 1.3 : 0); k++); }

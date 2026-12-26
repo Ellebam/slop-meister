@@ -27,14 +27,16 @@ const picture = page => page.evaluate(async () => { const E = window.__ikarus, {
 
 for (const count of [1, 2, 5]) test(`${count === 1 ? 'one computer' : count + ' computers'} with more than thirty agents on a phone and on a wide screen: large, apart, with their data, and no name or mark covers an agent`, {timeout: 150000}, async () => {
   const ikarus = await start(count);
-  try { await Promise.all([[390, 844], [1440, 900]].map(async ([width, height]) => {
-    const context = await browser.newContext({viewport: {width, height}}), page = await context.newPage(), errors = [], at = `${count} at ${width}`; page.setDefaultTimeout(60000); page.on('pageerror', error => errors.push(error.message)); await saved(context, 'machine');
+  // The third window has a font with wide letters, as some computers have, and the fourth is a small phone.
+  try { await Promise.all([[390, 844], [1440, 900], [390, 844, 'monospace'], [360, 740]].map(async ([width, height, font]) => {
+    const context = await browser.newContext({viewport: {width, height}}), page = await context.newPage(), errors = [], at = `${count} at ${width}${font ? ' in ' + font : ''}`; page.setDefaultTimeout(60000); page.on('pageerror', error => errors.push(error.message)); await saved(context, 'machine');
+    if (font) await context.addInitScript(font => addEventListener('DOMContentLoaded', () => { document.body.style.fontFamily = font; }), font);
     await page.goto(ikarus.origin + '/'); await clearSoftware3d(page); await page.waitForFunction(n => window.__ikarus.W.machines.length === n && window.__ikarus.W.agents.length > 30, count); await rest(page);
     assert.equal(await page.evaluate(() => window.__ikarus.W.mode), 'machine', at); assert.equal(await page.locator('#controls button[data-mode="machine"]').getAttribute('aria-pressed'), 'true', at);
     // Six moments of one round. The agents move, so the names must find a new free place each time.
     for (let n = 0; n < 6; n++) { await page.evaluate(() => { const {W} = window.__ikarus; W.epoch += 13; W.place(3.6); for (const a of W.agents) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } }); const seen = await picture(page);
-      assert.deepEqual(seen.covers, [], `${at}, moment ${n}`); assert.ok(seen.names.includes('approval'), `${at}: the mark is missing`);
-      for (const [id, label, cpu, memory] of COMPUTERS.slice(0, count)) { const m = seen.blocks.find(b => b.id === id); assert.ok(seen.names.includes(label), `${at}: ${label} has no name`); assert.ok(m.vis > .95 && m.size > 12, `${at}: ${label} is small, ${m.size}`);
+      assert.deepEqual(seen.covers, [], `${at}, moment ${n}`); assert.ok(seen.names.includes('approval'), `${at}: the mark is missing`); if (width > 360) for (const name of ['Fleet heart', 'You', 'Vault']) assert.ok(seen.names.includes(name), `${at}: ${name} has no name`);
+      for (const [id, label, cpu, memory] of COMPUTERS.slice(0, count)) { const m = seen.blocks.find(b => b.id === id); assert.ok(seen.names.includes(label), `${at}: ${label} has no name`); assert.ok(m.vis > .95 && m.size > 12 * Math.min(1, width / 390), `${at}: ${label} is small, ${m.size}`);
         if (cpu) assert.ok(seen.texts.includes(`up · CPU ${cpu} % · memory ${memory} %`), `${at}: ${label} shows no load`); else assert.ok(seen.texts.includes('unknown'), `${at}: ${label} does not say that it gives no answer`);
         assert.ok(m.l > -2 && m.r < seen.w + 2 && m.t > seen.top - 2 && m.b < seen.bottom, `${at}: ${label} leaves the window`); for (const o of seen.blocks) if (o !== m) assert.ok(m.r <= o.l + 1 || o.r <= m.l + 1 || m.b <= o.t + 1 || o.b <= m.t + 1, `${at}: ${label} covers ${o.id}`); }
       assert.ok(!seen.texts.some(t => /-task-/.test(t)), `${at}: an agent has its name on the map`); if (width > 1000) for (const plot of PLOTS) assert.equal(seen.names.filter(t => t === plot).length, Math.min(count, 2), `${at}: ${plot} stands once at each computer that has it`); }

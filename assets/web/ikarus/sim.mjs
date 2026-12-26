@@ -133,10 +133,10 @@ export function createWorld(opts) {
     m.r = m.tr = 3.8 * k; m.span = n ? far + 2.2 * k : 5.6 * k;
   }
   function layoutMachines() {
-    const {wide, small} = W.shape, k = sizeOf(small), tall = min(1, wide), flat = max(0, wide - 1), list = W.machines, pair = list.length > 2 ? 2 : 1, {you, vault} = W.hubs;
+    const {wide, small, low = 0} = W.shape, k = sizeOf(small), tall = min(1, wide), flat = max(0, wide - 1), list = W.machines, pair = list.length > 2 ? 2 : 1, {you, vault} = W.hubs;
     for (const p of W.projects) p.tvis = 0; for (const m of list) crewRound(m, k);
     // The window in pixels, as far as its shape tells. The lines under a computer have a fixed size in pixels, so they need more room in a small picture.
-    const asp = .462 * Math.pow(3.463, tall) * (1 + flat), side = 690 - 300 * small, pw = side * max(1, asp), ph = side / min(1, asp) - 185;
+    const asp = .462 * Math.pow(3.463, tall) * (1 + flat), side = 690 - 300 * small, pw = side * max(1, asp), ph = max(200, side / min(1, asp) - 185 - low);
     let foot = 5, spots = [], box = null;
     for (let i = 0; i < 4; i++) { spots = spread(list.map(m => m.span + .8 * k + foot / 2)); box = [0, 1].map(n => [min(-14 * k * (1 - n), ...spots.map(s => s[n] - s[2])), max(14 * k * (1 - n), ...spots.map(s => s[n] + s[2]))]);
       foot = 46 / .84 / min(pw / (box[0][1] - box[0][0] + 12 * k), ph / .84 / (box[1][1] - box[1][0] + 20 * k)); }
@@ -174,8 +174,8 @@ export function createWorld(opts) {
     side(OUTER.slice(0, 3), 1, end(sorted.length - half)); side(OUTER.slice(3), -1, end(half));
   }
   // The window changed its shape: everything moves by exactly the change of its place, so nothing lags and nothing jumps.
-  W.reshape = function (wide, small, orbitK, still) {
-    const f = sizeOf(small) / sizeOf(W.shape.small), was = W.objs.map(o => [o.tx, o.ty, o.tz]); W.shape = {wide, small};
+  W.reshape = function (wide, small, orbitK, still, low = 0) {
+    const f = sizeOf(small) / sizeOf(W.shape.small), was = W.objs.map(o => [o.tx, o.ty, o.tz]); W.shape = {wide, small, low};
     if (f !== 1) for (const o of W.objs) o.r *= f;
     W.layout(W.mode); W.place(orbitK, still);
     W.objs.forEach((o, i) => { if (o.route) return; o.x += o.tx - was[i][0]; o.y += o.ty - was[i][1]; o.z += o.tz - was[i][2]; });
