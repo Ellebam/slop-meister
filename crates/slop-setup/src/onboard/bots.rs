@@ -81,7 +81,7 @@ pub(super) fn job(
     let original = std::str::from_utf8(prior.as_deref().unwrap_or(header.as_bytes()))
         .map_err(io::Error::other)?;
     if prior.is_some() {
-        let manifest = bots::parse(&overlay, root, original, None)?;
+        let manifest = bots::parse(&overlay, root, original, None, true)?;
         if let Some(bot) = manifest.bots.iter().find(|b| b.name.get_ref() == name) {
             if bot.plots.iter().map(|s| s.get_ref()).eq(&plots) {
                 return Ok(());
@@ -164,7 +164,7 @@ pub(super) fn job(
         "{original}\n[[bots]]\n{}",
         toml::to_string(&entry).map_err(io::Error::other)?
     );
-    bots::parse(&overlay, root, &updated, Some((&entry.job, &text)))?;
+    bots::parse(&overlay, root, &updated, Some((&entry.job, &text)), true)?;
     if job.try_exists()? {
         if read(&job, false)? != text.as_bytes() {
             return Err(io::Error::other(

@@ -55,6 +55,12 @@ The command reads committed data only, checks and renders it privately, then swi
 
 Run `ikarus render --rollback` to swap back to the prior copy and revision. Repeating the same refresh keeps that backup. Each new switch saves the previous files in a private `overlay-backup-*` directory. The `overlay.previous` file identifies the latest backup and checksums. If either copy changed, save your edits separately and restore the expected files before retrying. After interruption, check both copies and their revision markers before any further changes. After rollback, preview and install again if you applied the newer files.
 
+### When a worker still uses an older version
+
+Before writing, `ikarus render --overlay`, `ikarus render --rollback` and `ikarus install` ask each stored version still used by a worker on this host if it can read the overlay and still finds the planets of its workers. An ordinary restart runs the version that started the worker. That version reads today's overlay. If one cannot, the command stops, changes nothing, and names the version, workers and file. For `bots.toml` it also names the line. Correct the overlay or restart those workers with `--redispatch --upgrade`, then run the same command again.
+
+A worker whose folder is gone counts as finished and is skipped. When a stored version is gone, was changed or cannot answer at all, the command goes on and names it with its workers in the output. `ikarus install --diff` and `ikarus install --rollback` do not ask. Up to 1.2.0, a skill name in `bots.toml` that the version does not know stops the restart of a worker. Later versions restart it. An install still refuses the name.
+
 ## macOS job logs
 
 Before enabling or updating generated jobs such as `slop-meter`, `slop-weekly` and `slop-glean`, check that `~/Library/Logs` is a real directory you own and can write to. Other users must not be able to change its contents. Prepare two regular files per job, for example `slop-weekly.out` for output and `slop-weekly.err` for errors. Only your account should be able to read or write them. Stop if a path uses a link or has unexpected ownership or permissions.

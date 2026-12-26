@@ -115,6 +115,7 @@ pub fn run(root: &Path, check: bool) -> io::Result<String> {
 
 pub(crate) mod bots;
 mod sources;
+pub(crate) mod stored;
 use slop_policy::api::Client;
 
 type Destination = (&'static str, &'static str, &'static str);

@@ -116,16 +116,18 @@ pub(crate) fn path(overlay: &Path) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn load(home: &Path, root: &Path) -> io::Result<Option<Manifest>> {
-    load_at(&overlay(home)?, root)
+    load_at(&overlay(home)?, root, true)
 }
 
-pub(crate) fn load_at(overlay: &Path, root: &Path) -> io::Result<Option<Manifest>> {
+/// Only a bot needs its skills. The start of a worker reads the same list without `skills`, so a name that a newer
+/// version brought does not stop it.
+pub(crate) fn load_at(overlay: &Path, root: &Path, skills: bool) -> io::Result<Option<Manifest>> {
     let text = match source(&path(overlay)?) {
         Ok(data) => data,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    parse(overlay, root, &text, None).map(Some)
+    parse(overlay, root, &text, None, skills).map(Some)
 }
 
 pub(crate) fn parse(
@@ -133,6 +135,7 @@ pub(crate) fn parse(
     root: &Path,
     text: &str,
     proposed: Option<(&str, &str)>,
+    skills: bool,
 ) -> io::Result<Manifest> {
     let manifest_path = path(overlay)?;
     let error = |offset: usize, why: &str| {
@@ -254,7 +257,10 @@ pub(crate) fn parse(
             };
             // Both names of a renamed skill are good, also when only a private version is here.
             if !safe_name(id)
-                || !(known(id) || known(folder) || workspace::old_name(folder).is_some_and(known))
+                || skills
+                    && !(known(id)
+                        || known(folder)
+                        || workspace::old_name(folder).is_some_and(known))
             {
                 return Err(error(skill.span().start, "unknown skill"));
             }

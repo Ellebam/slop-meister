@@ -1,4 +1,4 @@
-use super::{Tree, workspace};
+use super::{Tree, stored, workspace};
 use crate::{config, install, quality::read};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use slop_core::{lock::Lock, paths::Paths, process, release::Digest, validate::is_git_sha};
@@ -232,8 +232,9 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         .or(previous.as_deref())
         .ok_or_else(|| io::Error::other("no previous overlay"))?;
     let next = fingerprint(stage)?;
+    let mut reply = stored::check(&paths, &stage.join("overlay"))?;
     let release = Digest::of(&std::env::current_exe()?)?;
-    let (dist, _) = workspace::produce_at(&paths, &release, &stage.join("overlay"))
+    let (dist, _) = workspace::produce_at(&paths, &release, &stage.join("overlay"), true)
         .map_err(|_| io::Error::other("invalid overlay or private render failed"))?;
     if fingerprint(&root)? != current || fingerprint(stage)? != next {
         return Err(io::Error::other(CHANGED));
@@ -255,5 +256,6 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
             switch(&root, stage)?;
         }
     }
-    Ok(format!("private overlay rendered in {}", dist.display()))
+    reply.insert(0, format!("private overlay rendered in {}", dist.display()));
+    Ok(reply.join("\n"))
 }

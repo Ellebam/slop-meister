@@ -23,7 +23,11 @@ pub const COMMANDS: &[Command] = &[
 
 pub(crate) mod bots;
 pub(crate) mod skills;
-use crate::{config, quality::read, render::workspace};
+use crate::{
+    config,
+    quality::read,
+    render::{stored, workspace},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use slop_core::{lock::Lock, paths::Paths};
@@ -557,7 +561,13 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
         return Err(io::Error::other("choose --all or a selection"));
     }
     let home = config::home()?;
-    let result = select(
+    // A preview writes nothing, and a rollback restores what was there.
+    let notes = if preview || rollback.is_some() {
+        vec![]
+    } else {
+        stored::check(&Paths::new(&home)?, &config::bots::overlay(&home)?)?
+    };
+    let mut result = select(
         &home,
         &Distribution::resolve(&home, &std::env::current_dir()?, rollback)?,
         preview,
@@ -572,6 +582,9 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
     )?;
     if drift && result != "no changes" {
         return Err(io::Error::other(result));
+    }
+    for note in notes {
+        result = format!("{result}\n{note}");
     }
     Ok(result)
 }
