@@ -32,7 +32,9 @@ fn snapshot(s: &Session, base: &str) -> Result<String> {
     let index = tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?;
     let git = |args: &[&str]| {
         ship::output(
-            ship::git_command(s.repo(), args)?.env("GIT_INDEX_FILE", index.path().join("index")),
+            ship::git_command(s.repo())?
+                .args(args)
+                .env("GIT_INDEX_FILE", index.path().join("index")),
         )
     };
     git(&["read-tree", base])?;

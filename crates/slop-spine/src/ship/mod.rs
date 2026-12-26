@@ -92,22 +92,20 @@ pub fn output_with_limit(cmd: &mut Command, limit: usize) -> Result<String> {
 pub fn output(cmd: &mut Command) -> Result<String> {
     output_with_limit(cmd, OUTPUT_LIMIT)
 }
-/// Use the same objects and parents as the push, including when building a temporary index.
-pub(crate) fn git_command(repo: &Path, args: &[&str]) -> Result<Command> {
+pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
+    output_with_limit(child(repo, "git")?.args(args), GIT_OUTPUT_LIMIT)
+}
+
+/// Pin an existing checkout and the objects and parents that a push sends.
+/// Repository discovery and creation must still let Git find the worktree.
+pub(crate) fn git_command(repo: &Path) -> Result<Command> {
     let mut cmd = child(repo, "git")?;
     cmd.env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null")
-        .args(args);
-    // Clone creates its own worktree. All other operations belong to the pinned checkout.
-    if args.first() != Some(&"clone") {
-        cmd.env("GIT_WORK_TREE", repo);
-    }
+        .env("GIT_WORK_TREE", repo);
     Ok(cmd)
 }
 
-pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
-    output_with_limit(&mut git_command(repo, args)?, GIT_OUTPUT_LIMIT)
-}
 use crate::{candidate::oid, home, lock::Session};
 use serde_json::Value;
 use slop_core::api::release::Digest;
@@ -305,17 +303,15 @@ pub fn push(s: &Session, id: &str, name: &str) -> Result<()> {
     // Settings can redirect a plain address, so this push uses a remote name that none can match.
     let once = format!("slop-{:x}", RandomState::new().build_hasher().finish());
     output(
-        git_command(
-            s.repo(),
-            &["push", "--no-follow-tags", "--no-recurse-submodules"],
-        )?
-        // A plain hex source can also name a local branch.
-        .args([&once, &format!("{id}^{{object}}:{name}")])
-        .env("GIT_CONFIG_COUNT", "2")
-        .env("GIT_CONFIG_KEY_0", format!("remote.{once}.url"))
-        .env("GIT_CONFIG_VALUE_0", format!("{once}:"))
-        .env("GIT_CONFIG_KEY_1", format!("url.{saved}.pushInsteadOf"))
-        .env("GIT_CONFIG_VALUE_1", format!("{once}:")),
+        git_command(s.repo())?
+            .args(["push", "--no-follow-tags", "--no-recurse-submodules"])
+            // A plain hex source can also name a local branch.
+            .args([&once, &format!("{id}^{{object}}:{name}")])
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", format!("remote.{once}.url"))
+            .env("GIT_CONFIG_VALUE_0", format!("{once}:"))
+            .env("GIT_CONFIG_KEY_1", format!("url.{saved}.pushInsteadOf"))
+            .env("GIT_CONFIG_VALUE_1", format!("{once}:")),
     )?;
     if remote(s, name)?.as_deref() != Some(id) {
         return Err("push unconfirmed".into());
