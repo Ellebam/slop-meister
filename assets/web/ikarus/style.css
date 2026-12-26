@@ -158,6 +158,13 @@ body.touch .orca-btn{font-size:14px}
 #card-body ul{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:12.5px}
 #card-body li time{margin-left:auto;color:var(--mute);font-size:11px;white-space:nowrap}
 #card-body h3{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);font-weight:600}
+/* A page whose scripts did not arrive cannot say so itself. This note shows without a script after ten seconds, and app.mjs takes it away. */
+#noload{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center;z-index:9;background:#02030a;animation:noload 0s 10s both}
+#noload.now{animation:none}
+#noload.part{inset:auto 0 calc(var(--sab) + 156px);width:fit-content;max-width:calc(100vw - 32px);margin:auto;padding:12px 20px;gap:4px;border-radius:14px;background:rgba(8,12,26,.92)}
+#noload p{margin:0}
+#noload a{min-width:140px;text-decoration:none}
+@keyframes noload{from{visibility:hidden}to{visibility:visible}}
 #nogl{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;z-index:9;background:#02030a}
 body.touch .x{width:44px;height:44px}
 body.touch #board-tools button{min-height:44px;font-size:14px}

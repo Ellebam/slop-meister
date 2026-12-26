@@ -157,7 +157,7 @@ The collectors run outside the web server, as the agent account. The Mac sends w
 
 The browser side only serves GET routes, checks the Host and Origin headers, serves files from a fixed list, shows every name as text and sends a content security policy that allows connections only to the viewer and the board. Question text is shown as text or as Markdown with HTML escaped and links to http and https only.
 
-Fixed limits keep one busy machine from starving another. A snapshot holds at most 1,000 events in 512 KiB, the viewer keeps three minutes of events per machine and allows 20 connections, and it cuts a stream that blocks for two seconds.
+Fixed limits keep one busy machine from starving another. A snapshot holds at most 1,000 events in 512 KiB, the viewer keeps three minutes of events per machine, and it cuts a stream that blocks for two seconds. It accepts 128 connections besides the open streams and works on 20 answers at a time. Further requests wait up to five seconds for their turn.
 
 A paused collector keeps its place in each session file and sends the backlog later. A failed send tries the same snapshot again. When something is lost anyway, such as a replaced file, the page marks the gap.
 
