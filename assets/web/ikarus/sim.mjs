@@ -159,7 +159,7 @@ export function createWorld(opts) {
   W.place = function (orbitK, still) { const time = W.epoch + W.t, clock = still ? 0 : turnAt(time), jump = cos(clock - W.clock) < .9995; W.clock = clock; turnPlots();
     if (jump) for (const p of W.projects) if (p.turn && !p.route) { p.x = p.tx; p.y = p.ty; p.z = p.tz; }
     for (const a of W.agents) { const an = a.anchor; if (!an) continue; const g = a.oang + (still ? a.held : time) * a.ospeed * orbitK, dx = cos(g) * a.orad, dz = sin(g) * a.orad, z = dz * cos(a.otilt), c = cos(a.onode), n = sin(a.onode);
-      a.tx = an.x + dx * c + z * n; a.ty = an.y + dz * sin(a.otilt); a.tz = an.z - dx * n + z * c; if (jump && !a.route) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } } };
+      a.tx = an.x + dx * c + z * n; a.ty = an.y + dz * sin(a.otilt); a.tz = an.z - dx * n + z * c; a.seen = [an.x, an.y, an.z]; if (jump && !a.route) { a.x = a.tx; a.y = a.ty; a.z = a.tz; } } };
 
   // ---- actions
   const local = a => W.mode === 'project' && a.bot && a.seat || a.project;
@@ -234,6 +234,10 @@ export function createWorld(opts) {
 // The plots a bot oversees, which the plot layout stands side by side with the bot between them.
 // A bot that oversees several projects holds them together, by bot name. The service sends the table, so the page starts with none.
 export const OVERSEES = {};
+// The name that a person reads for a planet, by its key. The service sends the table. `name` of a planet stays the key, for every comparison, order and saved state.
+export const PLANETS = {};
+export const planetName = key => Object.hasOwn(PLANETS, key) ? PLANETS[key] : key;
+export const shownName = o => o.type === 'project' ? planetName(o.name) : o.name;
 export const byName = (a, b) => a.name.localeCompare(b.name, 'en', {sensitivity: 'base'}) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const TIER = {top: 10, mid: 3, step: 4.2};
 // The rows of the tree: tops (dispatchers), cols (one column each, in left-to-right order) and crew (the agents of each column in its order).

@@ -4,7 +4,7 @@ import {makeMix} from './theme.mjs';
 import {boot} from './ui.mjs';
 import {liveWorld} from './world.mjs';
 import {NAMED, PALETTE} from './frames.mjs';
-import {OVERSEES} from './sim.mjs';
+import {OVERSEES, PLANETS} from './sim.mjs';
 
 const demo = new URLSearchParams(location.search).has('demo'), button = document.getElementById('b-demo');
 button.setAttribute('aria-pressed', String(demo));
@@ -126,8 +126,9 @@ if (demo) {
       let overseesChanged = false;
       for (const [name, slot] of own(config.colours)) if (Number.isInteger(slot) && slot >= 0 && slot < PALETTE.length) NAMED[name.toLowerCase()] = slot;
       for (const [name, projects] of own(config.oversees)) if (Array.isArray(projects)) { OVERSEES[name] = projects.filter(item => typeof item === 'string'); overseesChanged = true; }
+      for (const [key, name] of own(config.planets)) if (typeof name === 'string' && name) PLANETS[key] = name;
       E.configReady = true;
-      E.resetHues?.();
+      E.resetHues?.(); E.markDirty?.();
       if (overseesChanged && world) { if (E.relayout) E.relayout(); else { world.layout(world.mode); E.markDirty?.(); } }
       if (typeof config.board === 'string' && config.board) {
         decisionsLoading = true;

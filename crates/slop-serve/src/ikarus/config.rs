@@ -12,7 +12,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use slop_core::api::hex;
-use std::{env, io::Read, path::PathBuf, sync::LazyLock};
+use std::{collections::BTreeMap, env, io::Read, path::PathBuf, sync::LazyLock};
 
 static BOT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-zA-Z][a-zA-Z0-9_-]{0,63}$").unwrap());
@@ -39,6 +39,53 @@ fn table(key: &str) -> Result<Value> {
     }
     Ok(obj)
 }
+
+static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\P{C}{1,40}$").unwrap());
+
+// The names that a person reads for the planets, by planet key. The key stays the name in every other place.
+// The reason goes to the log here, because a service that fails to start only says that a setting is wrong.
+pub(crate) fn planets() -> Result<Value> {
+    let names = env::var("IKARUS_PLANETS").unwrap_or_default();
+    check_planets(&names).map_err(|why| {
+        eprintln!("Invalid IKARUS_PLANETS: {why}");
+        "planets".into()
+    })
+}
+
+// Two planets that read the same are refused, in capitals too, because the map writes capitals.
+fn check_planets(names: &str) -> std::result::Result<Value, String> {
+    let names = if names.is_empty() { "{}" } else { names };
+    let table = serde_json::from_str::<Value>(names)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or("it is no JSON object from planet key to display name.")?;
+    let mut seen = BTreeMap::new();
+    for (key, name) in table.as_object().into_iter().flatten() {
+        if !PROJECT.is_match(key) {
+            return Err(format!("{key:?} is no planet key."));
+        }
+        let name = text(name);
+        if name != name.trim() || !NAME.is_match(name) {
+            return Err(format!(
+                "the display name of planet {key:?} must have 1 to 40 visible characters and no space at its ends."
+            ));
+        }
+        let same = name.to_lowercase().to_uppercase().to_lowercase();
+        if let Some(first) = seen.insert(same.clone(), key) {
+            return Err(format!(
+                "the planets {first:?} and {key:?} have the same display name {name:?}."
+            ));
+        }
+        if same != *key && table.get(&same).is_some() {
+            return Err(format!(
+                "the display name {name:?} of planet {key:?} is the key of the planet {same:?}."
+            ));
+        }
+    }
+    // Only a server that has the setting sends it, so every other answer stays as it was.
+    Ok(if seen.is_empty() { Value::Null } else { table })
+}
+
 fn site(value: &str, hosted: bool) -> Result<()> {
     let url = value.parse::<hyper::Uri>()?;
     let domain = url.host().ok_or("host")?;
@@ -169,7 +216,11 @@ impl Config {
             "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'{}; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             board.as_ref().map(|b| format!(" {b}")).unwrap_or_default()
         );
-        let client = json!({"board":board,"colours":colours,"oversees":oversees});
+        let mut client = json!({"board":board,"colours":colours,"oversees":oversees});
+        let planets = planets()?;
+        if !planets.is_null() {
+            client["planets"] = planets;
+        }
         let (_, renderer) = dil::asset(dil::RENDERER).ok_or("renderer")?;
         let (digest, integrity) = release(WEB, renderer)?;
         let version = json!({
@@ -267,4 +318,48 @@ fn damaged_viewer_assets_fail_integrity() {
         .unwrap()
         .gzip;
     assert!(!check(&asset, renderer));
+}
+
+#[test]
+fn planets_that_read_the_same_are_refused() {
+    let no = |names: &str, why: &str| assert_eq!(check_planets(names).unwrap_err(), why, "{names}");
+    for same in ["Ikarus", "IKARUS"] {
+        let names = json!({"garden":"Ikarus","shed":same}).to_string();
+        let why =
+            format!("the planets \"garden\" and \"shed\" have the same display name {same:?}.");
+        no(&names, &why);
+    }
+    no(
+        r#"{"garden":"Straße","shed":"Strasse"}"#,
+        "the planets \"garden\" and \"shed\" have the same display name \"Strasse\".",
+    );
+    no(
+        r#"{"garden":"Shed","shed":"Barn"}"#,
+        "the display name \"Shed\" of planet \"garden\" is the key of the planet \"shed\".",
+    );
+    no(
+        r#"{"garden":"Straße","shed":"STRAẞE"}"#,
+        "the planets \"garden\" and \"shed\" have the same display name \"STRAẞE\".",
+    );
+    no(
+        r#"{"garden":"Straße","strasse":"Barn"}"#,
+        "the display name \"Straße\" of planet \"garden\" is the key of the planet \"strasse\".",
+    );
+    for names in ["[]", "1", "{"] {
+        no(
+            names,
+            "it is no JSON object from planet key to display name.",
+        );
+    }
+    no(r#"{"Garden":"x"}"#, "\"Garden\" is no planet key.");
+    let long = "x".repeat(41);
+    for name in ["", " x", "x ", "a\nb", "a\u{202e}b", &long] {
+        no(
+            &json!({"garden":name}).to_string(),
+            "the display name of planet \"garden\" must have 1 to 40 visible characters and no space at its ends.",
+        );
+    }
+    assert!(check_planets("").unwrap().is_null() && check_planets("{}").unwrap().is_null());
+    let good = json!({"garden":"Garden","shed":long[1..]});
+    assert_eq!(check_planets(&good.to_string()).unwrap(), good);
 }

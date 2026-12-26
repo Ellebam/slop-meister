@@ -409,6 +409,9 @@ pub(super) fn local(home: &Path, port: u16, actions: bool) {
         .2
         .contains("Decision board")
     );
+    // Only a board that has the display names sends them.
+    let planets = json!({"garden":"Ikarus"});
+    assert_eq!(b.page().get("planets"), actions.then_some(&planets));
     actions::check(&b, actions);
     assert_eq!(b.call("stop", json!({}))["stopped"], true);
 }

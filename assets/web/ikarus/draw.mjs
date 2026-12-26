@@ -1,6 +1,6 @@
 // Ikarus page, part 3: the drawing helpers that the theme uses.
 import {TAU, sin, cos, abs, min, max, clamp} from './gl.mjs';
-import {stateKey} from './sim.mjs';
+import {stateKey, shownName} from './sim.mjs';
 
 const ringCache = new Map();
 const unitRing = n => { let u = ringCache.get(n); if (!u) { u = new Float32Array((n + 1) * 2); for (let i = 0; i <= n; i++) { const a = TAU * i / n; u[i * 2] = cos(a); u[i * 2 + 1] = sin(a); } ringCache.set(n, u); } return u; };
@@ -116,7 +116,7 @@ export function addPlayback(E, $, select) {
     const f = E.follow.flight = W.flights.find(x => x.rec && x.rec === pair)
       || W.flights.find(x => x.from === a || x.to === a);
     if (f) pair = f.rec;
-    const text = f ? (f.back ? 'Reply' : 'Request') + ' · ' + f.from.name + ' → ' + f.to.name : 'Focus · ' + a.name;
+    const text = f ? (f.back ? 'Reply' : 'Request') + ' · ' + shownName(f.from) + ' → ' + shownName(f.to) : 'Focus · ' + a.name;
     if (status.textContent !== text) status.textContent = text;
   }
   E.exitPlayback = exit;

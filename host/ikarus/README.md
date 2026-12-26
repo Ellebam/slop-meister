@@ -63,6 +63,8 @@ A bot shows its own image in a frame of its own colour, and every other agent sh
 
 In the Planet view, pull or throw any planet, computer, agent, outside service, the Vault or You. Let go and its own centre catches it: an agent swings round its planet, everything else on its own orbit round the heart. It is back in its orbit after 7 to 9 seconds. The others leave their course a little and swing back. In the full view it stays inside the picture. Throw fast to send it farther, or catch it in flight. With reduced motion, it glides straight back.
 
+A short pull makes only a small curve beside the thing's place. A farther throw swings all the way around the planet or the heart in the middle of the map. A thing in your hand falls back when you switch windows, even with the mouse button still down. **Show all** and the Home key also release it and bring back the whole view.
+
 A planet takes its agents along. Pull the line of the inner ring to move You, the Vault and the computers together. On a phone, rest a finger on the line first.
 
 The heart stays in the middle. Pull it or an empty place to turn the view. On a keyboard, focus the picture. M picks a thing, the arrow keys pull it, and Enter, Space or Escape lets go. The page saves nothing of it, and every thing comes home.
@@ -119,6 +121,7 @@ The code names no machine, account or bot. Each process reads its names from the
 | `IKARUS_BOARD_ORIGIN` | The remote decision board's HTTPS address, for Decisions |
 | `IKARUS_DISPATCHER` | The name of your dispatcher bot, if you have one |
 | `IKARUS_COLOURS`, `IKARUS_OVERSEES` | Optional JSON objects, from bot name to colour index and from bot name to the planets it looks after |
+| `IKARUS_PLANETS` | Optional JSON object mapping planet keys to display names (1 to 40 characters), such as `{"garden":"The Garden"}`. Display names replace keys everywhere on the page. Unlisted planets show their key. The service stops at start if two names are the same or differ only in capitals, or if a name is another listed planet's key. |
 | `IKARUS_SLOPMEISTER` | The absolute path to `slop`, for the progress bars, Done today and the questions for one more review |
 
 The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.

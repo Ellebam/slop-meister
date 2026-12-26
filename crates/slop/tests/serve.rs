@@ -159,6 +159,7 @@ fn local_board() {
             .args(["serve", "board", "--local"]);
         if actions {
             command.arg("--config").arg(home.join("local.json"));
+            command.env("IKARUS_PLANETS", r#"{"garden":"Ikarus"}"#);
         } else {
             let config = home.join(".config/slop");
             std::fs::create_dir_all(&config).unwrap();

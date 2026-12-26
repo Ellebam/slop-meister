@@ -84,6 +84,22 @@ fn viewer_and_receiver_reveal() {
 }
 
 #[test]
+fn two_planets_with_one_display_name_stop_the_viewer_with_the_reason() {
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let out = sandbox
+        .command(SLOP)
+        .args(["serve", "ikarus", "--port", "0"])
+        .env("IKARUS_HOST", "pine")
+        .env("IKARUS_STATE_DIR", sandbox.home())
+        .env("IKARUS_PLANETS", r#"{"garden":"Ikarus","shed":"Ikarus"}"#)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(error.starts_with("Invalid IKARUS_PLANETS: the planets \"garden\" and \"shed\" have the same display name \"Ikarus\"."), "{error}");
+}
+
+#[test]
 fn refuse_unselected_or_malformed_input_without_replacing_state() {
     let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
     let dir = sandbox.home().join("state");

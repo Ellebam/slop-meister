@@ -1,6 +1,7 @@
 // What Decisions shows: the queue, the question in the pane, the receipt bar under the header, and the short part in the card of an agent that asks.
 // Every text of a question goes through decisions-md.mjs, and every name through esc, so the board can put no markup into the page.
 import {esc, inline, table, md} from './decisions-md.mjs';
+import {planetName} from './sim.mjs';
 import {LIMIT, KIND, count, form, foot, keys} from './decisions-form.mjs';
 
 const {min, max, round, floor} = Math;
@@ -26,7 +27,7 @@ export function view(D) { const {E, W, S, $, dz, scroll, bar, chip, cq, card} = 
   const isKnownBot = q => Boolean(D.agent(q)?.bot || q.run?.startsWith('bot:'));
   const plotOf = q => { const name = plotNameOf(q); return name ? W.projects.find(p => p.name === name) : null; };
   const plotChip = q => { const name = plotNameOf(q); if (!name && isKnownBot(q)) return '';
-    const p = plotOf(q); return `<span class="plot${p ? '' : ' np'}" title="${name ? 'Planet ' + esc(name) : 'Asked from no planet'}">${cluster(p ? TINT[p.idx % 5] : '')}<span class="pn">${esc(name || 'no planet')}</span></span>`; };
+    const p = plotOf(q); return `<span class="plot${p ? '' : ' np'}" title="${name ? 'Planet ' + esc(planetName(name)) : 'Asked from no planet'}">${cluster(p ? TINT[p.idx % 5] : '')}<span class="pn">${esc(name ? planetName(name) : 'no planet')}</span></span>`; };
   const plotMark = q => { const p = plotOf(q); return cluster(p ? TINT[p.idx % 5] : 'var(--mute)'); };
   // the bot that asks, or the bot that the asking agent works for, with its picture from the Ikarus server
   const botChip = q => { const a = D.agent(q), b = a && (a.bot ? a : a.boss?.bot ? a.boss : null), name = b && esc(b === a ? nameOf(q) : b.name.replace(/^bot:/, ''));
@@ -35,7 +36,7 @@ export function view(D) { const {E, W, S, $, dz, scroll, bar, chip, cq, card} = 
   const stateOf = q => { const s = S.sent[q.n]; return s ? (s.how === 'removed' ? 'gone' : 'done') : q.closed ? 'gone' : q.kind === 'action' ? 'fail' : 'need'; };
 
   function list() { const cur = D.shown(), o = D.order(), s = D.Q.filter(q => S.sent[q.n]), shut = D.Q.filter(q => q.closed && !S.sent[q.n]);
-    const tip = q => { const name = plotNameOf(q); return `${nameOf(q)} asks${name ? ' · planet ' + name : isKnownBot(q) ? '' : ' · no planet'}`; };
+    const tip = q => { const name = plotNameOf(q); return `${nameOf(q)} asks${name ? ' · planet ' + planetName(name) : isKnownBot(q) ? '' : ' · no planet'}`; };
     const row = q => `<button type="button" class="row qrow" data-q="${q.n}" data-state="${stateOf(q)}" aria-current="${q === cur}" title="${esc(tip(q) + ' · ' + KIND[q.kind])}"><i class="dot"></i>${plotMark(q)}<span class="n">${inline(q.title, false)}</span><span class="s">${S.sort === 'agent' ? '' : `<span class="who">${esc(nameOf(q))}</span>`}<span class="no">No. ${q.n}</span> · <span class="wd">${S.sent[q.n] ? word(q.n) : q.closed ? 'closed' : age(q)}</span></span></button>`;
     const grp = (t, m, rows) => `<section class="grp"><h3><span class="gt">${t}</span><span class="gm">${m}</span></h3>${rows}</section>`;
     return (S.sort === 'agent' ? [...new Set(o.map(D.whoKey))].map(k => { const l = o.filter(q => D.whoKey(q) === k); return grp(esc(nameOf(l[0])), `${l.length} open · ${age(l[0])}`, l.map(row).join('')); }).join('') : grp('Wait for you', `${o.length} open`, o.map(row).join('')))

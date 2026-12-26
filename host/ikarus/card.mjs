@@ -1,4 +1,6 @@
 // Ikarus details card renderer. All text goes in through textContent.
+import {shownName} from './sim.mjs';
+
 const TOOLS = {claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity'};
 const TOK_TOOLS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['antigravity', 'Antigravity']];
 const fmtTok = n => n < 1000 ? String(n)
@@ -117,9 +119,9 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
   let lastCardKey = '';
   return function fillCard() {
     const o = W.sel; orcaLink(o); if (!o) { lastCardKey = ''; return; }
-    setTxt($('card-title'), o.name);
+    setTxt($('card-title'), shownName(o)); $('card-title').classList.toggle('whole', o.type === 'project');
     const sig = o.type === 'agent'
-      ? [o.id, o.name, o.tool, o.machine.name, o.project.name, repoSuffix(o), o.state, o.why, W.stateWord(o), o.bot, typeof o.progress === 'number' ? round(o.progress * 100) : '', o.stage, o.model, o.stepAt ? W.since(o.stepAt) : '', o.startAt ? W.since(o.startAt) : '', o.over, o.overP, o.boss?.name, o.lead ? W.agents.filter(x => x.boss === o && !x.faded).length : 0, o.tokenUse ? `${o.tokenUse.claude || 0},${o.tokenUse.codex || 0},${o.tokenUse.antigravity || 0}` : '', ...KINDS.map(([k]) => o.cnt[k]), ...o.recent.slice(0, 4).map(r => r.label + ':' + round(W.t - r.t))].join('\0')
+      ? [o.id, o.name, o.tool, o.machine.name, shownName(o.project), repoSuffix(o), o.state, o.why, W.stateWord(o), o.bot, typeof o.progress === 'number' ? round(o.progress * 100) : '', o.stage, o.model, o.stepAt ? W.since(o.stepAt) : '', o.startAt ? W.since(o.startAt) : '', o.over, o.overP, o.boss?.name, o.lead ? W.agents.filter(x => x.boss === o && !x.faded).length : 0, o.tokenUse ? `${o.tokenUse.claude || 0},${o.tokenUse.codex || 0},${o.tokenUse.antigravity || 0}` : '', ...KINDS.map(([k]) => o.cnt[k]), ...o.recent.slice(0, 4).map(r => r.label + ':' + round(W.t - r.t))].join('\0')
       : o.type === 'project'
         ? [o.id, o.name, W.projText(o), round((W.projProgress(o) ?? -1) * 100), ...W.agents.filter(a => a.project === o && !a.faded).map(a => a.name + ':' + W.stateWord(a))].join('\0')
         : o.type === 'machine'
@@ -131,7 +133,7 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
     lastCardKey = sig;
     const out = [];
     if (o.type === 'agent') {
-      out.push(el('p', 'sub', (o.bot ? 'Orca bot · ' : '') + (TOOLS[o.tool] || 'unknown tool') + ' · ' + o.machine.name + ' · planet ' + o.project.name + repoSuffix(o)));
+      out.push(el('p', 'sub', (o.bot ? 'Orca bot · ' : '') + (TOOLS[o.tool] || 'unknown tool') + ' · ' + o.machine.name + ' · planet ' + shownName(o.project) + repoSuffix(o)));
       out.push(el('p', 'st' + (o.state === 'wait' ? (['failed', 'approval'].includes(o.why) ? ' fail' : ' need') : ''), W.stateWord(o)));
       if (o.state === 'wait' && WAIT_WHY[o.why]) out.push(el('p', 'sub', WAIT_WHY[o.why]));
       if (o.state === 'done') out.push(el('p', 'sub', 'The task is done. Next it docks, or gets more work.'));

@@ -122,9 +122,11 @@ fn local(path: Option<&String>) -> Result<Value> {
     if !m.is_dir() || m.uid() != me || m.mode() & 0o777 != 0o700 {
         return Err("unsafe local state".into());
     }
+    // The page of this board shows the same planet names as the Star Map. They come from the environment, because an older board refuses a new key in its settings file.
+    let planets = crate::ikarus::planets()?;
     Ok(
         json!({"mode":"local","origin":format!("http://127.0.0.1:{port}"),"actions":cfg["actions"]==true,
-        "ikarus_origins":cfg["ikarus_origins"],"store":dir.join("board.sqlite3"),"agent_socket":dir.join("agent.sock"),"agent_user":me.to_string()}),
+        "ikarus_origins":cfg["ikarus_origins"],"store":dir.join("board.sqlite3"),"agent_socket":dir.join("agent.sock"),"agent_user":me.to_string(),"planets":planets}),
     )
 }
 

@@ -89,7 +89,7 @@ test('the page may connect to the decision board only where the setting names it
   assert.throws(()=>configuration({...hosted,IKARUS_BOARD_ORIGIN:'http://board.example.test'}),/HTTPS/);
   // the value goes into a header, so only a bare origin passes
   for(const value of ["https://board.example.test; script-src *",'https://board.example.test/x','https://user:pass@board.example.test'])assert.throws(()=>configuration({...hosted,IKARUS_BOARD_ORIGIN:value}),/Invalid/,value);
-  for(const [settings,connect,body] of [[named,"connect-src 'self' https://board.example.test:8443;",'{"board":"https://board.example.test:8443","colours":{},"oversees":{}}'],[config,"connect-src 'self';",'{"board":null,"colours":{},"oversees":{}}']]){
+  for(const [settings,connect,body] of [[named,"connect-src 'self' https://board.example.test:8443;",'{"board":"https://board.example.test:8443","colours":{},"oversees":{}}'],[config,"connect-src 'self';",'{"board":null,"colours":{},"oversees":{}}'],[configuration({...hosted,IKARUS_PLANETS:'{"garden":"Ikarus"}'}),"connect-src 'self';",'{"board":null,"colours":{},"oversees":{},"planets":{"garden":"Ikarus"}}']]){
     const server=createServer(()=>({sessions:[],events:[],hosts:[]}),settings);
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const address=`http://127.0.0.1:${server.address().port}`;
     try {
