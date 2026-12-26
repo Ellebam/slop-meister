@@ -1,13 +1,20 @@
 use super::*;
 use crate::browser::input::exchange;
-use prompt::{COVERED, Prompt};
+use prompt::{COVERED, PERSONAL, Prompt, WORK};
 use regex::Regex;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 const DEVICE: &str = "AUTHENTICATOR_DEVICE_ERROR";
 const NUMBER: &str = "AUTHENTICATOR_NO_MATCH_NUMBER";
+const CODE: &str = "AUTHENTICATOR_NO_REQUEST_CODE";
 const UNKNOWN: &str = "AUTHENTICATOR_UNCONFIRMED";
+
+/// Android's whole answer when the phone has no keyboard window. A shorter one proves nothing.
+const NO_KEYBOARD: [&str; 2] = [
+    "Bad window command, or no windows match: InputMethod",
+    "Use -h for help.",
+];
 
 struct Device<'a> {
     adb: &'a str,
@@ -50,6 +57,13 @@ impl Device<'_> {
             .map_err(|_| DEVICE)?;
         String::from_utf8(out).map_err(|_| DEVICE)
     }
+    fn check(&self) -> Result<()> {
+        let name = self.call(&["emu", "avd", "name"], b"")?;
+        if name.lines().next() != Some("authenticator") {
+            return Err("AUTHENTICATOR_WRONG_DEVICE");
+        }
+        Ok(())
+    }
     fn screen(&self) -> Result<String> {
         self.call(&["exec-out", "uiautomator", "dump", "/dev/tty"], b"")
     }
@@ -60,7 +74,8 @@ impl Device<'_> {
         )?;
         Ok(())
     }
-    fn keyboard(&self) -> Result<Option<i32>> {
+    /// `typed` says that a field was in use, so a keyboard window must exist.
+    fn keyboard(&self, typed: bool) -> Result<Option<i32>> {
         static VISIBLE: std::sync::LazyLock<Regex> =
             std::sync::LazyLock::new(|| Regex::new("isVisible=(true|false)").unwrap());
         static REGION: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
@@ -74,6 +89,7 @@ impl Device<'_> {
         match states.as_slice() {
             ["isVisible=false"] => return Ok(None),
             ["isVisible=true"] => {}
+            [] if !typed && text.lines().eq(NO_KEYBOARD) => return Ok(None),
             _ => return Err(COVERED),
         }
         let mut areas = REGION.captures_iter(&text);
@@ -85,6 +101,19 @@ impl Device<'_> {
         }
         Ok(Some(y))
     }
+}
+
+/// The code of a personal request. Only the known sentence of the page counts. Its end can name a
+/// purpose in ordinary words, never a second code, an address or another sentence.
+fn request_code(sentence: &str) -> Option<&str> {
+    static SENTENCE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(concat!(
+            "^Approve request ([A-Z0-9]{4,8}) on your Microsoft Authenticator app",
+            r"(?: to(?: [A-Z]?[a-z]+(?:['’-][a-z]+)*)+)?\.$"
+        ))
+        .unwrap()
+    });
+    Some(SENTENCE.captures(sentence)?.get(1)?.as_str())
 }
 
 pub(super) fn approve(
@@ -104,14 +133,15 @@ pub(super) fn approve(
     }
     let device = Device { adb, host };
     let page = challenge(browser, account, NUMBER, &[ORIGIN, LIVE])?;
+    if page["origin"] == LIVE {
+        return personal(browser, account, &device, &page);
+    }
     let number = page["number"]
         .as_str()
         .filter(|s| matches!(s.len(), 2 | 3) && s.bytes().all(|b| b.is_ascii_digit()))
         .ok_or(NUMBER)?;
-    if device.call(&["emu", "avd", "name"], b"")?.lines().next() != Some("authenticator") {
-        return Err("AUTHENTICATOR_WRONG_DEVICE");
-    }
-    device.tap(Prompt::parse(&device.screen()?)?.target(account, None, None)?)?;
+    device.check()?;
+    device.tap(Prompt::parse(&device.screen()?, WORK)?.target(account, None, None)?)?;
     device.call(
         &["shell", r#"read -r n; input text "$n""#],
         format!("{number}\n").as_bytes(),
@@ -119,12 +149,12 @@ pub(super) fn approve(
     if challenge(browser, account, NUMBER, &[ORIGIN, LIVE])? != page {
         return Err(NUMBER);
     }
-    let keyboard = device.keyboard()?;
-    let target = Prompt::parse(&device.screen()?)?.target(account, Some(number), keyboard)?;
+    let keyboard = device.keyboard(true)?;
+    let target = Prompt::parse(&device.screen()?, WORK)?.target(account, Some(number), keyboard)?;
     device.tap(target).map_err(|_| UNKNOWN)?;
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
-        if Prompt::parse(&device.screen().map_err(|_| UNKNOWN)?)
+        if Prompt::parse(&device.screen().map_err(|_| UNKNOWN)?, WORK)
             .map_err(|_| UNKNOWN)?
             .complete()?
         {
@@ -133,4 +163,86 @@ pub(super) fn approve(
         std::thread::sleep(Duration::from_secs(1));
     }
     Err(UNKNOWN)
+}
+
+/// A personal request has a code to compare and no number to type.
+fn personal(
+    browser: &mut Browser,
+    account: &str,
+    device: &Device,
+    page: &Value,
+) -> Result<&'static str> {
+    let code = page["number"].as_str().and_then(request_code).ok_or(CODE)?;
+    device.check()?;
+    Prompt::parse(&device.screen()?, PERSONAL)?.personal(account, code, None)?;
+    if challenge(browser, account, CODE, &[LIVE])? != *page {
+        return Err(CODE);
+    }
+    let keyboard = device.keyboard(false)?;
+    let target = Prompt::parse(&device.screen()?, PERSONAL)?.personal(account, code, keyboard)?;
+    device.tap(target).map_err(|_| UNKNOWN)?;
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        let screen = device.screen().map_err(|_| UNKNOWN)?;
+        // The phone alone does not prove an approval, so the page must have moved on too.
+        if Prompt::parse(&screen, PERSONAL)
+            .map_err(|_| UNKNOWN)?
+            .closed()
+            && look(browser, UNKNOWN).is_ok_and(|now| now["number"] != page["number"])
+        {
+            return Ok("AUTHENTICATOR_APPROVED");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Err(UNKNOWN)
+}
+#[test]
+fn takes_only_a_whole_code_from_the_known_sentence() {
+    let known = "Approve request K7XQ2 on your Microsoft Authenticator app to access sensitive information.";
+    let ending = |end: &str| known.replace(" to access sensitive information.", end);
+    for end in [
+        " to access sensitive information.",
+        ".",
+        " to sign in to your Microsoft account.",
+    ] {
+        assert_eq!(request_code(&ending(end)), Some("K7XQ2"), "{end}");
+    }
+    for end in [
+        "",
+        " to",
+        " to.",
+        " now.",
+        " to sign in",
+        " to replace K7XQ3.",
+        " to replace ABCDE.",
+        " to sign in. Or use another way.",
+        " to sign in..",
+        " to sign in as tester@example.test.",
+        " to sign in at example.test.",
+        " to sign in\nnow.",
+    ] {
+        assert_eq!(request_code(&ending(end)), None, "{end}");
+    }
+    for code in [
+        "",
+        "K7X",
+        "k7xq2",
+        "K7 XQ2",
+        "K7-XQ2",
+        "K7XQ2 K7XQ2",
+        "K7XQ2K7XQ",
+        "\u{212a}7XQ2",
+    ] {
+        assert_eq!(request_code(&known.replace("K7XQ2", code)), None, "{code}");
+    }
+    for text in [
+        "K7XQ2".into(),
+        format!("Not you? {known}"),
+        format!("{known} Or K7XQ3."),
+        format!("{known}\n"),
+        known.replace("Approve", "Deny"),
+        known.replace("Microsoft ", ""),
+    ] {
+        assert_eq!(request_code(&text), None, "{text}");
+    }
 }

@@ -25,26 +25,23 @@ const LIVE: &str = "https://login.live.com";
 type Result<T> = std::result::Result<T, &'static str>;
 
 // Restrict the read to the sign-in page and its displayed account. Never return page text
-// or a driver diagnostic to the caller.
+// or a driver diagnostic to the caller. The personal page counts only what it shows once.
 const READ: &str = r##"() => {
-    const names = {
-        "https://login.microsoftonline.com": ["#displayName, #userDisplayName", "#idRichContext_DisplaySign"],
-        "https://login.live.com": ["#userDisplayName", "#displaySign"],
-    }[location.origin];
-    return JSON.stringify(!names ? {} : {
+    const first = names => document.querySelector(names);
+    const once = names => document.querySelectorAll(names).length === 1 ? first(names) : null;
+    const [find, account, number] = {
+        "https://login.microsoftonline.com": [first, "#displayName, #userDisplayName", "#idRichContext_DisplaySign"],
+        "https://login.live.com": [once, "#bannerText", '[data-testid="description"]'],
+    }[location.origin] ?? [];
+    return JSON.stringify(!find ? {} : {
         origin: location.origin, path: location.pathname,
-        account: document.querySelector(names[0])?.innerText?.trim(),
-        field: !!document.querySelector("#idTxtBx_SAOTCC_OTC"),
-        number: document.querySelector(names[1])?.innerText?.trim()
+        account: find(account)?.innerText?.trim(),
+        field: !!first("#idTxtBx_SAOTCC_OTC"),
+        number: find(number)?.innerText?.trim()
     });
 }"##;
 
-fn challenge(
-    browser: &mut Browser,
-    account: &str,
-    refusal: &'static str,
-    origins: &[&str],
-) -> Result<Value> {
+fn look(browser: &mut Browser, refusal: &'static str) -> Result<Value> {
     let out = browser.page(&["eval", READ]).map_err(|_| refusal)?;
     let raw = out
         .split_once("### Result\n")
@@ -52,7 +49,15 @@ fn challenge(
         .ok_or(refusal)?
         .0;
     let encoded: String = serde_json::from_str(raw).map_err(|_| refusal)?;
-    let page: Value = serde_json::from_str(&encoded).map_err(|_| refusal)?;
+    serde_json::from_str(&encoded).map_err(|_| refusal)
+}
+fn challenge(
+    browser: &mut Browser,
+    account: &str,
+    refusal: &'static str,
+    origins: &[&str],
+) -> Result<Value> {
+    let page = look(browser, refusal)?;
     if !origins.iter().any(|origin| page["origin"] == *origin)
         || page["path"]
             .as_str()

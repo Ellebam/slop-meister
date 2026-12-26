@@ -30,13 +30,31 @@ function screen(s) {
   ).join('') + '</hierarchy>'
 }
 
+// The phone with a personal request. Each read of the screen takes the next state, and the last one stays.
+const names = {account:'PLACEHOLDER_account', code:'PLACEHOLDER_code', approve:'PLACEHOLDER_approve'}
+function personal(s, args) {
+  if (args[0] === 'exec-out') {
+    const nodes = s.signed && !s.stuck ? [{id:'done',text:'Done'}] : s.screens.length > 1 ? s.screens.shift() : s.screens[0]
+    return '<?xml version="1.0"?><hierarchy>' + nodes.map(({id,text='',enabled=true,app='com.azure.authenticator'},i) =>
+      `<node package="${app}" text="${text}" enabled="${enabled}" resource-id="${app}:id/${id}" bounds="[0,${i*50}][50,${(i+1)*50}]" />`
+    ).join('') + '</hierarchy>'
+  }
+  // Everything else than one press on the button is a fault, above all typing.
+  assert.deepEqual(args.slice(0,4), ['shell','input','tap','25'])
+  s.taps.push(args[4])
+  if (s.broken) return 'canary'
+  s.signed = true
+  return ''
+}
+
 function device(s, {args, input}) {
   assert.deepEqual(args.splice(0,2), ['-s','emulator-5554'])
+  if (s.screens && ['exec-out','input'].some(word => args.includes(word))) return personal(s,args)
   switch (args.join(' ')) {
-    case 'emu avd name': return 'authenticator'
+    case 'emu avd name': return s.device ?? 'authenticator'
     case 'exec-out uiautomator dump /dev/tty': return screen(s)
-    case 'shell dumpsys window InputMethod': return s.test === 'covered'
-      ? 'isVisible=true touchable region=SkRegion((0,150,50,200))' : 'isVisible=false'
+    case 'shell dumpsys window InputMethod': return s.window ?? (s.test === 'covered'
+      ? 'isVisible=true touchable region=SkRegion((0,150,50,200))' : 'isVisible=false')
   }
   if (args.slice(0,3).join(' ') === 'shell input tap') {
     s.tapped = true
@@ -57,8 +75,10 @@ function device(s, {args, input}) {
 
 function reply(s, route, data) {
   if (route === '/device') return device(s,data)
+  if (route === '/page' && s.pages) return s.signed && !s.waiting ? {origin:live, path:'/next', elements:{}}
+    : s.pages.length > 1 ? s.pages.shift() : s.pages[0]
   if (route === '/page') return {
-    origin: s.entered && s.moved || s.origin, path:'/test',
+    origin: s.origin, path:'/test',
     elements: s.elements ?? {userDisplayName:account, idTxtBx_SAOTCC_OTC:'', idRichContext_DisplaySign:s.number},
   }
   assert.equal(route, '/fill')
@@ -76,10 +96,8 @@ function reply(s, route, data) {
 
 // Runs the page script of the program itself against a page that has only these elements.
 function look(script, {origin,path,elements}) {
-  const document = {querySelector: list => {
-    const id = list.split(', ').map(s => s.slice(1)).find(id => id in elements)
-    return id === undefined ? null : {innerText:elements[id]}
-  }}
+  const all = list => list.split(', ').flatMap(s => elements[s] ?? elements[s.slice(1)] ?? []).map(innerText => ({innerText}))
+  const document = {querySelector: list => all(list)[0] ?? null, querySelectorAll: all}
   return new Function('location','document','return ('+script+')()')({origin,pathname:path},document)
 }
 
@@ -254,7 +272,96 @@ async function gone(invoke, home, state, runtime, browser) {
   fs.writeFileSync(owner,saved,{mode:0o600})
 }
 
-async function test(binary, home, state, runtime, server, s) {
+// A personal account. The page and the phone name the account and the same code, and nothing is typed.
+const LANES = 4
+async function approvals(lane, binary, home, state, runtime, server, s) {
+  const {invoke} = await prepare(binary,home,state,runtime,server,s)
+  const code = 'K7' + randomBytes(2).toString('hex').toUpperCase().slice(0,3), wrong = 'X' + code.slice(1)
+  const sentence = (code,end=' to access sensitive information.') => `Approve request ${code} on your Microsoft Authenticator app${end}`
+  const banner = '#bannerText', text = '[data-testid="description"]'
+  const page = (elements={}, change={}) => ({origin:live, path:'/ppsecure/post.srf',
+    elements:{[banner]:account, [text]:sentence(code), '[data-testid="title"]':'Approve sign-in request', ...elements}, ...change})
+  const asked = (change={}) => Object.keys(names).filter(name => change[name] !== null)
+    .map(name => ({id:names[name], text:{account,code,approve:'Approve'}[name], ...change[name]}))
+  const none = 'AUTHENTICATOR_NO_REQUEST_CODE', number = 'AUTHENTICATOR_NO_MATCH_NUMBER'
+  const person = 'AUTHENTICATOR_WRONG_ACCOUNT', differs = 'AUTHENTICATOR_WRONG_REQUEST_CODE'
+  const prompt = 'AUTHENTICATOR_NO_PROMPT', unsure = 'AUTHENTICATOR_UNCONFIRMED'
+  const keys = 'AUTHENTICATOR_KEYBOARD_COVERS'
+  const gone = 'Bad window command, or no windows match: InputMethod\nUse -h for help.'
+  const at = origin => ({pages:[page({},{origin})]})
+  const on = (...pages) => ({pages}), phone = (...screens) => ({screens})
+  const cases = [
+    ['the real page','AUTHENTICATOR_APPROVED',{},1],
+    ['another purpose in the sentence','AUTHENTICATOR_APPROVED',on(page({[text]:sentence(code,' to sign in.')})),1],
+    ['another subdomain',number,at('https://account.live.com')],
+    ['a deeper host',number,at('https://a.login.live.com')],
+    ['a longer host',number,at('https://login.live.com.example.org')],
+    ['plain http',number,at('http://login.live.com')],
+    ['another port',number,at('https://login.live.com:8443')],
+    ['wrong account on the page',person,on(page({[banner]:other}))],
+    ['longer account on the page',person,on(page({[banner]:'a'+account}))],
+    ['no account on the page',person,on(page({[banner]:[]}))],
+    ['two accounts on the page',person,on(page({[banner]:[account,account]}))],
+    ['account in the old place',person,on(page({[banner]:[],userDisplayName:account,displaySign:'42'}))],
+    ['personal names on the work host',person,at(origin)],
+    ['no code on the page',none,on(page({[text]:[]}))],
+    ['two codes on the page',none,on(page({[text]:[sentence(code),sentence(code)]}))],
+    ['two codes in the sentence',none,on(page({[text]:sentence(code+' '+code)}))],
+    ['a second code in the purpose',none,on(page({[text]:sentence(code,` to replace ${wrong}.`)}))],
+    ['a second sentence',none,on(page({[text]:sentence(code)+' Or use another way.'}))],
+    ['an address in the purpose',none,on(page({[text]:sentence(code,` to sign in as ${account}.`)}))],
+    ['a page that only looks similar',none,on(page({[text]:`Enter ${code} in your Microsoft Authenticator app.`}))],
+    ['a number instead of the code',none,on(page({[text]:'42',displaySign:'42',idRichContext_DisplaySign:'42'}))],
+    ['wrong account on the phone',person,phone(asked({account:{text:other}}))],
+    ['empty account on the phone',person,phone(asked({account:{text:''}}))],
+    ['no account on the phone',prompt,phone(asked({account:null}))],
+    ['wrong code on the phone',differs,phone(asked({code:{text:wrong}}))],
+    ['a part of the code on the phone',differs,phone(asked({code:{text:code.slice(0,-1)}}))],
+    ['the code in a longer word on the phone',differs,phone(asked({code:{text:code+'A'}}))],
+    ['empty code on the phone',differs,phone(asked({code:{text:''}}))],
+    ['no code on the phone',prompt,phone(asked({code:null}))],
+    ['no request on the phone',prompt,phone([{id:'list',text:account+' '+code}])],
+    ['two requests on the phone',prompt,phone([...asked(),...asked()])],
+    ['another request beside this one',prompt,phone([...asked(),...asked({account:null,approve:null,code:{text:wrong}})])],
+    ['a request for a work account',prompt,phone([{id:'titleTextView'},{id:'auth_message_text_view',text:account},
+      {id:'auth_enter_correct_num_text_input'},{id:'positiveButton',text:'Yes'}])],
+    ['another app with the same names',prompt,phone(asked().map(node => ({...node,app:'com.example.app'})))],
+    ['another app over the request',prompt,phone([...asked(),{id:'overlay',app:'com.example.app'}])],
+    ['no button',prompt,phone(asked({approve:null}))],
+    ['a button that is off','AUTHENTICATOR_BUTTON_DISABLED',phone(asked({approve:{enabled:false}}))],
+    ['a covered button',keys,{test:'covered',screens:[[{id:'top'},...asked()]]}],
+    ['no keyboard window','AUTHENTICATOR_APPROVED',{window:gone},1],
+    ['a cut answer about the keyboard',keys,{window:gone.split('\n')[0]}],
+    ['an empty answer about the keyboard',keys,{window:''}],
+    ['a failed answer about the keyboard','AUTHENTICATOR_DEVICE_ERROR',{window:'canary'}],
+    ['another device','AUTHENTICATOR_WRONG_DEVICE',{device:'other'}],
+    ['the code changes on the page',none,on(page(),page({[text]:sentence(wrong)}))],
+    ['the code leaves the page',none,on(page(),page({[text]:[]}))],
+    ['the account changes on the page',person,on(page(),page({[banner]:other}))],
+    ['the address changes',none,on(page(),page({},{path:'/other'}))],
+    ['the host changes',none,on(page(),page({userDisplayName:account},{origin}))],
+    ['the code changes on the phone',differs,phone(asked(),asked({code:{text:wrong}}))],
+    ['the request closes before the press',prompt,phone(asked(),[{id:'list'}])],
+    ['the press fails',unsure,{broken:true},1],
+    ['the page still waits after the press',unsure,{waiting:true},1],
+    ['the request stays after the press',unsure,{stuck:true},1],
+  ]
+  for (const [name,result,change,taps=0] of cases.filter((_,i) => i % LANES === lane)) {
+    Object.assign(s,{test:name,pages:[page()],screens:[asked()],device:undefined,window:undefined,broken:false,waiting:false,stuck:false,
+      signed:false,submitted:false,taps:[],...change})
+    const {stdout,stderr} = await invoke(['authenticator','approve',state,'--account',account])
+    assert.deepEqual(JSON.parse(stdout),{result},name)
+    assert.equal(s.taps.length,taps,name)
+    assert.equal(s.submitted,false,name)
+    for (const value of [code,wrong,account,other,'Approve']) assert.ok(!(stdout+stderr).includes(value),name)
+  }
+  Object.assign(s,{pages:[page({idTxtBx_SAOTCC_OTC:''})],taps:[],submitted:false})
+  const {stdout} = await invoke(['authenticator','code',state,'--account',account])
+  assert.deepEqual(JSON.parse(stdout),{result:'AUTHENTICATOR_NO_CODE_PAGE'})
+  assert.equal(s.submitted,false)
+}
+
+async function prepare(binary, home, state, runtime, server, s) {
   const profile = basename(runtime)
   const env = {PATH:home+':'+process.env.PATH,HOME:home,SLOPMEISTER_SESSION_WORKSPACE:process.cwd()}
   const invoke = args => exec(binary,args,{env,timeout:60000}).catch(e => e)
@@ -271,6 +378,11 @@ async function test(binary, home, state, runtime, server, s) {
   await once(s.browser,'listening')
   const owner = state+'/owner.json'
   fs.writeFileSync(owner,JSON.stringify({profile,worktree:process.cwd(),own:'owned',mode:'playwright',filtered:true}),{mode:0o600})
+  return {env,invoke,owner,profile,socket}
+}
+
+async function test(binary, home, state, runtime, server, s) {
+  const {env,invoke,owner,profile,socket} = await prepare(binary,home,state,runtime,server,s)
   for (const test of ['other','foreign','expired','code','mismatch','broken','match']) {
     Object.assign(s,{test,code:String(randomInt(100000,1000000)),number:String(randomInt(100,1000)),
       signed:false,tapped:false,presses:0,submitted:false,entered:'',taps:[],
@@ -292,37 +404,6 @@ async function test(binary, home, state, runtime, server, s) {
     assert.equal(s.tapped,['match','broken'].includes(test))
     assert.equal(s.presses,s.tapped ? 1 : 0)
     assert.equal(s.submitted,['code','expired'].includes(test))
-  }
-  // One more host with its own elements. Every refusal comes before YES, which is at 175.
-  const page = number => ({userDisplayName:account, displaySign:number})
-  const none = 'AUTHENTICATOR_NO_MATCH_NUMBER'
-  for (const [test,result,change] of [
-    ['match','AUTHENTICATOR_APPROVED',{}],
-    ['subdomain',none,{origin:'https://account.live.com'}],
-    ['deeper',none,{origin:'https://a.login.live.com'}],
-    ['longer',none,{origin:'https://login.live.com.example.org'}],
-    ['plain',none,{origin:'http://login.live.com'}],
-    ['port',none,{origin:'https://login.live.com:8443'}],
-    ['wrong','AUTHENTICATOR_WRONG_ACCOUNT',{elements:{userDisplayName:other,displaySign:'42'}}],
-    ['nobody','AUTHENTICATOR_WRONG_ACCOUNT',{elements:{displaySign:'42'}}],
-    ['numberless',none,{elements:{userDisplayName:account}}],
-    ['worknames',none,{elements:{userDisplayName:account,idRichContext_DisplaySign:'42'}}],
-    ['livenames',none,{origin,elements:page('42')}],
-    ['mismatch','AUTHENTICATOR_WRONG_ACCOUNT',{}],
-    ['two','AUTHENTICATOR_NO_PROMPT',{}],
-    ['moved',none,{moved:origin,elements:{...page('42'),idRichContext_DisplaySign:'42'},number:'42'}],
-    ['covered','AUTHENTICATOR_KEYBOARD_COVERS',{}],
-    ['code','AUTHENTICATOR_NO_CODE_PAGE',{elements:{...page('42'),idTxtBx_SAOTCC_OTC:''}}],
-  ]) {
-    const number = String(randomInt(10,100))
-    Object.assign(s,{test,number,origin:live,elements:page(number),moved:undefined,
-      signed:false,tapped:false,submitted:false,entered:'',taps:[],...change})
-    const {stdout,stderr} = await invoke(['authenticator',test === 'code' ? 'code' : 'approve',state,'--account',account])
-    assert.deepEqual(JSON.parse(stdout),{result},test)
-    assert.ok(!stderr.includes(account),test)
-    assert.equal(s.signed,test === 'match',test)
-    assert.deepEqual(s.taps,{match:['125','175'],moved:['125'],covered:['125']}[test] ?? [],test)
-    assert.equal(s.submitted,false,test)
   }
   await gone(invoke,home,state,runtime,s.browser)
   fs.writeFileSync(home+'/tmutil','#!/bin/sh\nexit 0\n',{mode:0o700})
@@ -486,23 +567,28 @@ if (['node','adb'].includes(process.argv[2])) {
   assert.equal(fs.realpathSync(pool),pool)
   assert.equal(fs.statSync(pool).uid,process.getuid())
   assert.equal(fs.statSync(pool).mode & 0o077,0)
-  const runtime = pool+'/qa-'+randomBytes(6).toString('hex')
-  fs.mkdirSync(runtime,{mode:0o700})
-  const home = fs.mkdtempSync(fs.realpathSync(process.env.HOME)+'/slop-login-')
-  const state = fs.mkdtempSync(base+'/slopmeister-browser-')
-  const s = {}
-  const server = createServer(async (req,res) => {
-    let body = ''
-    for await (const chunk of req) body += chunk
-    res.end(JSON.stringify(reply(s,req.url,JSON.parse(body))))
-  })
-  try {
-    server.listen(0,'127.0.0.1')
-    await once(server,'listening')
-    await test(process.argv[2],home,state,runtime,server,s)
-  } finally {
-    server.close()
-    s.browser?.close()
-    for (const path of [runtime,home,state]) fs.rmSync(path,{recursive:true,force:true})
+  const run = async job => {
+    const runtime = pool+'/qa-'+randomBytes(6).toString('hex')
+    fs.mkdirSync(runtime,{mode:0o700})
+    const home = fs.mkdtempSync(fs.realpathSync(process.env.HOME)+'/slop-login-')
+    const state = fs.mkdtempSync(base+'/slopmeister-browser-')
+    const s = {}
+    const server = createServer(async (req,res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      res.end(JSON.stringify(reply(s,req.url,JSON.parse(body))))
+    })
+    try {
+      server.listen(0,'127.0.0.1')
+      await once(server,'listening')
+      await job(process.argv[2],home,state,runtime,server,s)
+    } finally {
+      server.close()
+      s.browser?.close()
+      for (const path of [runtime,home,state]) fs.rmSync(path,{recursive:true,force:true})
+    }
   }
+  // Each run has its own home, page and phone. All of them end and clean up before a failure is reported.
+  const runs = await Promise.allSettled([test,...Array.from({length:LANES},(_,lane) => approvals.bind(null,lane))].map(run))
+  for (const {reason} of runs) if (reason) throw reason
 }

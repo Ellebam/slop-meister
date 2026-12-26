@@ -15,6 +15,15 @@ const TITLE: &str = "titleTextView";
 const FIELD: &str = "auth_enter_correct_num_text_input";
 const YES: &str = "positiveButton";
 const MESSAGE: &str = "auth_message_text_view";
+/// The controls of a request with a number, for a work account.
+pub(super) const WORK: &[&str] = &[TITLE, MESSAGE, FIELD, YES];
+// PLACEHOLDER: nobody has seen the personal screen yet. These names exist on no phone, so every
+// personal request ends with a refusal.
+const OWNER: &str = "PLACEHOLDER_account";
+const CODE: &str = "PLACEHOLDER_code";
+const APPROVE: &str = "PLACEHOLDER_approve";
+/// The controls of a request with a code, for a personal account.
+pub(super) const PERSONAL: &[&str] = &[OWNER, CODE, APPROVE];
 type Node<'a> = BTreeMap<&'a str, &'a str>;
 
 pub(super) struct Prompt<'a> {
@@ -24,7 +33,7 @@ pub(super) struct Prompt<'a> {
 impl<'a> Prompt<'a> {
     // Accept only Android's hierarchy of node tags. Reject ambiguous attributes,
     // extra packages and repeated controls before interpreting any coordinates.
-    pub(super) fn parse(text: &'a str) -> Result<Self> {
+    pub(super) fn parse(text: &'a str, names: &[&str]) -> Result<Self> {
         let (_, body) = text.split_once("<?xml").ok_or(SCREEN)?;
         let (_, body) = body.split_once("?>").ok_or(SCREEN)?;
         let (header, mut body) = body
@@ -80,12 +89,16 @@ impl<'a> Prompt<'a> {
             if let Some(id) = node
                 .get("resource-id")
                 .and_then(|v| v.strip_prefix("com.azure.authenticator:id/"))
-                && matches!(id, TITLE | MESSAGE | FIELD | YES)
+                && names.contains(&id)
                 && controls.insert(id, node).is_some()
             {
                 return Err(MISSING);
             }
         }
+    }
+    /// Nothing of the request is left on the screen.
+    pub(super) fn closed(&self) -> bool {
+        self.controls.is_empty()
     }
     pub(super) fn complete(&self) -> Result<bool> {
         if self.controls.contains_key(TITLE) {
@@ -127,6 +140,31 @@ impl<'a> Prompt<'a> {
         } else {
             FIELD
         };
+        self.point(key, keyboard)
+    }
+    /// Where to press, once the screen shows exactly this account and this code.
+    pub(super) fn personal(
+        &self,
+        account: &str,
+        code: &str,
+        keyboard: Option<i32>,
+    ) -> Result<(i32, i32)> {
+        if !self.app || self.controls.len() != PERSONAL.len() {
+            return Err(MISSING);
+        }
+        let text = |id| self.controls[id].get("text").copied().unwrap_or_default();
+        if !text(OWNER).eq_ignore_ascii_case(account) {
+            return Err(ACCOUNT);
+        }
+        if text(CODE) != code {
+            return Err("AUTHENTICATOR_WRONG_REQUEST_CODE");
+        }
+        if self.controls[APPROVE].get("enabled") != Some(&"true") {
+            return Err("AUTHENTICATOR_BUTTON_DISABLED");
+        }
+        self.point(APPROVE, keyboard)
+    }
+    fn point(&self, key: &str, keyboard: Option<i32>) -> Result<(i32, i32)> {
         let rect = self.controls[key].get("bounds").ok_or(SCREEN)?;
         let (_, coords) = BOUNDS.captures(rect).ok_or(SCREEN)?.extract();
         let [left, top, right, bottom] = coords.map(|v| v.parse::<i32>().unwrap());
@@ -145,11 +183,11 @@ fn rejects_partial_and_mixed_screen_data() {
         r#"<?xml?><hierarchy><node package="a" package="b"/></hierarchy>"#,
         "<?xml?><hierarchy><node ></hierarchy>",
     ] {
-        assert!(Prompt::parse(raw).is_err());
+        assert!(Prompt::parse(raw, WORK).is_err());
     }
     let raw = r#"<?xml?><hierarchy><node package="other"/></hierarchy>"#;
     assert_eq!(
-        Prompt::parse(raw).unwrap().complete(),
+        Prompt::parse(raw, WORK).unwrap().complete(),
         Err("AUTHENTICATOR_LOCKED")
     );
 }
