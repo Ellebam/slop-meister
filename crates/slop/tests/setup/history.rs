@@ -271,16 +271,20 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
         rows.collect::<Vec<_>>().join("\n")
     };
     let sweep = ["cellar", "sweep"];
-    let unset = "cellar-history: problem, no copy outside this disk, set paths.bundle";
+    let unset = "mainframe-history: problem, no copy outside this disk, set paths.bundle";
     configure("");
-    t.ok(&["cellar", "init"]);
+    assert_eq!(t.ok(&["cellar", "init"]), "mainframe ready\n");
+    assert_eq!(
+        text(t.home.join("vault/_system/README.md")),
+        "# Mainframe\n"
+    );
     t.ok(&sweep);
     assert_eq!(history(), unset);
 
     configure("bundle='~/synced/one.bundle'\n");
     put(t.home.join("vault/new.md"), "newest");
     t.ok(&sweep);
-    assert_eq!(history(), "cellar-history: ok");
+    assert_eq!(history(), "mainframe-history: ok");
     let copy = t.home.join("synced/one.bundle");
     let clone = t.root.join("clone");
     let clone = clone.to_str().unwrap();
@@ -314,7 +318,7 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
     assert_eq!(fs::read(&copy).unwrap(), foreign);
     assert_eq!(
         history(),
-        "cellar-history: problem, missing or stale cellar bundle"
+        "mainframe-history: problem, missing or stale mainframe bundle"
     );
 
     // Only macOS places the copy in the synced folder by itself in Drive mode.
@@ -322,7 +326,7 @@ fn doctor_checks_the_history_copy_that_the_job_writes() {
     fs::create_dir(t.home.join("documents")).unwrap();
     t.ok(&sweep);
     let mac = cfg!(target_os = "macos");
-    assert_eq!(history(), if mac { "cellar-history: ok" } else { unset });
+    assert_eq!(history(), if mac { "mainframe-history: ok" } else { unset });
 }
 
 #[test]
@@ -342,7 +346,7 @@ fn doctor_separates_unused_features_from_broken_ones() {
     put(&apt, "#!/bin/sh\n");
     mode(&apt, 0o755);
     let fresh = report();
-    for row in ["tool:op: optional", "cellar: ok, not configured"] {
+    for row in ["tool:op: optional", "mainframe: ok, not configured"] {
         assert!(fresh.contains(row), "{fresh}");
     }
     assert!(!fresh.contains("service-actions: problem"), "{fresh}");
@@ -352,7 +356,7 @@ fn doctor_separates_unused_features_from_broken_ones() {
         }),
         "{fresh}"
     );
-    assert!(ask(Some("/gone")).contains("cellar: problem, check paths.cellar"));
+    assert!(ask(Some("/gone")).contains("mainframe: problem, check paths.cellar"));
     fs::remove_file(apt).unwrap();
     if cfg!(target_os = "linux") {
         assert!(report().contains("tool:jq: problem, install this tool: use your package manager"));
@@ -372,7 +376,7 @@ fn doctor_separates_unused_features_from_broken_ones() {
     let broken = report();
     for row in [
         "tool:op: problem",
-        "cellar: problem, check paths.cellar",
+        "mainframe: problem, check paths.cellar",
         "checkout: problem",
         "tool:node: problem, install this tool: ",
     ] {

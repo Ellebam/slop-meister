@@ -31,6 +31,19 @@ fn invalid(path: &Path, line: usize, why: &str) -> io::Error {
     io::Error::other(format!("{}:{line}: {why}", path.display()))
 }
 
+// Workspace declarations and examples can use different spellings of the same CLI.
+fn matches_path(words: &[&str], path: &[&str]) -> bool {
+    words == path || matches!((words, path), (["mainframe", a @ ..], ["cellar", b @ ..]) if a == b)
+}
+
+fn flag_id<'a>(command: &Command, flag: &'a str) -> &'a str {
+    if command.path == ["doctor"] && flag == "mainframe" {
+        "cellar"
+    } else {
+        flag
+    }
+}
+
 fn interfaces(root: &Path, modules: &[Module]) -> io::Result<BTreeMap<String, &'static Command>> {
     let path = root.join("permissions.toml");
     let spec = render::table(&path)?;
@@ -41,18 +54,22 @@ fn interfaces(root: &Path, modules: &[Module]) -> io::Result<BTreeMap<String, &'
     let mut map = BTreeMap::new();
     for (id, values) in commands {
         let error = || invalid(&path, 1, "command or flag mismatch");
+        let words: Vec<_> = id.split(' ').collect();
         let declared = modules
             .iter()
             .flat_map(|m| m.0.iter())
             .flat_map(|cs| cs.iter())
-            .find(|c| c.path.join(" ") == *id)
+            .find(|c| matches_path(&words, c.path))
             .ok_or_else(error)?;
-        let flags: BTreeSet<String> = declared.flags.iter().map(|(f, _)| f.to_string()).collect();
+        let flags: BTreeSet<_> = declared.flags.iter().map(|(f, _)| *f).collect();
         let wanted = values.as_array().ok_or_else(error)?;
         if flags.len() != wanted.len()
-            || !flags
-                .iter()
-                .all(|f| wanted.iter().any(|v| v.as_str() == Some(f)))
+            || flags
+                != wanted
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .map(|s| flag_id(declared, s))
+                    .collect()
         {
             return Err(error());
         }
@@ -79,8 +96,17 @@ fn reference<'a>(
     let words = words.strip_prefix(&["help"]).unwrap_or(words);
     let (id, command) = commands
         .iter()
-        .filter(|(_, cmd)| words.starts_with(cmd.path))
-        .max_by_key(|(_, cmd)| cmd.path.len())
+        .filter(|(_, cmd)| {
+            words
+                .get(..cmd.path.len())
+                .is_some_and(|p| matches_path(p, cmd.path))
+        })
+        .max_by_key(|(id, cmd)| {
+            (
+                cmd.path.len(),
+                id.split(' ').next() == words.first().copied(),
+            )
+        })
         .ok_or_else(|| invalid(path, 1, "unknown command"))?;
     for word in &words[command.path.len()..] {
         // Clap supplies help and the global JSON switch outside the command declarations.
@@ -94,7 +120,7 @@ fn reference<'a>(
             if !command
                 .flags
                 .iter()
-                .any(|&(key, arity)| key == name && (!value || arity == 1))
+                .any(|&(key, arity)| key == flag_id(command, name) && (!value || arity == 1))
             {
                 return Err(invalid(path, 1, "unknown flag"));
             }

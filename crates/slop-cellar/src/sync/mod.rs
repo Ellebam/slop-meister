@@ -79,7 +79,7 @@ pub(crate) fn run(r: &Repo) -> Result<String> {
                     "-p",
                     &other,
                     "-m",
-                    "Merge cellar notes",
+                    "Merge mainframe notes",
                 ])?
                 .trim()
                 .into();

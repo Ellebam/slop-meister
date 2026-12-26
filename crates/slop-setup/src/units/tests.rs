@@ -128,7 +128,9 @@ fn mac_cellar_is_verify_only() {
     }
     executable(&app);
     executable(&helper);
-    let script = "#!/bin/bash\nexec \"$HOME/.local/share/slop/current/slop\" cellar sweep --kind scheduled\n";
+    let script = include_str!("../../../../assets/plots/vault/bin/vault-commit.sh");
+    std::fs::write(&helper, script.replace("cellar", "mainframe")).unwrap();
+    assert!(check().contains("drifted helper"));
     std::fs::write(&helper, script).unwrap();
     assert!(inspect::plan(&home, &[&CELLAR], true, true, true).is_ok());
     let jobs = inspect::plan(&home, &[&CELLAR], true, false, false).unwrap();

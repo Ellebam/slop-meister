@@ -24,7 +24,7 @@ pub(crate) fn save(r: &Repo) -> Result<&'static str> {
     let parent = dest.parent().ok_or_else(usage)?;
     fs::create_dir_all(parent)?;
     if parent.canonicalize()?.starts_with(r.root.canonicalize()?) {
-        return Err(fail("bundle inside cellar"));
+        return Err(fail("bundle inside mainframe"));
     }
     if let Ok(meta) = dest.symlink_metadata() {
         if !meta.is_file() {

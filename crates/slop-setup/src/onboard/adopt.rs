@@ -152,7 +152,7 @@ pub(super) fn run(home: &Path, args: &clap::ArgMatches) -> io::Result<String> {
         return Err(io::Error::other("configuration too large"));
     }
     let review = format!(
-        "Host {alias}\nBoard {}\nCellar {}\nGit {}\nSessions {}",
+        "Host {alias}\nBoard {}\nMainframe {}\nGit {}\nSessions {}",
         route,
         cellar.display(),
         history.display(),

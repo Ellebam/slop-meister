@@ -89,7 +89,7 @@ fn adoption_only_writes_reviewed_config() {
         assert!(cfg!(target_os = "macos") || out.status.success(), "{out:?}");
         assert!(!String::from_utf8_lossy(&out.stderr).contains("SYNTHETIC_99"));
         assert!(
-            output.contains("sample") && output.contains(vault.to_str().unwrap()),
+            output.contains("sample") && output.contains(&format!("Mainframe {}", vault.display())),
             "{output}"
         );
         output
