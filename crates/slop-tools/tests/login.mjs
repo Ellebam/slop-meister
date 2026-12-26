@@ -46,7 +46,8 @@ const DIALOG = [
 ]
 // The press goes to the middle of APPROVE. DENY is at 470.
 const PRESS = ['603','1360']
-const session = '.ui.ngc.msa.MsaSessionActivity', work = '.ui.auth.MfaAuthDialogActivity'
+const session = '.ui.ngc.msa.MsaSessionActivity',
+  work = app+'/com.microsoft.authenticator.mfasdk.authentication.aad.ui.MfaAuthDialogActivity'
 const record = (name,mark='1a2b',end='}') => `ActivityRecord{${mark} u0 ${name.startsWith('.') ? app+'/' : ''}${name} t9${end}`
 const activities = (tops,open=[]) => 'ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n' + tops.map(one =>
   `    topResumedActivity=${one}\n    * Hist  #0: ${one}\n`).join('') + open.map(one => `    * Hist  #1: ${one}\n`).join('') +
