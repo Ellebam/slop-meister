@@ -434,6 +434,10 @@ exec "$TEST_SLOP" "$@"
             .current_dir(home)
             .env("CLAUDE_PROJECT_DIR", &bot)
             .env("TEST_SLOP", SLOP)
+            .env(
+                "PATH",
+                format!("{}/.local/bin:/usr/bin:/bin", home.display()),
+            )
             .arg(Path::new(ROOT).join("assets/home/claude/bot-housekeeping-hook.sh"))
             .arg(mode)
             .output()
@@ -454,6 +458,17 @@ exec "$TEST_SLOP" "$@"
     assert!(hook("compact").is_empty());
     save(21);
     assert!(hook("compact").contains("slop redispatch bot"));
+    std::os::unix::fs::symlink("slop", home.join(".local/bin/ikarus")).unwrap();
+    assert!(hook("compact").contains("slop redispatch bot"));
+    fs::create_dir_all(bot.join(".claude")).unwrap();
+    fs::write(
+        bot.join(".claude/settings.json"),
+        r#"{"permissions":{"allow":["Bash(ikarus launch *)"]}}"#,
+    )
+    .unwrap();
+    assert!(
+        hook("compact").contains(r#"ikarus redispatch bot --workspace "$PWD" --questions-clear"#)
+    );
     decide("claude", false, json!([]), "protected", 21);
     for previous in [
         json!({"status":"running"}),

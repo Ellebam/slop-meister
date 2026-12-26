@@ -16,7 +16,11 @@ case "${1:-}" in
     out="$("$slop" redispatch bot --workspace "$PWD" 2>/dev/null)" || [ "$?" -eq 1 ] || exit 0
     case "$out" in
       *'"action": "protected"'*|*'"action":"protected"'*)
-        printf '%s\n' 'Bot compaction count passed the limit (> 20). At the end of a turn with no unanswered owner question, run slop redispatch bot --workspace "$PWD" --questions-clear.'
+        retry='run slop redispatch bot'
+        if [ "$(command -v ikarus)" -ef "$slop" ] && grep -qF '"Bash(ikarus ' .claude/settings.json 2>/dev/null; then
+          retry='run ikarus redispatch bot'
+        fi
+        printf 'Bot compaction count passed the limit (> 20). At the end of a turn with no unanswered owner question, %s --workspace "$PWD" --questions-clear.\n' "$retry"
         ;;
     esac
     ;;
