@@ -11,18 +11,19 @@ button.setAttribute('aria-pressed', String(demo));
 button.addEventListener('click', () => { location.href = demo ? './' : './?demo'; });
 if (demo) { document.body.classList.add('demo'); document.getElementById('world').textContent = 'Demo'; }
 
-// The note stands in the page itself and shows by its style after ten seconds, so it needs no script. A part that is loaded later shows it at once.
-const note = document.getElementById('noload'), notLoaded = kind => { note.className = kind; note.hidden = false; };
-note.hidden = true;
+// The note stands in the page itself and shows by its style after ten seconds, so it needs no script. With `now` it shows at once, and `part` is the small one over the running map.
+const note = document.getElementById('noload'), showNote = kind => { note.className = kind; note.hidden = false; };
+note.hidden = !demo; // Demo still waits for its own script
 
 const CONFIG_WAIT_MS = 5000;
 const own = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
 
 if (demo) {
   import('./demo.mjs').then(({demoWorld, DEMO_TAG}) => {
+    note.hidden = true;
     const E = boot(makeMix(), demoWorld, () => DEMO_TAG);
     if (E) E.configReady = true;
-  }, () => notLoaded('now'));
+  }, () => showNote('now'));
 } else {
   // Start config and the live event stream BEFORE boot() so network I/O overlaps WebGL initialization.
   const configPromise = fetch(new URL('./api/config', location.href), {signal: AbortSignal.timeout(CONFIG_WAIT_MS)})
@@ -135,12 +136,12 @@ if (demo) {
       E.resetHues?.(); E.markDirty?.();
       if (overseesChanged && world) { if (E.relayout) E.relayout(); else { world.layout(world.mode); E.markDirty?.(); } }
       if (typeof config.board === 'string' && config.board) {
-        decisionsLoading = true;
+        decisionsLoading = true; showNote('part');
         import('./decisions.mjs').then(({startDecisions}) => {
-          decisionsLoading = false;
+          decisionsLoading = false; note.hidden = true;
           startDecisions(E, config.board);
           if (target) renew();
-        }, () => { decisionsLoading = false; notLoaded('now part'); }).catch(() => { decisionsLoading = false; });
+        }, () => { decisionsLoading = false; showNote('now part'); }).catch(() => { decisionsLoading = false; });
       }
     });
   };

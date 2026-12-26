@@ -36,15 +36,21 @@ test('a page whose script did not arrive says so and loads after Try again', {ti
 });
 
 test('a page that loads never shows the note, and a slow script takes it away again', {timeout: 120000}, async () => {
-  const ikarus = await startIkarus({browser}), page = await browser.newPage({viewport: {width: 390, height: 844}}); page.setDefaultTimeout(60000);
+  const ikarus = await startIkarus({browser}), board = await standInBoard([question(7)], [ikarus.origin]);
+  ikarus.config.board = board.origin; await ikarus.restart();
   try {
-    let go; const held = new Promise(resolve => { go = resolve; });
-    await page.route('**/gl.mjs', async route => { await held; await route.continue(); });
-    await page.goto(ikarus.origin, {waitUntil: 'commit'});
-    const note = page.locator('#noload'); assert.equal(await note.isHidden(), true, 'the note waits');
-    await note.waitFor(); go(); await note.waitFor({state: 'hidden'});
-    await page.waitForFunction(() => window.__ikarus?.frames > 5);
-    await page.unroute('**/gl.mjs'); await page.reload(); await page.waitForFunction(() => window.__ikarus?.frames > 5);
-    assert.equal(await page.evaluate(() => document.getElementById('noload').hidden), true);
-  } finally { await page.close(); await ikarus.stop(); }
+    await Promise.all([['gl.mjs', '/'], ['demo.mjs', '/?demo'], ['decisions.mjs', '/', true]].map(async ([script, path, live]) => {
+      const page = await browser.newPage({viewport: {width: 390, height: 844}}); page.setDefaultTimeout(60000);
+      try {
+        const loaded = async () => { await page.waitForFunction(() => window.__ikarus?.frames > 5); if (live) await page.locator('#g-dz').waitFor(); };
+        let go, asked; const held = new Promise(resolve => { go = resolve; }), request = new Promise(resolve => { asked = resolve; });
+        await page.route('**/' + script, async route => { asked(); await held; await route.continue(); });
+        await page.goto(ikarus.origin + path, {waitUntil: 'commit'}); await request;
+        const note = page.locator('#noload'); assert.equal(await note.isHidden(), true, script + ': the note waits');
+        await note.waitFor(); go(); await note.waitFor({state: 'hidden'}); await loaded();
+        await page.unroute('**/' + script); await page.reload(); await loaded();
+        assert.equal(await page.evaluate(() => document.getElementById('noload').hidden), true, script);
+      } finally { await page.close(); }
+    }));
+  } finally { await board.stop(); await ikarus.stop(); }
 });
