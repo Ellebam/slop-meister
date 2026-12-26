@@ -234,7 +234,8 @@ else
         done
     else
         check_record "$stage"
-        [[ -f $stage/$mac.sig && -f $stage/$linux.sig ]] || stop "The owner has not signed $tag."
+        [[ -f $stage/$mac.sig && ! -L $stage/$mac.sig && -f $stage/$linux.sig && ! -L $stage/$linux.sig ]] ||
+            stop "The owner has not signed $tag with regular signature files."
         cp "$stage/record" "$stage/$mac" "$stage/$mac.sig" "$stage/$linux" "$stage/$linux.sig" "$scratch"
         check_record "$scratch"
     fi

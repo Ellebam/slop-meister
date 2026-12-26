@@ -1,6 +1,6 @@
 #!/bin/sh
 # The release fills in its own tag, commit and public signer.
-_ikarus_install() (
+_ikarus_install() {
     set -eu
     umask 077
     fail() { printf '%s\n' "$1" >&2; exit 1; }
@@ -13,9 +13,11 @@ _ikarus_install() (
         /*) ;;
         *) fail 'Set HOME to your home directory first.' ;;
     esac
-    for tool in curl tar ssh-keygen; do
+    for tool in curl tar gzip awk ssh-keygen; do
         command -v "$tool" >/dev/null || fail "Install $tool before installing Ikarus."
     done
+    command -v sha256sum >/dev/null || command -v shasum >/dev/null ||
+        fail 'Install sha256sum or shasum before installing Ikarus.'
     digest() {
         if command -v sha256sum >/dev/null; then
             sha256sum < "$1"
@@ -71,6 +73,8 @@ SIGNER
         done
         hash=$(digest ikarus)
         release=releases/${hash%% *}
+        [ ! -e "$root/$release" ] && [ ! -L "$root/$release" ] ||
+            fail 'An existing release directory blocks the first install of Ikarus.'
         mkdir -p "$bin" "$root/releases"
         mkdir "$root/$release"
         mv ikarus "$root/$release/slop"
@@ -80,7 +84,7 @@ SIGNER
     fi
     "$bin/ikarus" --version
     printf '%s\n' 'Add ~/.local/bin to your PATH to run ikarus from any directory.'
-)
+}
 
 # A partial download must never start the install.
 _ikarus_install

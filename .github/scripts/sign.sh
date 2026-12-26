@@ -32,14 +32,11 @@ fi
 key="$PWD/crates/slop-setup/src/update/$1.pub"
 [[ -s $key ]] || { echo "The public $1 key is missing. See docs/releases.md." >&2; exit 1; }
 if [[ $1 == release ]]; then
-    # The signing job checks out only this script and the public key.
-    mkdir "$3/package"
-    if [[ -f LICENSE ]]; then
-        cp LICENSE "$3/package/"
-    else
-        git show "$2:LICENSE" > "$3/package/LICENSE"
-    fi
-    printf '# Ikarus\n\nRun `./ikarus --version` to check the program.\n\nSee https://github.com/Ellebam/ikarus/blob/%s/docs/releases.md for installation and updates.\n' "$2" > "$3/package/README.md"
+    package=$(mktemp -d "$3/package.XXXXXXXX")
+    trap 'rm -rf "$package"' EXIT
+    install -m 644 LICENSE "$package/LICENSE"
+    printf '# Ikarus\n\nRun `./ikarus --version` to check the program.\n\nSee https://github.com/Ellebam/ikarus/blob/%s/docs/releases.md for installation and updates.\n' "$2" > "$package/README.md"
+    chmod 644 "$package/README.md"
     # Keep workstation names and extended attributes out of both archives.
     export COPYFILE_DISABLE=1
     if tar --version | grep -q 'GNU tar'; then
@@ -48,10 +45,11 @@ if [[ $1 == release ]]; then
         owner=(--uid 0 --gid 0 --uname root --gname root)
     fi
     for target in aarch64-apple-darwin "$linux"; do
-        install -m 755 "$3/ikarus-$target" "$3/package/ikarus"
-        tar --format=ustar "${owner[@]}" -czf "$3/ikarus-$target.tar.gz" -C "$3/package" ikarus LICENSE README.md
+        install -m 755 "$3/ikarus-$target" "$package/ikarus"
+        tar --format=ustar "${owner[@]}" -czf "$3/ikarus-$target.tar.gz" -C "$package" ikarus LICENSE README.md
     done
-    rm -r "$3/package"
+    rm -r "$package"
+    trap - EXIT
 fi
 cd "$3"
 [[ ! -e signing.env && ! -L signing.env ]] || exit 1

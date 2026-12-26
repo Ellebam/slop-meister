@@ -110,6 +110,26 @@ sign_release() {
 if sign_release trial; then echo "Signed a release with the trial key" >&2; exit 1; fi
 test -z "$(find "$scratch/stage" -name '*.sig')"
 sign_release release
+# First install and repeat from a local release, then update through the installed command.
+(
+    export HOME="$scratch/first"
+    mkdir "$HOME"
+    cd "$scratch/stage"
+    archive=ikarus-$release_target.tar.gz
+    tar -xOzf "$archive" LICENSE | cmp - "$repo/LICENSE"
+    tar -xOzf "$archive" README.md | grep -q Ikarus
+    shasum -a 256 "$archive" > checksums
+    printf 'slop %s\n' "$(cat "$scratch/release.pub")" > signers
+    sed -e 's|^    from=.*|    from="file://$STAGE"|' -e "s/@REVISION@/$revision/" \
+        -e '/^@SIGNER@$/r signers' -e '/^@SIGNER@$/d' "$repo/.github/scripts/install.sh" > install.sh
+    STAGE="$PWD" sh install.sh
+    STAGE="$PWD" sh install.sh
+    test "$("$HOME/.local/bin/ikarus" --version)" = "ikarus 1.0.0-local"
+    ssh-keygen -q -Y sign -f "$scratch/release" -n "slop-release-$release_target-$revision" "$scratch/verifier"
+    "$HOME/.local/bin/ikarus" update --signed "$scratch/verifier" --revision "$revision"
+    data="$HOME/.local/share/slop"
+    links "$(digest "$scratch/verifier")" "$(digest "$file")"
+)
 "$slop" update --signed "$scratch/stage/ikarus-$release_target" --revision "$revision"
 links "$(digest "$file")" "$original"
 "$slop" update --rollback

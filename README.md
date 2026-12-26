@@ -35,13 +35,13 @@ Ikarus works with [Claude Code](https://code.claude.com/docs/en/setup), [Codex](
 From version 2.0.0 on, install the latest release on an Apple silicon Mac or x86-64 Linux with one line. You need curl, tar, gzip, a SHA-256 tool and OpenSSH with `ssh-keygen -Y verify`.
 
 ```sh
-curl -fsSL https://github.com/Ellebam/ikarus/releases/latest/download/install.sh | sh
+curl -fsSL --proto '=https' --tlsv1.2 https://github.com/Ellebam/ikarus/releases/latest/download/install.sh | sh
 ```
 
 To read the script first, download it and run the copy you inspected.
 
 ```sh
-curl -fsSL https://github.com/Ellebam/ikarus/releases/latest/download/install.sh -o install.sh &&
+curl -fsSL --proto '=https' --tlsv1.2 https://github.com/Ellebam/ikarus/releases/latest/download/install.sh -o install.sh &&
     cat install.sh
 ```
 

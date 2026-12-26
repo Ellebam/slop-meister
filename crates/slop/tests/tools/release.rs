@@ -382,6 +382,8 @@ fn a_release_is_built_signed_and_published_in_three_parts() {
         ],
         "{log}"
     );
+    assert!(log.contains("/install.sh "), "{log}");
+    assert!(log.contains("/checksums"), "{log}");
     for file in [MAC, LINUX] {
         assert!(log.contains(&format!("/{file}.sig")), "{log}");
         assert!(log.contains(&format!("/{file}.tar.gz ")), "{log}");
@@ -720,6 +722,8 @@ fn files_signed_by_github_are_published_from_a_green_run() {
         ["install lin", "install mac", "run --locke", "publish rel"],
         "{log}"
     );
+    assert!(log.contains("/install.sh "), "{log}");
+    assert!(log.contains("/checksums"), "{log}");
     for file in [MAC, LINUX] {
         assert!(log.contains(&format!("/{file} ")), "{log}");
         assert!(log.contains(&format!("/{file}.sig")), "{log}");
@@ -732,7 +736,7 @@ fn files_signed_by_github_are_published_from_a_green_run() {
 
 #[test]
 fn a_wrong_run_of_github_installs_nothing() {
-    let cases: [Case; 15] = [
+    let cases: [Case; 19] = [
         ("a red run", "no green build", &|w| {
             w.run_of_tag("push", "v9.9.9", &w.sha(), "slop.yml", Some("failure"))
         }),
@@ -776,6 +780,21 @@ fn a_wrong_run_of_github_installs_nothing() {
             let file = w.home.join("signed").join(MAC);
             fs::rename(&file, w.home.join("elsewhere")).unwrap();
             std::os::unix::fs::symlink(w.home.join("elsewhere"), file).unwrap();
+        }),
+        ("a missing archive", "Missing archive", &|w| {
+            fs::remove_file(w.home.join(format!("signed/{MAC}.tar.gz"))).unwrap()
+        }),
+        ("an archive signature link", "Missing archive", &|w| {
+            let path = w.home.join(format!("signed/{MAC}.tar.gz.sig"));
+            fs::rename(&path, w.home.join("sig")).unwrap();
+            std::os::unix::fs::symlink(w.home.join("sig"), path).unwrap();
+        }),
+        ("a changed archive", "signature", &|w| {
+            w.put(&format!("signed/{LINUX}.tar.gz"), "changed")
+        }),
+        ("a different signed binary", "archive differs", &|w| {
+            w.put(&format!("signed/{MAC}"), "different");
+            w.sign(MAC, "release", &w.sha());
         }),
         ("a changed file", "signature", &|w| {
             w.put(&format!("signed/{LINUX}"), "changed")
@@ -851,6 +870,12 @@ fn installer_checks_the_archive_before_writing_to_the_home() {
         "publishing",
         r#"cp "${9%/*}/install.sh" "${9%/*}/checksums" "$HOME/" "#,
     );
+    let sig = w.stage().join(format!("{MAC}.sig"));
+    let saved = w.home.join("saved");
+    fs::rename(&sig, &saved).unwrap();
+    std::os::unix::fs::symlink(&saved, &sig).unwrap();
+    w.stops("linked signature", "publish", "has not signed");
+    fs::rename(&saved, &sig).unwrap();
     w.passes("publish");
     // Run the published script in a separate home. Only the transport and computer are stand-ins.
     let home = w.home.join("empty");
@@ -900,6 +925,17 @@ esac"#,
         assert_eq!(fs::read_dir(&home).unwrap().count(), 0, "{fault}");
     }
     w.program("fake/uname", "echo Darwin arm64");
+    let script = fs::read_to_string(w.home.join("install.sh")).unwrap();
+    w.put("install.sh", script.trim_end().rsplit_once('\n').unwrap().0);
+    assert!(run("").status.success());
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+    w.put("install.sh", &script);
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("ikarus"), "keep").unwrap();
+    assert!(!run("").status.success());
+    assert_eq!(fs::read(bin.join("ikarus")).unwrap(), b"keep");
+    fs::remove_file(bin.join("ikarus")).unwrap();
     let out = run("");
     assert!(out.status.success(), "{}", text(&out));
     for name in ["ikarus", "slop"] {
