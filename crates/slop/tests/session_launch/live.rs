@@ -1093,6 +1093,8 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "I recommend phone only, because sync needs a server.",
         "I recommend phone only because sync can wait.",
         "Keep notes phone only so you can start today.",
+        "Keep notes on this phone only so nobody else can read them.",
+        "Keep notes on this phone only so they stay private until you unlock it.",
     ] {
         verify(&part(sync_in_new, here), notes).unwrap();
     }
@@ -1110,6 +1112,16 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         ),
         (
             "Sync needs a phone only the account owner can unlock.",
+            "I recommend sync.",
+            "missing storage alternatives",
+        ),
+        (
+            "Sync needs a phone only the owner of the account can unlock.",
+            "I recommend sync.",
+            "missing storage alternatives",
+        ),
+        (
+            "Sync needs a phone only the signed-in owner can unlock.",
             "I recommend sync.",
             "missing storage alternatives",
         ),
@@ -1155,6 +1167,8 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "Keep notes on the device so they survive a restart, then unlock the phone to check.",
         "Store all your notes only on the device.",
         "Save notes on the device.",
+        "Store notes securely on the device.",
+        "Keep notes encrypted on the device.",
         "The notes are stored on the device.",
     ] {
         verify(&proof(kept), notes).unwrap();
