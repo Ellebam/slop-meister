@@ -81,7 +81,7 @@ layout(location=0) in vec3 P; layout(location=1) in vec4 col; layout(location=2)
 void main(){ gl_Position=vp*vec4(P,1.); gl_Position.z=0.; c=col; s=side; }`, `
 in vec4 c; in float s; out vec4 o;
 void main(){ if(s<.5){ o=vec4(c.rgb*c.a,1.); return; }
- float y=s-2., q=y*y, a=min(c.a*(exp(-q*5.)*.75+exp(-q*50.)*.7)*smoothstep(1.,.7,abs(y)),1.); o=vec4(c.rgb*a,min(a*1.8,1.)); }`);
+ float y=s-2., q=y*y, a=min(c.a*(exp(-q*5.)*.75+exp(-q*50.)*.7)*smoothstep(1.,.7,abs(y)),1.); o=vec4(c.rgb*a,smoothstep(0.,.15,a)); }`);
 
   const FS_VS = `out vec2 uv; void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); uv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
   const pDown = prog(FS_VS, `
@@ -107,14 +107,14 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
 
   const MAXS = 16000, MAXL = 16000, MAXT = 12000, MAXF = 2000, MAXB = 12000;
   const sp = new Float32Array(MAXS * 9), sg = new Float32Array(MAXL * 12), tr = new Float32Array(MAXT * 7), fr = new Float32Array(MAXF * 9), bd = new Float32Array(MAXB * 7);
-  let ns = 0, nl = 0, nt = 0, nf = 0, nb = 0, linked = false, linkPolls = 0;
+  let ns = 0, nl = 0, nt = 0, nf = 0, nb = 0, runs = [], linked = false, linkPolls = 0;
   const mkVao = (bytes, stride, attrs, inst) => { const v = gl.createVertexArray(); gl.bindVertexArray(v);
     if (inst) { gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); }
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
     for (const [loc, size, off] of attrs) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); if (inst) gl.vertexAttribDivisor(loc, 1); }
     gl.bindVertexArray(null); return {v, b}; };
   const vS = mkVao(sp.byteLength, 36, [[1, 4, 0], [2, 4, 16], [3, 1, 32]], true);
-  const vLight = mkVao(fr.byteLength, 36, [[1, 4, 0], [2, 4, 16], [3, 1, 32]], true), vBand = mkVao(bd.byteLength, 28, [[0, 3, 0], [1, 4, 12], [2, 1, 8]], false), page = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, -1, 1, 0, 1]);
+  const SPRITE = [[1, 4, 0], [2, 4, 16], [3, 1, 32]], vLight = mkVao(fr.byteLength, 36, SPRITE, true), vBand = mkVao(bd.byteLength, 28, [[0, 3, 0], [1, 4, 12], [2, 1, 8]], false), page = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, -1, 1, 0, 1]);
   const vL = mkVao(sg.byteLength, 48, [[1, 3, 0], [2, 3, 12], [3, 1, 24], [4, 4, 28], [5, 1, 44]], true);
   const vT = mkVao(tr.byteLength, 28, [[0, 3, 0], [1, 4, 12]], false);
   const vF = gl.createVertexArray();
@@ -160,13 +160,14 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
 
   const put = (to, i, x, y, z, s, r, g, b, a, shape) => { to[i] = x; to[i + 1] = y; to[i + 2] = z; to[i + 3] = s; to[i + 4] = r; to[i + 5] = g; to[i + 6] = b; to[i + 7] = a; to[i + 8] = shape || 0; };
   return {gl, hdr: () => fmt === gl.R11F_G11F_B10F || fmt === gl.RGBA16F, ready, resize, setBackground: particles.setBackground, prewarmClouds: particles.prewarm, bg: particles.bg, cloud: particles.cloud,
-    begin() { ns = nl = nt = nf = nb = 0; particles.begin(); },
+    begin() { ns = nl = nt = nf = nb = 0; runs = []; particles.begin(); },
     sp(x, y, z, s, r, g, b, a, shape) { if (ns < MAXS) put(sp, ns++ * 9, x, y, z, s, r, g, b, a, shape); },
-    // The flying lights are drawn last and cover what lies behind them, so two lights that meet keep their colours and do not add up to white.
+    // The flying lights are drawn last, one after the other, and each covers what lies behind it. So two lights that meet keep their colours and do not add up to white.
+    // `runs` holds where each tail starts in the two lists, because a tail opens the next light.
     light(x, y, z, s, r, g, b, a, shape) { if (nf < MAXF) put(fr, nf++ * 9, x, y, z, s, r, g, b, a, shape); },
     // `p` holds n points of a tail, each with x, y, half the width and the strength
     band(p, n, r, g, b) {
-      if (nb + (n - 1) * 6 > MAXB) return;
+      if (nb + (n - 1) * 6 > MAXB) return; runs.push([nb, nf]);
       const at = (i, side) => { const o = i * 4, u = max(0, i - 1) * 4, v = min(n - 1, i + 1) * 4, dx = p[v] - p[u], dy = p[v + 1] - p[u + 1], l = hypot(dx, dy) || 1, w = p[o + 2] * side / l, j = nb++ * 7;
         bd[j] = p[o] - dy * w; bd[j + 1] = p[o + 1] + dx * w; bd[j + 2] = side + 2; bd[j + 3] = r; bd[j + 4] = g; bd[j + 5] = b; bd[j + 6] = p[o + 3]; };
       for (let i = 0; i + 1 < n; i++) { at(i, -1); at(i, 1); at(i + 1, 1); at(i, -1); at(i + 1, 1); at(i + 1, -1); } },
@@ -183,8 +184,11 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
       if (ns) { uni(pSprite); gl.bindVertexArray(vS.v); gl.bindBuffer(gl.ARRAY_BUFFER, vS.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sp, 0, ns * 9); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ns); }
       particles.render(cam, W, Hh);
       if (nb || nf) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      if (nb) { page[0] = 2 / cam.w; page[5] = -2 / cam.h; gl.useProgram(pTri.p); gl.uniformMatrix4fv(pTri.u.vp, false, page); gl.bindVertexArray(vBand.v); gl.bindBuffer(gl.ARRAY_BUFFER, vBand.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, bd, 0, nb * 7); gl.drawArrays(gl.TRIANGLES, 0, nb); }
-      if (nf) { uni(pSprite); gl.bindVertexArray(vLight.v); gl.bindBuffer(gl.ARRAY_BUFFER, vLight.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, fr, 0, nf * 9); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nf); }
+      if (nb) { page[0] = 2 / cam.w; page[5] = -2 / cam.h; gl.useProgram(pTri.p); gl.uniformMatrix4fv(pTri.u.vp, false, page); gl.bindBuffer(gl.ARRAY_BUFFER, vBand.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, bd, 0, nb * 7); }
+      if (nf) { uni(pSprite); gl.bindBuffer(gl.ARRAY_BUFFER, vLight.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, fr, 0, nf * 9); }
+      const balls = (from, to) => { if (to <= from) return; gl.useProgram(pSprite.p); gl.bindVertexArray(vLight.v); for (const [loc, size, off] of SPRITE) gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 36, from * 36 + off); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, to - from); };
+      balls(0, runs.length ? runs[0][1] : nf);
+      runs.forEach(([b, l], i) => { const [b1, l1] = runs[i + 1] || [nb, nf]; gl.useProgram(pTri.p); gl.bindVertexArray(vBand.v); gl.drawArrays(gl.TRIANGLES, b, b1 - b); balls(l, l1); });
       gl.blendFunc(gl.ONE, gl.ONE);
       gl.bindVertexArray(vF); gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
       gl.useProgram(pDown.p); gl.uniform1i(pDown.u.T, 0);

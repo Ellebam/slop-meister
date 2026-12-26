@@ -33,6 +33,14 @@ const lights = page => page.evaluate(LEAST => {
       draw(now, () => THEME.flight(E, f, k));
       rows.push({name: `${kind} ${kc}, distance ${far}`, kind, head: wide(k), tail: wide(tail), off: Math.min(off, 360 - off), full: seen.full / legend.full});
     }
+    // Two lights on ways that cross, with their heads past the crossing: the colour there is still one of the two.
+    for (const [under, over] of [['files', 'run'], ['run', 'files'], ['world', 'talk'], ['talk', 'model']]) for (const past of [.07, .13, .18]) {
+      const F = {from: a, to: b, kc: under, seed: .5, seed2: .2}, G = {from: end(-18, 9), to: end(18, -8), kc: over, seed: .5, seed2: .2}; let best = {far: 1e9};
+      for (let i = 5; i < 80; i++) for (let j = 5; j < 80; j++) { const v = E.pos(F, i / 100), p = cam.project(v[0], v[1], v[2]), x = p.x, y = p.y, u = E.pos(G, j / 100), q = cam.project(u[0], u[1], u[2]), far = Math.hypot(x - q.x, y - q.y); if (far < best.far) best = {far, i: i / 100, j: j / 100, x, y}; }
+      draw(now, () => { THEME.flight(E, F, best.i + past); THEME.flight(E, G, best.j + past); });
+      const o = spot(best.x, best.y), seen = hue([now[o], now[o + 1], now[o + 2]]), [near] = [under, over].map(k => { const l = hue(C[k]), off = Math.abs(seen.hue - l.hue); return {off: Math.min(off, 360 - off), full: seen.full / l.full}; }).sort((x, y) => x.off - y.off);
+      rows.push({name: `${under} under ${over}, ${past} past the crossing, distance ${far}`, kind: 'out', head: LEAST.out.head, tail: LEAST.out.tail, ...near});
+    }
   }
   return rows;
 }, LEAST);

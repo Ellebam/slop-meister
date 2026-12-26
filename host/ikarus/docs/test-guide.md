@@ -83,7 +83,7 @@ Expect every case to pass. The first file calculates the places without a browse
 node --test host/ikarus/lights-page.test.mjs
 ```
 
-Expect every case to pass. The test opens the real page with 36 invented agents on nine planets. It runs at 390 pixels wide with screen density 2 and 1, and at 1440 pixels. It draws each flying light alone, reading pixels at normal camera distance and 2.5 times as far. Cases cover model requests, file changes, commands, web work, messages and answers. A case fails if a head or tail is thinner than its minimum page pixel width. It also fails if a tail loses legend colour where several lights share a path. By hand, open the page, press Demo and zoom out. Lights keep bright heads and visible tails, with names readable in front.
+Expect every case to pass. The test opens the real page with 36 invented agents on nine planets. It runs at 390 pixels wide with screen density 2 and 1, and at 1440 pixels. It draws each flying light alone, reading pixels at normal camera distance and 2.5 times as far. Cases cover model requests, file changes, commands, web work, messages and answers. A case fails if a head or tail is thinner than its minimum page pixel width. It also fails if a tail loses legend colour where several lights share a path or cross. By hand, open the page, press Demo and zoom out. Lights keep bright heads and visible tails, with names readable in front.
 
 ### Labels and camera: waiting marks first, calm camera
 
