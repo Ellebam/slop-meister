@@ -29,18 +29,15 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
     await page.goto(config.origin + '/');
     await page.waitForFunction(() => { const E = window.__ikarus; return E && E.W.agents.length === 14 && E.frames > 30; });
     await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
-    // Names and state come first: the agents that need the operator carry their name in the chip, the working ones carry their name, and no two labels overlap.
+    // The map names no agent. The agents that need the operator carry a mark that says only what they need, and no two labels overlap.
     const tags = () => page.evaluate(() => window.__ikarus.placed.filter(r => r[4]).map(r => ({text: r[4], box: r.slice(0, 4)})));
-    await page.waitForFunction(() => { const texts = window.__ikarus.placed.map(r => r[4]); return ['w00 · approval', 'w01 · question', 'w05', 'w06', 'w07'].every(x => texts.includes(x)); });
+    await page.waitForFunction(() => { const texts = window.__ikarus.placed.map(r => r[4]); return ['approval', 'question', 'ALPHA', 'BETA'].every(x => texts.includes(x)); });
     // a chip keeps 3 px of air around it, so boxes shrink by 3 px before they are compared
     const drawn = (await tags()).map(r => ({text: r.text, box: [r.box[0] + 3, r.box[1] + 3, r.box[2] - 6, r.box[3] - 6]}));
     const clash = drawn.flatMap((a, i) => drawn.slice(i + 1).filter(b => a.box[0] < b.box[0] + b.box[2] && a.box[0] + a.box[2] > b.box[0] && a.box[1] < b.box[1] + b.box[3] && a.box[1] + a.box[3] > b.box[1]).map(b => a.text + ' / ' + b.text));
     assert.deepEqual(clash, [], 'labels overlap');
-    assert.ok(drawn.filter(r => /^w\d\d$/.test(r.text)).length <= 9, 'the name budget holds');
-    // a name of 70 characters is cut to fit and stays on the screen. It sorts first among the working names, so the other tags make room.
-    await page.evaluate(() => { window.__ikarus.W.agents.find(a => a.name === 'w06').name = 'a' + 'x'.repeat(69); });
-    await page.waitForFunction(() => window.__ikarus.placed.some(r => /^ax+…$/.test(r[4]) && r[0] >= 0 && r[0] + r[2] <= innerWidth));
-    await page.evaluate(() => { window.__ikarus.W.agents.find(a => a.name.startsWith('axx')).name = 'w06'; });
+    const named = async () => (await tags()).map(r => r.text).filter(text => /w\d\d/.test(text));
+    assert.deepEqual(await named(), [], 'an agent name is on the map');
     const body = page.locator('#board-body'), scroll = () => body.evaluate(node => Math.round(node.scrollTop));
     // A row opens its card. Closing the card brings the Agents panel back at the place it was.
     await page.locator('#b-board').click();
@@ -48,7 +45,7 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
     const placed = await scroll(); assert.ok(placed > 100, 'the Agents panel scrolls: ' + placed);
     // a script click keeps the scroll place, a pointer click first scrolls the row into view
     await page.locator('#board-body button.row').filter({hasText: 'w09'}).evaluate(row => row.click());
-    assert.equal(await page.locator('#card-title').innerText(), 'w09'); assert.equal(await page.locator('#board').isHidden(), true);
+    assert.equal(await page.locator('#card-title').innerText(), 'w09'); assert.deepEqual(await named(), [], 'the name of a tapped agent is on the map'); assert.equal(await page.locator('#board').isHidden(), true);
     const smallCard = await page.locator('#card').evaluate(node => [...node.querySelectorAll('*')].filter(e => [...e.childNodes].some(c => c.nodeType === 3 && c.data.trim()) && parseFloat(getComputedStyle(e).fontSize) < 14).map(e => `${e.className || e.tagName}:${getComputedStyle(e).fontSize}`));
     assert.deepEqual(smallCard, [], 'phone card text under 14 px');
     await page.locator('#card-close').click();

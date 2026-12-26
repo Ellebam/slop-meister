@@ -200,7 +200,7 @@ export function createWorld(opts) {
     W.fx.push({type: hv ? 'nova' : 'dissolve', o: a, kc: hv ? 'ok' : 'gone', t0: W.t, life: hv ? 9 : 4}); note(a, hv ? 'ok' : 'gone', a.endWord, 2.6);
     W.pending.push({at: W.t + (hv ? .9 : 2.6), fn() { a.tvis = 0; a.phase = 'gone'; if (W.onGone) W.onGone(a); }}); }
   function birth(a) { const P = a.project; if (P.done >= P.total) P.done = floor(P.total * .3); a.ticket = ++P.tick; a.name = P.name + '-' + a.ticket; a.progress = 0; a.over = 0; a.overP = 0; a.merged = false; a.end = ''; a.recent = []; for (const k in a.cnt) a.cnt[k] = 0;
-    launch(a.boss || W.hubs.you, a, a.boss ? 'talk' : 'you', 'dispatch · ' + a.name, {hero: true, birth: true, onArrive() { born(a); a.busy = false; setState(a, 'work'); }}); }
+    launch(a.boss || W.hubs.you, a, a.boss ? 'talk' : 'you', 'dispatch · agent', {hero: true, birth: true, onArrive() { born(a); a.busy = false; setState(a, 'work'); }}); }
   function setState(a, s, why) { a.state = s; a.why = why || ''; const R = {work: [14, 30], think: [3, 7], idle: [6, 14], wait: [16, 30], done: [4, 6]}[s];
     a.stateT = R[0] + rnd() * (R[1] - R[0]); a.rateNow = s === 'work' ? a.rate : s === 'think' ? .1 : 0; a.next = .3 + rnd() * 1.5; a.since = W.t; }
   Object.assign(W, {setState, finish, moreWork, harvest, stop, die, birth, born, doneFx, overFx, workersOf}); W.backs = 0; W.life = {finish: 0, over: 0, harvest: 0, delete: 0, born: 0};

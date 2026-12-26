@@ -212,31 +212,24 @@ test('the images of eight bots never cover each other and stay readable, on a ph
     for (const [layout, viewport] of [['phone', {width: 390, height: 844}], ['desktop', {width: 1280, height: 800}]]) {
       const page = await browser.newPage({viewport, hasTouch: layout === 'phone'});
       // The page records the circle of each image it draws. The last circle of an image is the one on screen.
-      await page.addInitScript(() => { const draw = CanvasRenderingContext2D.prototype.drawImage, text = CanvasRenderingContext2D.prototype.fillText; window.__circles = new Map(); window.__tags = new Map();
-        // The page clears its label canvas at the start of each frame, so the tags held are the ones of the last frame.
-        const clear = CanvasRenderingContext2D.prototype.clearRect; CanvasRenderingContext2D.prototype.clearRect = function () { window.__tags.clear(); return clear.apply(this, arguments); };
-        CanvasRenderingContext2D.prototype.fillText = function (words, x, y) { window.__tags.set(words, [x, y]); return text.apply(this, arguments); };
+      await page.addInitScript(() => { const draw = CanvasRenderingContext2D.prototype.drawImage; window.__circles = new Map();
         // The page softens the rim of each image on a canvas of its own, so the canvas leads back to the loaded image.
         const sources = new Map(); CanvasRenderingContext2D.prototype.drawImage = function (image, x, y, side) { if (image.src) sources.set(this.canvas, image.src); else if (sources.has(image)) window.__circles.set(sources.get(image), [x + side / 2, y + side / 2, side / 2]); return draw.apply(this, arguments); }; });
       await page.goto(config.origin + '/');
       // Software rendering is slow; clear the 3D layer after boot so the 2D icon layout checks run smoothly.
       await page.waitForFunction(() => window.__ikarus?.frames > 0 && window.__ikarus?.R?.gl);
       await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
-      let moved = 0, tagged = 0;
+      let moved = 0;
       const check = async where => { let frames = 0; await waitSettled(page, `${layout} ${where}`);
         // Every one of several frames must hold, so one good frame cannot hide a later collision.
         for (let tries = 0; frames < 4; tries++) { assert.ok(tries < 60, `${layout} ${where}: fewer than eight images drawn`);
-          await page.evaluate(() => { window.__circles.clear(); window.__tags.clear(); }); await page.waitForTimeout(300);
-          // For each image: its circle, where its marker is and where its name tag was drawn.
-          const seen = await page.evaluate(() => { const E = window.__ikarus, plots = new Set(E.W.objs.filter(o => o.type === 'project').map(o => o.name.toUpperCase())); return [...window.__circles].map(([src, c]) => { const a = E.W.agents.find(x => x.id === new URL(src).searchParams.get('id')), p = E.cam.project(a.x, a.y, a.z); return {c, marker: [p.x, p.y], below: a.r * p.s * 2 + 6, // a plot label of the same text would hide the tag
-            tag: plots.has(a.name) ? null : window.__tags.get(a.name) || null}; }); });
+          await page.evaluate(() => { window.__circles.clear(); }); await page.waitForTimeout(300);
+          // For each image: its circle and where its marker is.
+          const seen = await page.evaluate(() => { const E = window.__ikarus; return [...window.__circles].map(([src, c]) => { const a = E.W.agents.find(x => x.id === new URL(src).searchParams.get('id')), p = E.cam.project(a.x, a.y, a.z); return {c, marker: [p.x, p.y]}; }); });
           // The image fills its circle, which is the circle the page keeps apart.
           const circles = seen.map(item => [item.c[0], item.c[1], item.c[2]]); if (circles.length < 8) continue; frames++;
           assert.equal(circles.length, 8, `${layout} ${where}`);
-          for (const {c, marker, tag, below} of seen) { moved = Math.max(moved, Math.hypot(c[0] - marker[0], c[1] - marker[1]));
-            if (tag) { tagged++; // The tag sits under the image with a dot before the name, or above it when the place under it is taken. Near the screen edge the page shifts it.
-              const edge = tag[0] < 60 || tag[0] > viewport.width - 60;
-              assert.ok((edge || Math.abs(tag[0] - c[0] - 5) <= 1.5) && (Math.abs(tag[1] - c[1] - below) <= 1.5 || Math.abs(tag[1] - c[1] + below + 10) <= 1.5), `${layout} ${where}: a name tag sits beside the marker, not beside its image`); } }
+          for (const {c, marker} of seen) moved = Math.max(moved, Math.hypot(c[0] - marker[0], c[1] - marker[1]));
           for (let i = 0; i < circles.length; i++) for (let j = i + 1; j < circles.length; j++) assert.ok(Math.hypot(circles[i][0] - circles[j][0], circles[i][1] - circles[j][1]) >= circles[i][2] + circles[j][2], `${layout} ${where}: images ${i} and ${j} cover each other`);
           // All images have one size in a frame, and the image is at least 22 px across.
           const sizes = seen.map(item => item.c[2]); assert.ok(Math.max(...sizes) - Math.min(...sizes) < .01, `${layout} ${where}: the images differ in size, ${sizes.map(n => n.toFixed(1))}`);
@@ -248,7 +241,6 @@ test('the images of eight bots never cover each other and stay readable, on a ph
       await turn(); await check('Plot after a turn');
       // On a phone, zooming out packs the scene further. The phone is the crowded screen, so it gets the extra steps.
       if (layout === 'phone') { await page.mouse.wheel(0, 700); await page.waitForTimeout(1500); await check('Plot after a zoom out'); await page.mouse.wheel(0, -700); await page.waitForTimeout(1500); }
-      assert.ok(tagged > 0, `${layout}: no name tag was drawn`);
       // A tap lands on an image where it is drawn. The test holds each image in turn at the emptiest place on the screen, far from every marker, so only the drawn place can answer the tap.
       // The drawing must leave the bar's own progress memory alone, which the world keeps in another field of the same bot.
       const progress = await page.evaluate(() => { const E = window.__ikarus, a = E.W.agents.find(x => x.icon); a.shown = .5; return a.id; });

@@ -65,9 +65,9 @@ test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and 
     assert.doesNotMatch(agText, /repository garden|Actions so far|Last actions/);
     await page.locator('#card-close').click();
 
-    // Labels off keeps waiting need chips visible while dropping non-waiting agent labels (4.1).
+    // Labels off leaves only the marks of waiting agents on the map (4.1).
     await page.locator('#b-labels').click();
-    await page.waitForFunction(() => { const t = window.__ikarus.placed.map(r => r[4]).filter(Boolean); return t.some(s => s.includes('ask-0')) && !t.includes('Arlo'); }, null, {timeout: 15000});
+    await page.waitForFunction(() => { const t = window.__ikarus.placed.map(r => r[4]).filter(Boolean); return t.sort().join() === 'approval,question'; }, null, {timeout: 15000});
     await page.locator('#b-labels').click();
 
     // Comment 1 (desktop half-open #dz): drag/wheel do not close, modes re-arrange into free right half, click outside closes.
