@@ -61,20 +61,37 @@ fn opencode(messages: &[Value], text: &str) -> Option<Value> {
     refused.filter(|_| !running).cloned()
 }
 
+/// The kinds that OpenCode 2.4.5 gives to an error of a provider.
+const KINDS: &[&str] = &[
+    "provider.auth",
+    "provider.budget-limit",
+    "provider.chatgpt-limit",
+    "provider.chatgpt-workspace-limit",
+    "provider.content-filter",
+    "provider.free-limit",
+    "provider.go-limit",
+    "provider.internal",
+    "provider.invalid-output",
+    "provider.invalid-request",
+    "provider.model-budget-limit",
+    "provider.no-route",
+    "provider.quota",
+    "provider.rate-limit",
+    "provider.timeout",
+    "provider.transport",
+    "provider.unknown",
+    "provider.unsupported-operation",
+];
+
 /// The model of an answer. An answer that is only an error of the provider is no worker at work.
-/// The text of the error can hold a part of the key, so only its kind and number are shown.
+/// The error can hold a part of the key, so only its number and a kind that OpenCode itself names are shown.
 fn answered(answer: &Value) -> Result<Option<String>, String> {
     let error = &answer["error"];
     if !error.is_null() {
-        let kind = error["type"].as_str().filter(|kind| {
-            kind.len() <= 40
-                && kind
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        });
+        let kind = KINDS.iter().find(|kind| error["type"] == **kind);
         return Err(format!(
             "the kickoff arrived, but the answer of the model ended with an error ({}, status {}). Check the key and the name of the model, see docs/opencode.md",
-            kind.unwrap_or("unknown"),
+            kind.unwrap_or(&"unknown kind"),
             error["status"]
                 .as_u64()
                 .map_or("unknown".into(), |n| n.to_string()),
@@ -253,4 +270,13 @@ fn only_a_finished_answer_to_the_kickoff_counts() {
         let found = opencode(&messages, "Go.").map(|m| m["n"].as_u64().unwrap());
         assert_eq!(found, expected, "{messages:?}");
     }
+}
+
+#[test]
+fn a_refusal_shows_only_a_known_kind() {
+    let shown = |kind: &str| answered(&json!({"error":{"type":kind,"status":401}})).unwrap_err();
+    assert!(shown("provider.quota").contains("(provider.quota, status 401)"));
+    let hidden = shown("SYNTHETIC-key-part");
+    assert!(hidden.contains("(unknown kind, status 401)"), "{hidden}");
+    assert!(!hidden.contains("SYNTHETIC"), "{hidden}");
 }

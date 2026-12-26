@@ -2,6 +2,10 @@ use std::{collections::HashMap, fs, path::Path, process::Command};
 
 // Ask the parser for help only. Never run examples supplied by a document.
 fn check(example: &str, cache: &mut HashMap<String, String>) -> Result<(), String> {
+    if let Some((first, next)) = example.split_once("&&") {
+        check(first, cache)?;
+        return check(next, cache);
+    }
     let Some((_, tail)) = ["ikarus ", "slop "]
         .iter()
         .find_map(|name| example.split_once(name))
@@ -15,7 +19,7 @@ fn check(example: &str, cache: &mut HashMap<String, String>) -> Result<(), Strin
     let mut group = true;
     for word in tail.split_whitespace() {
         let word = word.trim_matches(['[', ']', '.', ',', '(', ')']);
-        if matches!(word, "--" | "|" | ">" | "&&") {
+        if matches!(word, "--" | "|" | ">") {
             break;
         }
         if group {
@@ -83,6 +87,7 @@ fn command_examples_use_registered_paths_and_flags() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
     assert!(cache.contains_key("board pickup"));
     assert!(check("ikarus board missing", &mut cache).is_err());
+    assert!(check("ikarus render && ikarus missing", &mut cache).is_err());
     assert!(check("ikarus board pickup --missing", &mut cache).is_err());
 }
 

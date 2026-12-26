@@ -219,6 +219,9 @@ impl Options {
         {
             return Err("invalid recovery options".into());
         }
+        if self.has("confirm") && self.has("push-branch") {
+            return Err("--confirm only reads the receipt. Change the shipping branch with --redispatch --push-branch".into());
+        }
         let weekly = count(&["weekly-update", "weekly-housekeeping"]);
         if weekly > 1
             || (weekly == 1

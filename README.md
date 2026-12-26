@@ -85,14 +85,14 @@ See a [full example](docs/session-walkthrough.md).
 
 ## Choose the models
 
-Set the two checking roles in `~/.config/ikarus/spine.toml`, run `chmod 600` on the file and pick from the [model list](assets/spine.toml).
+Set the two checking roles in `~/.config/ikarus/spine.toml`, run `chmod 600` on the file and pick from the [model list](assets/spine.toml). If you set a `model`, also set an `effort`, such as `high`.
 
 ```toml
 [profile.default.support]        # checks the plan and the change
 tool = "codex"
 
 [profile.default.end_reviewer]   # does the final review
-tool = "claude"
+tool = "other"   # the tool that did not build
 ```
 
 For the building agent, tell your bot or pass `--tool` and `--model` to `ikarus launch`. Then check the result.

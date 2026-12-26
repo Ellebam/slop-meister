@@ -66,14 +66,16 @@ switch (key) {
     result = {terminal:{handle,worktreePath:ws,connected:true,writable:true,orphaned:false,incarnationId:process.env.TEST_FIELD === 'a new tab at each look' ? ''+Date.now() : 'one',...said('tab ')}}
     break
   case 'terminal read': {
-    fs.appendFileSync(base+'/reads',Date.now()+'\n')
-    const first = +fs.readFileSync(base+'/reads','utf8').split('\n')[0]
     const field = process.env.TEST_FIELD
-    // A second process that is gone again at the look after the next one. The time starts anew with it.
-    if (field === 'short second process' && Date.now() > first+2500 && !fs.existsSync(base+'/short')) {
-      fs.writeFileSync(process.env.HOME+'/second','\n')
-      for (const file of ['/short','/reads']) fs.writeFileSync(base+file,Date.now()+'\n')
+    // A second process comes right after the first look and is gone after one more, so the time starts with
+    // the next read. That one is slow, so an Enter that still counts from the first look comes too early.
+    const early = field === 'short second process' && !fs.existsSync(base+'/short')
+    if (early) for (const file of [process.env.HOME+'/second',base+'/short']) fs.writeFileSync(file,'\n')
+    else {
+      if (field === 'short second process' && !fs.existsSync(base+'/reads')) execFileSync('sleep',['2'])
+      fs.appendFileSync(base+'/reads',Date.now()+'\n')
     }
+    const first = early ? Date.now() : +fs.readFileSync(base+'/reads','utf8').split('\n')[0]
     const lines = fs.readFileSync(base+'/'+name+'.md','utf8').trimEnd().split('\n')
     if (field === 'another text' || field === 'a text that changes' && Date.now() > first+3000) lines.push('Wait.')
     const tail = ['  New session   +','  ┃',...lines.map(line=>('  ┃  '+line).trimEnd()),'  ┃','  ┃  Build · model','  ╹'+'▀'.repeat(90),'  ~/shop  ctrl+p commands']

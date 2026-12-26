@@ -194,8 +194,10 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         return Err("missing note persistence goal");
     }
     // "A phone only the owner can unlock" names the proof and no place for the notes.
-    let lock =
-        Regex::new(r"(?i)\bphone only (?:(?:the|its|your) )?\w+ (?:can|unlocks?)\b").unwrap();
+    let lock = Regex::new(
+        r"(?i)\bphone only (?:(?:(?:an?|the|its|your)(?: [\w'’]+){1,3}|\w+) (?:can|unlocks?)|(?:an?|the|its|your) [^.,;:!?\n]{1,60}? unlocks?)\b",
+    )
+    .unwrap();
     let sections = sections
         .iter()
         .map(|body| lock.replace_all(body, "phone"))
@@ -208,7 +210,7 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     // Any part can compare the two ways. In Proof the device is where the owner looks,
     // except when the sentence says that the notes are kept there.
     let kept = &format!(
-        r"{computer}|\b(?:(?:keep|stor)(?:e|es|s|ing)?(?: \w+){{0,2}} notes?|notes?(?: \w+){{0,2}} (?:kept|stored|saved|stays?|lives?|remains?))(?: \w+){{0,2}} on the device\b"
+        r"{computer}|\b(?:(?:keep|stor)(?:e|es|s|ing)?(?: \w+){{0,2}} notes?|sav(?:e|es|ing)(?: (?:all|the|your)){{0,2}} notes|notes?(?: \w+){{0,2}} (?:kept|stored|saved|stays?|lives?|remains?))(?: (?:\w+ly|just|encrypted|saved|stored|kept)){{0,2}} on the device\b"
     );
     let mut parts = sections.iter().enumerate();
     if !parts.any(|(part, body)| has(body, if part == 5 { kept } else { local }))
