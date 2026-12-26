@@ -130,7 +130,7 @@ export function addPlayback(E, $, select) {
     const f = E.follow.flight = W.flights.find(x => x.rec && x.rec === pair)
       || W.flights.find(x => x.from === a || x.to === a);
     if (f) pair = f.rec;
-    const text = f ? (f.back ? 'Reply' : 'Request') + ' · ' + shownName(f.from) + ' → ' + shownName(f.to) : 'Focus · ' + a.name;
+    const text = f ? (f.back ? 'Reply' : 'Request') + ' · ' + shownName(f.from) + ' → ' + shownName(f.to) : 'Focus · ' + shownName(a);
     if (status.textContent !== text) status.textContent = text;
   }
   E.exitPlayback = exit;

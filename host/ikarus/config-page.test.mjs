@@ -47,6 +47,9 @@ test('a planet reads as its display name everywhere, one without reads as before
       assert.match(await page.innerText('#card-body'), /repositories Ikarus, hollow/);
       await page.locator('#card-body summary').click();
       assert.deepEqual(await page.locator('#card-body details div').allTextContents(), ['garden-4', 'garden', 'hollow']);
+      await page.locator('#b-focus').click();
+      await page.waitForFunction(() => document.querySelector('#following').textContent.startsWith('Focus · '));
+      assert.equal(await page.textContent('#following'), 'Focus · Ikarus-4'); await page.locator('#b-follow').click();
       // Focus names both ends of an action.
       await select('agent', 'w1'); await page.locator('#b-focus').click(); await page.evaluate(() => { const {W} = window.__ikarus; W.launch(W.sel, W.sel.project, 'files', 'step'); });
       await page.waitForFunction(() => document.querySelector('#following').textContent === 'Request · w1 → Ikarus'); await page.locator('#b-follow').click();
