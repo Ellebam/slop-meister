@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 
 /// Zsh drops a command whose file pattern matches nothing or whose function has the name of an alias.
 /// The old bash of macOS is no help, because the client refuses some commands there.
-fn newer_bash() -> Option<&'static str> {
+pub(super) fn newer_bash() -> Option<&'static str> {
     ["/opt/homebrew/bin/bash", "/usr/local/bin/bash"]
         .into_iter()
         .find(|path| Path::new(path).is_file())
@@ -51,14 +51,13 @@ pub(crate) fn check_op_path(
 }
 
 // Keep only the op alias on this PATH entry. A release switch must not move it.
+// The result is the lines that put it first, also in each new shell.
 fn op_path(release: &slop_core::api::release::Digest, binary: &Path) -> Result<String, String> {
-    let dir = workspace::home()?
-        .state()
-        .join(format!("op-{}", release.as_str()));
-    let path = dir
-        .to_str()
-        .filter(|s| !s.contains(':'))
-        .ok_or("invalid op path")?;
+    let state = workspace::home()?.state();
+    let dir = state.join(format!("op-{}", release.as_str()));
+    if dir.to_str().is_none_or(|s| s.contains(':')) {
+        return Err("invalid op path".into());
+    }
     crate::launch::pin::ensure(&dir)?;
     let link = dir.join("op");
     if let Err(e) = std::os::unix::fs::symlink(binary, &link)
@@ -75,7 +74,7 @@ fn op_path(release: &slop_core::api::release::Digest, binary: &Path) -> Result<S
     {
         return Err("unsafe pinned op directory".into());
     }
-    Ok(quote(path))
+    super::shells::keep(&state.join(format!("shell-{}", release.as_str())), &dir)
 }
 
 /// The first lines of a launch command. They also show which workspace its launch files belong to.
@@ -322,6 +321,6 @@ pub(crate) fn script(
     let slop = quote(&slop);
     let notice = quote(super::NOTICE);
     Ok(format!(
-        "{enter}{vault}\nnotice=''\nPLOT_SESSION_STATE_DIR={records} {slop} __inbox || notice={notice}\ntext=$(cat {file}) || exit 1\nexec env PATH={op}:\"$PATH\" SLOPMEISTER_SESSION_WORKSPACE={ws} TMPDIR={scratch} CLAUDE_CODE_TMPDIR={scratch} {command} {prompt} \"$text$notice\"\n"
+        "{enter}{vault}\nnotice=''\nPLOT_SESSION_STATE_DIR={records} {slop} __inbox || notice={notice}\ntext=$(cat {file}) || exit 1\n{op}exec env SLOPMEISTER_SESSION_WORKSPACE={ws} TMPDIR={scratch} CLAUDE_CODE_TMPDIR={scratch} {command} {prompt} \"$text$notice\"\n"
     ))
 }

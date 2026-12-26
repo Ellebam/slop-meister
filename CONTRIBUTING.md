@@ -35,7 +35,7 @@ Test the crate you change. The crate that builds the program is still called `sl
 cargo test --locked -p slop-core
 ```
 
-GitHub runs all checks on your pull request, so you can stop here. To run them yourself, also install [Task](https://taskfile.dev), ShellCheck, jq, Node at the version in [host/.node-version](host/.node-version) and, on Linux, bubblewrap.
+GitHub runs all checks on your pull request, so you can stop here. To run them yourself, also install [Task](https://taskfile.dev), ShellCheck, jq, Node at the version in [host/.node-version](host/.node-version) and, on Linux, bubblewrap and Zsh.
 
 `task check` stops without a private file of words that must never appear in the project, such as your computer name. [Private identifier patterns](docs/context-layer.md#private-identifier-patterns) explains it. These lines create one with a made-up word and leave an existing file alone.
 

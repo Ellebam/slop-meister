@@ -589,6 +589,10 @@ fn steps(
         if let Some(ref info) = repin {
             reply["repin"] = json!({"old": info.old, "new": info.new, "changed": info.changed});
         }
+        let warnings = clients::other_op(&pin.binary)?;
+        if !warnings.is_empty() {
+            reply["warnings"] = json!(warnings);
+        }
         return Ok(reply);
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
@@ -631,6 +635,14 @@ fn steps(
     };
     if launching && !o.has("preflight") {
         clients::preflight_start(o, &ws, &home, &policy, &pin, reuse, probe.is_some())?;
+    }
+    let warnings = if launching || dispatcher.is_some() {
+        clients::other_op(&pin.binary)?
+    } else {
+        vec![]
+    };
+    for warning in &warnings {
+        eprintln!("{warning}");
     }
     // Look as late as possible, so a slow producer has the time of all checks.
     o.refuse_text(input)?;
@@ -963,5 +975,8 @@ fn steps(
         result["repin"] = rec;
     }
     result["readiness_ms"] = json!(readiness.ms());
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
+    }
     Ok(result)
 }
