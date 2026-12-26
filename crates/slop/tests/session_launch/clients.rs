@@ -1274,7 +1274,9 @@ fn session(t: &mut World, own: &[(&'static str, &str)]) -> BTreeMap<String, Stri
 /// What a new shell of that session prints. It must not say anything else.
 fn shell(env: &BTreeMap<String, String>, args: &[&str]) -> String {
     let mut cmd = Command::new(args[0]);
-    let out = cmd.env_clear().envs(env).args(&args[1..]).output().unwrap();
+    cmd.env_clear().envs(env).args(&args[1..]);
+    // Ubuntu's own zshrc complains when anyone may write to a completion folder, as on GitHub.
+    let out = cmd.env("skip_global_compinit", "1").output().unwrap();
     assert!(
         out.status.success() && out.stderr.is_empty(),
         "{args:?} {out:?}"
