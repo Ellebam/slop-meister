@@ -1,6 +1,6 @@
 # Linux host services
 
-The Rust program `slop` runs three services on a Linux computer. They are the decision board where you answer agent questions, Grove for private pages and the Star Map for the live view of your agents. You provide the server, the service accounts and, for approvals on your phone, Home Assistant. Your host administrator keeps accounts, private settings and backups.
+The Rust program `slop` runs three services on a Linux computer. They are the decision board where you answer agent questions, Holodeck for private pages and the Star Map for the live view of your agents. You provide the server, the service accounts and, for approvals on your phone, Home Assistant. Your host administrator keeps accounts, private settings and backups.
 
 ## Check without deployment
 
@@ -26,9 +26,11 @@ Follow the [short agent setup guide](approval.md). Use the existing managed Home
 
 Use the [board guide](../docs/board.md) for a local board. For a remote board, run `ikarus serve board --config FILE` as a dedicated account. Give the service a private store, separate agent and web sockets, the expected agent and proxy user IDs, the operator login and the exact origins of the board and the Star Map. Keep device identities and private settings outside Git. Only the trusted proxy may set identity headers. Run `ikarus serve board-notify` under the account that sends notices. Verify a test answer from each permitted device and check that another login cannot read or change it.
 
-## Grove operation and recovery
+<a id="grove-operation-and-recovery"></a>
 
-[Agent hosts](../docs/agent-hosts.md#grove) describes page publication. Run `ikarus serve grove --config FILE` with the HTTPS base URL and a read-only page directory. Keep the publisher separate from the viewer. Check that a published page loads, its parent path returns 404 and a viewer cannot change the page.
+## Holodeck operation and recovery
+
+[Agent hosts](../docs/agent-hosts.md#holodeck) describes page publication. Run `ikarus serve holodeck --config FILE` with the HTTPS base URL and a read-only page directory. Keep the publisher separate from the viewer. Check that a published page loads, its parent path returns 404 and a viewer cannot change the page.
 
 ## The Star Map
 

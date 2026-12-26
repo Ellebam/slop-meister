@@ -62,7 +62,7 @@ save(browser+'frame.html',`<!doctype html><meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
 <style>${css}</style><body style="margin:0"><main></main><script>${boot}</script></body>`);
 save('host/dil/NOTICE', [read(pkg+'THIRD_PARTY_NOTICES.md'), ...['react','react-dom','scheduler'].map(name=>read('node_modules/'+name+'/LICENSE'))].join('\n'));
-// Serve the same bytes to the board sandbox and inline them in the offline Grove page.
+// Serve the same bytes to the board sandbox and inline them in the offline Holodeck page.
 const bloom = await build({
   absWorkingDir:upstream, write:false, bundle:true, minify:true, format:'iife', globalName:'OpenDIL',
   define:{'process.env.NODE_ENV':'"production"'},

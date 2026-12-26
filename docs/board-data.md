@@ -46,11 +46,11 @@ Add `<AsyncImage query="Map" attachment="1"/>` for the first image. A radio can 
 
 ### Hologram
 
-Run `node host/dil/bloom.mjs < question.json > bloom-map.html` in a private workspace with the HTML file ignored. Use the same checked question object and inline base64 images. Review the text and images before publishing through `hologram`. The page includes its own renderer and a copy of the images. It has no answer channel. Grove serves the page in its scripts-only sandbox.
+Run `node host/dil/bloom.mjs < question.json > bloom-map.html` in a private workspace with the HTML file ignored. Use the same checked question object and inline base64 images. Review the text and images before publishing through `hologram`. The page includes its own renderer and a copy of the images. It has no answer channel. Holodeck serves the page in its scripts-only sandbox.
 
 ### Updating the renderer
 
-The local board and Decisions load the same renderer as `hologram`. Rust serves `host/dil/bloom.js.gz` at `/dil/renderer.js`. The board opens it in a sandboxed frame with a private message channel. Grove already supplies its own sandbox, so `hologram` includes the renderer directly.
+The local board and Decisions load the same renderer as `hologram`. Rust serves `host/dil/bloom.js.gz` at `/dil/renderer.js`. The board opens it in a sandboxed frame with a private message channel. Holodeck already supplies its own sandbox, so `hologram` includes the renderer directly.
 
 Build the matching OpenDIL revision with Node 24, `npm ci`, `node rust/generate.mjs --check` and `npm run build:package` in its checkout. From this checkout run `node host/dil/build.mjs /path/to/opendil --check` to verify the Rust source and vocabulary, browser assets, notices and hashes. Omit `--check` only when updating them together. Ordinary Rust builds use the committed files.
 

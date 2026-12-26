@@ -16,10 +16,18 @@ use std::{convert::Infallible, path::Path, pin::Pin, sync::Arc, time::Duration};
 use std::{fs::File, fs::Metadata, io, io::Read};
 use tokio::time::timeout;
 
-pub const COMMANDS: &[Command] = &[Command {
-    path: &["serve", "grove"],
-    flags: &[("config", 1), ("port", 1)],
-}];
+const FLAGS: &[(&str, usize)] = &[("config", 1), ("port", 1)];
+pub const COMMANDS: &[Command] = &[
+    Command {
+        path: &["serve", "holodeck"],
+        flags: FLAGS,
+    },
+    // Installed units call this name.
+    Command {
+        path: &["serve", "grove"],
+        flags: FLAGS,
+    },
+];
 const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts";
 const MAX: u64 = 64 * 1024 * 1024;
 const PIECE: u64 = 64 * 1024;

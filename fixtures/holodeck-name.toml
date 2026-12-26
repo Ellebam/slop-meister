@@ -1,0 +1,86 @@
+# The places where the old name of the page server may stand. The new name is Holodeck.
+# The test `old_name_of_the_page_server_stands_only_in_the_keep_list` in crates/slop/tests/assets.rs reads this list.
+# The entries work as in old-name.toml.
+
+[[keep]]
+name = "Old release notes"
+reason = "They describe versions that were released under the old name."
+files = '^docs/releases\.md$'
+texts = [
+    '^- Large Grove pages now open on slow connections, and the Star Map no longer marks all agents ',
+    '^7\. If you run the decision board, Grove or Ikarus, save your data and settings first\. ',
+]
+
+[[keep]]
+name = "The one sentence that explains the old name"
+reason = "A person who meets the old word in a folder or a command has to learn where it belongs."
+files = '^docs/agent-hosts\.md$'
+texts = ['that still say `grove` belong to Holodeck']
+
+[[keep]]
+name = "Old link targets"
+reason = "Older releases, notes and pages of other people link to them."
+files = '^(docs/agent-hosts|host/README)\.md$'
+texts = ['^<a id="grove(-operation-and-recovery)?"></a>$']
+
+[[keep]]
+name = "Settings files"
+reason = "Installed computers read them under exactly this name."
+texts = ['\bgrove\.json\b', '"grove\.toml"']
+
+[[keep]]
+name = "Program on a server"
+reason = "Installed units and SSH rules call it. A new name would need new rights on every server."
+files = '^(docs/agent-hosts\.md|crates/slop-tools/src/bloom/publish/mod\.rs|crates/slop/tests/serve/grove\.rs)$'
+texts = ['/usr/local/bin/grove receive\b']
+
+[[keep]]
+name = "Commands and services in code"
+reason = "Installed units have these names and call these words, and doctor looks for them."
+files = '^crates/slop(|-serve|-setup|-tools)/src/.+\.rs$'
+texts = [
+    '"slop-(serve-grove|grove-cleanup)"',
+    '"serve", "grove"',
+    '"decision-board" \| "grove"',
+    '\("grove", Some\("(receive|cleanup)"\)\)',
+]
+
+[[keep]]
+name = "Error code"
+reason = "Scripts can look for this code in the output of the cleanup."
+texts = ['\bGROVE_UNEXPECTED_ENTRY\b']
+
+[[keep]]
+name = "Keys in lists for programs"
+reason = "They are ids, and no person reads them in a report."
+files = '^(assets/workstation-tools|fixtures/baseline/workloads)\.toml$'
+texts = ['^(id = "grove"$|grove = )']
+
+[[keep]]
+name = "Names in code"
+reason = "Folders, modules and types of the code. The account and the settings of a computer use the same key."
+files = '^crates/.+\.rs$'
+texts = [
+    '^crates/slop(-serve/src|/tests/serve)/grove(/mod)?\.rs$',
+    '"serve/grove\.rs"',
+    '^const PAGE_SERVER: &str = "\(\?i\)grove";$',
+    '\bmod grove;',
+    '\b(crate::)?grove::(start|COMMANDS)\b',
+    '^    Grove,$',
+    '::Grove\b( => "grove")?',
+    '\b(fn |return )grove\(command\b',
+]
+
+[[keep]]
+name = "Made-up places in tests"
+reason = "The host name is invented, and the link has the name of the installed command."
+files = '^(crates/slop/tests/serve/grove\.rs|host/dil/bloom\.test\.mjs)$'
+texts = ['\bgrove\.example\.ts\.net\b', '"bin/grove"', '\["holodeck", "grove"\]', "'serve','grove'"]
+
+[[keep]]
+name = "The test of this list"
+reason = "It has to name the old word to look for it."
+files = '^crates/slop/tests/assets\.rs$'
+from = "fn a_new_text_with_the_old_name_of_the_page_server_is_found() {"
+to = "}"
+texts = ['.+']

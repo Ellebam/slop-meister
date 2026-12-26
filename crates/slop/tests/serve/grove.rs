@@ -30,7 +30,7 @@ fn settings(home: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     .unwrap();
     (pages, config)
 }
-fn serve(sandbox: &Sandbox, config: &Path) -> (Server, u16) {
+fn serve(sandbox: &Sandbox, name: &str, config: &Path) -> (Server, u16) {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -39,7 +39,7 @@ fn serve(sandbox: &Sandbox, config: &Path) -> (Server, u16) {
     let server = Server(
         sandbox
             .command(SLOP)
-            .args(["serve", "grove", "--config"])
+            .args(["serve", name, "--config"])
             .arg(config)
             .arg("--port")
             .arg(port.to_string())
@@ -180,7 +180,14 @@ cat receipt
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), expected);
         assert_eq!(fs::read_to_string(home.join("sent")).unwrap(), PAGE);
     }
-    let (mut server, port) = serve(&sandbox, &config);
+    // Installed units call the old name.
+    for name in ["holodeck", "grove"] {
+        view(&sandbox, name, &config, &published);
+    }
+}
+
+fn view(sandbox: &Sandbox, name: &str, config: &Path, published: &str) {
+    let (mut server, port) = serve(sandbox, name, config);
     let request = |method: &str, route: &str, host: &str| {
         let (code, headers, body) =
             http(connect(port), method, route, &format!("Host: {host}"), "");
@@ -239,7 +246,7 @@ fn slow_readers() {
         fs::rename(part, pages.join(name)).unwrap();
     };
     names.iter().for_each(|name| publish(name, &old));
-    let (server, port) = serve(&sandbox, &config);
+    let (server, port) = serve(&sandbox, "holodeck", &config);
     let rest = |mut stream| std::io::copy(&mut stream, &mut std::io::sink()).unwrap();
     std::thread::scope(|scope| {
         let (open, opened) = std::sync::mpsc::channel();

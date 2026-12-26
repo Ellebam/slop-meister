@@ -396,9 +396,9 @@ pub(super) fn rows(home: &Path, secrets: bool) -> Vec<String> {
         ));
         rows.push(
             if Paths::new(home).is_ok_and(|p| p.config().join("grove.toml").exists()) {
-                "grove: unknown, check Mac settings"
+                "holodeck: unknown, check Mac settings"
             } else {
-                "grove: optional"
+                "holodeck: optional"
             }
             .into(),
         );
