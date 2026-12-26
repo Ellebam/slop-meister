@@ -161,8 +161,8 @@ export function addLabels(E, g2, {cs, ui, icons}) {
       discs.push({a, x: p.x, y: p.y, r: bossMode ? a.r * p.s : a.r * p.s * .45}); }
     for (const o of W.objs) { if (o.type === 'agent') continue; const p = raw(o, .2); if (p) discs.push({a: o, x: p.x, y: p.y, ...block(o) && {hw: o.r * p.s * .8 + 2, hh: o.r * p.s * (1.5 * Math.abs(Math.cos(cam.pitch)) + .5 * Math.abs(Math.sin(cam.pitch))) + 2}, r: o.type === 'core' ? min(o.r * p.s * .45, 22) : o.r * p.s * .65}); }
     const shown = a => { const p = P(a); return p && p.x >= m.l && p.x <= iw - m.r && p.y >= m.t && p.y <= ih - m.b; };
-    // Red waits come first. Every agent that waits has its mark, also one that you tapped.
-    const waiting = W.agents.filter(a => a.state === 'wait' && (!E.follow || E.inFocus(a)) && shown(a)).sort((a, b) => attention(a) - attention(b) || (a.id < b.id ? -1 : 1));
+    // The agent that you tapped gets its mark first, so a crowd cannot take it, then red waits.
+    const waiting = W.agents.filter(a => a.state === 'wait' && (!E.follow || E.inFocus(a)) && shown(a)).sort((a, b) => (b === W.sel) - (a === W.sel) || attention(a) - attention(b) || (a.id < b.id ? -1 : 1));
     const cp = W.core ? raw(W.core, -1) : null;
     // Names that stand come first, so nothing that moves can push them away. In Boss the planets stand too, and their names go before those of the computers beside them.
     if (stands(W.sel)) selected();

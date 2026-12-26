@@ -239,6 +239,17 @@ test('the map draws no name of 36 agents, a waiting agent shows only its need, a
   }
 });
 
+test('a tapped agent that waits keeps its mark in a crowd of agents that wait too', () => {
+  Object.assign(globalThis, {innerWidth: 390, innerHeight: 844, getComputedStyle: () => ({fontFamily: 'sans-serif'}), document: {body: {}}});
+  for (const mode of ['project', 'boss']) {
+    const agents = Array.from({length: 24}, (_, i) => boss('w' + String(i).padStart(2, '0'), 180 + i % 4 * 6, 400 + i % 3 * 6, {state: 'wait', why: 'failed'})), last = boss('w99', 190, 405, {state: 'wait', why: 'accept'});
+    const g2 = new Proxy({measureText: txt => ({width: 6 * txt.length})}, {get: (t, k) => k in t ? t[k] : () => {}, set: () => true});
+    const E = {W: {mode, agents: [...agents, last], objs: [...agents, last], fx: [], flights: [], sel: null, maxHero: 2, t: 0}, cam: {up: [0, 1, 0], pitch: .5, project: (x, y) => ({x, y, w: 1, s: 10})}, THEME: makeMix(), phone: true};
+    const page = addLabels(E, g2, {cs: {m: {t: 80, b: 100, l: 12, r: 12}}, ui: {labels: true}, icons: () => {}}), marked = () => { page.draw(); return E.placed.some(r => r[4] === 'acceptance'); };
+    assert.equal(marked(), false, mode + ': the crowd is too small to take a mark'); E.W.sel = last; assert.equal(marked(), true, mode + ': the tapped agent lost its mark');
+  }
+});
+
 test('a new agent in Demo flies in without its name', () => {
   const W = demoWorld({maxHero: 3}), a = W.agents.find(x => !x.lead); W.birth(a);
   const f = W.flights.find(x => x.to === a); assert.ok(f?.hero, 'no flight to the new agent'); assert.equal(f.label, 'dispatch · agent');
